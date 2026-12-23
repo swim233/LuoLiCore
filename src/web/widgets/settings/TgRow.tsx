@@ -1,12 +1,12 @@
 import { useEffect } from 'react';
 import { SetRow } from '@luoli/ui/layout';
 import { storedValue, tgSummary } from '../../model/about-rules';
-import { knownChats, listChats } from '../../model/chats-rules';
+import { groupChats, knownChats, listChats } from '../../model/chats-rules';
 import { db } from '../../model/db';
 import { useBusRev } from '../../model/rev';
 import { useSettings } from '../../model/settings';
 import { CHATS, PRIVATE_USERS } from '../../model/settings-rules';
-import { ensureUsers, useUsers } from '../../model/users';
+import { ensureGroups, ensureUsers, useGroups, useUsers } from '../../model/users';
 import { nameOf, personOf } from '../../model/users-rules';
 import { ChatAvatar } from './chat-parts';
 import { usePick } from './pick';
@@ -94,10 +94,18 @@ function UserSummary({ name }: { name: string }) {
 function ChatSummary() {
   const s = useSettings();
   useBusRev(['conv:add', 'conv:update', 'conv:remove', 'data:reset']);
+  const { groups } = useGroups();
+  useEffect(ensureGroups, []);
   const item = s.items[CHATS];
   const names = item?.kind === 'ids' ? (item.names ?? {}) : {};
   const allowed = (storedValue(s.items, CHATS) as string[] | undefined) ?? [];
-  const { chosen } = listChats({ chats: knownChats(db.conversations), names, allowed, q: '' });
+  const { chosen } = listChats({
+    chats: groupChats(groups, db.conversations),
+    known: knownChats(db.conversations),
+    names,
+    allowed,
+    q: '',
+  });
   return (
     <span className="us-summary">
       {chosen.length > 0 && (

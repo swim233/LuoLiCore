@@ -3,21 +3,21 @@ import { useBusRev } from '../../model/rev';
 import { db } from '../../model/db';
 import { PRIVATE_USERS } from '../../model/settings-rules';
 import { setAllowedUser } from '../../model/users';
-import { convOptions, nameOf, personOf } from '../../model/users-rules';
+import { CONTACTED, convOptions, isContacted, nameOf, personOf } from '../../model/users-rules';
 import type { Person } from '../../model/users-rules';
 import { PickColumn } from './PickColumn';
 import { ListStatus, useUserList } from './pick-shared';
 import { fieldOf } from './schema';
 import { ConvFilter, PersonInfo, PickSearch, USER_SEARCH } from './user-parts';
 
-/* 右栏里选允许私聊的用户：从发过言的用户里搜索、按群筛选、添加 */
+/* 右栏里选允许私聊的用户：从发过言或私聊过的用户里搜索、筛选、添加 */
 
 export function UserPicker() {
   // 群名从会话列表里找
   useBusRev(['conv:add', 'conv:update', 'conv:remove', 'data:reset']);
   const [q, setQ] = useState('');
   const [conv, setConv] = useState('');
-  const { seen, rest, newId, users, names, load, loaded, down } = useUserList(
+  const { seen, rest, newId, allowed, users, names, load, loaded, down } = useUserList(
     PRIVATE_USERS,
     q,
     conv,
@@ -38,7 +38,12 @@ export function UserPicker() {
       bar={
         <>
           <PickSearch {...USER_SEARCH} onSearch={setQ} />
-          <ConvFilter groups={groups} value={conv} onChange={setConv} />
+          <ConvFilter
+            groups={groups}
+            contacted={users.filter((u) => isContacted(u, allowed)).length}
+            value={conv}
+            onChange={setConv}
+          />
         </>
       }
       searchKey={`${q.trim()}\n${conv}`}
@@ -47,7 +52,7 @@ export function UserPicker() {
       rest={rest}
       newItem={newId ? personOf(newId, users, names) : undefined}
       unit="人"
-      restNote={(n) => `发过言的用户，${n} 人`}
+      restNote={(n) => `${conv === CONTACTED ? '' : '发过言或'}私聊过的用户，${n} 人`}
       addLabel="允许私聊"
       ready={loaded}
       down={down}
@@ -55,7 +60,9 @@ export function UserPicker() {
         <ListStatus load={load} down={down} role="allowed" empty={empty} searching={searching} />
       )}
       nameOf={nameOf}
-      info={(p) => <PersonInfo p={p} q={q} loaded={loaded} />}
+      info={(p) => (
+        <PersonInfo p={p} q={q} loaded={loaded} contacted={isContacted(p.user, allowed)} />
+      )}
       onAdd={(p) => setAllowedUser(p.id, nameOf(p), true)}
       onDrop={(p) => setAllowedUser(p.id, nameOf(p), false)}
     />

@@ -60,7 +60,34 @@ export function NoneLeft({
   );
 }
 
-/** 名单下面的话：读取失败加「重试」、加载中、一个都没有。empty 是名单里一个都列不出来 */
+/** 名单还没取到时下面的话：读取失败加「重试」（连不上时不给钮）、加载中 */
+export function LoadStatus({
+  load,
+  down,
+  onRetry,
+}: {
+  load: string;
+  down: boolean;
+  onRetry: () => void;
+}) {
+  if (load === 'error') {
+    if (down) return <ReadFailed flat title="读取失败" />;
+    return (
+      <Empty
+        flat
+        title="读取失败"
+        action={
+          <Button size="sm" onClick={onRetry}>
+            重试
+          </Button>
+        }
+      />
+    );
+  }
+  return <Empty flat title="加载中…" />;
+}
+
+/** 选人的名单下面的话：没取到时见 LoadStatus，取到了而一个都没有时说怎么添加。empty 是名单里一个都列不出来 */
 export function ListStatus({
   load,
   down,
@@ -74,21 +101,8 @@ export function ListStatus({
   empty: boolean;
   searching: boolean;
 }) {
-  if (load === 'error') {
-    if (down) return <ReadFailed flat title="读取失败" />;
-    return (
-      <Empty
-        flat
-        title="读取失败"
-        action={
-          <Button size="sm" onClick={() => void loadUsers()}>
-            重试
-          </Button>
-        }
-      />
-    );
-  }
-  if (load !== 'ready') return <Empty flat title="加载中…" />;
+  if (load !== 'ready')
+    return <LoadStatus load={load} down={down} onRetry={() => void loadUsers()} />;
   if (!empty) return null;
   return (
     <NoneLeft

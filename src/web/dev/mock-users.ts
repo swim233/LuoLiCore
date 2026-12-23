@@ -1,9 +1,10 @@
-import type { TelegramUser } from '../../server/types';
+import type { TelegramGroup, TelegramUser } from '../../server/types';
 import { ApiError } from '../model/api';
 import { AVATAR_SHAPES, mockAvatar } from './mock-avatars';
 
-/* 模拟的「发过言的用户」（GET /api/telegram/users）：名字、用户名、id 都是编的。各种情况都有：没有用户名、没有头像、名字很长、
-   带 emoji、只私聊过、在几个群里都说过话。地址里 ?users=many 是 600 人，?users=fail 是读取失败 */
+/* 模拟的 GET /api/telegram/users、/api/telegram/groups：名字、用户名、id 都是编的。各种情况都有：没有用户名、没有头像、
+   名字很长、带 emoji、只私聊过、在几个群里都说过话、白名单外私聊过 bot、没有会话的群。地址里 ?users=many 是 600 人，
+   ?users=fail、?groups=fail 是读取失败 */
 
 /** 显示名、用户名（没有写空串）、在哪几个会话（按标题找） */
 type Seed = [string, string, string];
@@ -42,6 +43,18 @@ const PEOPLE: Seed[] = [
 ];
 const NO_SPEECH = 2;
 
+/** 私聊过、没发过言的：显示名、用户名、几分钟前来的 */
+const STRANGERS: [string, string, number][] = [
+  ['阿北', 'abei_north', 2],
+  ['Mori', '', 25],
+  ['想问问这个机器人能不能帮忙看看论文排版的路人甲', 'paper_layout_helper_wanted', 180],
+];
+/** 发过言、也私聊过的（其中小雨已经在白名单里，不标） */
+const ALSO_CONTACTED = ['小雨', 'Lynn'];
+
+const strangerId = (i: number) => String(700000051 + i);
+const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+
 const idOf = (i: number) => String(700000001 + (i < 7 ? i : i + NO_SPEECH));
 
 const mode = () => new URLSearchParams(location.search).get('users');
@@ -56,7 +69,21 @@ export function mockTelegramUsers(convId: (title: string) => string | undefined)
     lastAt: new Date(Date.now() - i * i * 600_000).toISOString(),
     conversationIds: where.split('/').flatMap((t) => convId(t) ?? []),
   });
-  const users = PEOPLE.map((p, i) => make(p, idOf(i), i));
+  const users = PEOPLE.map((p, i): TelegramUser => {
+    const user = make(p, idOf(i), i);
+    return ALSO_CONTACTED.includes(user.name) ? { ...user, contacted: true } : user;
+  })
+    .concat(
+      STRANGERS.map(([name, username, minutes], i): TelegramUser => ({
+        id: strangerId(i),
+        name,
+        ...(username ? { username: '@' + username } : {}),
+        lastAt: ago(minutes),
+        conversationIds: [],
+        contacted: true,
+      })),
+    )
+    .sort((a, b) => Date.parse(b.lastAt) - Date.parse(a.lastAt));
   if (mode() !== 'many') return users;
   return users.concat(
     Array.from({ length: 600 - PEOPLE.length }, (_, k) => {
@@ -70,6 +97,45 @@ export function mockTelegramUsers(convId: (title: string) => string | undefined)
     }),
   );
 }
+
+/** 没有会话的群：群名（空串是没记过，接口给 id）、id、几分钟前有动静 */
+const QUIET_GROUPS: [string, string, number][] = [
+  ['露营装备交流', '-1001234600001', 8],
+  ['深夜食堂 🍜', '-1001234600002', 90],
+  ['周末城市徒步与胶片摄影爱好者的不定期线下活动报名群', '-1001234600003', 600],
+  ['', '-4123456789', 4000],
+];
+
+/** 模拟的 bot 所在的群：有会话的（convs 给）加没有会话的 */
+export function mockTelegramGroups(
+  convs: { id: string; chatId: string; title?: string; lastAt: string }[],
+): TelegramGroup[] {
+  if (new URLSearchParams(location.search).get('groups') === 'fail')
+    throw new ApiError('与核心服务的连接中断', 0);
+  return convs
+    .map((c): TelegramGroup => ({
+      id: c.chatId,
+      name: c.title || c.chatId,
+      lastAt: c.lastAt,
+      conversationId: c.id,
+    }))
+    .concat(
+      QUIET_GROUPS.map(([name, id, minutes]) => ({ id, name: name || id, lastAt: ago(minutes) })),
+    )
+    .sort((a, b) => Date.parse(b.lastAt) - Date.parse(a.lastAt));
+}
+
+/** 取了名单以后才有头像的（白名单外的人和没有会话的群，真服务也是这时才去取） */
+export const lateAvatars = {
+  users: (): [string, string][] => [
+    [strangerId(0), mockAvatar(AVATAR_SHAPES[1]!)],
+    [strangerId(2), mockAvatar(AVATAR_SHAPES[3]!)],
+  ],
+  groups: (): [string, string][] => [
+    [QUIET_GROUPS[0]![1], mockAvatar(AVATAR_SHAPES[4]!)],
+    [QUIET_GROUPS[1]![1], mockAvatar(AVATAR_SHAPES[0]!)],
+  ],
+};
 
 /** 有头像的人：三个里两个有。图是现画的，形状轮着来，看得出不是同一张 */
 export const mockUserAvatars = (): [string, string][] =>

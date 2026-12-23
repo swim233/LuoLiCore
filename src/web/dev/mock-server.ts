@@ -46,6 +46,7 @@ import type {
   SettingsResponse,
   SettingsTestResponse,
   LogsQuery,
+  TelegramGroupsResponse,
   TelegramUsersResponse,
 } from '../../server/types';
 import { devUi } from './demo-state';
@@ -55,7 +56,7 @@ import { MockMemory } from './mock-memory';
 import { MockPrompts } from './mock-prompts';
 import { MockSettings } from './mock-settings';
 import { picName } from './mock-pics';
-import { mockTelegramUsers } from './mock-users';
+import { lateAvatars, mockTelegramGroups, mockTelegramUsers } from './mock-users';
 import { applyTodayPreset } from './today-preset';
 import { historyParam, mockHistory, skewHistory, skewParam, skewToday } from './stats-preset';
 
@@ -613,7 +614,28 @@ class MockServer implements Api {
   async telegramUsers(): Promise<TelegramUsersResponse> {
     await delay();
     const id = (title: string) => [...this.convs.values()].find((c) => c.title === title)?.id;
-    return { users: mockTelegramUsers(id) };
+    const users = mockTelegramUsers(id);
+    this.fetchLater(lateAvatars.users());
+    return { users };
+  }
+  /** GET /api/telegram/groups */
+  async telegramGroups(): Promise<TelegramGroupsResponse> {
+    await delay();
+    const convs = this.rows().flatMap((c) =>
+      c.platform === 'telegram' && c.kind === 'group' && c.platformConversationId
+        ? [{ id: c.id, chatId: c.platformConversationId, title: c.title, lastAt: c.lastAt }]
+        : [],
+    );
+    const groups = mockTelegramGroups(convs);
+    this.fetchLater(lateAvatars.groups());
+    return { groups };
+  }
+  /** 名单给出去以后才取到的头像：过一会儿一个个推（已经推过的不再推） */
+  private fetchLater(list: [string, string][]) {
+    list.forEach(([id, src], i) => {
+      if (this.avatarMap.telegram?.[id]) return;
+      setTimeout(() => this.setAvatar('telegram', id, src), 600 + 300 * i);
+    });
   }
   /** GET /api/avatars：只列有头像的 */
   async avatars(): Promise<AvatarsResponse> {

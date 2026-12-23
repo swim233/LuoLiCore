@@ -16,13 +16,24 @@ const HUE: Record<ConvKind, string> = {
 };
 
 /** 只有标识，给名字另外画的地方（标题行）：<KindTag kind={conv.kind} title={conv.title} />。
-    title 是存下来的会话名，名字和标识同一个词时不出；kind 不知道时什么都不画 */
-export function KindTag({ kind, title = '' }: { kind: ConvKind | undefined; title?: string }) {
+    title 是存下来的会话名，名字和标识同一个词时不出；kind 不知道时什么都不画。
+    text 换掉标识上的字（颜色仍按种类），hint 是悬停的说明 */
+export function KindTag({
+  kind,
+  title = '',
+  text,
+  hint,
+}: {
+  kind: ConvKind | undefined;
+  title?: string;
+  text?: string;
+  hint?: string;
+}) {
   const tag = tagKindOf(title, kind);
   if (!tag) return null;
   return (
-    <Tag className="conv-tag" hue={HUE[tag]}>
-      {KIND_TEXT[tag]}
+    <Tag className="conv-tag" hue={HUE[tag]} title={hint}>
+      {text ?? KIND_TEXT[tag]}
     </Tag>
   );
 }

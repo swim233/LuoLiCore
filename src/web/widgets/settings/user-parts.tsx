@@ -4,8 +4,9 @@ import { colorOf } from '@luoli/ui/chat';
 import { Avatar } from '@luoli/ui/controls';
 import { Input, Select } from '@luoli/ui/forms';
 import { IconSearch } from '@luoli/ui/icons';
+import { KindTag } from '../../components/ConvName';
 import { useSpeakerAvatar } from '../../model/avatars';
-import { nameOf } from '../../model/users-rules';
+import { CONTACTED, nameOf } from '../../model/users-rules';
 import type { Person } from '../../model/users-rules';
 
 /* 选人、选群用的零件：头像、一个人的那两行、命中的字标亮、搜索框、按群筛选。样式在 styles/users.css */
@@ -39,8 +40,19 @@ export function Hit({ text, q }: { text: string; q: string }) {
   );
 }
 
-/** 一个人：头像，名字，下面一行用户名、id。loaded：名单取到了没有，没取到时不能说一个人「尚无发言记录」 */
-export function PersonInfo({ p, q, loaded }: { p: Person; q: string; loaded: boolean }) {
+/** 一个人：头像，名字，下面一行用户名、id。loaded：名单取到了没有，没取到时不能说一个人「尚无发言记录」；
+    contacted：名字后面标「私聊过」 */
+export function PersonInfo({
+  p,
+  q,
+  loaded,
+  contacted,
+}: {
+  p: Person;
+  q: string;
+  loaded: boolean;
+  contacted?: boolean;
+}) {
   const name = nameOf(p);
   const idOnly = !p.user && !p.name;
   const sub: ReactNode[] = [];
@@ -61,8 +73,13 @@ export function PersonInfo({ p, q, loaded }: { p: Person; q: string; loaded: boo
     <>
       <UserAvatar p={p} size={28} />
       <div className="us-who">
-        <div className={idOnly ? 'us-name us-id' : 'us-name'} title={name}>
-          <Hit text={name} q={q} />
+        <div className="us-nameline">
+          <div className={idOnly ? 'us-name us-id' : 'us-name'} title={name}>
+            <Hit text={name} q={q} />
+          </div>
+          {contacted && (
+            <KindTag kind="private" text="私聊过" hint="发来过私聊，因不在白名单中未回复" />
+          )}
         </div>
         <div className="us-sub">{sub}</div>
       </div>
@@ -133,24 +150,30 @@ export function PickSearch({
   );
 }
 
-/** 按群筛选：每一项后面是在这个群里发过言的人数。value 是空串时是全部 */
+/** 筛选：全部、私聊过的（没有时不列；正选着时留着，添加完最后一个也还看得到选的是哪一项）、各个群，后面是人数。
+    value 是空串时是全部 */
 export function ConvFilter({
   groups,
+  contacted,
   value,
   onChange,
 }: {
   groups: readonly { id: string; title: string; n: number }[];
+  contacted: number;
   value: string;
   onChange: (id: string) => void;
 }) {
   const options = [
-    { value: 'all', label: '全部群' },
+    { value: 'all', label: '全部用户' },
+    ...(contacted || value === CONTACTED
+      ? [{ value: CONTACTED, label: '私聊过的用户', hint: String(contacted) }]
+      : []),
     ...groups.map((g) => ({ value: g.id, label: g.title, hint: String(g.n) })),
   ];
   return (
     <Select
       className="us-conv"
-      aria-label="群"
+      aria-label="筛选"
       options={options}
       value={value || 'all'}
       onValueChange={(v) => onChange(!v || v === 'all' ? '' : v)}

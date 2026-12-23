@@ -11,6 +11,8 @@ import {
   putIdBack,
   shownCount,
   popRows,
+  CONTACTED,
+  isContacted,
 } from './users-rules';
 
 const user = (
@@ -126,5 +128,33 @@ describe('popRows', () => {
   it('没有记录的现在的人，搜得到', () => {
     expect(ids('', '99999')).toEqual(['1', '2', '3']);
     expect(ids('9999', '99999')).toEqual(['99999']);
+  });
+});
+
+describe('私聊过的人', () => {
+  const user = (id: string, contacted?: true) => ({
+    id,
+    name: 'u' + id,
+    lastAt: '',
+    conversationIds: id === '1' ? ['c1'] : [],
+    contacted,
+  });
+  const users = [user('1'), user('2', true), user('3', true)];
+
+  it('只算还没允许的；筛选时没记录的 id 不列', () => {
+    const contacted = (allowed: string[]) =>
+      users.filter((u) => isContacted(u, allowed)).map((u) => u.id);
+    expect(contacted([])).toEqual(['2', '3']);
+    expect(contacted(['2'])).toEqual(['3']);
+    const { seen, rest } = listOf({
+      role: 'allowed',
+      users,
+      names: {},
+      allowed: ['2', '9'],
+      single: '',
+      q: '',
+      conv: CONTACTED,
+    });
+    expect([seen, rest].map((list) => list.map((p) => p.id))).toEqual([[], ['3']]);
   });
 });

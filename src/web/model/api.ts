@@ -2,6 +2,7 @@ import { guardedFetch } from './guard';
 import type {
   AvatarsResponse,
   CancelTaskResponse,
+  TelegramGroupsResponse,
   TelegramUsersResponse,
   ConversationResponse,
   ConversationRow,
@@ -79,6 +80,8 @@ export interface Api {
   avatars(): Promise<AvatarsResponse>;
   /** 在 Telegram 里发过言的全部用户，最近发言的在前 */
   telegramUsers(): Promise<TelegramUsersResponse>;
+  /** bot 在里面的 Telegram 群，最近有动静的在前 */
+  telegramGroups(): Promise<TelegramGroupsResponse>;
   /** 看图层要的一张图的详情（大小、宽高、描述）；name 是文件存储里的名字；没有这个文件 404 */
   imageDetail(name: string): Promise<ImageDetail>;
   /** 人的资料卡：按平台里的 id 取（convId 是看着的会话，统计按它算） */
@@ -258,6 +261,7 @@ export const httpApi: Api = {
     }),
   avatars: () => request('/api/avatars'),
   telegramUsers: () => request('/api/telegram/users'),
+  telegramGroups: () => request('/api/telegram/groups'),
   imageDetail: (name) => request(`/api/images/${seg(name)}`),
   person: (convId, personId) =>
     request(`/api/conversations/${seg(convId)}/people/${seg(personId)}`),

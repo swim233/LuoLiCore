@@ -81,6 +81,8 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
 - 标题生成：`title/`
 - 指令权限（ADR-0040）：`tg-permission/`
 - 会话类型标签：`.handoff/conv-kind/`
+- 精简设置里的来历信息：`.handoff/settings-facts/`
+- 在设置里选用户和群，收集白名单外的人和群（ADR-0043）：`.handoff/user-admin/`
 
 ## 结构
 

@@ -1,6 +1,6 @@
 import { toast } from '@luoli/ui/overlay';
 import { createStore, useStore } from '@luoli/ui/store';
-import type { SettingValue, TelegramUser } from '../../server/types';
+import type { SettingValue } from '../../server/types';
 import { isDown } from './link';
 import { commit, putBack, revert, settings } from './settings';
 import {
@@ -16,32 +16,54 @@ import {
 import { boundApi } from './sync';
 import { putIdBack } from './users-rules';
 
-/* 选人的数据层：在 Telegram 里发过言的用户（打开右栏时取一次），和选人、选群的几项设置（两个白名单、所有者、登录通知）的改法。
-   改还是走设置的保存（settings.ts），但一个一个排队做：每一次照上一次存完的名单改自己那一个 id，接连点几个不会互相盖掉。 */
+/* 选人、选群的数据层：在 Telegram 里发过言或私聊过的用户、bot 所在的群（打开右栏时取一次），和选人、选群的几项设置
+   （两个白名单、所有者、登录通知）的改法。改还是走设置的保存（settings.ts），但一个一个排队做：每一次照上一次存完的名单改自己那一个 id，接连点几个不会互相盖掉。 */
 
-interface UsersState {
-  /** idle：还没取过；error：最近一次没取到（users 里可能还是上一次的） */
+/** 打开面板时取一次的名单 */
+interface Fetched<T> {
+  /** idle：还没取过；error：最近一次没取到（list 里可能还是上一次的） */
   load: 'idle' | 'loading' | 'ready' | 'error';
-  users: TelegramUser[];
+  list: T[];
 }
-const store = createStore<UsersState>({ load: 'idle', users: [] });
-export const useUsers = () => useStore(store, (s) => s);
 
-let gen = 0;
-export async function loadUsers(): Promise<void> {
-  const mine = ++gen;
-  // 手上有名单时先留着，取到新的再换：清空的话每次打开都先空一下，小面板跟着先矮后高
-  if (store.get().load !== 'ready') store.set({ load: 'loading' });
-  try {
-    const res = await boundApi().telegramUsers();
-    if (mine === gen) store.set({ load: 'ready', users: res.users });
-  } catch {
-    if (mine === gen) store.set({ load: 'error' });
-  }
+function fetched<T>(get: () => Promise<T[]>) {
+  const store = createStore<Fetched<T>>({ load: 'idle', list: [] });
+  let gen = 0;
+  const load = async () => {
+    const mine = ++gen;
+    // 手上有名单时先留着，取到新的再换：清空的话每次打开都先空一下，小面板跟着先矮后高
+    if (store.get().load !== 'ready') store.set({ load: 'loading' });
+    try {
+      const list = await get();
+      if (mine === gen) store.set({ load: 'ready', list });
+    } catch {
+      if (mine === gen) store.set({ load: 'error' });
+    }
+  };
+  return {
+    load,
+    /** 中栏的概况要名字：还没取过时取一次 */
+    ensure: () => {
+      if (store.get().load === 'idle') void load();
+    },
+    use: () => useStore(store, (s) => s),
+  };
 }
-/** 中栏的概况要名字：还没取过时取一次 */
-export function ensureUsers() {
-  if (store.get().load === 'idle') void loadUsers();
+
+const users = fetched(async () => (await boundApi().telegramUsers()).users);
+export const loadUsers = users.load;
+export const ensureUsers = users.ensure;
+export function useUsers() {
+  const { load, list } = users.use();
+  return { load, users: list };
+}
+
+const groups = fetched(async () => (await boundApi().telegramGroups()).groups);
+export const loadGroups = groups.load;
+export const ensureGroups = groups.ensure;
+export function useGroups() {
+  const { load, list } = groups.use();
+  return { load, groups: list };
 }
 
 let chain: Promise<unknown> = Promise.resolve();

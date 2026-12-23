@@ -6,7 +6,7 @@ import { LOGIN_NOTIFY, OWNER } from '../../model/settings-rules';
 import { useLinkPhase } from '../../model/link';
 import { useSettings, valueOf } from '../../model/settings';
 import { setSingle } from '../../model/users';
-import { nameOf, personOf, popRows, shownCount } from '../../model/users-rules';
+import { isContacted, nameOf, personOf, popRows, shownCount } from '../../model/users-rules';
 import type { Person } from '../../model/users-rules';
 import { settingsHue } from './parts';
 import { PickHead } from './pick-head';
@@ -170,7 +170,7 @@ function Panel({
               onPointerMove={() => setAt(i)}
               onClick={() => choose(p)}
             >
-              <PersonInfo p={p} q={q} loaded={loaded} />
+              <PersonInfo p={p} q={q} loaded={loaded} contacted={isContacted(p.user, allowed)} />
               {p.id === single && <IconCheck className="us-check" />}
             </div>
           ))}

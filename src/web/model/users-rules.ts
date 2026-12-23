@@ -48,8 +48,17 @@ export function matches(p: Person, q: string): boolean {
   return username !== undefined && username.includes(s.replace(/^@/, ''));
 }
 
-export const inConv = (p: Person, conv: string): boolean =>
-  !conv || !!p.user?.conversationIds.includes(conv);
+/** 筛选里「私聊过的用户」的值：不会和会话编号撞上 */
+export const CONTACTED = ':contacted';
+
+/** 私聊过、还没允许的：名字后面标「私聊过」，筛选里单列一项。已经允许的不算：接口只记没允许时的私聊，算进去会像漏了人 */
+export const isContacted = (user: TelegramUser | undefined, allowed: readonly string[]): boolean =>
+  !!user?.contacted && !allowed.includes(user.id);
+
+/** 在不在筛选里：空串是全部，CONTACTED 见 isContacted，别的是在那个群里发过言 */
+export const inConv = (p: Person, conv: string, allowed: readonly string[]): boolean =>
+  !conv ||
+  (conv === CONTACTED ? isContacted(p.user, allowed) : !!p.user?.conversationIds.includes(conv));
 
 /** 搜的是一个至少 5 位、谁都不是的数字：可以直接添加的 id */
 export function newIdOf(all: readonly Person[], q: string): string | undefined {
@@ -103,7 +112,7 @@ export function listOf({ role, users, names, allowed, single, q, conv }: ListInp
   const all = everyone(users, [...allowed, ...ids], names);
   // 登录通知只能在允许私聊的用户里选；另两项是发过言的，加上允许私聊、没发过言的（漏了的话他们搜不到，又不能按 id 直接添加）
   const pool = role === 'notify' ? all.filter((p) => allowed.includes(p.id)) : all;
-  const hit = (p: Person) => matches(p, q) && inConv(p, conv);
+  const hit = (p: Person) => matches(p, q) && inConv(p, conv, allowed);
   return {
     chosen,
     seen: chosen.filter(hit),

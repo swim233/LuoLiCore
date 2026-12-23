@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chatMatches, knownChats, listChats } from './chats-rules';
+import { chatMatches, knownChats, listChats, groupChats } from './chats-rules';
 import type { Conversation } from './types';
 
 const conv = (over: Partial<Conversation>): Conversation => ({
@@ -66,5 +66,43 @@ describe('listChats', () => {
     expect(list(' -55555 ').newId).toBe('-55555');
     for (const q of ['55555', '-5555', '-222', '-444', '-55555a', '群'])
       expect(list(q).newId).toBeUndefined();
+  });
+});
+
+describe('bot 所在的群', () => {
+  const conv = {
+    id: 'c1',
+    platform: 'telegram',
+    kind: 'group',
+    platformConversationId: '-100111',
+    title: '读书会',
+    avatar: 'a.jpg',
+    lastAt: '2026-01-01T00:00:00Z',
+  } as Parameters<typeof knownChats>[0][number];
+
+  it('次序照接口；有会话的补上头像；没记过群名的没有名字', () => {
+    const chats = groupChats(
+      [
+        { id: '-100222', name: '-100222', lastAt: '' },
+        { id: '-100111', name: '读书会', lastAt: '', conversationId: 'c1' },
+      ],
+      [conv],
+    );
+    expect(chats.map((c) => [c.id, c.title, c.convId, c.avatar])).toEqual([
+      ['-100222', undefined, undefined, undefined],
+      ['-100111', '读书会', 'c1', 'a.jpg'],
+    ]);
+  });
+
+  it('接口不给的群不再可添加；已经允许的仍照会话认出来', () => {
+    const got = listChats({
+      chats: [],
+      known: knownChats([conv]),
+      names: {},
+      allowed: ['-100111'],
+      q: '',
+    });
+    expect(got.chosen[0]).toMatchObject({ title: '读书会', convId: 'c1' });
+    expect(got.rest).toEqual([]);
   });
 });

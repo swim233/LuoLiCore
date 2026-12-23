@@ -23,7 +23,7 @@
 }
 .us-pickbar > .us-conv {
   flex: none;
-  width: 112px;
+  width: 132px;
 }
 .us-lines {
   display: flex;
@@ -48,7 +48,15 @@
   flex: 1 1 0;
   min-width: 0;
 }
+.us-nameline {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-6);
+  min-width: 0;
+}
+/* 名字放不下时截名字，标识不缩 */
 .us-name {
+  min-width: 0;
   overflow: hidden;
   color: var(--ll-fg);
   font-size: var(--ll-text-md);

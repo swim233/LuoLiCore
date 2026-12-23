@@ -1,5 +1,6 @@
 import { colorOf } from '@luoli/ui/chat';
 import { Avatar } from '@luoli/ui/controls';
+import { useSpeakerAvatar } from '../../model/avatars';
 import { chatName } from '../../model/chats-rules';
 import type { Chat } from '../../model/chats-rules';
 import { Hit } from './user-parts';
@@ -8,11 +9,13 @@ import { Hit } from './user-parts';
 
 export function ChatAvatar({ c, size }: { c: Chat; size: 22 | 28 }) {
   const known = !!(c.convId || c.title);
+  // 没有会话的群，头像取了名单以后才有，到了推 avatar 事件
+  const src = useSpeakerAvatar('telegram', c.id);
   return (
     <Avatar
       size={size}
       name={chatName(c)}
-      src={c.avatar}
+      src={src ?? c.avatar}
       mark={known ? undefined : '?'}
       color={known ? colorOf(c.convId ?? c.id) : 'var(--ll-fg-dim)'}
       aria-hidden="true"
