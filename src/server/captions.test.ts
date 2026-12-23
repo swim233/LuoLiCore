@@ -110,6 +110,7 @@ describe('照服务的接法', () => {
       stream_options: { include_usage: true },
     });
     expect(caption!.headers.get('x-demo-team')).toBe(team);
+    expect(caption!.headers.get('user-agent')).toBe('LuoLiCore/1.0');
     expect(caption!.headers.get('x-session-id')).toBeNull();
     // 回复照旧带着会话请求头
     expect(reply!.headers.get('x-session-id')).not.toBeNull();

@@ -2,6 +2,7 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import type { LanguageModel, LanguageModelUsage } from 'ai';
 import type { Usage } from './message.js';
 import type { ModelCall } from './storage/types.js';
+import { withUserAgent } from './user-agent.js';
 
 export type ModelOptions = {
   baseURL: string;
@@ -33,7 +34,7 @@ export function createModel({
     baseURL,
     apiKey,
     ...(headers ? { headers: { ...headers } } : {}),
-    fetch,
+    fetch: withUserAgent(fetch, headers),
     // 流式响应默认不带用量，要显式请求（stream_options.include_usage）
     includeUsage: true,
     // 工具结果带图片时，tool 消息的内容是文字加 image_url 部件（ADR-0006）。不是 Chat Completions

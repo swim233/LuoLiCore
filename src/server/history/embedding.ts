@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { APICallError, embedMany, InvalidResponseDataError } from 'ai';
+import { withUserAgent } from '../../core/index.js';
 import type { SettingValues } from '../settings/definitions.js';
 import { urlSecretsOf } from '../settings/mask-url.js';
 
@@ -112,7 +113,7 @@ export function createEmbed(fetch?: typeof globalThis.fetch): Embed {
       name: 'embedding',
       baseURL,
       ...(apiKey === undefined ? {} : { apiKey }),
-      ...(fetch ? { fetch } : {}),
+      fetch: withUserAgent(fetch),
     });
     let embeddings: number[][];
     try {

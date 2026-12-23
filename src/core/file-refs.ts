@@ -6,6 +6,7 @@ import { providerName } from './model.js';
 import type { FileRefImage } from './request-log/body.js';
 import { withFileRefs } from './request-log/capture.js';
 import type { FileUpload, Storage } from './storage/types.js';
+import { withUserAgent } from './user-agent.js';
 
 // 通过 Files API 发送图片（开关开着时；关着时这里一样都不用，请求和没有这一项时逐字节相同）：请求里要以原图发出的图先上传到
 // 模型服务（POST {baseURL}/files），请求里只引用文件 id，不再每一步、每次重试都带着图片的数据。只省请求体的字节，
@@ -58,7 +59,7 @@ export function createFileUploads({
   baseURL,
   apiKey,
   headers,
-  fetch = globalThis.fetch,
+  fetch,
   days,
   logger,
   timeoutMs = uploadTimeoutMs,
@@ -78,6 +79,7 @@ export function createFileUploads({
   const account = accountOf(baseURL, apiKey);
   const url = `${baseURL.replace(/\/+$/, '')}/files`;
   const seconds = days * 24 * 60 * 60;
+  const send = withUserAgent(fetch, headers);
   // 正在上传的，按图的内容哈希：同一张图同时只传一次
   const uploading = new Map<string, Promise<string | undefined>>();
 
@@ -94,7 +96,7 @@ export function createFileUploads({
       new Blob([image.data as Uint8Array<ArrayBuffer>], { type: image.mediaType }),
       `${image.hash}.${extension}`,
     );
-    const response = await fetch(url, {
+    const response = await send(url, {
       method: 'POST',
       headers: { ...headers, ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
       body: form,

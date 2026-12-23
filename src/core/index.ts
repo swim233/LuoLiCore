@@ -80,6 +80,7 @@ export type {
   Usage,
 } from './message.js';
 export { createModel, sumUsage, type ModelOptions } from './model.js';
+export { withUserAgent } from './user-agent.js';
 export { createFileUploads, type FileUploads, type UploadImage } from './file-refs.js';
 export { localDay, type PriorNotes, type ReplyFormat, weekdayNames } from './prompt.js';
 export { formatRef, newRef, parseRef, pickRef } from './refs.js';

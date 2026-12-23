@@ -213,7 +213,7 @@ describe('两个开关的组合', () => {
 });
 
 describe('运行中生效', () => {
-  it('打开、改保留时间、关上：都从下一次请求起', async () => {
+  it('打开、改保留时间和附加请求头（写了 User-Agent 的换掉默认的）、关上：都从下一次请求起', async () => {
     const { server, round, patch } = await setup({ env: { LUOLI_IMAGE_CAPTIONS: 'off' } });
     const [cat, dog] = [png(1), png(2)];
     await round('看图', [cat]);
@@ -223,11 +223,13 @@ describe('运行中生效', () => {
     await round('再看看');
     expect(server.uploads).toHaveLength(1);
     expect(server.uploads[0]!.form!.get('expires_after[seconds]')).toBe(String(7 * 86400));
+    expect(server.uploads[0]!.headers.get('user-agent')).toBe('LuoLiCore/1.0');
 
-    await patch({ LUOLI_FILES_API_DAYS: 30 });
+    await patch({ LUOLI_FILES_API_DAYS: 30, LUOLI_MODEL_HEADERS: 'User-Agent: my-client/2.0' });
     await round('这张呢', [dog]);
     expect(server.uploads).toHaveLength(2);
     expect(server.uploads[1]!.form!.get('expires_after[seconds]')).toBe(String(30 * 86400));
+    expect(server.uploads[1]!.headers.get('user-agent')).toBe('my-client/2.0');
 
     await patch({ LUOLI_FILES_API: false });
     await round('还在吗');

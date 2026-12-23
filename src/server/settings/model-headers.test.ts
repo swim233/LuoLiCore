@@ -28,7 +28,8 @@ import {
 } from './test-model.js';
 
 // 连模型时附加的请求头（LUOLI_MODEL_HEADERS）：写法和校验、发给模型的每一种请求都带上、测试连接、运行中改了下一次
-// 生效、值抹掉。模型服务端是真的本地 HTTP 服务（httpEndpoint），看的是它收到的请求头。名称和值都是编的
+// 生效、值抹掉；请求自报的 User-Agent。模型服务端是真的本地 HTTP 服务（httpEndpoint），看的是它收到的请求头。名称和
+// 值都是编的
 
 const keyA = 'sk-key-a-0123456789';
 const teamA = 'team-7f3a91c2e5d4';
@@ -63,14 +64,17 @@ async function setup(
   return { ...t, calls: server.calls };
 }
 
-/** 一次请求带的附加请求头和 Authorization */
+/** 一次请求带的附加请求头、Authorization 和 User-Agent */
 const sent = (call: EndpointCall) => ({
   team: call.headers.get('x-demo-team'),
   region: call.headers.get('x-demo-region'),
   authorization: call.authorization,
+  userAgent: call.headers.get('user-agent'),
 });
 
-const withA = { team: teamA, region: regionA, authorization: `Bearer ${keyA}` };
+/** 每个请求都一样的两样：key 和默认的 User-Agent */
+const always = { authorization: `Bearer ${keyA}`, userAgent: 'LuoLiCore/1.0' };
+const withA = { team: teamA, region: regionA, ...always };
 
 /** 解析一项附加请求头的原始值：不合规时是原因的说法 */
 function check(raw: string): { value: unknown } | { text: string } {
@@ -226,9 +230,9 @@ describe('发给模型的请求都带上', () => {
     expect((await testConnection({})).body).toMatchObject({ ok: true });
     expect((await testConnection({ LUOLI_MODEL_HEADERS: '' })).body).toMatchObject({ ok: true });
     expect(calls.map(sent)).toEqual([
-      { team: teamB, region: null, authorization: `Bearer ${keyA}` },
+      { team: teamB, region: null, ...always },
       withA,
-      { team: null, region: null, authorization: `Bearer ${keyA}` },
+      { team: null, region: null, ...always },
     ]);
 
     const rejected = await testConnection({
@@ -245,6 +249,20 @@ describe('发给模型的请求都带上', () => {
     ]);
     expect(rejected.text).not.toContain(teamB);
     expect(calls).toHaveLength(3);
+  });
+
+  it('写了 User-Agent 的（名称不分大小写）：回复、测试连接都原样发，不接别的', async () => {
+    const { send, testConnection, calls } = await setup((call) => answer(call, '好'), {
+      env: { LUOLI_MODEL_HEADERS: 'user-agent: my-client/2.0 (demo)' },
+    });
+
+    await send('一');
+    await testConnection({ LUOLI_MODEL_HEADERS: 'USER-AGENT: my-client/3.0' });
+
+    expect(calls.map((call) => sent(call).userAgent)).toEqual([
+      'my-client/2.0 (demo)',
+      'my-client/3.0',
+    ]);
   });
 });
 
@@ -278,8 +296,8 @@ describe('运行中修改', () => {
 
     expect(calls.map(sent)).toEqual([
       withA,
-      { team: teamB, region: null, authorization: `Bearer ${keyA}` },
-      { team: null, region: null, authorization: `Bearer ${keyA}` },
+      { team: teamB, region: null, ...always },
+      { team: null, region: null, ...always },
       withA,
     ]);
     expect(logs('settings.changed')).toHaveLength(3);

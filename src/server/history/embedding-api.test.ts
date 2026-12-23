@@ -34,7 +34,7 @@ type Behavior = 'ok' | 'hang' | 'unauthorized' | 'garbage' | 'echo-key';
 
 /** 假的向量服务：回 3 维的向量；能挂着、回 401（说明里带着 key）、回不是向量的东西 */
 async function embeddingServer(behavior: { now: Behavior }) {
-  const calls: Array<{ model: string; input: string[]; auth?: string }> = [];
+  const calls: Array<{ model: string; input: string[]; auth?: string; userAgent?: string }> = [];
   const server = await serve((request, response) => {
     let body = '';
     request.on('data', (chunk: Buffer) => (body += chunk.toString()));
@@ -44,6 +44,7 @@ async function embeddingServer(behavior: { now: Behavior }) {
         model: parsed.model,
         input: parsed.input,
         ...(request.headers.authorization ? { auth: request.headers.authorization } : {}),
+        userAgent: request.headers['user-agent'],
       });
       if (behavior.now === 'hang') return;
       if (behavior.now === 'unauthorized' || behavior.now === 'echo-key') {
@@ -256,7 +257,14 @@ describe('测试连接', () => {
     });
     expect(status).toBe(200);
     expect(body).toEqual({ ok: true, dimensions: 3, durationMs: expect.any(Number) });
-    expect(server.calls).toEqual([{ model: 'eg2', input: ['ping'], auth: `Bearer ${embedKey}` }]);
+    expect(server.calls).toEqual([
+      {
+        model: 'eg2',
+        input: ['ping'],
+        auth: `Bearer ${embedKey}`,
+        userAgent: 'LuoLiCore/1.0',
+      },
+    ]);
     expect(t.file()).toEqual({ ok: true });
     expect(t.settings.values().LUOLI_EMBEDDING_BASE_URL).toBeUndefined();
   });
