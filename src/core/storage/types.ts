@@ -30,11 +30,11 @@ export type NewSegment =
   | { startSeq: number; startReason: 'clear'; startedBy: Author };
 
 /**
- * 一次模型调用（一次回复、一次摘要、一次整理记忆、一次描述图片、一次合并往事、一个 worker 或一次生成标题，期间的重试都合在
+ * 一次模型调用（一次回复、一次摘要、一次整理记忆、一次描述图片、一次合并往事、一个 worker 或一次概括，期间的重试都合在
  * 一起）的结果，对应 model_calls 的一行（ADR-0005）。服务端没报、或这次调用没有的项为 undefined（存为 NULL），不是 0。
  * curate 是切段时写摘要之前的那次整理记忆（ADR-0026）；caption 是给一张图写描述（见 captions.ts），记在要这张图的
  * 那个会话下；merge 是把久远的记忆合并成往事（见 memory-merge.ts）；worker 是一个 worker（见 worker.ts），记在派它的
- * 那个会话下；title 是给一段对话生成标题（见 title.ts）
+ * 那个会话下；title 是概括一段文字，做标题、摘要用（见 gist.ts）
  */
 export type ModelCall = {
   purpose: 'reply' | 'summary' | 'curate' | 'caption' | 'merge' | 'worker' | 'title';
@@ -180,7 +180,7 @@ export type CallTotals = {
   /** 用途为回复、结果为 failed 的次数 */
   failedReplies: number;
   /**
-   * 全部结果的 token 之和，按用途分开（回复、摘要、整理记忆、描述图片、合并往事、worker、生成标题）：七种总是都有，没有调用的
+   * 全部结果的 token 之和，按用途分开（回复、摘要、整理记忆、描述图片、合并往事、worker、概括）：七种总是都有，没有调用的
    * 全是 0；服务端没报的按 0 计
    */
   tokensByPurpose: Record<ModelCall['purpose'], TokenTotals>;

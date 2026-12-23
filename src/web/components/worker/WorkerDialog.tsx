@@ -98,7 +98,7 @@ function Body({ d }: { d: WorkerDetail }) {
   );
   return (
     <>
-      <DialogTitle>分派 worker</DialogTitle>
+      <DialogTitle className="wk-dlg-title">{head.title ?? '分派 worker'}</DialogTitle>
       <div className="wk-dlg-meta">
         <Tag tone={head.status === 'completed' ? 'ok' : active ? 'state' : 'danger'}>
           {WORKER_STATE[head.status]}
@@ -110,6 +110,12 @@ function Body({ d }: { d: WorkerDetail }) {
         </span>
         {missed ? <span>此 worker 已结束</span> : active && <StopButton workerRef={d.ref} />}
       </div>
+      {head.summary && (
+        <section className="wk-dlg-sum">
+          <div className="wk-h">摘要</div>
+          <p>{head.summary}</p>
+        </section>
+      )}
       <div className="wk-cols" onPointerDown={pin} onWheel={pin} onKeyDown={pin}>
         <div
           className="wk-list ll-scrollbar"

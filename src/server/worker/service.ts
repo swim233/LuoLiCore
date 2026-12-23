@@ -18,6 +18,7 @@ import {
   type Usage,
   type WorkerResult,
 } from '../../core/index.js';
+import type { Gists } from '../gists/service.js';
 import type { SavedFiles } from '../send-files/saved-files.js';
 import { createSaveFileTools } from '../send-files/save-tools.js';
 import { prepareTextFiles } from '../send-files/text-files.js';
@@ -130,7 +131,7 @@ export type Workers = {
     usage(tasks: readonly LiveTask[] | undefined): Usage | undefined;
   };
   /** 给面板的（见 panel.ts），另有在面板上中止：编号写得不对、没有的是 missing，已经结束的是 ended */
-  readonly panel: Pick<WorkerPanel, 'running' | 'detail' | 'ofReply'> & {
+  readonly panel: Pick<WorkerPanel, 'running' | 'detail' | 'ofReply' | 'titled'> & {
     stop(ref: string): { ok: true; row: WorkerRow } | { ok: false; reason: 'missing' | 'ended' };
   };
   /** 旁听每次回复：知道谁在进行、什么引起的、什么时候结束 */
@@ -194,6 +195,7 @@ export function createWorkers({
   redact,
   summarize,
   broadcast,
+  gists,
   logger,
   clock = systemClock,
 }: {
@@ -214,6 +216,8 @@ export function createWorkers({
   summarize: Summarize;
   /** 推一个 worker 事件给面板 */
   broadcast: (row: WorkerRow) => void;
+  /** 标题和摘要（见 gists/service.ts）；没开网页服务时没有 */
+  gists?: Pick<Gists, 'dispatched' | 'completed' | 'ofWorker' | 'sweep'> | undefined;
   logger: Logger;
   clock?: Clock;
 }): Workers {
@@ -226,6 +230,7 @@ export function createWorkers({
     processes,
     current: jobs,
     broadcast,
+    gists,
     clock,
     logger,
   });
@@ -350,6 +355,7 @@ export function createWorkers({
     job.done = result.catch((error: unknown) => {
       logger.error({ ...fieldsOf(job.worker), ...errorFields(error) }, 'worker.crashed');
     });
+    gists?.dispatched(job.worker);
     return result;
   }
 
@@ -400,6 +406,7 @@ export function createWorkers({
       panel.ended(job.worker);
       return;
     }
+    gists?.completed(job.worker);
     panel.ended(job.worker);
     tell(replyId);
   }
@@ -577,6 +584,7 @@ export function createWorkers({
     } catch (error) {
       logger.error(errorFields(error), 'worker.prune_failed');
     }
+    gists?.sweep();
     // 上面清掉的那些的文件这时没有记录了
     sweeping = saved.sweep().catch((error: unknown) => {
       logger.error(errorFields(error), 'worker_file.prune_failed');
@@ -673,6 +681,7 @@ export function createWorkers({
       running: panel.running,
       detail: panel.detail,
       ofReply: panel.ofReply,
+      titled: panel.titled,
       stop(text) {
         const ref = parseRef(text) ?? '';
         const job = jobs.get(ref);

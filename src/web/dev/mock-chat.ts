@@ -671,7 +671,12 @@ export function webTasksDue(convId: string, ids: number[]) {
     const t = server.task(id);
     const ev = t && server.fireTask(id, 'task');
     if (!t || !ev) continue;
-    live.push({ id: t.id, ref: t.ref, action: t.action });
+    live.push({
+      id: t.id,
+      ref: t.ref,
+      action: t.action,
+      ...(t.title ? { title: t.title } : {}),
+    });
     seq ??= ev.seq;
   }
   if (!live.length || seq === undefined) return;

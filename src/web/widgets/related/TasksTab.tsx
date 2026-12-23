@@ -33,7 +33,7 @@ function TaskItem({ task, now }: { task: TaskRow; now: number }) {
         aria-expanded={open}
         aria-controls={detailId}
         onClick={() => setOpen(!open)}
-        title={task.action}
+        title={task.title ?? task.action}
         sub={[scheduleLine(task, tz), `由 ${task.requestedBy.name} 创建`].join(' · ')}
         side={
           <span className="rl-task-side">

@@ -2,12 +2,12 @@ import type {
   CaptionSettings,
   ConversationSettings,
   FileUploads,
+  GistSettings,
   InstalledTool,
   MemoryMergeSettings,
   ReplyFormat,
   Secrets,
   SessionHeaders,
-  TitleSettings,
 } from '../../core/index.js';
 import type { RequestLogging } from '../../shared/request-log.js';
 import type { TelegramSettings } from '../../telegram/config.js';
@@ -284,13 +284,13 @@ export function mergeSource(
 }
 
 /**
- * 生成标题用的设置（见 titles.ts）：每次调用都从当前的设置里取回复所用的模型对象（modelOf，和会话的设置来源用同一个
- * 缓存，带着附加请求头）、重试次数。不给会话请求头，同写描述。每次生成开始时取一份
+ * 概括用的设置（会话标题见 titles.ts，任务和 worker 的见 gists/service.ts）：每次调用都从当前的设置里取回复所用的模型
+ * 对象（modelOf，和会话的设置来源用同一个缓存，带着附加请求头）、重试次数。不给会话请求头，同写描述。每次开始时取一份
  */
-export function titleSource(
+export function gistSource(
   settings: Pick<Settings, 'values'>,
   modelOf: (values: SettingValues) => Model,
-): () => TitleSettings {
+): () => GistSettings {
   return () => {
     const values = settings.values();
     return { model: modelOf(values), maxRetries: values.LUOLI_MAX_RETRIES };

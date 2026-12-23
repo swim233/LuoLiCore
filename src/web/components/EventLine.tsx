@@ -1,9 +1,12 @@
-import { memo, useId, useState } from 'react';
+import { memo, useId, useState, useSyncExternalStore } from 'react';
 import { Chevron, Time } from '@luoli/ui/controls';
 import { motionOn } from '@luoli/ui/motion';
-import { eventLine, eventOf, hasFoldedBody } from '../model/events';
+import { bus } from '../model/bus';
+import { db } from '../model/db';
+import { eventOf, hasFoldedBody, rowEventLine } from '../model/events';
 import { textOf } from '../model/parts';
 import type { MsgRow } from '../model/types';
+import { workers } from '../model/workers';
 
 /* 事件（任务触发、任务超时、监听触发、监听失败，插件写的，worker 做完、作废的）在时间线里不是气泡：居中的一行灰字，没有头像、名字，
    时间放在末尾、小一号。
@@ -15,13 +18,29 @@ import type { MsgRow } from '../model/types';
      贴着底部时继续贴着，往上翻着时点的这一行不动。展开的状态按消息 id 记在页面里：这一条滚出长列表、被卸下再挂上，仍是展开的 */
 const openBodies = new Set<string>();
 
+/* 任务行、worker 行一变就重新拼这一行字；拼出来的字没变的不重画（监听每次执行都推任务，worker 在做时每步都推） */
+function subscribe(changed: () => void) {
+  const offTasks = bus.on('tasks:update', changed);
+  const offWorkers = workers.subscribe(changed);
+  return () => {
+    offTasks();
+    offWorkers();
+  };
+}
+const latest = {
+  task: (id: number) => db.tasks.get(id),
+  workerTitle: (ref: string) => workers.get().rows[ref]?.title,
+};
+
 export const EventLine = memo(function EventLine({ row, isNew }: { row: MsgRow; isNew: boolean }) {
   const type = eventOf(row);
   const bodyId = useId();
   const [open, setOpen] = useState(() => openBodies.has(row.id));
-  if (!type) return null;
   const body = textOf(row);
-  const line = eventLine(type, row.task, body);
+  const line = useSyncExternalStore(subscribe, () =>
+    type ? rowEventLine(type, row, body, latest) : '',
+  );
+  if (!type) return null;
   // 「触发 · 内容」中间的点两边各空 6（设计稿里是三个挨着的小块，间隔 6）；不用空格，免得宽度随字体变
   const cut = line.indexOf(' · ');
   const text =

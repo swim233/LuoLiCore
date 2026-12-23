@@ -17,11 +17,15 @@ async function tempPath(): Promise<string> {
   return join(dir, 'web.db');
 }
 
-/** initial 是第一次建立时全部会话的位置；升级时只问网页会话的，这里当作没有 */
-async function open(path: string, initial: Array<[string, number]> = []) {
+/** initial 是第一次建立时全部会话的位置；web 是升级时只问网页会话的，默认没有 */
+async function open(
+  path: string,
+  initial: Array<[string, number]> = [],
+  web: Array<[string, number]> = [],
+) {
   let asked = 0;
   const state = await openWebState(path, async (platform) => {
-    if (platform !== undefined) return [];
+    if (platform !== undefined) return web;
     asked++;
     return initial;
   });
@@ -29,13 +33,25 @@ async function open(path: string, initial: Array<[string, number]> = []) {
   return { state, asked: () => asked };
 }
 
-/** 把一个新文件改回第六版的样子（还没有白名单外的人和群，网页会话还不算未读） */
-function backToSix(path: string) {
+/** 把关掉的文件退回第 version 版：只留那一版有的表（tables），以后加的都去掉 */
+function rollBack(path: string, version: number, tables: readonly string[]): void {
   const raw = new DatabaseSync(path);
-  raw.exec('DROP TABLE telegram_contacts');
-  raw.exec('PRAGMA user_version = 6');
+  for (const { name } of raw.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all()) {
+    if (!tables.includes(String(name))) raw.exec(`DROP TABLE ${String(name)}`);
+  }
+  raw.exec(`PRAGMA user_version = ${version}`);
   raw.close();
 }
+
+const sixthTables = [
+  'read_marks',
+  'titles',
+  'avatars',
+  'password',
+  'logins',
+  'passkeys',
+  'passkey_user',
+];
 
 describe('网页状态库（web.db）', () => {
   it('第一次建立时用现有会话初始化已读位置；没记过的会话为 0', async () => {
@@ -308,7 +324,7 @@ describe('网页状态库（web.db）', () => {
       failed: false,
     });
     first.state.close();
-    backToSix(path);
+    rollBack(path, 6, sixthTables);
 
     const { state, asked } = await open(path, [['a', 100]]);
     expect(asked()).toBe(0);
@@ -358,7 +374,7 @@ describe('网页状态库（web.db）', () => {
       [group, 2],
     ]);
     old.close();
-    backToSix(path);
+    rollBack(path, 6, sixthTables);
 
     const reads = async () => {
       const state = await openWebState(path, (platform) => lastSeqs(storage, platform));
@@ -370,6 +386,67 @@ describe('网页状态库（web.db）', () => {
     await say(behind, 2);
     expect(await reads()).toEqual([4, 3, 0, 2, 0]);
   });
+
+  it.each([
+    [7, '网页会话算看到最后一条', 5],
+    [8, '网页会话的位置不再动', 2],
+  ])(
+    '第 %i 版的旧文件（还没有标题和摘要的表）：升级加上，原来的照旧，%s',
+    async (version, _, webSeq) => {
+      const path = await tempPath();
+      const at = new Date('2026-12-18T08:00:00.000Z');
+      const first = await open(path, [
+        ['a', 7],
+        ['w', 2],
+      ]);
+      first.state.setTitle('w', '标题');
+      first.state.putAvatar({
+        platform: 'telegram',
+        id: '11',
+        kind: 'person',
+        file: 'luoli-file:a.jpg',
+        checkedAt: at.toISOString(),
+        failed: false,
+      });
+      first.state.auth.setPassword(
+        'scrypt$N=1024,r=8,p=1$c2FsdHNhbHQ$a2V5a2V5a2V5a2V5a2V5a2V5',
+        at,
+      );
+      first.state.auth.addLogin({
+        tokenHash: 'h1',
+        method: 'password',
+        createdAt: at,
+        usedAt: at,
+        ip: '203.0.113.5',
+        userAgent: 'UA',
+      });
+      const contact = {
+        kind: 'person' as const,
+        id: '21',
+        name: '小明',
+        firstAt: at.toISOString(),
+        lastAt: at.toISOString(),
+        gone: false,
+      };
+      first.state.contacts.save({ put: [contact], remove: [] });
+      first.state.close();
+      rollBack(path, version, [...sixthTables, 'telegram_contacts']);
+
+      const { state, asked } = await open(path, [['a', 100]], [['w', 5]]);
+      expect(asked()).toBe(0);
+      expect([state.readSeq('a'), state.readSeq('w')]).toEqual([7, webSeq]);
+      expect([state.title('w'), state.titleTries('w')]).toEqual(['标题', 3]);
+      expect(state.avatar('telegram', '11')?.file).toBe('luoli-file:a.jpg');
+      expect(state.auth.passwordHash()).toMatch(/^scrypt\$/);
+      expect(state.auth.login('h1')).toMatchObject({ method: 'password' });
+      expect(state.contacts.all()).toEqual([contact]);
+      expect(state.gists.pending()).toEqual([]);
+      const key = { kind: 'task-title' as const, id: '1' };
+      expect(state.gists.begin(key, '原文')).toBe(3);
+      expect(state.gists.finish(key, '原文', '标题')).toBe(true);
+      expect(state.gists.text(key, '原文')).toBe('标题');
+    },
+  );
 
   it('通行密钥：按添加的先后列出，凭据 id 不重复，改名、记下使用、删除（连同用它建的登录）；用户句柄生成一次以后不变', async () => {
     const path = await tempPath();

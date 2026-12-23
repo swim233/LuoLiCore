@@ -12,8 +12,12 @@ export function rowOf(d: WorkerDetail): WorkerRow {
 /** 做完时拿什么当结论、存什么文件 */
 export interface Outcome {
   conclusion?: string;
+  summary?: string;
   files?: WorkerDetail['files'];
 }
+
+/** 摘要比结束晚这么久推来（真的核心服务是结束以后另发一次请求生成的） */
+const SUMMARY_DELAY = 3000;
 
 class MockWorkers {
   private details = new Map<string, WorkerDetail>();
@@ -71,6 +75,13 @@ class MockWorkers {
     }
     if (status === 'failed') d.error = '请求模型服务失败（429）';
     this.push(d);
+    const summary = outcome?.summary;
+    if (status === 'completed' && summary)
+      setTimeout(() => {
+        if (this.details.get(d.ref) !== d) return;
+        d.summary = summary;
+        this.push(d);
+      }, SUMMARY_DELAY);
   }
   clear() {
     this.details.clear();

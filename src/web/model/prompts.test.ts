@@ -3,7 +3,7 @@ import type { PromptItem } from '../../server/types';
 import { ApiError } from './api';
 import { draftCount, draftTotal } from './drafts';
 import { link } from './link';
-import { MAX_PROMPT_BODY } from './prompts-rules';
+import { MAX_PROMPT_BODY, savedNote, savedToast } from './prompts-rules';
 import {
   applyPromptEvent,
   dropPromptDraft,
@@ -152,6 +152,9 @@ describe('保存', () => {
     expect(prompts.get().drafts).toEqual({});
     expect(prompts.get().saving).toEqual({});
     expect(prompts.get().items[1]).toMatchObject({ text: '新的 {{time}}', modified: true });
+    // 保存前后写自何时起生效：概括指令不是「下一次回复」
+    expect(savedNote('gist')).toBe('保存后，自下一次生成标题或摘要起生效');
+    expect(savedToast('gist')).toBe('已保存，自下一次生成标题或摘要起生效');
   });
 
   it('变量有误（缺必需的、有不认识的、内容是空的）：不送', async () => {

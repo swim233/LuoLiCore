@@ -31,7 +31,7 @@ function Conv({ row, current }: { row: WorkerRow; current: string | null }) {
 function spoken(row: WorkerRow, current: string | null, progress: string) {
   if (row.conversationId === current) return undefined;
   const c = db.conv(row.conversationId);
-  return [c ? spokenName(c.title, c.kind) : '会话', row.excerpt, progress].join('，');
+  return [c ? spokenName(c.title, c.kind) : '会话', row.title ?? row.excerpt, progress].join('，');
 }
 
 /** 一项外面的一层：收走时高度缓缓收起 */
@@ -84,13 +84,13 @@ export function WorkerBlock({ where, current }: { where: 'pop' | 'side'; current
                   <button
                     type="button"
                     className="wk-item-main"
-                    title={r.excerpt}
+                    title={r.title ?? r.excerpt}
                     aria-label={spoken(r, current, workerProgress(r, now))}
                     onClick={() => openWorker(r.ref)}
                   >
                     <span className="wk-item-t">
                       <Conv row={r} current={current} />
-                      <span className="wk-item-x">{r.excerpt}</span>
+                      <span className="wk-item-x">{r.title ?? r.excerpt}</span>
                     </span>
                     <span className="wk-item-p">{workerProgress(r, now)}</span>
                   </button>

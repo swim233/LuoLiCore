@@ -59,6 +59,12 @@ describe('一个 worker 只往后走', () => {
     expect(newerOf(row('#1', { step: 2 }), step3)).toBe(step3);
   });
 
+  it('取的那一份没有标题、摘要时用另一份的：摘要晚到，推送错过了、历史里有', () => {
+    const live = row('#1', { status: 'completed' });
+    const base = row('#1', { status: 'completed', title: '营地对照', summary: '可过夜的有 12 个' });
+    expect(newerOf(live, base)).toMatchObject({ title: '营地对照', summary: '可过夜的有 12 个' });
+  });
+
   it('结束了的不会被迟到的行盖回执行中', () => {
     putWorker(row('#1', { status: 'aborted' }));
     putWorker(row('#1'));

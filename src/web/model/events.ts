@@ -50,10 +50,12 @@ function workerLine(type: WorkerEvent, instructions: string | undefined): string
 const INSTRUCTIONS = /^工作说明：(.*)$/m;
 
 /** 「此刻」里标出一个触发的任务：「任务触发 · 做什么」；监听任务按服务给的 event 写「监听触发 · …」「监听失败 · …」；
+    后半句有生成的标题时写标题（插件的没有）；
     插件写的事件引起的回复写「插件 {插件名} · 正文第一句」（和时间线一致），服务没给插件名时写「插件事件 · …」；
     worker 做完、作废引起的写「worker 已结束 · 工作说明的第一句」（和时间线一致） */
-export function liveTaskLine(t: Pick<LiveTask, 'action' | 'event' | 'plugin'>): string {
+export function liveTaskLine(t: Pick<LiveTask, 'action' | 'title' | 'event' | 'plugin'>): string {
   if (t.event === 'plugin') return pluginLine(t.plugin, firstOf(t.action));
+  if (t.title) return `${LABEL[t.event ?? 'task']} · ${t.title}`;
   if (isWorker(t.event)) return workerLine(t.event, t.action);
   return `${LABEL[t.event ?? 'task']} · ${t.action}`;
 }
@@ -67,9 +69,11 @@ const PLUGIN_PREFIX = /^来自插件 (\S+?)[:：]\s*/;
 const MISSED_NOTE = /^（(本该|原定|每|周期任务)/;
 
 /** 事件正文的第一句，开头的「任务触发：」换成「任务触发 · 」。任务已经不在了、预览里只有正文开头一截时用它。
+    title 是事件说的任务、第一个 worker 的标题，有时后半句就写它。
     插件的：开头的「来自插件 qa9：」换成「插件 qa9 · 」；开头不是这个前缀的（不该出现）写「插件事件 · 第一句」。
     worker 的：第一行是写给模型看的，换成第一个 worker 的工作说明 */
-export function firstSentence(type: EventType, body: string): string {
+export function firstSentence(type: EventType, body: string, title?: string): string {
+  if (title && type !== 'plugin') return `${LABEL[type]} · ${title}`;
   if (isWorker(type)) return workerLine(type, INSTRUCTIONS.exec(body)?.[1]);
   const head = firstOf(body);
   if (type === 'plugin') {
@@ -86,12 +90,35 @@ export function firstSentence(type: EventType, body: string): string {
   return `${LABEL[type]} · ${rest}`;
 }
 
-/** 事件的一行字：任务触发是「任务触发 · 做什么」，任务超时周期的前面再加周期（一次性的没有）。拼不出来用正文的第一句 */
-export function eventLine(type: EventType, task: TaskBrief | undefined, body: string): string {
-  if (!task) return firstSentence(type, body);
+/** 事件的一行字：任务触发是「任务触发 · 做什么」，任务超时周期的前面再加周期（一次性的没有）。做什么有标题时写标题。
+    worker 的事件没有任务，标题单独给（workerTitle）。拼不出来用正文的第一句 */
+export function eventLine(
+  type: EventType,
+  task: TaskBrief | undefined,
+  body: string,
+  workerTitle?: string,
+): string {
+  if (!task) return firstSentence(type, body, isWorker(type) ? workerTitle : undefined);
+  const name = task.title ?? task.action;
   const what =
     type === 'task-missed' && task.scheduleText !== '一次性'
-      ? `${task.scheduleText} ${task.action}`
-      : task.action;
+      ? `${task.scheduleText} ${name}`
+      : name;
   return `${LABEL[type]} · ${what}`;
+}
+
+/** 时间线里事件的那一行字。消息自带的任务、worker 标题是取消息时的样子，之后生成出来的标题、改过的任务内容只随任务行、
+    worker 行推来，不重推消息：面板手上有那一行就照它写，没有（结束很久了、记录清理掉了）才用消息自带的 */
+export function rowEventLine(
+  type: EventType,
+  row: Pick<ApiMessage, 'task' | 'workerRef' | 'workerTitle'>,
+  body: string,
+  latest: {
+    task: (id: number) => TaskBrief | undefined;
+    workerTitle: (ref: string) => string | undefined;
+  },
+): string {
+  const task = row.task && (latest.task(row.task.id) ?? row.task);
+  const workerTitle = (row.workerRef && latest.workerTitle(row.workerRef)) || row.workerTitle;
+  return eventLine(type, task, body, workerTitle);
 }

@@ -53,6 +53,7 @@ export {
   type NewFile,
   type StickerMotionKind,
 } from './files.js';
+export { generateGist, type GistResult, type GistSettings } from './gist.js';
 export { imageSize, type ImageSize } from './image-size.js';
 export { silentLogger, type Logger } from './logger.js';
 export {
@@ -223,7 +224,6 @@ export type {
   ToolCall,
   ToolCallTotals,
 } from './storage/types.js';
-export { generateTitle, type TitleMessage, type TitleResult, type TitleSettings } from './title.js';
 export {
   runWorker,
   workerDefaults,

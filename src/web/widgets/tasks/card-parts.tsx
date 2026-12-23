@@ -136,7 +136,7 @@ export function TaskEntry({
         aria-controls={detailId}
         onClick={onToggle}
         lead={lead}
-        title={task.action}
+        title={task.title ?? task.action}
         sub={<TaskSub task={task} tz={tz} />}
         side={side}
       />

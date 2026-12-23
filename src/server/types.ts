@@ -164,6 +164,8 @@ export type MessagePreview = {
    * 「[贴纸 😂]」（没有 emoji 时「[贴纸]」）；都没有时为空
    */
   text: string;
+  /** 事件说的那个任务、第一个 worker 的标题（见 TaskBrief、WorkerRow 的 title）；没有标题的、别的消息没有 */
+  title?: string;
 };
 
 /** 会话里的一段 */
@@ -236,6 +238,10 @@ export type ApiMessage = {
    * 只显示事件的正文
    */
   task?: TaskBrief;
+  /** 事件说的是 worker 时，其中第一个的编号，同 WorkerRow 的 ref：标题晚到时照推来的那一行显示 */
+  workerRef?: string;
+  /** 它此刻的标题（见 WorkerRow 的 title）；没有标题、记录已经清理掉的没有 */
+  workerTitle?: string;
 };
 
 /** 一个任务的要点 */
@@ -245,6 +251,8 @@ export type TaskBrief = {
   ref: string;
   /** 做什么 */
   action: string;
+  /** 生成的标题，给人看的；还没生成、没生成出来、任务内容本来就短的没有，显示 action */
+  title?: string;
   /** 一句人话的周期，如「一次性」「每个工作日 08:00，到 12-31 为止」 */
   scheduleText: string;
 };
@@ -331,13 +339,13 @@ export type TodaySummary = {
   replies: number;
   /** 失败的回复数 */
   failedReplies: number;
-  /** 以下三项：全部模型调用（回复、摘要、整理记忆、描述图片、合并往事、worker、生成标题，不论结果）之和 */
+  /** 以下三项：全部模型调用（回复、摘要、整理记忆、描述图片、合并往事、worker、生成标题和摘要，不论结果）之和 */
   inputTokens: number;
   cacheReadTokens: number;
   outputTokens: number;
   /**
    * 同上面三项，按用途分开：reply 回复、summary 摘要、curate 整理记忆、caption 描述图片、merge 合并往事、worker、
-   * title 生成标题。七种总是都给，没有调用的全是 0；七种加起来等于上面三项。
+   * title 生成标题和摘要。七种总是都给，没有调用的全是 0；七种加起来等于上面三项。
    */
   tokensByPurpose: Record<ModelCall['purpose'], TokenTotals>;
   /**
@@ -477,6 +485,8 @@ export type LiveTask = {
   ref: string;
   /** 做什么 */
   action: string;
+  /** 任务、第一个 worker 的标题（见 TaskBrief、WorkerRow 的 title）；插件的没有 */
+  title?: string;
   /**
    * 监听任务触发的：monitor 是查到了新的东西，monitor-failed 是连续 6 小时查不到（在会话里说一次）。
    * 定时任务到点时没有。plugin：不是任务，是插件写了一条事件、要她回一次（ADR-0030）：id 是负数（这次运行里每条
@@ -726,6 +736,10 @@ export type WorkerRow = {
   toolCallId?: string;
   /** 工作说明的开头，一行，最多 100 字（末尾加「…」） */
   excerpt: string;
+  /** 生成的标题，给人看的；还没生成、没生成出来的没有，显示 excerpt */
+  title?: string;
+  /** 结论的摘要，一句话；已完成、生成出来了才有。可能在结束以后几秒才到，到时再推一次这一行 */
+  summary?: string;
   status: WorkerState;
   /** 开始、结束的时间，ISO；还在做时没有 endedAt */
   startedAt: string;

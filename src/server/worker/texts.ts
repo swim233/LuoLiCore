@@ -159,6 +159,9 @@ export const stoppedEventText = ({ ref, instructions }: WorkerRecord) =>
     `工作说明：${instructions.trim()}`,
   ].join('\n');
 
+/** worker 的事件正文里第一个 worker 的编号（带 #）：上面几种都是一个一段，段的第一行以「worker #…」开头 */
+export const firstWorkerIn = (text: string) => /^worker (#[0-9a-f]{6})(?=：|$)/m.exec(text)?.[1];
+
 /** 有不是此会话正在后台执行的编号 */
 export const notRunningText = (refs: readonly string[]) =>
   `此会话没有正在执行的 worker ${refs.join('、')}，未中止任何 worker`;

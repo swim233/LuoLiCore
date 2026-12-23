@@ -220,7 +220,7 @@
 .tf-use {
   display: grid;
   /* 末一列的 58 是占比的 44 加它左边的 14 */
-  grid-template-columns: 64px minmax(0, 1fr) repeat(4, auto) 58px;
+  grid-template-columns: max-content minmax(0, 1fr) repeat(4, auto) 58px;
   padding: var(--ll-space-12) var(--ll-space-14);
 }
 .tf-use-row {

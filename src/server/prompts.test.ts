@@ -55,7 +55,7 @@ const builtin: Record<string, string> = {
   'reply-caption-note.md': '假的被回复的图片的说明',
   'worker.md': '假的 worker 指令',
   'worker-input.md': '假的工作：{{time}}\n{{instructions}}',
-  'title.md': '假的标题指令',
+  'gist.md': '假的概括指令：{{limit}}',
 };
 
 const ids = [
@@ -90,7 +90,7 @@ const ids = [
   'sticker-emoji',
   'worker',
   'worker-input',
-  'title',
+  'gist',
 ];
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -207,7 +207,7 @@ async function setup({ persona }: { persona?: 'file' | 'link' } = {}) {
 }
 
 describe('GET /api/prompts', () => {
-  it('没设人设路径：三十二项，人设在最前，三个排版说明紧跟消息格式说明，摘要的记忆那一句紧跟摘要指令，记忆的十个（用合并后的那份的紧跟在各自的后面，合并往事的两个、合并以后整理的一个在最后）之后是图片的描述的三个、worker 的两个，最后是标题的；内置的写 prompts/文件名，变量照清单，都没改过、都能恢复', async () => {
+  it('没设人设路径：三十二项，人设在最前，三个排版说明紧跟消息格式说明，摘要的记忆那一句紧跟摘要指令，记忆的十个（用合并后的那份的紧跟在各自的后面，合并往事的两个、合并以后整理的一个在最后）之后是图片的描述的三个、worker 的两个，最后是概括的；内置的写 prompts/文件名，变量照清单，都没改过、都能恢复', async () => {
     const { list } = await setup();
 
     const prompts = await list();
@@ -298,6 +298,17 @@ describe('GET /api/prompts', () => {
       error: `提示词读取失败：${join(overrideDir, 'tool-limit.md')}（读不了（EISDIR））`,
     });
   });
+});
+
+it('清单里没有的文件（不再使用的提示词、以前改过的那一份）不读、不列、不删', async () => {
+  const { list, dir, overrideDir, send } = await setup();
+  mkdirSync(overrideDir, { recursive: true });
+  const old = [join(dir, 'title.md'), join(overrideDir, 'title.md')];
+  for (const path of old) writeFileSync(path, '以前的 {{不认识的变量}}');
+
+  expect((await list()).map(({ id }) => id)).toEqual(ids);
+  expect(await send('一')).toContain('假的消息格式说明');
+  expect(old.every((path) => existsSync(path))).toBe(true);
 });
 
 describe('保存内置的提示词', () => {

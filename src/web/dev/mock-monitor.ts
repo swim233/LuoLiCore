@@ -8,6 +8,8 @@ import { DECIDE_TEXT, stampOf } from './mock-server';
 
 type Cond = Record<string, unknown>;
 export interface WatchSpec {
+  /** 生成的标题；任务内容本来就短的不写 */
+  title?: string;
   /** 做什么 */
   action: string;
   /** 纬度、经度 */
@@ -142,6 +144,7 @@ const rainWhere = { cond: { field: 'precip', op: 'gt', value: 0 }, text: 'precip
 export const WATCHES = {
   ok: {
     action: '盯着上海的天气预警，有新的就告诉大家',
+    title: '上海天气预警',
     at: [31.23, 121.47],
     every: 10,
     where: newAndNotBlue,
@@ -149,6 +152,7 @@ export const WATCHES = {
   },
   failing: {
     action: '盯着北京的天气预警，有橙色以上的就提醒大家',
+    title: '北京橙色以上的天气预警',
     at: [39.92, 116.41],
     every: 10,
     where: orRed,
@@ -156,12 +160,14 @@ export const WATCHES = {
   },
   record: {
     action: '记下杭州发布的天气预警，不用提醒',
+    title: '记录杭州天气预警',
     at: [30.27, 120.16],
     every: 30,
     mode: 'record',
   },
   decide: {
     action: '留意上海的天气预警，值得提醒大家时再告诉大家',
+    title: '值得提醒的上海天气预警',
     at: [31.23, 121.47],
     every: 15,
     mode: 'decide',

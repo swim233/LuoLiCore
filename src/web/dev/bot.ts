@@ -156,6 +156,7 @@ class Bot {
         id: t.id,
         ref: t.ref,
         action: t.action,
+        ...(t.title ? { title: t.title } : {}),
         ...(kind === 'task' ? {} : { event: kind }),
         ...(isDecide ? { decide: true as const } : {}),
       });

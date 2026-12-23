@@ -42,10 +42,14 @@ const rank = (r: WorkerRow) => (r.status === 'running' ? 0 : r.status === 'backg
 const isNewer = (a: WorkerRow, b: WorkerRow) =>
   rank(a) > rank(b) || (rank(a) === rank(b) && (a.step ?? 0) > (b.step ?? 0));
 
-/** 推来的行和历史里带的行，取走得远的那一份；一样远时取推来的 */
+/** 推来的行和历史里带的行，取走得远的那一份；一样远时取推来的。
+    标题、摘要是后来补上的（断线时错过了推送，手上那一行没有、重新取的历史里有）：取的那一份缺时用另一份的 */
 export function newerOf(live: WorkerRow | undefined, base: WorkerRow | undefined) {
   if (!live || !base) return live ?? base;
-  return isNewer(base, live) ? base : live;
+  const [row, other] = isNewer(base, live) ? [base, live] : [live, base];
+  const title = row.title ?? other.title;
+  const summary = row.summary ?? other.summary;
+  return title === row.title && summary === row.summary ? row : { ...row, title, summary };
 }
 
 type Keyed = 'rows' | 'leaving' | 'missed' | 'cleared' | 'unknown' | 'details' | 'errors';

@@ -340,6 +340,7 @@ function addWatch(
   return server.addTask({
     convId,
     action: w.action,
+    title: w.title,
     // 有截止日期的，和真的服务一样记在 schedule 上
     schedule: {
       kind: 'monitor',
@@ -805,6 +806,7 @@ function seedNormal() {
   server.addTask({
     convId: book,
     action: '提醒大家周六下午 3 点在咖啡馆聚会',
+    title: '周六咖啡馆聚会',
     schedule: once(clock(1, 10)),
     by: byPerson(1004),
     createdAt: now - 3 * HOUR,
@@ -820,13 +822,15 @@ function seedNormal() {
   server.addTask({
     convId: book,
     action: '每天晚上看看大家有没有聊到读书进度，有人落下了就提醒一句',
+    title: '提醒落下读书进度的人',
     schedule: { kind: 'daily', time: '21:30', mode: 'decide' },
     by: byPerson(1002),
     createdAt: now - DAY,
   });
   const tBring = server.addTask({
     convId: book,
-    action: '提醒小明带书',
+    action: '提醒小明周六聚会时把《献给阿尔吉侬的花束》带来借给小雨',
+    title: '提醒小明带书',
     schedule: once(now - 100 * MIN),
     by: byPerson(1002),
     createdAt: now - 2 * DAY,
@@ -1279,7 +1283,8 @@ function seedNormal() {
   server.addSeg(w1, 'first', now - 3 * DAY, null);
   const tReview = server.addTask({
     convId: w1,
-    action: '提醒我看科幻小说的书评',
+    action: '提醒我看看上次推荐的那几本科幻小说在网上的书评，再决定先读哪一本',
+    title: '看科幻小说的书评再挑书',
     schedule: once(now - 2 * DAY - 4 * HOUR),
     by: { name: WEB_AUTHOR },
     createdAt: now - 3 * DAY,
@@ -1327,7 +1332,25 @@ function seedNormal() {
   server.addSeg(w2, 'first', now - 20 * HOUR, null);
   server.addTask({
     convId: w2,
+    action:
+      '每个工作日早上看一下 kubernetes-sigs/controller-runtime 有没有发新版本，有的话读发版说明，把破坏性改动列出来告诉我',
+    title: '跟进 controller-runtime 的发版说明并汇总破坏性改动',
+    schedule: { kind: 'weekdays', time: '09:30' },
+    by: { name: WEB_AUTHOR },
+    createdAt: now - 18 * HOUR,
+  });
+  server.addTask({
+    convId: w2,
+    action:
+      '每周五下午回看这一周聊过的群名备选，挑三个最合适的发给我，并写明各自的理由和可能撞名的情况',
+    schedule: { kind: 'weekly', weekday: 5, time: '17:00' },
+    by: { name: WEB_AUTHOR },
+    createdAt: now - 17 * HOUR,
+  });
+  server.addTask({
+    convId: w2,
     action: '提醒我把本周的周报整理好发给团队，别忘了附上上周的遗留问题清单和下周的计划',
+    title: '把周报连同遗留问题清单和下周计划发给团队',
     schedule: once(Math.ceil((now + 20 * MIN) / MIN) * MIN),
     by: { name: WEB_AUTHOR },
     createdAt: now - 20 * HOUR + 2 * MIN,

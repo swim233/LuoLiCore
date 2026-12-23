@@ -13,7 +13,7 @@ import type { Logger } from './logger.js';
 import { combineSteps, toUsage } from './model.js';
 import { drainStream, type recordModelCall } from './model-call.js';
 
-// 另开的、只问一次的模型调用（描述图片、生成标题）：没有工具、只有一步，关掉思考，整次有一个时限。这里只管发请求和重发，
+// 另开的、只问一次的模型调用（描述图片、概括）：没有工具、只有一步，关掉思考，整次有一个时限。这里只管发请求和重发，
 // 回答怎么用、记账和开始、结束的日志由调用方管。
 
 /**
@@ -24,7 +24,7 @@ import { drainStream, type recordModelCall } from './model-call.js';
 const noThinking = { openaiCompatible: { thinking: { type: 'disabled' } } };
 
 /** 写进报错里的叫法 */
-const labels = { caption: '描述图片', title: '生成标题' } as const;
+const labels = { caption: '描述图片', title: '概括' } as const;
 
 /**
  * 问到的结果：text 是模型的回答，原样（可能是空的）；rejected 是模型服务拒收（400、413、422），去掉关思考的参数再发

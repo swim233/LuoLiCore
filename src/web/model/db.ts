@@ -81,7 +81,7 @@ class Db {
   previewOf(c: Conversation): string {
     const l = c.last;
     if (!l) return '';
-    if (l.event) return firstSentence(l.event, l.text);
+    if (l.event) return firstSentence(l.event, l.text, l.title);
     const name = l.role === 'assistant' ? assistantName() : l.author;
     // 服务给的预览留着换行。洛璃的回复是 Markdown，预览里去掉符号（顺带压成一行）；别人发的消息在气泡里
     // 就是原样的文字，预览也不去符号，只把换行和多余的空白压成一个空格

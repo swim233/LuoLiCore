@@ -30,6 +30,8 @@ import { createChats, type Chats } from './chat.js';
 import { loadServerConfig, migrateSettingsFile } from './config.js';
 import { createCredentialSecrets, trackCredentials } from './credentials.js';
 import { createEvents, type Events } from './events.js';
+import { createGistQueue } from './gists/queue.js';
+import { createGists, type Gists } from './gists/service.js';
 import { hostname, listen, type Listener } from './listen.js';
 import { createLive } from './live.js';
 import { openFeedsDb, type FeedsDb } from './feeds-db.js';
@@ -80,7 +82,7 @@ import {
   modelCache,
   replyFormats,
   replyToolsFrom,
-  titleSource,
+  gistSource,
   trackModelSecrets,
 } from './settings/runtime.js';
 import {
@@ -335,12 +337,13 @@ if (!opened.ok) {
 // 网页面板自己的状态（下面打开）、把存储的写入推给面板的那一层（下面建）：都在插件安装以后才有。这之前的写入
 // 不推（还没有面板连着）
 let webState: WebState | undefined;
-const panel: { relay?: ReturnType<typeof relayChanges> } = {};
-// 包过一层的存储：写入以后经 relay 推给面板，同时交给检索历史消息的索引。Telegram 前端、会话管理、任务、记忆都用
-// 这一份
+const panel: { relay?: ReturnType<typeof relayChanges>; gists?: Gists } = {};
+// 包过一层的存储：写入以后经 relay 推给面板，同时交给检索历史消息的索引；任务新建、改动时看要不要生成标题。Telegram
+// 前端、会话管理、任务、记忆都用这一份
 const observed = observeStorage(storage, (change) => {
   panel.relay?.onChange(change);
   history?.onChange(change);
+  if (change.type === 'task') panel.gists?.taskChanged(change.taskId);
 });
 
 // 会话管理要等工具箱（插件装好以后）才建：任务服务写事件时等它
@@ -588,6 +591,7 @@ const live = createLive({
   lastReply,
   redact,
   summarize,
+  titleOf: (task) => panel.gists?.titleOf(task),
 });
 
 // 服务的状态：GET /api/health、SSE 的 hello 与 status 事件。两个名字、唤醒词运行中能改，每次取当时的
@@ -716,6 +720,10 @@ const views =
     captions: { lookup: (urls) => captioner.lookup(urls) },
     // 历史里分派 worker 的调用带着它派出的那个（worker 那一层在下面建好，用到时才取）
     workersOf: (replyId) => workers.panel.ofReply(replyId),
+    gists: {
+      taskTitle: (task) => panel.gists?.taskTitle(task),
+      workerTitle: (ref) => panel.gists?.workerTitle(ref),
+    },
     redact,
   });
 const relay = views && events ? relayChanges({ views, events, logger }) : undefined;
@@ -780,6 +788,24 @@ const conversationSettings = conversationSource(
   unavailableTools,
 );
 const replyTools = replyToolsFrom(settings, toolsForReply, unavailableTools);
+// 概括（核心的 gist.ts）：会话的标题（下面的 createTitles）、任务的标题、worker 的标题和摘要，合用一个队。只在开着网页服务
+// 时有（存在 web.db 里）；补上次没生成完的在前端都起来以后（见下面的 gists.start）
+const gistQueue = createGistQueue();
+const gists =
+  webState && relay
+    ? createGists({
+        store: webState.gists,
+        storage: observed,
+        workersDb,
+        prompts,
+        settings: gistSource(settings, modelOf),
+        queue: gistQueue,
+        logger,
+        notify: relay.onChange,
+        workerChanged: (ref) => workers.panel.titled(ref),
+      })
+    : undefined;
+if (gists) panel.gists = gists;
 // worker：和会话用同一个设置来源、提示词、文件存储；记账经包过的存储，推给面板。转到后台的记在 workers.db，做完经任务服务
 // 写事件、叫她来说。上次运行没做完的，前端都起来以后才作废、叫她说一声（见下面的 workers.start）
 const workers = createWorkers({
@@ -794,6 +820,7 @@ const workers = createWorkers({
   redact,
   summarize,
   broadcast: (row) => events?.broadcast('worker', row),
+  gists,
   logger,
 });
 const sessions = createSessions({
@@ -830,7 +857,8 @@ const titles =
         storage: observed,
         webState,
         prompts,
-        settings: titleSource(settings, modelOf),
+        settings: gistSource(settings, modelOf),
+        queue: gistQueue,
         logger,
         notify: relay.onChange,
       })
@@ -868,7 +896,7 @@ async function fail(message: string, web?: { events: Events; listener: Listener 
   workers.close();
   await sessions.close(0);
   await workers.settled();
-  await Promise.all([captioner.close(), titles?.close()]);
+  await Promise.all([captioner.close(), titles?.close(), gists?.close()]);
   avatars?.close();
   webState?.close();
   await closeServices();
@@ -1059,6 +1087,9 @@ taskService.start();
 // 上次运行没做完的 worker 作废，连同做完了还没说的，叫她说一声；很久以前的记录清掉，之后每天清一次
 void workers.start();
 
+// 还在进行、还没有标题的任务，上次没生成完的 worker 的标题和摘要，在后台补上，不等
+void gists?.start();
+
 // 各会话当前段里还缺描述的图放进描述的队列（每次启动都查一遍），不等
 void backfill('startup');
 
@@ -1115,8 +1146,14 @@ const stop = async () => {
   // 不再取头像：清掉排队的；正在取的那一个在 Telegram 关掉连接池时以出错结束、不记（web.db 关之前等它）
   avatars?.close();
   // Telegram 收尾（不再开始新的一轮，进行中的回复照它的做法等完或中止），同时其余进行中的回复
-  // 也等完或中止，再关闭各会话：两段宽限期一起等，最多 10 秒。描述的队列不再接新的，正在写的中止；标题也是
-  await Promise.all([telegram?.stop(), sessions.close(), captioner.close(), titles?.close()]);
+  // 也等完或中止，再关闭各会话：两段宽限期一起等，最多 10 秒。描述的队列不再接新的，正在写的中止；标题和摘要也是
+  await Promise.all([
+    telegram?.stop(),
+    sessions.close(),
+    captioner.close(),
+    titles?.close(),
+    gists?.close(),
+  ]);
   // 中止的 worker（后台的、跟着回复的）记完账
   await workers.settled();
   // 网页里中止的回复：abort 段写进响应再断开，网页显示「已中止」

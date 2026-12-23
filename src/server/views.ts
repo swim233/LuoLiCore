@@ -40,6 +40,7 @@ import { statsHistory } from './stats-history.js';
 import { startOfDay, wallHour, wallSlot } from './today.js';
 import { noSummaries, type Summarize } from './tool-summary.js';
 import { skippedLookup } from './worker/lookups.js';
+import { firstWorkerIn } from './worker/texts.js';
 import type {
   ApiMessage,
   ApiSegment,
@@ -66,6 +67,7 @@ import type {
 } from './types.js';
 import type { Avatars } from './avatars.js';
 import type { Contacts } from './contacts/service.js';
+import type { Gists } from './gists/service.js';
 import type { WebState } from './web-state.js';
 
 /** 一次最多取多少条消息；默认取多少条 */
@@ -81,6 +83,9 @@ const endedTaskDays = 30;
  * 2026-12-05 以前这样的消息记的发言人是它们，以后记的是那个群或频道。它们不是人，不能私聊
  */
 const telegramFakeUsers: ReadonlySet<string> = new Set(['1087968824', '136817688', '777000']);
+
+/** 说 worker 的几种事件 */
+const workerEvents: ReadonlySet<unknown> = new Set(['worker', 'worker-stopped', 'worker-voided']);
 
 export const fileScheme = 'luoli-file:';
 
@@ -102,13 +107,14 @@ export function createViews({
   contacts,
   captions,
   workersOf = () => new Map(),
+  gists,
   redact,
 }: {
   storage: Storage;
   fileStore: FileStore;
   webState: Omit<
     WebState,
-    'auth' | 'titleTries' | 'finishTitle' | 'missTitle' | 'contacts' | 'forgetAvatars'
+    'auth' | 'titleTries' | 'finishTitle' | 'missTitle' | 'contacts' | 'forgetAvatars' | 'gists'
   >;
   /** 头像（见 avatars.ts）：会话行的头像、GET /api/avatars；不给时都没有 */
   avatars?: Pick<Avatars, 'src' | 'all'>;
@@ -126,6 +132,8 @@ export function createViews({
   captions?: Pick<Captioner, 'lookup'>;
   /** 一次回复派出的 worker，按是哪次工具调用；不给时都没有 */
   workersOf?: (replyId: string) => ReadonlyMap<string, WorkerRow>;
+  /** 任务、worker 的标题；不给时都没有 */
+  gists?: Pick<Gists, 'taskTitle' | 'workerTitle'>;
   /** 抹掉工具的错误说明里的 key、token（和「此刻」用同一个）；存着的是原文，给出去时才抹 */
   redact: (text: string) => string;
 }) {
@@ -170,7 +178,9 @@ export function createViews({
       platformConversationId: overview.platformConversationId,
       createdAt: overview.createdAt,
       lastAt: last?.createdAt ?? overview.createdAt,
-      ...(last === undefined ? {} : { last: preview(last) }),
+      ...(last === undefined
+        ? {}
+        : { last: { ...preview(last), ...(await eventTitle(overview.id, last)) } }),
       messages: overview.messages,
       segments: overview.segments,
       unread,
@@ -267,6 +277,8 @@ export function createViews({
         : new Map<string, WorkerRow>();
     const { parts: trimmed, tools } = trimTools(parts, { summarize, durations, workers, redact });
     const task = stored.role === 'user' ? await eventTask(stored.metadata) : undefined;
+    const workerRef = workerEventRef(stored.metadata, parts);
+    const workerTitle = workerRef === undefined ? undefined : gists?.workerTitle(workerRef);
     return {
       seq: entry.seq,
       id: typeof stored.id === 'string' ? stored.id : '',
@@ -276,7 +288,34 @@ export function createViews({
       tools,
       images: await images(parts, stored.metadata),
       ...(task ? { task } : {}),
+      ...(workerRef === undefined ? {} : { workerRef }),
+      ...(workerTitle === undefined ? {} : { workerTitle }),
     };
+  }
+
+  /** 会话最后一条是事件时，它说的那个任务、第一个 worker 的标题。概览里只有正文的开头，不知道是哪个，所以另取这一条 */
+  async function eventTitle(
+    conversationId: string,
+    last: NonNullable<ConversationOverview['last']>,
+  ): Promise<{ title?: string }> {
+    if (!gists || !last.event || last.event === 'plugin') return {};
+    const store = await storage.openConversation(conversationId);
+    const [entry] = (await store.page({ before: last.seq + 1, limit: 1 })).entries;
+    if (!entry) return {};
+    const { metadata, parts } = entry.message;
+    const ref = workerEventRef(metadata, parts);
+    const title = ref === undefined ? (await eventTask(metadata))?.title : gists.workerTitle(ref);
+    return title === undefined ? {} : { title };
+  }
+
+  /** worker 的事件说的第一个的编号（带 #）。事件里没有另记，从正文里取（写法见 worker/texts.ts） */
+  function workerEventRef(metadata: unknown, parts: readonly unknown[]): string | undefined {
+    if (!isRecord(metadata) || !isRecord(metadata.event)) return undefined;
+    if (!workerEvents.has(metadata.event.type)) return undefined;
+    const [text] = parts.flatMap((part) =>
+      isRecord(part) && typeof part.text === 'string' ? [part.text] : [],
+    );
+    return text === undefined ? undefined : firstWorkerIn(text);
   }
 
   /** 事件说的那个任务的要点；不是事件、任务不在了时 undefined */
@@ -289,10 +328,12 @@ export function createViews({
   }
 
   function brief(task: Task): TaskBrief {
+    const title = gists?.taskTitle(task);
     return {
       id: task.id,
       ref: formatRef(task.ref),
       action: task.action,
+      ...(title === undefined ? {} : { title }),
       // 监听任务：带服务、接口名称的那一行
       scheduleText: monitorView(task)?.line ?? describeSchedule(task.schedule, now()),
     };

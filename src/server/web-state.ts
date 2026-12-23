@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { transaction, type Storage } from '../core/index.js';
 import { createAuthStore, type AuthStore } from './auth/store.js';
 import { createContactStore, type ContactStore } from './contacts/store.js';
+import { createGistStore, type GistStore } from './gists/store.js';
 
 // 网页面板自己的状态，存在服务自己的 SQLite 文件（默认 data/web.db，LUOLI_WEB_DB）里，不进核心的表
 // （ADR-0009）。第 i 项把版本 i 的库升到 i + 1
@@ -88,6 +89,17 @@ CREATE TABLE telegram_contacts (
 );
 `,
   webUnread,
+  // 任务的标题、worker 的标题和摘要：只给人看，不进 prompt
+  `
+CREATE TABLE gists (
+  kind   TEXT NOT NULL,     -- task-title 任务的标题 | worker-title worker 的标题 | worker-summary worker 的摘要
+  id     TEXT NOT NULL,     -- 任务的 id（主库）、worker 的编号（workers.db，不带 #）
+  source TEXT NOT NULL,     -- 照哪份原文做的（任务内容、工作说明、结论）：它的 SHA-256，十六进制
+  text   TEXT,              -- 生成好的；还没生成好、没生成出来时为 NULL
+  tries  INTEGER NOT NULL,  -- 还能试几次；生成好了为 0
+  PRIMARY KEY (kind, id)
+);
+`,
 ];
 
 /** 新的会话生成标题最多试几次：没有主题、生成失败各算一次 */
@@ -145,6 +157,8 @@ export type WebState = {
   auth: AuthStore;
   /** 白名单外的人和群（ADR-0043） */
   contacts: ContactStore;
+  /** 任务的标题、worker 的标题和摘要 */
+  gists: GistStore;
   close(): void;
 };
 
@@ -269,6 +283,7 @@ export async function openWebState(path: string, seqs: LastSeqs): Promise<WebSta
     },
     auth: createAuthStore(db),
     contacts: createContactStore(db),
+    gists: createGistStore(db),
     close() {
       if (db.isOpen) db.close();
     },

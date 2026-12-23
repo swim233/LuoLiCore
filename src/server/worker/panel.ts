@@ -1,5 +1,6 @@
 import { errorKind, formatRef, parseRef, type Logger } from '../../core/index.js';
 import type { SavedFiles } from '../send-files/saved-files.js';
+import type { Gists } from '../gists/service.js';
 import type { Clock } from '../tasks/service.js';
 import type { WorkerDetail, WorkerRow } from '../types.js';
 import type { WorkerProcesses } from './process.js';
@@ -19,6 +20,8 @@ export type WorkerPanel = {
   changed(ref: string): void;
   /** 结束了：马上推，之后不再推 */
   ended(worker: WorkerRecord): void;
+  /** 标题、摘要生成好了：推这一行，结束了的也推 */
+  titled(ref: string): void;
   rowOf(worker: WorkerRecord): WorkerRow;
   /** 正在做的，按派出的先后（hello 里带着） */
   running(): WorkerRow[];
@@ -36,6 +39,7 @@ export function createWorkerPanel({
   processes,
   current,
   broadcast,
+  gists,
   clock,
   logger,
 }: {
@@ -46,6 +50,8 @@ export function createWorkerPanel({
   current: ReadonlyMap<string, Current>;
   /** 推一个 worker 事件 */
   broadcast: (row: WorkerRow) => void;
+  /** 标题和摘要；没有时行里都不带 */
+  gists?: Pick<Gists, 'ofWorker'> | undefined;
   clock: Clock;
   logger: Logger;
 }): WorkerPanel {
@@ -70,6 +76,7 @@ export function createWorkerPanel({
       replyId: worker.replyId,
       ...(toolCallId === undefined ? {} : { toolCallId }),
       excerpt: excerptOf(worker.instructions),
+      ...gists?.ofWorker(worker),
       status: stateOf(worker),
       startedAt: worker.startedAt,
       ...(endedAt === undefined ? {} : { endedAt }),
@@ -123,6 +130,15 @@ export function createWorkerPanel({
       clock.clearTimeout(pushed.get(worker.ref)?.timer);
       pushed.delete(worker.ref);
       push(worker);
+    },
+
+    titled(ref) {
+      if (current.get(ref)?.worker.status === 'running') {
+        changed(ref);
+        return;
+      }
+      const worker = db.get(ref);
+      if (worker) push(worker);
     },
 
     rowOf,

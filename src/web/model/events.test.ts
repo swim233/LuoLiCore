@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { eventLine, firstSentence, hasFoldedBody, liveTaskLine } from './events';
+import { eventLine, firstSentence, hasFoldedBody, liveTaskLine, rowEventLine } from './events';
 
 /* 事件在面板上的说法：「此刻」里标出触发的任务，监听的两种事件点一下才展开正文 */
 describe('「此刻」里标出触发的任务', () => {
@@ -37,6 +37,13 @@ describe('「此刻」里标出触发的任务', () => {
     expect(liveTaskLine({ action: '整理这几个网页', event: 'worker-voided' })).toBe(
       'worker 已作废 · 整理这几个网页',
     );
+  });
+
+  it('有生成的标题时后半句写标题，任务和 worker 一样', () => {
+    const t = { action: '整理这几个网页。每个写三句', title: '网页要点整理' };
+    expect(liveTaskLine(t)).toBe('任务触发 · 网页要点整理');
+    expect(liveTaskLine({ ...t, event: 'monitor' })).toBe('监听触发 · 网页要点整理');
+    expect(liveTaskLine({ ...t, event: 'worker' })).toBe('worker 已结束 · 网页要点整理');
   });
 
   it('服务没给插件名时写「插件事件 · …」', () => {
@@ -172,6 +179,35 @@ describe('事件的正文', () => {
       '任务超时 · 每天 08:00 说说天气',
     );
     expect(eventLine('task-missed', brief('一次性'), '')).toBe('任务超时 · 说说天气');
+  });
+
+  it('有生成的标题时一行字写标题：任务超时的周期照旧，worker 的用单独给的标题，预览的也是', () => {
+    const task = {
+      id: 1,
+      ref: '#000001',
+      action: '每天晚上看看大家有没有聊到读书进度',
+      title: '提醒读书进度',
+      scheduleText: '每天 21:30',
+    };
+    expect(eventLine('task', task, '')).toBe('任务触发 · 提醒读书进度');
+    expect(eventLine('task-missed', task, '')).toBe('任务超时 · 每天 21:30 提醒读书进度');
+    const body = 'worker 已结束，共 1 个。\n\n工作说明：整理营地';
+    expect(eventLine('worker', undefined, body, '营地对照表')).toBe('worker 已结束 · 营地对照表');
+    expect(firstSentence('worker-voided', body, '营地对照表')).toBe('worker 已作废 · 营地对照表');
+    expect(firstSentence('monitor', '监听触发：上海天气', '天气预警')).toBe('监听触发 · 天气预警');
+
+    // 时间线的那一行：标题晚到、任务内容改了只推任务行和 worker 行，照手上最新的写；手上没有才用消息自带的
+    const old = { ...task, title: undefined, action: '看读书进度' };
+    const none = { task: () => undefined, workerTitle: () => undefined };
+    expect(rowEventLine('task', { task: old }, '', { ...none, task: () => task })).toBe(
+      '任务触发 · 提醒读书进度',
+    );
+    expect(rowEventLine('task', { task: old }, '', none)).toBe('任务触发 · 看读书进度');
+    const sent = { workerRef: '#a1', workerTitle: '营地对照表' };
+    expect(rowEventLine('worker', sent, body, { ...none, workerTitle: () => '营地汇总' })).toBe(
+      'worker 已结束 · 营地汇总',
+    );
+    expect(rowEventLine('worker', sent, body, none)).toBe('worker 已结束 · 营地对照表');
   });
 
   it('插件写的事件没有任务，一行字取正文的第一句', () => {

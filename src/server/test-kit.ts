@@ -65,6 +65,8 @@ import { toolSwitchDefinitions } from './settings/plugin-settings.js';
 import type { PluginSettingDefinition } from './settings/definitions.js';
 import type { PluginStatuses } from './plugin-host/declaration.js';
 import { createToolBox, createToolCatalog, type ToolBox, type ToolCatalog } from './toolbox.js';
+import { createGistQueue } from './gists/queue.js';
+import { createGists, type Gists } from './gists/service.js';
 import { createLive } from './live.js';
 import { observeStorage } from './observed-storage.js';
 import { createPromptStore } from './prompts.js';
@@ -308,6 +310,7 @@ export async function testService({
   extensions,
   captions = false,
   webDbPath = ':memory:',
+  gists: gistModel,
   auth: authOptions = {},
   history,
   workersDb = openWorkersDb(':memory:'),
@@ -391,6 +394,11 @@ export async function testService({
    * 用到时才取，取到 undefined 时什么都不做
    */
   extensions?: () => HostExtensions | undefined;
+  /**
+   * 生成任务的标题、worker 的标题和摘要用的模型（和回复的分开，两边的请求各数各的），要同时给 model：给了时照服务的接法
+   * 接上，不重试，等着再试的时间照 clock；启动时的补由测试调返回的 gists.start()。默认不接
+   */
+  gists?: Model;
   /** web.db 的路径；默认在内存里（要另开一个连接模拟别的进程时给临时文件） */
   webDbPath?: string;
   /**
@@ -614,6 +622,10 @@ export async function testService({
     // 看图层的描述：照服务的接法，描述的队列在下面建（没建时都没有描述）
     captions: { lookup: async (urls) => captioner?.lookup(urls) ?? new Map() },
     workersOf: (replyId) => workers?.panel.ofReply(replyId) ?? new Map(),
+    gists: {
+      taskTitle: (task) => gists?.taskTitle(task),
+      workerTitle: (ref) => gists?.workerTitle(ref),
+    },
     redact,
   });
   // events 的 hello 要用 live，live 推事件要用 events：互相在用到时才取
@@ -635,6 +647,7 @@ export async function testService({
     delayMs,
     summarize,
     redact,
+    titleOf: (task) => gists?.titleOf(task),
   });
   // 网页会话的发言人：给了设置时取它当时的值
   const webAuthor = settings ? () => settings.current.values().LUOLI_WEB_NAME : () => author;
@@ -651,7 +664,10 @@ export async function testService({
   });
   const statusOf = status ?? service.status;
   const relay = relayChanges({ views, events, logger });
-  const observed = observeStorage(storage, relay.onChange);
+  const observed = observeStorage(storage, (change) => {
+    relay.onChange(change);
+    if (change.type === 'task') gists?.taskChanged(change.taskId);
+  });
   // 记忆的服务的「现在」：给了假时钟用它，没给时用 now（都没给时是真的时间）
   const memories = createMemoryService({
     storage: observed,
@@ -669,6 +685,7 @@ export async function testService({
   let chats: Chats | undefined;
   let captioner: Captioner | undefined;
   let workers: Workers | undefined;
+  let gists: Gists | undefined;
   let backfillAll: (() => Promise<void>) | undefined;
   if (model || models) {
     const opened = (): Sessions => sessions!;
@@ -747,6 +764,20 @@ export async function testService({
           historyDeps.index ? [] : historyToolNames,
         )
       : fixedSettings({ model: fixed!, maxRetries });
+    if (gistModel) {
+      gists = createGists({
+        store: webState.gists,
+        storage: observed,
+        workersDb,
+        prompts: shared.prompts,
+        settings: () => ({ model: gistModel, maxRetries: 0 }),
+        queue: createGistQueue(),
+        logger,
+        notify: relay.onChange,
+        workerChanged: (ref) => workers!.panel.titled(ref),
+        clock,
+      });
+    }
     // worker：照服务的接法，和会话用同一个设置来源、提示词
     workers = createWorkers({
       storage: observed,
@@ -760,6 +791,7 @@ export async function testService({
       redact,
       summarize,
       broadcast: (row) => events.broadcast('worker', row),
+      gists,
       logger,
       clock,
     });
@@ -1087,6 +1119,8 @@ export async function testService({
     captioner,
     /** 做 worker 的那一层（有会话管理时）；start 由测试调 */
     workers,
+    /** 给了 gists 时的那一层；start 由测试调，测试结束时关掉 */
+    gists,
     /** 给了 captions 时：照启动时的做法补写全部会话当前段里缺描述的图 */
     backfillCaptions: backfillAll,
     /** 当作核心服务开始退出了（设置的修改、提示词的保存、记忆的写入回 503） */

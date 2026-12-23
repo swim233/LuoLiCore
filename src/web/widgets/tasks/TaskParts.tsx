@@ -12,7 +12,7 @@ import { ConvName } from '../../components/ConvName';
 import { convNameOf } from '../../model/conv-kind';
 
 /* 任务的零件：「任务」全屏右栏的详情和会话全屏右栏里任务的展开用的是同一套，同一件事只有一种画法。
-   - TaskKv：名称和值（库的 Kv）。定时任务写周期、下次触发，自行决定的再写处理方式（字由服务给）；监听任务写服务写成人话的几项（面板不自己拼）；然后是由谁创建、创建于；
+   - TaskKv：名称和值（库的 Kv）。第一项是任务内容的全文；定时任务写周期、下次触发，自行决定的再写处理方式（字由服务给）；监听任务写服务写成人话的几项（面板不自己拼）；然后是由谁创建、创建于；
      scope 是「all」（任务全屏）时再加所在会话（点它去「会话」的全屏），是「conv」（已经在这个会话的右栏里）时不写所在会话；
    - TaskLastRun：监听任务「上次执行」的情况：检查的一到两行（执行失败的是出错色）、触发过几次（结束了的任务也写）；
    - TaskDescription：监听任务的描述原文（默认收着）；
@@ -40,6 +40,8 @@ export function TaskKv({
   const next = task.nextDueAt ? Date.parse(task.nextDueAt) : 0;
   return (
     <Kv labelWidth={TASK_KV_W}>
+      {/* 行上写的可能是标题、可能是截断了的原文，全文一律在这里 */}
+      <KvItem label="任务内容">{task.action}</KvItem>
       {mon ? (
         mon.facts.map((f) => (
           <Fragment key={f.label}>

@@ -39,6 +39,7 @@ export function createLive({
   delayMs = flushMs,
   redact = (text) => text,
   summarize = noSummaries,
+  titleOf = () => undefined,
 }: {
   /** 推一个 live 事件（服务里是 events.broadcast('live', …)） */
   broadcast: (event: LiveEvent) => void;
@@ -52,6 +53,8 @@ export function createLive({
   redact?: (text: string) => string;
   /** 工具调用给界面看的一句话和显示名（见 tool-summary.ts）；不给时都没有 */
   summarize?: Summarize;
+  /** 触发回复的任务、worker 的标题，回复开始时取一次；不给时都没有 */
+  titleOf?: (task: LiveTask) => string | undefined;
 }) {
   // 按会话 id：每个会话同一时间最多一个进行中的回复（含等待合并的）
   const replies = new Map<string, LiveReply>();
@@ -62,6 +65,12 @@ export function createLive({
   };
 
   const iso = () => now().toISOString();
+
+  /** 另抄一份，带上标题 */
+  function titled(task: LiveTask): LiveTask {
+    const title = titleOf(task);
+    return { ...structuredClone(task), ...(title === undefined ? {} : { title }) };
+  }
 
   /** 旁听、通知（Telegram、排队）出错只记日志：会话 id 与错误 */
   function report(conversationId: string, failure: unknown): void {
@@ -158,7 +167,7 @@ export function createLive({
         again: carry && pending.again,
         ...(carry && pending.queuedFrom !== undefined ? { queuedFrom: pending.queuedFrom } : {}),
         parts,
-        ...(tasks && tasks.length > 0 ? { tasks: structuredClone([...tasks]) } : {}),
+        ...(tasks && tasks.length > 0 ? { tasks: tasks.map(titled) } : {}),
       };
       replies.set(conversationId, reply);
       emit({

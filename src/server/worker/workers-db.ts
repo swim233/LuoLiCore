@@ -133,6 +133,8 @@ export type WorkersDb = {
     >,
   ): WorkerRecord;
   get(ref: string): WorkerRecord | undefined;
+  /** 全部的编号 */
+  refs(): string[];
   /** 转到后台了 */
   toBackground(ref: string, at: string): void;
   /** 结束了。已经结束的不改，返回 false */
@@ -201,6 +203,7 @@ export function openWorkersDb(
   }
 
   const byRef = db.prepare('SELECT * FROM workers WHERE ref = ?');
+  const refs = db.prepare('SELECT ref FROM workers');
   const insert = db.prepare(
     `INSERT INTO workers (ref, worker_id, conversation_id, reply_id, triggers, from_task, decide,
        requested_at, instructions, status, started_at, tool_call_id)
@@ -272,6 +275,7 @@ export function openWorkersDb(
       const row = byRef.get(wanted);
       return row && record(row);
     },
+    refs: () => refs.all().map((row) => String(row.ref)),
     toBackground(wanted, at) {
       background.run(at, wanted);
     },

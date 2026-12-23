@@ -45,7 +45,7 @@ export function TaskDetail({
           <ColScroll className="tk-det-scroll">
             <div className="tk-det" data-id={task.id}>
               <div className="tk-det-top">
-                <h4 className="tk-det-title">{task.action}</h4>
+                <h4 className="tk-det-title">{task.title ?? task.action}</h4>
                 <div className="tk-det-tags">
                   <Tag>{task.monitor ? '监听' : '定时'}</Tag>
                   {statusTag(task, now)}

@@ -639,7 +639,7 @@ describe('三十二个提示词的清单、检查变量', () => {
     ['sticker-emoji.md', ['emoji']],
     ['worker.md', []],
     ['worker-input.md', ['time', 'instructions']],
-    ['title.md', []],
+    ['gist.md', ['limit']],
   ];
 
   it('上面这张表和清单里人设以外的文件一一对应', () => {

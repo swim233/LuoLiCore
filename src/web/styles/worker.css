@@ -19,11 +19,17 @@
   color: var(--ll-fg-3);
 }
 /* 一行放下：工作说明的开头放不下时截断，前后的字不截 */
-.wk-fold > summary {
-  display: flex;
+.ll-cfold[data-kind='tool'].wk-fold > summary {
+  display: block;
   min-width: 0;
 }
-.ll-cfold[data-kind='tool'].wk-fold > summary > span.wk-line {
+.wk-top {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-6);
+  min-width: 0;
+}
+.ll-cfold[data-kind='tool'].wk-fold .wk-line {
   flex: 0 1 auto;
   display: flex;
   min-width: 0;
@@ -42,7 +48,23 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* 摘要：宽度跟着气泡（不把气泡撑宽，晚到时宽度不变），最多两行 */
+.ll-cfold.wk-fold .wk-sum {
+  display: block;
+  contain: inline-size;
+  white-space: normal;
+}
+.wk-sum-in {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--ll-fg-2);
+}
 .wk-state {
+  flex: none;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: var(--ll-space-4);
@@ -196,6 +218,19 @@
   color: var(--ll-fg-3);
   font-size: var(--ll-text-sm);
   font-variant-numeric: tabular-nums;
+}
+.ll-dialog .wk-dlg-title {
+  overflow-wrap: anywhere;
+}
+.wk-dlg-sum {
+  margin-top: var(--ll-space-10);
+  font-size: var(--ll-text-sm);
+  line-height: 1.65;
+  color: var(--ll-fg-2);
+  overflow-wrap: anywhere;
+}
+.wk-dlg-sum p {
+  margin: 0;
 }
 .wk-gone {
   margin-top: var(--ll-space-16);

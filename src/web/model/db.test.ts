@@ -42,5 +42,9 @@ describe('会话列表的预览', () => {
     expect(db.previewOf(said('- 不是列表\n> 也不是引用\n**原样**'))).toBe(
       'Alice：- 不是列表 > 也不是引用 **原样**',
     );
+    // 事件有生成的标题时写标题
+    const event = said('任务触发：每天晚上看看读书进度');
+    event.last = { ...event.last!, event: 'task', title: '提醒读书进度' };
+    expect(db.previewOf(event)).toBe('任务触发 · 提醒读书进度');
   });
 });

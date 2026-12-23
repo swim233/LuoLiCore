@@ -52,7 +52,7 @@ function TaskRowItem({
         className={'tk-row' + (end ? ' is-ended' : '')}
         selected={selected}
         onClick={() => onPick(task.id)}
-        title={task.action}
+        title={task.title ?? task.action}
         sub={
           <>
             {meta.join(' · ')}

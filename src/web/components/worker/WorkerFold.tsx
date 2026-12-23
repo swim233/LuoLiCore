@@ -15,7 +15,8 @@ import type { WorkerRow } from '../../../server/types';
 import { StopButton } from './StopButton';
 import { Conclusion, Files, Instructions } from './WorkerParts';
 
-/* 时间线里分派 worker 的那次调用（代替普通的工具行）：「分派 worker · 工作说明的开头 · 4 分 12 秒」，右边是状态；执行中、后台执行中的旁边有「中止」。
+/* 时间线里分派 worker 的那次调用（代替普通的工具行）：「分派 worker · 标题（没有时是工作说明的开头） · 4 分 12 秒」，右边是状态；执行中、后台执行中的旁边有「中止」。
+   做完、有摘要的下面是摘要（最多两行），不用展开就看得到。
    展开是工作说明、「查看过程」（开详情窗）、结论、保存的文件。记录清理掉了的只剩调用本身带的工作说明和结果 */
 export interface WorkerCall {
   callId: string;
@@ -59,7 +60,8 @@ export function WorkerFold({ callId, replyId, info, input, output, error, runnin
   const now = useNow(active ? 1000 : 60_000);
   const { detail, error: detailError } = useWorkerDetail(row?.ref ?? null, open);
   const instructions = (input as { instructions?: string } | undefined)?.instructions ?? '';
-  const excerpt = row?.excerpt ?? instructions.replace(/\s+/g, ' ');
+  const label = row?.title ?? row?.excerpt ?? instructions.replace(/\s+/g, ' ');
+  const summary = shown?.summary;
   const conclusion = conclusionOf(output);
   const status =
     shown?.status ??
@@ -74,26 +76,32 @@ export function WorkerFold({ callId, replyId, info, input, output, error, runnin
         onOpenChange={setOpen}
         head={
           <>
-            <span className="wk-line">
-              <span className="wk-line-k">◇ 分派 worker</span>
-              <span className="wk-line-x" title={excerpt}>
-                {` · ${excerpt}`}
+            <span className="wk-top">
+              <span className="wk-line">
+                <span className="wk-line-k">◇ 分派 worker</span>
+                <span className="wk-line-x" title={label}>
+                  {` · ${label}`}
+                </span>
+                {shown && <span className="wk-line-t">{` · ${workerElapsed(shown, now)}`}</span>}
               </span>
-              {shown && <span className="wk-line-t">{` · ${workerElapsed(shown, now)}`}</span>}
+              {status && (
+                <span className="wk-state" data-status={status}>
+                  {(active || (!row && running)) && <Spinner className="ll-cfold-spin" />}
+                  {status === 'completed' ? (
+                    <span className="ll-cfold-ok" title={WORKER_STATE.completed}>
+                      ✓
+                    </span>
+                  ) : (
+                    <span>{WORKER_STATE[status]}</span>
+                  )}
+                </span>
+              )}
+              <Chevron edge="end" />
             </span>
-            {status && (
-              <span className="wk-state" data-status={status}>
-                {(active || (!row && running)) && <Spinner className="ll-cfold-spin" />}
-                {status === 'completed' ? (
-                  <span className="ll-cfold-ok" title={WORKER_STATE.completed}>
-                    ✓
-                  </span>
-                ) : (
-                  <span>{WORKER_STATE[status]}</span>
-                )}
-              </span>
-            )}
-            <Chevron edge="end" />
+            {/* 摘要可能在结束以后几秒才到：外层一直在，到了高度从 0 长出来 */}
+            <span className="detail-grow wk-sum" data-open={summary ? '' : undefined}>
+              <span className="wk-sum-in">{summary}</span>
+            </span>
           </>
         }
       >

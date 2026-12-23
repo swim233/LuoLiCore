@@ -143,8 +143,9 @@ export const plain = (name: string, run: (ctx: ToolContext) => unknown = () => `
 
 /**
  * 照 main.ts 装一套：一个插件带着 tools、services，worker 的开关默认开着；removeTools 是回复前的钩子去掉的工具，hook 是
- * 自己写的钩子；history 时装上检索历史消息的索引（没有语义）；clock 是任务服务、worker 那一层用的假时钟。storage、workersDb、
- * workerFilesDir、conversationId 给了时接着用（当作核心服务重启），否则都是新的
+ * 自己写的钩子；history 时装上检索历史消息的索引（没有语义）；clock 是任务服务、worker 那一层用的假时钟；gists 是生成标题、
+ * 摘要用的模型，不给时不生成。storage、workersDb、webDbPath、workerFilesDir、conversationId 给了时接着用（当作核心服务
+ * 重启），否则都是新的
  */
 export async function setup({
   model,
@@ -156,7 +157,9 @@ export async function setup({
   history = false,
   clock,
   storage = testStorage(),
+  gists,
   workersDb,
+  webDbPath,
   workerFilesDir,
   platform = 'web',
   conversationId,
@@ -170,7 +173,9 @@ export async function setup({
   history?: boolean;
   clock?: ReturnType<typeof fakeClock>;
   storage?: Storage;
+  gists?: MockLanguageModelV4;
   workersDb?: WorkersDb;
+  webDbPath?: string;
   workerFilesDir?: string;
   platform?: string;
   conversationId?: string;
@@ -202,8 +207,11 @@ export async function setup({
     workerFilesDir: workerFilesDir ?? join(dir, 'worker-files'),
     ...(index ? { history: { index } } : {}),
     ...(clock ? { clock, now: () => clock.now() } : {}),
+    ...(gists ? { gists } : {}),
     ...(workersDb ? { workersDb } : {}),
+    ...(webDbPath ? { webDbPath } : {}),
   });
+  cleanups.push(() => service.gists?.close());
   cleanups.push(() => service.sessions!.close(0, 300));
   cleanups.push(() => service.tasks!.stop());
   const id =

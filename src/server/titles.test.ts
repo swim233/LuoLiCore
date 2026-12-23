@@ -4,11 +4,12 @@ import { z } from 'zod';
 import {
   defineTool,
   installTools,
+  type GistSettings,
   type InstalledTool,
   type Message,
-  type TitleSettings,
 } from '../core/index.js';
 import { testPrompts } from '../core/test-prompts.js';
+import { createGistQueue, type GistQueue } from './gists/queue.js';
 import { discardMarker } from './monitors/rules.js';
 import {
   answer,
@@ -39,11 +40,13 @@ async function setup({
   replies,
   titles: titleModel,
   settings = () => ({ model: titleModel, maxRetries: 0 }),
+  queue = createGistQueue(),
   ...options
 }: {
   replies: MockLanguageModelV4;
   titles: MockLanguageModelV4;
-  settings?: () => TitleSettings;
+  settings?: () => GistSettings;
+  queue?: GistQueue;
   tools?: readonly InstalledTool[];
 }) {
   const service = await testService({ model: replies, ...options });
@@ -53,6 +56,7 @@ async function setup({
     webState: service.webState,
     prompts: testPrompts('你是测试助手'),
     settings,
+    queue,
     logger,
     notify: service.relay.onChange,
   });
@@ -204,7 +208,7 @@ describe('生成标题', () => {
     expect(await s.listed(id)).toBe('猫的照片');
   });
 
-  it('对话取到这次回复为止的最近 20 条；回复途中排队的消息在它后面，不算；同时只生成一个', async () => {
+  it('对话取到这次回复为止的最近 20 条，每条最多取前 1000 个字；回复途中排队的消息在它后面，不算；同时只生成一个', async () => {
     const hold = gate();
     const s = await setup({
       replies: scripted(
@@ -217,12 +221,15 @@ describe('生成标题', () => {
     const id = await s.storage.createConversation({ platform: 'web' });
     s.webState.setTitle(id, '临时的');
     const store = await s.storage.openConversation(id);
+    // 表情是两个码元，按码点数正好 1000 个；第 10 条多一个字
+    const full = '😀'.repeat(1000);
+    const long: Record<number, string> = { 9: full, 10: `${full}多` };
     for (let n = 1; n <= 25; n++) {
       const message: Message = {
         id: `m${n}`,
         role: 'user',
         metadata: { createdAt: new Date().toISOString(), author: { name: 'Alice' } },
-        parts: [{ type: 'text', text: `第 ${n} 句` }],
+        parts: [{ type: 'text', text: long[n] ?? `第 ${n} 句` }],
       };
       await store.add(message);
     }
@@ -236,7 +243,7 @@ describe('生成标题', () => {
 
     const lines = s.dialogue(0).split('\n\n');
     expect(lines).toHaveLength(20);
-    expect(lines[0]).toBe('用户：第 8 句');
+    expect(lines.slice(0, 3)).toEqual(['用户：第 8 句', `用户：${full}`, `用户：${full}…`]);
     expect(lines.slice(-2)).toEqual(['用户：最后一句', '助手：回复']);
     // 之后的两次回复完成时，第一次生成还在进行：不另外生成
     await s.chat({ conversationId: id, text: '再说一句' });
@@ -263,6 +270,38 @@ describe('生成标题', () => {
 
     // 新建的照常生成，一共只有这一次
     const id = await s.chat({ text: '下周读什么' });
+    await s.tried(id, 1, 0);
+  });
+
+  it('任务和 worker 的概括排着队时，插在它们前面', async () => {
+    const queue = createGistQueue();
+    const hold = gate();
+    const order: string[] = [];
+    const others = ['一', '二', '三'].map((name) =>
+      queue(async () => {
+        order.push(name);
+        await hold.promise;
+      }),
+    );
+    let queued = false;
+    const s = await setup({
+      replies: scripted(answer('带一把')),
+      titles: scripted(answer('北京周末天气')),
+      queue: (run, options) => {
+        queued = true;
+        return queue(() => {
+          order.push('会话标题');
+          return run();
+        }, options);
+      },
+    });
+    const id = await s.chat({ text: '周末去北京，要不要带伞' });
+    await waitUntil(() => queued);
+    // 同时最多两个
+    expect(order).toEqual(['一', '二']);
+    hold.open();
+    await Promise.all(others);
+    expect(order).toEqual(['一', '二', '会话标题', '三']);
     await s.tried(id, 1, 0);
   });
 

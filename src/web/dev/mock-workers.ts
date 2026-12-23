@@ -44,6 +44,8 @@ function make(s: Sample, m: Make): WorkerDetail {
     replyId: m.replyId ?? 'reply-' + m.callId,
     toolCallId: m.callId,
     excerpt: oneLine(s.instructions).slice(0, 80) + (s.instructions.length > 80 ? '…' : ''),
+    ...(s.title ? { title: s.title } : {}),
+    ...(m.status === 'completed' && s.summary ? { summary: s.summary } : {}),
     status: m.status,
     startedAt: new Date(startedAt).toISOString(),
     ...(active ? {} : { endedAt: new Date(startedAt + (m.took ?? m.ago)).toISOString() }),
@@ -172,6 +174,7 @@ const workerCall = (d: WorkerDetail, extra: Partial<CallRow> = {}): CallRow => (
 function event(
   conv: string,
   type: 'worker' | 'worker-stopped' | 'worker-voided',
+  d: WorkerDetail,
   body: string,
   at: number,
 ) {
@@ -181,6 +184,7 @@ function event(
     images: {},
     at,
     event: { type },
+    workerRef: d.ref,
   });
 }
 
@@ -231,11 +235,21 @@ export function seedWorkerShowcase() {
     '周六适合野餐！白天最高 22 度，降水概率 20%，傍晚记得带外套～',
   );
   ask('周末有什么能一起去的活动？', 1003);
-  const forty = add(events(40), 'completed', 4 * MIN + 12 * SEC);
+  const forty = add(
+    {
+      ...events(40),
+      title: '周末能一起去的活动',
+      summary:
+        '共找到 14 个可去的活动：市集 5 个、展览 4 个、观星 2 场、其他 3 个。其中 6 个免费，跨年夜当天的 3 个需要提前预约，最值得去的是湖畔冬季市集和天文馆的流星观测。',
+    },
+    'completed',
+    4 * MIN + 12 * SEC,
+  );
   answer([workerCall(forty)], '这个要翻不少页面，稍后把结果发给大家～');
   event(
     CONV,
     'worker',
+    forty,
     `worker 已结束，共 1 个。把结论告诉阿澈。\n\nworker ${forty.ref}：已完成\n工作说明：${forty.instructions}\n结论：\n${forty.conclusion}`,
     (at += 4 * MIN),
   );
@@ -256,15 +270,17 @@ export function seedWorkerShowcase() {
   event(
     CONV,
     'worker-stopped',
+    aborted,
     `以下 worker 已在面板上被中止，不会有结论。无需主动告知；有人问起时据此回答，不要自行重新分派。\n\nworker ${aborted.ref}\n工作说明：${aborted.instructions}`,
     (at += MIN),
   );
   ask('那把周末的活动再排一下', 1003);
-  const voided = add(events(8), 'voided', 66 * SEC);
+  const voided = add({ ...events(8), title: '周末活动排期' }, 'voided', 66 * SEC);
   answer([workerCall(voided)], '排着呢，稍等～');
   event(
     CONV,
     'worker-voided',
+    voided,
     `核心服务重启，以下 worker 未完成，已作废。把情况告诉阿澈，并询问是否需要重新执行。\n\nworker ${voided.ref}\n工作说明：${voided.instructions}`,
     (at += 2 * MIN),
   );
@@ -303,11 +319,31 @@ export function seedWorkerShowcase() {
     '四个页面有点多，我分派出去一起看，稍后告诉你。',
   );
   ask('100 步那种超长的也留一个看看', 1001);
-  const hundred = add(events(100), 'completed', 27 * MIN);
+  const hundred = add(
+    {
+      ...events(100),
+      title: '汇总 controller-runtime 发版说明里的破坏性改动',
+      summary: '近三个版本共有 7 处破坏性改动，升级前须先改事件过滤和缓存配置。',
+    },
+    'completed',
+    27 * MIN,
+  );
   answer([workerCall(hundred)], '这次翻了很多页，结论在过程末尾。');
   ask('营地对照表接着做吧', 1001);
-  const pages = add(PAGES_DONE, 'completed', 3 * MIN + 40 * SEC);
+  const pages = add(
+    { ...PAGES_DONE, title: '营地对照表', summary: '20 个营地里可过夜的有 12 个。' },
+    'completed',
+    3 * MIN + 40 * SEC,
+  );
   answer([workerCall(pages)], '营地对照表做好了，发在这里～');
+  ask('冬天露营要注意什么也查一下', 1002);
+  const busy = add(
+    { ...events(12), title: '冬季露营的注意事项' },
+    'background',
+    2 * MIN + 14 * SEC,
+    2 * MIN + 14 * SEC,
+  );
+  answer([workerCall(busy)], '在后台查着了，查完告诉你～');
 }
 
 /* ---------- 实时：一次分派 worker 的回复 ---------- */
@@ -453,6 +489,7 @@ export async function runOnce() {
     event(
       CONV,
       'worker',
+      d,
       `worker 已结束，共 1 个。\n\nworker ${d.ref}：已完成\n工作说明：${d.instructions}\n结论：\n${d.conclusion}`,
       Date.now(),
     );

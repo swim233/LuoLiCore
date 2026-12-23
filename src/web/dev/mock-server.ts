@@ -177,6 +177,8 @@ function nextDue(s: TaskRow['schedule'], after: number): number | undefined {
 interface NewMockTask {
   convId: string;
   action: string;
+  /** 生成的标题；任务内容本来就短的不给 */
+  title?: string;
   schedule: TaskRow['schedule'];
   by: { id?: string; name: string };
   createdAt?: number;
@@ -310,7 +312,7 @@ class MockServer implements Api {
   reserve(convId: string): number {
     return this.convs.get(convId)!.nextSeq++;
   }
-  addMsg(convId: string, m: NewMessage, seq?: number): MsgRow | null {
+  addMsg(convId: string, m: NewMessage & { workerRef?: string }, seq?: number): MsgRow | null {
     const c = this.convs.get(convId);
     if (!c) return null;
     const id = m.id ?? uid('msg');
@@ -342,6 +344,10 @@ class MockServer implements Api {
       images: m.images ?? {},
       ...(m.event && 'taskId' in m.event && this.taskMap.has(m.event.taskId)
         ? { task: this.briefOf(this.taskMap.get(m.event.taskId)!) }
+        : {}),
+      ...(m.workerRef ? { workerRef: m.workerRef } : {}),
+      ...(m.workerRef && mockWorkers.get(m.workerRef)?.title
+        ? { workerTitle: mockWorkers.get(m.workerRef)!.title }
         : {}),
     };
     // 按序号插入（预留过序号的回复比后来写入的消息序号小）
@@ -401,7 +407,13 @@ class MockServer implements Api {
 
   /* ---------- 任务 ---------- */
   briefOf(t: TaskRow): TaskBrief {
-    return { id: t.id, ref: t.ref, action: t.action, scheduleText: t.scheduleText };
+    return {
+      id: t.id,
+      ref: t.ref,
+      action: t.action,
+      ...(t.title ? { title: t.title } : {}),
+      scheduleText: t.scheduleText,
+    };
   }
   task(id: number) {
     return this.taskMap.get(id);
@@ -435,6 +447,7 @@ class MockServer implements Api {
       id,
       ref: mockRef(id),
       action: n.action,
+      ...(n.title ? { title: n.title } : {}),
       scheduleText: n.monitor?.line ?? describeSchedule(n.schedule),
       conversation: {
         id: c.id,
@@ -556,6 +569,7 @@ class MockServer implements Api {
   /* ---------- 读：和服务的接口一样 ---------- */
   private preview(m: MsgRow): ConversationRow['last'] {
     const event = m.message.metadata?.event?.type;
+    const title = m.task?.title ?? m.workerTitle;
     // 和服务一样（server/views.ts 的 preview）：去掉首尾空白、按字数截短，换行留着（压成一行由面板做，洛璃的回复先去掉 Markdown 的符号再压）；
     // 事件只取正文的第一行，空白压成一个空格（监听事件第二行起是查到的数据、失败的原因，压成一行会接在第一句后面）
     const whole = textOf(m).trim();
@@ -583,6 +597,7 @@ class MockServer implements Api {
         ? { author: m.message.metadata.author.name }
         : {}),
       ...(event ? { event } : {}),
+      ...(event && title ? { title } : {}),
       text,
     };
   }

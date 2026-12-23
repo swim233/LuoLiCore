@@ -99,12 +99,17 @@ const read = (url: string, title: string, body: string, chars?: number): Call =>
 
 export interface Sample {
   instructions: string;
+  /** 生成的标题、结论的摘要；没有的就是没生成出来 */
+  title?: string;
+  summary?: string;
   steps: StepSpec[];
   conclusion: string;
   files?: { ref: string; name: string; mediaType: string; bytes: number }[];
 }
 
 export const WEATHER: Sample = {
+  title: '周六野餐的天气',
+  summary: '周六适合野餐：最高 22 度，降水概率 20%，傍晚偏凉。',
   instructions:
     '查一下 12 月 26 日（本周六）滨海市的天气：白天和夜间的气温、降水概率、风力，以及是否有预警。户外野餐定在这一天，结论里直接说适不适合。',
   steps: [
@@ -285,6 +290,7 @@ export const PAGES_DONE: Sample = {
 };
 
 export const FLIGHT: Sample = {
+  title: '1 月 2 日去北岭的上午高铁',
   instructions: '查 1 月 2 日从滨海市去北岭市的高铁车次和票价，列出上午出发的几班。',
   steps: [
     { calls: [search('滨海 北岭 高铁 时刻表', ['时刻表查询\nhttps://example.com/rail'])] },
