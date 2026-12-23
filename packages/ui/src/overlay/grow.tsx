@@ -11,7 +11,7 @@ import {
 import type { ReactNode, RefObject } from 'react';
 import { Chevron } from '../controls/Chevron';
 import { toLocalPx, zoomOf } from '../zoom';
-import { offsetCss } from './grow-math';
+import { offsetCss, wideStart } from './grow-math';
 
 /* 「长开」的内部零件（菜单和弹出框共用；不对外导出）。样子和原理见 grow.css，这里是要 JS 做的几件事：
    1. 下拉钮把自己的内容登记给同一个根（GrowFace），浮层里的头由库画，用的地方不用传两遍；
@@ -205,9 +205,37 @@ export function DropdownFace({ children }: { children?: ReactNode }) {
   );
 }
 
-/** 浮层里的头：钮那一行。head 给了就整个换成它（箭头也要自己画） */
-export function GrowHead({ face, head }: { face: GrowFace; head?: ReactNode }) {
+/** 浮层里的头：钮那一行。head 给了就整个换成它（箭头也要自己画）。
+    wide：头占浮层的整宽和自己最终的高，里面套一层「轨」，轨从钮的大小长到头的大小（grow.css），head 画在轨里；
+    这样的头里能放钮和能选的字：不对读屏隐藏，点它不收起（只有正在收起时点它是再打开） */
+export function GrowHead({
+  face,
+  head,
+  wide,
+}: {
+  face: GrowFace;
+  head?: ReactNode;
+  wide?: boolean;
+}) {
   const api = useContext(GrowApiCtx);
+  const { open } = useContext(GrowLiveCtx);
+  if (wide)
+    return (
+      <div className="ll-dd-head ll-dd-wide" data-kind={face.kind} data-size={face.size}>
+        <div
+          className="ll-dd-track"
+          onClick={(e) => {
+            if (!open) api?.toggle(e.nativeEvent);
+          }}
+        >
+          {head ?? (
+            <div className="ll-dd-face" aria-hidden="true">
+              <DropdownFace>{face.node}</DropdownFace>
+            </div>
+          )}
+        </div>
+      </div>
+    );
   return (
     <div
       className="ll-dd-head"
@@ -320,9 +348,28 @@ export function useGrowPopup(
     pop.style.setProperty('--ll-grow-h', `${toLocalPx(r.height, z)}px`);
     const head = pop.querySelector<HTMLElement>('.ll-dd-head');
     if (!head) return;
+    const dpr = window.devicePixelRatio || 1;
+    if (head.classList.contains('ll-dd-wide')) {
+      /* 整宽的头在版面里不动，钮该对着它的哪一块照对齐方式和朝向算（不看里面的字：里面在长到哪一步量出来都不一样） */
+      const h = head.getBoundingClientRect();
+      const t = trig.getBoundingClientRect();
+      const { align, side } = pop.dataset;
+      const { left, top } = wideStart(h, t, align, side);
+      const dx = toLocalPx(offsetCss(t.left, left, dpr), z);
+      const dy = toLocalPx(offsetCss(t.top, top, dpr), z);
+      /* 亮了以后再量，只为收零点几像素的差。一下差出很多，是往上开的浮层内容刚变高、Base UI 还没把它挪上去，这一次的不要 */
+      const was = pop.style;
+      const jumped =
+        pop.hasAttribute('data-ready') &&
+        (Math.abs(dx - parseFloat(was.getPropertyValue('--ll-grow-dx'))) > 2 ||
+          Math.abs(dy - parseFloat(was.getPropertyValue('--ll-grow-dy'))) > 2);
+      if (jumped) return;
+      pop.style.setProperty('--ll-grow-dx', `${dx}px`);
+      pop.style.setProperty('--ll-grow-dy', `${dy}px`);
+      return;
+    }
     pop.style.setProperty('--ll-grow-dx', '0px');
     pop.style.setProperty('--ll-grow-dy', '0px');
-    const dpr = window.devicePixelRatio || 1;
     const headText = (head.querySelector('.ll-dd-main') ?? head).getBoundingClientRect();
     const trigText = (trig.querySelector('.ll-dd-main') ?? trig).getBoundingClientRect();
     pop.style.setProperty(

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Button, IconButton, Seg, Spinner, Switch, Tag } from '@luoli/ui/controls';
+import { Button, Seg, Spinner, Switch, Tag } from '@luoli/ui/controls';
 import { Input, ListEdit, NumberInput, Textarea } from '@luoli/ui/forms';
-import { IconAlert, IconCheck, IconX } from '@luoli/ui/icons';
+import { IconAlert, IconCheck } from '@luoli/ui/icons';
 import { SetRow } from '@luoli/ui/layout';
 import { toast } from '@luoli/ui/overlay';
 import { rowMark } from '../../model/about-rules';
@@ -20,16 +20,7 @@ import {
   useSettings,
   valueOf,
 } from '../../model/settings';
-import {
-  addId,
-  addIdText,
-  cleanValue,
-  freshSaves,
-  idName,
-  isValueItem,
-  problemText,
-  removeId,
-} from '../../model/settings-rules';
+import { cleanValue, freshSaves, isValueItem, problemText } from '../../model/settings-rules';
 import type { ValueItem } from '../../model/settings-rules';
 import type { PickProps } from './pick';
 import { TOOL_GROUP_FIELDS, fieldOf, inDetailColumn } from './schema';
@@ -492,89 +483,6 @@ function WordList({ f, item, disabled }: Pick<CtlProps, 'f' | 'item' | 'disabled
   );
 }
 
-/** 白名单：每行是 id 加核心服务认得的名称。添加、移除都马上存；移除后底部一条提示，能撤销 */
-function IdList({ f, item, id, disabled }: CtlProps) {
-  const s = useSettings();
-  const name = f.name;
-  const items = (valueOf(s, name) as string[] | undefined) ?? [];
-  const names = item.kind === 'ids' ? item.names : undefined;
-  const busy = !!s.busy[name];
-  const [text, setText] = useState('');
-  const [err, setErr] = useState<string | null>(null);
-  const add = () => {
-    const r = addId(items, text);
-    if (!r.ok) {
-      if (r.code !== 'empty') setErr(addIdText(r.code));
-      return;
-    }
-    void commit(name, r.list);
-    setText('');
-    setErr(null);
-  };
-  const remove = (x: string) => {
-    const before = items;
-    // 撤销只在底部的提示里，行上不再同时出「已保存 · 撤销」
-    void commit(name, removeId(items, x), { quiet: true }).then((saved) => {
-      if (!saved) return;
-      toast(`已移出白名单：${names?.[x] ?? x}`, {
-        action: { label: '撤销', onClick: () => void commit(name, before, { quiet: true }) },
-      });
-    });
-  };
-  return (
-    <div className="st-ids">
-      {items.length > 0 ? (
-        <ul className="st-ids-list">
-          {items.map((x) => (
-            <li key={x} className="st-id ll-inset" data-size="sm">
-              <code>{x}</code>
-              <span className="st-id-name" data-unknown={names?.[x] ? undefined : ''}>
-                {idName(names, x)}
-              </span>
-              <IconButton
-                aria-label={`移除 ${names?.[x] ?? x}`}
-                title="移出白名单"
-                disabled={disabled || busy}
-                onClick={() => remove(x)}
-              >
-                <IconX />
-              </IconButton>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="st-ids-empty">尚未添加。</p>
-      )}
-      <div className="st-id-add">
-        <Input
-          id={id}
-          className="st-grow"
-          inputClassName="st-mono"
-          value={text}
-          disabled={disabled}
-          onValueChange={(t) => {
-            setText(t);
-            setErr(null);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              add();
-            }
-          }}
-          placeholder={f.placeholder}
-          invalid={!!err}
-          spellCheck={false}
-        />
-        <Button size="lg" disabled={disabled || busy || !text.trim()} onClick={add}>
-          添加
-        </Button>
-      </div>
-      {err && <ErrLine>{err}</ErrLine>}
-    </div>
-  );
-}
-
 /** 只许几个值的整数项（Files API 文件保留时间）：一排互斥的按钮，点哪个存哪个；按钮上写数加单位 */
 function OptionsCtl({
   f,
@@ -617,8 +525,6 @@ function Control({ f, item, id, disabled }: CtlProps) {
       );
     case 'words':
       return <WordList f={f} item={item} disabled={disabled} />;
-    case 'ids':
-      return <IdList f={f} item={item} id={id} disabled={disabled} />;
     default:
       return <TextCtl f={f} item={item} id={id} disabled={disabled} />;
   }

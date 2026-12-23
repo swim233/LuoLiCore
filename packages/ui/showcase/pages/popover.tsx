@@ -57,6 +57,7 @@ const controls = [
     init: 'start',
   },
   { key: 'hover', label: '悬停打开', kind: 'switch', init: false },
+  { key: 'wide', label: '头随面变宽', kind: 'switch', init: false },
   {
     key: 'content',
     label: '内容',
@@ -87,6 +88,7 @@ function popoverUsage(v: PopoverValues): string {
           '  </PopoverTrigger>',
         ];
   const content = [
+    v.wide && grows(v) ? 'headWide' : null,
     v.side === 'bottom' ? null : `side="${v.side}"`,
     v.align === (grows(v) ? 'start' : 'center') ? null : `align="${v.align}"`,
   ].filter((a) => a !== null);
@@ -152,6 +154,7 @@ export const popoverPage = definePage({
               side={v.side as PopoverContentProps['side']}
               align={v.align as PopoverContentProps['align']}
               container={box}
+              headWide={v.wide}
             >
               {v.content === 'full' && <PopoverTitle>此会话的任务</PopoverTitle>}
               <PopoverDescription>每天 08:00 说说天气</PopoverDescription>
@@ -236,6 +239,7 @@ export const popoverPage = definePage({
           { name: 'passive', type: 'boolean', def: 'false' },
           { name: 'glide', type: 'string' },
           { name: 'head', type: 'ReactNode' },
+          { name: 'headWide', type: 'boolean' },
           { name: 'initialFocus', type: 'boolean | RefObject | (type) => …' },
           { name: 'finalFocus', type: 'boolean | RefObject | (type) => …' },
           { name: 'className', type: 'string' },

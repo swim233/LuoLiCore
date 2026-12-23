@@ -7,7 +7,6 @@ import {
   PRIVATE_USERS,
   TIMEZONE,
   WAIT,
-  addId,
   checkValue,
   cleanValue,
   isTimeZone,
@@ -128,12 +127,6 @@ describe('undoValue、restoredValue', () => {
 });
 
 describe('白名单', () => {
-  it('加一个：整理、查数字、查重复，空的不算', () => {
-    expect(addId(['1'], ' -100 ')).toEqual({ ok: true, list: ['1', '-100'] });
-    expect(addId(['1'], 'abc')).toEqual({ ok: false, code: 'nan' });
-    expect(addId(['1'], '1')).toEqual({ ok: false, code: 'dup' });
-    expect(addId(['1'], '  ')).toEqual({ ok: false, code: 'empty' });
-  });
   it('移除一个', () => {
     expect(removeId(['1', '2', '3'], '2')).toEqual(['1', '3']);
     expect(removeId(['1'], '9')).toEqual(['1']);

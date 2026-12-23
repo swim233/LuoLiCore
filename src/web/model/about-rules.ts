@@ -7,9 +7,6 @@ import { isValueItem } from './settings-rules';
 
 /** Telegram 四项在中栏上的概况：群、用户写个数；唤醒词用顿号连；出错提示写当前的文字（放不下由样式截成一行）；没有的写「未设置」 */
 export function tgSummary(name: string, value: SettingValue | undefined): string {
-  if (name === 'LUOLI_TELEGRAM_CHATS' || name === 'LUOLI_TELEGRAM_USERS') {
-    return `${Array.isArray(value) ? value.length : 0} 个`;
-  }
   if (name === 'LUOLI_WAKE_WORDS') {
     return Array.isArray(value) && value.length ? value.join('、') : '未设置';
   }

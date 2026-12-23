@@ -287,6 +287,7 @@ export const dialogPage = definePage({
         { name: 'confirmLabel', type: 'ReactNode', def: `'确定'` },
         { name: 'cancelLabel', type: 'ReactNode', def: `'取消'` },
         { name: 'tone', type: `'danger'` },
+        { name: 'focusCancel', type: 'boolean', def: `tone 为 'danger' 时 true` },
         { name: 'onConfirm', type: '() => void' },
         { name: 'trigger', type: 'ReactElement' },
         { name: 'open', type: 'boolean' },

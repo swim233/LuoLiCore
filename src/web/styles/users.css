@@ -1,0 +1,302 @@
+/* 右栏选人、选群（widgets/settings/PickColumn.tsx）和中栏那一行的概况（TgRow.tsx） */
+
+/* 包一层是为了记焦点，间距照右栏本来的 */
+.us-pick {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-14);
+}
+.us-pick > .set-sec + .set-sec {
+  margin-top: var(--ll-space-6);
+}
+.us-pickbar {
+  display: flex;
+  gap: var(--ll-space-8);
+}
+.us-search {
+  flex: 1 1 0;
+  min-width: 0;
+}
+/* 面板的全局焦点环不在层里，会和输入框外壳的叠成两圈 */
+.us-search .ll-input-el:focus-visible {
+  outline: none;
+}
+.us-pickbar > .us-conv {
+  flex: none;
+  width: 112px;
+}
+.us-lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-2);
+}
+.us-line {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-10);
+  min-height: 48px;
+  margin-inline: calc(var(--ll-space-8) * -1);
+  padding-inline: var(--ll-space-8) var(--ll-space-2);
+  border-radius: var(--ll-radius-md);
+}
+@media (hover: hover) {
+  .us-line:hover {
+    background: var(--ll-ctl-bg);
+  }
+}
+.us-who {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.us-name {
+  overflow: hidden;
+  color: var(--ll-fg);
+  font-size: var(--ll-text-md);
+  line-height: 1.55;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.us-sub {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ll-space-8);
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-sm);
+  line-height: 1.55;
+  white-space: nowrap;
+}
+.us-id {
+  font-family: var(--ll-font-mono);
+  font-size: var(--ll-text-sm);
+}
+.us-hit {
+  border-radius: var(--ll-radius-xs);
+  background: color-mix(in srgb, var(--ll-accent) 24%, transparent);
+  color: inherit;
+}
+.us-more {
+  align-self: flex-start;
+  margin-top: var(--ll-space-6);
+  /* 钮自己的内边距抵掉，字和头像对齐 */
+  margin-left: calc(var(--ll-space-10) * -1);
+}
+
+/* 名单是空的时的那一句 */
+.us-none {
+  margin: 0;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-sm);
+}
+
+/* ---------- 设置行右边的概况 ---------- */
+.us-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ll-space-8);
+  min-width: 0;
+}
+.us-summary-name {
+  overflow: hidden;
+  /* 和名单里的名字、小面板顶上的一样大：长开途中不用改字号 */
+  font-size: var(--ll-text-md);
+  max-width: 160px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.us-stack {
+  display: inline-flex;
+}
+.us-stack > .ll-avatar {
+  background-color: var(--ll-lit-base);
+  outline: 2px solid var(--ll-lit-base);
+}
+.us-stack > .ll-avatar + .ll-avatar {
+  margin-left: calc(var(--ll-space-6) * -1);
+}
+
+/* ---------- 小面板（widgets/settings/UserPopover.tsx） ---------- */
+.us-pop {
+  width: 320px;
+  --ll-popover-pad: var(--ll-space-8);
+}
+.us-popbody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-6);
+  min-height: 0;
+}
+.us-popbody > .us-search {
+  flex: none;
+}
+/* 约 8 行；设置窗口里放不下时再矮，在这里面滚，至少露出三行 */
+.us-poplist {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: min(406px, calc(var(--available-height, 100vh) - var(--us-head-h) - 52px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.us-poplist:has([role='option']:nth-child(3)) {
+  min-height: 154px;
+}
+.us-option {
+  flex: none;
+  margin-inline: 0;
+  padding-inline: var(--ll-space-8);
+  cursor: pointer;
+}
+.us-option[data-active] {
+  background: var(--ll-ctl-bg);
+}
+.us-option[aria-disabled] {
+  opacity: var(--ll-disabled-opacity);
+  cursor: default;
+}
+.us-check {
+  flex: none;
+  color: var(--ll-accent);
+}
+
+/* ---------- 小面板顶上那一行（widgets/settings/pick-head.tsx） ----------
+   画在库的头的轨里：收着时（--ll-grow-s 是 0）和钮上一样，展开到 1 时是下面的样子，中间的都由它算。 */
+.us-pop {
+  --us-head-h: 60px;
+  --ll-dd-wide-h: var(--us-head-h);
+}
+.us-pop[data-empty] {
+  --us-head-h: 40px;
+}
+.us-popbody {
+  padding-top: var(--ll-space-4);
+}
+.us-pop[data-side='top'] .us-popbody {
+  padding-block: 0 var(--ll-space-4);
+}
+
+.us-hd {
+  --us-s: var(--ll-grow-s);
+  /* 过了一半才出来的东西（撤销） */
+  --us-late: clamp(0, calc((var(--ll-grow-s) - 0.5) * 2), 1);
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--ll-space-8);
+  min-width: 0;
+  /* 右边给「撤销」留的地方：收着时是钮上箭头占的 30，展开是 64 */
+  --us-pr: calc(30px + 34px * var(--us-s));
+  padding-right: var(--us-pr);
+  padding-left: calc(var(--ll-space-12) + var(--ll-space-2) * var(--us-s));
+}
+.us-hd > .ll-avatar {
+  /* 头像从 22 长到 32 */
+  --ll-av-size: calc(22px + 10px * var(--us-s));
+  z-index: 1;
+}
+.us-hd-text {
+  z-index: 1;
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  min-width: 0;
+}
+.us-hd-name {
+  overflow: hidden;
+  max-width: min(100%, calc(160px + 200px * var(--us-s)));
+  color: var(--ll-fg);
+  /* 和钮上一样大：长开途中改字号会让字一下下重排 */
+  font-size: var(--ll-text-md);
+  line-height: calc(1 + 0.4 * var(--us-s));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.us-hd-sub {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-8);
+  overflow: hidden;
+  max-width: 100%;
+  max-height: calc(24px * var(--us-s));
+  --us-gap: calc(4px * var(--us-s));
+  margin-top: var(--us-gap);
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-sm);
+  line-height: 1.55;
+  opacity: clamp(0, calc((var(--us-s) - 0.4) / 0.6), 1);
+}
+.us-hd-at {
+  overflow: hidden;
+  /* 面宽到放得下大半了才出来，免得先露出「@d…」 */
+  opacity: clamp(0, calc((var(--us-s) - 0.75) * 4), 1);
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.us-hd .us-uid {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+  cursor: text;
+}
+
+/* 和下面隔一条贯通的细线 */
+.us-hd::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 1px;
+  background: var(--ll-line);
+  opacity: var(--us-late);
+}
+.us-pop[data-side='top'] .us-hd::after {
+  top: 0;
+  bottom: auto;
+}
+
+.us-hd-none {
+  overflow: hidden;
+  font-size: var(--ll-text-md);
+  color: color-mix(in srgb, var(--ll-fg-dim) calc(var(--us-s) * 100%), currentColor);
+  white-space: nowrap;
+}
+.us-hd[data-empty] {
+  --us-pr: calc(30px - 16px * var(--us-s));
+}
+
+/* 「撤销」：没有底，字淡红，悬停、按下、键盘焦点才有底。钮是小号的，点的范围上下各放大到 32 高 */
+.us-hd .us-revoke {
+  position: absolute;
+  top: calc(50% - 11px);
+  right: var(--ll-space-8);
+  z-index: 1;
+  color: var(--ll-danger);
+  opacity: var(--us-late);
+}
+/* 打开以后鼠标还没动过（UserPopover.tsx 的 useStill） */
+.us-pop[data-still] .us-revoke {
+  pointer-events: none;
+}
+.us-hd .us-revoke:disabled {
+  opacity: calc(var(--us-late) * var(--ll-disabled-opacity));
+}
+.us-hd .us-revoke:not(:disabled):is(:hover, :active, :focus-visible) {
+  background: var(--ll-danger-soft);
+  color: var(--ll-danger-pale);
+}
+.us-revoke::after {
+  content: '';
+  position: absolute;
+  inset: calc(var(--ll-space-6) * -1) 0;
+}
+.us-hd-chev {
+  position: absolute;
+  top: calc(50% - 6px);
+  right: var(--ll-space-10);
+  color: var(--ll-fg-3);
+  opacity: clamp(0, calc(1 - var(--us-s) * 2), 1);
+}

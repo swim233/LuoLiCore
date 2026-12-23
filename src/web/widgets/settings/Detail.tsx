@@ -84,7 +84,7 @@ export const DSection = SecBlock;
 
 /* ---------- Telegram 点开才能改的四项 ---------- */
 
-/** 编辑控件（白名单、唤醒词、出错提示） */
+/** 编辑控件（唤醒词、出错提示） */
 export function TgDetail({ name }: { name: string }) {
   const s = useSettings();
   const hit = fieldOf(name);

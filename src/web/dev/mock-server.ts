@@ -46,6 +46,7 @@ import type {
   SettingsResponse,
   SettingsTestResponse,
   LogsQuery,
+  TelegramUsersResponse,
 } from '../../server/types';
 import { devUi } from './demo-state';
 import { MockDetail } from './mock-detail';
@@ -54,6 +55,7 @@ import { MockMemory } from './mock-memory';
 import { MockPrompts } from './mock-prompts';
 import { MockSettings } from './mock-settings';
 import { picName } from './mock-pics';
+import { mockTelegramUsers } from './mock-users';
 import { applyTodayPreset } from './today-preset';
 import { historyParam, mockHistory, skewHistory, skewParam, skewToday } from './stats-preset';
 
@@ -606,6 +608,12 @@ class MockServer implements Api {
     this.fire(() => this.hooks!.avatar({ platform, id, src }));
     for (const c of this.convs.values())
       if (c.platform === platform && c.platformConversationId === id) this.pushRow(c.id);
+  }
+  /** GET /api/telegram/users */
+  async telegramUsers(): Promise<TelegramUsersResponse> {
+    await delay();
+    const id = (title: string) => [...this.convs.values()].find((c) => c.title === title)?.id;
+    return { users: mockTelegramUsers(id) };
   }
   /** GET /api/avatars：只列有头像的 */
   async avatars(): Promise<AvatarsResponse> {

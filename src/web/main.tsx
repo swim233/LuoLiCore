@@ -10,6 +10,7 @@ import './styles/app.css';
 import './styles/conv-name.css';
 import './styles/settings.css';
 import './styles/logs.css';
+import './styles/users.css';
 import './styles/swap.css';
 import './styles/login.css';
 import './styles/top.css';

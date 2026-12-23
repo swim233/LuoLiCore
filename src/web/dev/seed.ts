@@ -21,6 +21,7 @@ import {
   watchView,
 } from './mock-monitor';
 import { seedMemories } from './mock-memory';
+import { mockUserAvatars } from './mock-users';
 import { AVATAR_SHAPES, mockAvatar } from './mock-avatars';
 import type { AvatarShape } from './mock-avatars';
 import { seedFiles } from './seed-files';
@@ -1644,6 +1645,7 @@ function seedAvatars() {
   for (const [p, shape] of PERSON_AVATAR) server.setAvatar('telegram', UIDS[p], mockAvatar(shape));
   // 与 小雨 的私聊：平台里的会话编号就是对方的 id，头像和群里的小雨是同一张
   server.setAvatar('telegram', '50001002', mockAvatar('drop'));
+  for (const [id, src] of mockUserAvatars()) server.setAvatar('telegram', id, src);
   for (const [chat, shape] of GROUP_AVATAR) server.setAvatar('telegram', chat, mockAvatar(shape));
   // 大批数据：每三个会话有一个头像
   server

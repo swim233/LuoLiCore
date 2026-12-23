@@ -7,12 +7,6 @@ import { rowMark, storedValue, tgSummary } from './about-rules';
 const base = { group: 'telegram', required: false } as const;
 
 describe('tgSummary', () => {
-  it('群、用户写个数', () => {
-    expect(tgSummary('LUOLI_TELEGRAM_CHATS', ['-1001', '-1002', '-1003'])).toBe('3 个');
-    expect(tgSummary('LUOLI_TELEGRAM_USERS', [])).toBe('0 个');
-    expect(tgSummary('LUOLI_TELEGRAM_USERS', undefined)).toBe('0 个');
-  });
-
   it('唤醒词用顿号连，一个都没有写未设置', () => {
     expect(tgSummary('LUOLI_WAKE_WORDS', ['nori', '洛璃'])).toBe('nori、洛璃');
     expect(tgSummary('LUOLI_WAKE_WORDS', [])).toBe('未设置');

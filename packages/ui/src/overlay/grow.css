@@ -209,6 +209,96 @@
     transform: rotate(calc(90deg + 180deg * var(--ll-grow-s)));
   }
 
+  /* 整宽的头（PopoverContent 的 headWide）：版面里一开始就是最终的大小（整宽、--ll-dd-wide-h 高），下面的内容不随动画动；看得见的是里面的轨，
+     从钮的矩形长到整块头，贴着面的那一角走。往下开时在内容上面（DOM 里在后面，order 提到前面） */
+  .ll-grow[data-align] .ll-dd-head.ll-dd-wide {
+    display: block;
+    top: 0;
+    left: 0;
+    width: auto;
+    height: var(--ll-dd-wide-h, var(--ll-grow-h, var(--ll-dd-h)));
+    margin: 0;
+    padding: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    order: -1;
+    cursor: default;
+    pointer-events: none;
+  }
+  .ll-grow[data-align][data-side='top'] .ll-dd-head.ll-dd-wide {
+    order: 2;
+  }
+  .ll-dd-track {
+    --ll-grow-bw: var(--ll-grow-w, var(--anchor-width, 0px));
+    --ll-grow-bh: var(--ll-grow-h, var(--anchor-height, 0px));
+    /* 起点错开零点几像素对上钮，随长大收回（同面） */
+    --ll-grow-x: calc((1 - var(--ll-grow-s)) * var(--ll-grow-dx, 0px));
+    --ll-grow-y: calc((1 - var(--ll-grow-s)) * var(--ll-grow-dy, 0px));
+    position: absolute;
+    top: var(--ll-grow-y);
+    left: var(--ll-grow-x);
+    display: flex;
+    overflow: hidden;
+    width: calc(var(--ll-grow-bw) + (100% - var(--ll-grow-bw)) * var(--ll-grow-s));
+    height: calc(var(--ll-grow-bh) + (100% - var(--ll-grow-bh)) * var(--ll-grow-s));
+    pointer-events: auto;
+  }
+  .ll-grow[data-side='top'] .ll-dd-track {
+    top: auto;
+    bottom: calc(var(--ll-grow-y) * -1);
+  }
+  .ll-grow[data-align='end'] .ll-dd-track {
+    right: calc(var(--ll-grow-x) * -1);
+    left: auto;
+  }
+  .ll-grow[data-align='center'] .ll-dd-track {
+    left: calc((100% - var(--ll-grow-bw)) * (1 - var(--ll-grow-s)) / 2 + var(--ll-grow-x));
+  }
+  /* 长开、收起的途中内容区按面此刻的矩形裁（面还窄、还矮时内容不露在外面）；--ll-grow-s 是 1 时裁的就是内容区自己的框 */
+  .ll-grow[data-head-wide] .ll-popover-body {
+    --ll-grow-rs: calc(1 - var(--ll-grow-s));
+    --ll-grow-cx: calc(var(--ll-grow-rs) * (100% - var(--ll-grow-w, var(--anchor-width, 0px))));
+    --ll-grow-cy: calc(
+      var(--ll-grow-rs) *
+        (
+          100% + var(--ll-dd-wide-h, var(--ll-grow-h, 0px)) -
+            var(--ll-grow-h, var(--anchor-height, 0px))
+        )
+    );
+    --ll-grow-ct: 0px;
+    --ll-grow-cr: var(--ll-grow-cx);
+    --ll-grow-cb: var(--ll-grow-cy);
+    --ll-grow-cl: 0px;
+    clip-path: inset(var(--ll-grow-ct) var(--ll-grow-cr) var(--ll-grow-cb) var(--ll-grow-cl));
+  }
+  .ll-grow[data-head-wide][data-side='top'] .ll-popover-body {
+    --ll-grow-ct: var(--ll-grow-cy);
+    --ll-grow-cb: 0px;
+  }
+  .ll-grow[data-head-wide][data-align='end'] .ll-popover-body {
+    --ll-grow-cr: 0px;
+    --ll-grow-cl: var(--ll-grow-cx);
+  }
+  .ll-grow[data-head-wide][data-align='center'] .ll-popover-body {
+    --ll-grow-cr: calc(var(--ll-grow-cx) / 2);
+    --ll-grow-cl: calc(var(--ll-grow-cx) / 2);
+  }
+
+  /* 没给 head 时轨里还是钮那一行 */
+  .ll-dd-face {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: var(--ll-dd-gap);
+    min-width: 0;
+    padding: 0 calc(var(--ll-dd-px) - 2px) 0 var(--ll-dd-px);
+  }
+  /* 正在收起：里面的钮不再接点，点轨是再打开 */
+  .ll-grow[data-ending-style] .ll-dd-track * {
+    pointer-events: none;
+  }
+
   /* 钮：浮层画出来的同一帧藏起来（data-away，库写），关到最后浮层卸载的同一次提交里撤掉 */
   .ll-dd[data-away] {
     opacity: 0;

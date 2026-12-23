@@ -30,12 +30,13 @@ import {
 import { useLinkPhase } from '../../model/link';
 import { logout } from '../../model/session';
 import { SecBlock, settingsHue } from './parts';
-import { ErrLine, RowShell, SettingRow, StateMark } from './rows';
+import { ErrLine, RowShell, StateMark } from './rows';
 import { groupOf } from './schema';
+import { TgRow } from './TgRow';
 
 /* 设置里的「账号」一组：一个账号，密码和通行密钥任选一种登录（ADR-0034）。从上到下三节、最下面一个钮：
    修改密码（三个密码框加一个钮，表单，不算设置的草稿）、通行密钥（列表：改名原地变输入框，删除要确认；添加要先再输一次密码）、
-   登录通知（普通的一项设置，走设置的保存，样子同别的输入框）、退出登录（直接退出，回到登录页，不要确认框）。
+   登录通知（点中栏的值弹出小面板选人，见 UserPopover.tsx）、退出登录（直接退出，回到登录页，不要确认框）。
    数据在 model/account.ts（通行密钥）、model/settings.ts（登录通知）；样式在 styles/settings.css（.ac-）。 */
 
 /* ---------- 修改密码 ---------- */
@@ -356,7 +357,7 @@ function NotifySection() {
     <SecBlock title={sec.title}>
       <div className="set-rows">
         {sec.fields.map((f) => (
-          <SettingRow key={f.name} f={f} />
+          <TgRow key={f.name} f={f} />
         ))}
       </div>
     </SecBlock>

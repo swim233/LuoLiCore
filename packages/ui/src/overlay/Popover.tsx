@@ -220,6 +220,10 @@ export type PopoverContentProps = Omit<BasePopover.Popup.Props, 'className'> &
     glide?: string;
     /** 长开的弹出框里头（钮那一行）画什么：不给就是钮里的东西再画一份；给了就整个换掉（箭头也要自己画）。没有用下拉钮时没有头，这个也不起作用 */
     head?: ReactNode;
+    /** 长开的弹出框：头和面一起变宽、变高，最后占整宽（高由 CSS 变量 --ll-dd-wide-h 定，不给就和钮一样高）。head 里可以放钮和能选的字，
+        点头不收起。head 按轨的大小排（从钮那么大长到整块头那么大），跟着 --ll-grow-s 变。往下开时头在 DOM 里排在内容后面（看着仍在上面），
+        焦点从内容里按 Tab 走得到头里的钮 */
+    headWide?: boolean;
   };
 
 const NO_REF = { current: null };
@@ -231,6 +235,7 @@ function PopoverPopup({
   children,
   ref,
   head,
+  headWide,
   passive,
   growOk,
   ...rest
@@ -270,16 +275,18 @@ function PopoverPopup({
       data-kind={face?.kind}
       data-size={face?.size}
       data-hot={grow && hot ? '' : undefined}
+      data-head-wide={grow && headWide ? '' : undefined}
       {...rest}
     >
       {grow ? (
         <>
           <i className="ll-grow-surf" aria-hidden="true" />
-          <GrowHead face={face} head={head} />
+          {!headWide && <GrowHead face={face} head={head} />}
           <div className="ll-popover-body ll-scrollbar" ref={setBody}>
             {glide && <i className="ll-glide" ref={setGlide} aria-hidden="true" />}
             {children}
           </div>
+          {headWide && <GrowHead face={face} head={head} wide />}
         </>
       ) : (
         <>

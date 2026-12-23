@@ -369,57 +369,6 @@
 .st-words {
   min-width: 0;
 }
-.st-ids {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ll-space-8);
-}
-.st-ids-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--ll-space-2);
-}
-.st-id {
-  display: grid;
-  grid-template-columns: minmax(0, 8em) minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--ll-space-12);
-  min-height: var(--ll-ctl-h-lg);
-  padding: 0 var(--ll-space-2) 0 var(--ll-space-12);
-}
-.st-id code {
-  overflow: hidden;
-  color: var(--ll-fg-2);
-  font: var(--ll-text-sm) var(--ll-font-mono);
-  text-overflow: ellipsis;
-}
-.st-id-name {
-  overflow: hidden;
-  color: var(--ll-fg);
-  font-size: var(--ll-text-md);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.st-id-name[data-unknown] {
-  color: var(--ll-fg-dim);
-}
-.st-ids-empty {
-  margin: 0;
-  color: var(--ll-fg-dim);
-  font-size: var(--ll-text-sm);
-}
-.st-id-add {
-  display: flex;
-  gap: var(--ll-space-8);
-}
-.st-id-add > .ll-input {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
 /* ---------- 工具与服务、运行信息 ---------- */
 .st-card {
   display: flex;

@@ -458,17 +458,25 @@ const DEFS: Def[] = [
     group: 'telegram',
     kind: 'ids',
     default: [],
-    initial: { value: ['-1001234500001', '-1001234500002', '-1001234500003'], source: 'env' },
+    // 读书会、星空观测站有会话；末一个没有
+    initial: { value: ['-1001288361001', '-1001288362002', '-1001234500003'], source: 'env' },
   },
   {
     name: 'LUOLI_TELEGRAM_USERS',
     group: 'telegram',
     kind: 'ids',
     default: [],
-    initial: { value: ['700000001', '700000009'], source: 'env' },
+    // 前两个发过言，700000008 只有私聊会话、没发过言，700000009 什么记录都没有
+    initial: { value: ['700000001', '700000002', '700000008', '700000009'], source: 'env' },
   },
   // owner：能用群里的 /compact、/clear 的用户 id，不要求在私聊白名单里；没填写时谁都不能用
-  { name: 'LUOLI_TELEGRAM_OWNER', group: 'telegram', kind: 'text', unset: true },
+  {
+    name: 'LUOLI_TELEGRAM_OWNER',
+    group: 'telegram',
+    kind: 'text',
+    unset: true,
+    initial: { value: '700000002', source: 'env' },
+  },
   // 登录通知（ADR-0034）：bot 私聊通知的用户 id，须在上面的私聊白名单里；没填写时不发
   { name: 'LUOLI_LOGIN_NOTIFY', group: 'account', kind: 'text', unset: true },
   {
@@ -653,9 +661,10 @@ const DEFS: Def[] = [
 
 /** 核心服务认得的会话：id → 名称（白名单里 id 旁边的名称；没有的显示「尚无会话」） */
 const NAMES: Record<string, string> = {
-  '-1001234500001': '星空观测站',
-  '-1001234500002': '读书会',
+  '-1001288361001': '读书会',
+  '-1001288362002': '星空观测站',
   '700000001': '小雨',
+  '700000008': '与 阿远 的私聊',
 };
 
 /* 只读的几样（形状照服务的 StartupItem、SettingsTool、SettingsService；值都是假的） */
@@ -1054,8 +1063,8 @@ export class MockSettings {
       const next = this.canonical(st.def, v);
       if (same(next, st.value)) continue;
       st.value = next;
-      // 没填写的项存成空串就是回到没填写（设置文件里不留）
-      st.source = st.def.unset && next === '' ? st.base.source : 'file';
+      // 没填写的项存成空串就是回到没填写（设置文件里不留）；环境变量给过值的，文件里得留着空串盖住它
+      st.source = st.def.unset && next === '' && st.base.source === 'default' ? 'default' : 'file';
       changed = true;
     }
     if (changed) {

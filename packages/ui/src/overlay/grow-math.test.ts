@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { luCss, offsetCss, positionerInContainer } from './grow-math';
+import { luCss, offsetCss, positionerInContainer, wideStart } from './grow-math';
 
 describe('「长开」里头补的位置差', () => {
   it('钮和头的位置各取整成 1/64 个设备像素的整数倍再取差（125% 缩放时一个单位是 1/80 css 像素）', () => {
@@ -9,6 +9,19 @@ describe('「长开」里头补的位置差', () => {
     expect(offsetCss(120.4, 99.9, dpr)).toBeCloseTo((1640 + 0.25) / 80, 12);
     expect(luCss(0, dpr)).toBeCloseTo(0.25 / (64 * dpr), 12);
     expect(luCss(-1, dpr)).toBeCloseTo(-1.25 / (64 * dpr), 12);
+  });
+});
+
+describe('整宽的头长开的起点', () => {
+  const head = { left: 100, right: 420, top: 50, bottom: 110 };
+  const trig = { width: 80, height: 28 };
+  it('横向照对齐方式贴头的左边、右边或正中', () => {
+    expect(wideStart(head, trig, 'start', 'bottom')).toEqual({ left: 100, top: 50 });
+    expect(wideStart(head, trig, 'end', 'bottom')).toEqual({ left: 340, top: 50 });
+    expect(wideStart(head, trig, 'center', 'bottom')).toEqual({ left: 220, top: 50 });
+  });
+  it('往上开时贴头的下边', () => {
+    expect(wideStart(head, trig, 'end', 'top')).toEqual({ left: 340, top: 82 });
   });
 });
 

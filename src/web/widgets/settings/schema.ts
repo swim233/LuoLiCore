@@ -312,14 +312,10 @@ export const GROUPS: GroupDef[] = [
           {
             name: 'LUOLI_TELEGRAM_CHATS',
             label: '允许的群',
-            placeholder: '群 id，例如 -1001234500004',
-            wide: true,
           },
           {
             name: 'LUOLI_TELEGRAM_USERS',
             label: '允许私聊的用户',
-            placeholder: '用户 id，例如 700000002',
-            wide: true,
           },
         ],
       },
@@ -329,9 +325,8 @@ export const GROUPS: GroupDef[] = [
         fields: [
           {
             name: 'LUOLI_TELEGRAM_OWNER',
-            label: 'owner',
-            desc: '仅此用户可使用群内的 /compact、/clear，以及插件标明仅限 owner 的指令。未填写时无人可用。',
-            placeholder: '用户 id，例如 700000002',
+            label: '所有者',
+            desc: '设定后该用户拥有最高权限，允许执行所有操作，请谨慎操作。',
           },
         ],
       },
@@ -476,16 +471,28 @@ export const HISTORY_FIELDS: FieldDef[] = [
   { name: 'LUOLI_EMBEDDING_DOCUMENT_PREFIX', label: '文档前缀', mono: true },
 ];
 
-/** Telegram 里点开才能改的四项：中栏一行概况，编辑控件在右栏 */
+/** 填用户 id 的三项：中栏的概况写头像和名字，不手填，从发过言的用户里选 */
+export const USER_PICK = new Set([
+  'LUOLI_TELEGRAM_USERS',
+  'LUOLI_TELEGRAM_OWNER',
+  'LUOLI_LOGIN_NOTIFY',
+]);
+
+/** 其中只选一个人的两项：点中栏的值弹出小面板，不开右栏 */
+export const SINGLE_PICK = new Set(['LUOLI_TELEGRAM_OWNER', 'LUOLI_LOGIN_NOTIFY']);
+
+/** 点开才能改的项（Telegram 的几项和登录通知）：中栏一行概况，编辑控件在右栏 */
 export const TG_PICK = new Set([
   'LUOLI_TELEGRAM_CHATS',
   'LUOLI_TELEGRAM_USERS',
+  'LUOLI_TELEGRAM_OWNER',
+  'LUOLI_LOGIN_NOTIFY',
   'LUOLI_WAKE_WORDS',
   'LUOLI_TELEGRAM_ERROR_TEXT',
 ]);
 
 /**
- * 这一项的控件在右栏里（Telegram 的四项；工具、服务的参数和限制；核心服务自己的组带的设置项）：
+ * 这一项的控件在右栏里（Telegram 的几项、登录通知；工具、服务的参数和限制；核心服务自己的组带的设置项）：
  * 存的时候控件旁边只有一个转圈，存好以后出底部的提示条（带撤销），没存进去的原因写在这一行下面，行上不写状态
  */
 export const inDetailColumn = (name: string, item: { owner?: unknown } | undefined): boolean =>

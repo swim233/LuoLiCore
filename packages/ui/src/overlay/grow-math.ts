@@ -18,6 +18,22 @@ export function luCss(n: number, dpr: number): number {
 export function offsetCss(trig: number, head: number, dpr: number): number {
   return luCss(Math.round(trig * dpr * 64) - Math.round(head * dpr * 64), dpr);
 }
+/** 整宽的头（headWide）在版面里不动，长开的起点（钮那么大的一块）该贴着它的哪一角：横向照对齐方式，纵向照朝向（往上开时贴下边）。
+    头和钮都是 getBoundingClientRect 量的，返回那一块的左上角 */
+export function wideStart(
+  head: { left: number; right: number; top: number; bottom: number },
+  trig: { width: number; height: number },
+  align: string | undefined,
+  side: string | undefined,
+): { left: number; top: number } {
+  const left =
+    align === 'end'
+      ? head.right - trig.width
+      : align === 'center'
+        ? (head.left + head.right - trig.width) / 2
+        : head.left;
+  return { left, top: side === 'top' ? head.bottom - trig.height : head.top };
+}
 /** 浮层用 container 放在别的元素里时，给 Positioner 的行内样式（Menu、Popover、Select 的内容用；没放在别的元素里、container 是 ref 而里面还没有元素、或自己给了 positionMethod: 'fixed' 时不加）。
     Base UI 在位置算好之前把 Positioner 写成 position: fixed、第一次算位置时也就按 fixed 算：floating-ui 对 fixed 的元素认窗口为定位的参照，
     算出来的是按页面起点的坐标；算好以后 Positioner 变成 absolute，坐标却没变，浮层在那个元素里的第一帧就是错的（实测差几百像素），

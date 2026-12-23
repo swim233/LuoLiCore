@@ -12,7 +12,9 @@ export const isValueItem = (item: SettingItem | undefined): item is ValueItem =>
 export const TIMEZONE = 'LUOLI_TIMEZONE';
 export const LOGIN_NOTIFY = 'LUOLI_LOGIN_NOTIFY';
 export const OWNER = 'LUOLI_TELEGRAM_OWNER';
-/** 登录通知的用户须在这一项（允许私聊的用户）里 */
+/** 允许的群 */
+export const CHATS = 'LUOLI_TELEGRAM_CHATS';
+/** 允许私聊的用户；登录通知的用户须在这一项里 */
 export const PRIVATE_USERS = 'LUOLI_TELEGRAM_USERS';
 
 /** 两项之间有先后约束的设置：等待合并不能大于最长等待 */
@@ -229,24 +231,5 @@ export function restoredValue(item: SettingItem | undefined): SettingValue | und
 
 /* ---------- 白名单 ---------- */
 
-/** 加一个 id：整理、查是不是数字、是不是已经在了；空的不算（什么都不做） */
-export function addId(
-  list: readonly string[],
-  raw: string,
-): { ok: true; list: string[] } | { ok: false; code: 'empty' | 'nan' | 'dup' } {
-  const id = raw.trim();
-  if (!id) return { ok: false, code: 'empty' };
-  if (!/^-?\d+$/.test(id)) return { ok: false, code: 'nan' };
-  if (list.includes(id)) return { ok: false, code: 'dup' };
-  return { ok: true, list: [...list, id] };
-}
-
 export const removeId = (list: readonly string[], id: string): string[] =>
   list.filter((x) => x !== id);
-
-/** 加 id 时红字的写法 */
-export const addIdText = (code: 'nan' | 'dup'): string => problemText({ code }, '');
-
-/** 白名单里一行的名称：核心服务认得的写名称，不认得的（还没有它的会话）写这一句 */
-export const idName = (names: Readonly<Record<string, string>> | undefined, id: string): string =>
-  names?.[id] ?? '尚无会话';
