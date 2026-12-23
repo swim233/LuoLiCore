@@ -57,7 +57,7 @@ describe('备份', () => {
     const data = tempDir();
     const elsewhere = tempDir();
     const to = join(tempDir(), 'backups');
-    for (const name of ['luoli', 'web', 'feeds', 'workers'])
+    for (const name of ['luoli', 'web', 'feeds', 'workers', 'location'])
       liveDatabase(join(data, `${name}.db`), name);
     writeFileSync(join(data, 'settings.json'), '{"LUOLI_NAME":"小璃"}');
     mkdirSync(join(data, 'prompts'));
@@ -90,6 +90,7 @@ describe('备份', () => {
         'web.db',
         'feeds.db',
         'workers.db',
+        'location.db',
         'settings.json',
         'prompts/',
         'plugins/',
@@ -100,6 +101,7 @@ describe('备份', () => {
     });
     expect(readdirSync(dir).sort()).toEqual([
       'feeds.db',
+      'location.db',
       'luoli.db',
       'persona.md',
       'plugins',
@@ -111,6 +113,7 @@ describe('备份', () => {
     expect(rows(join(dir, 'luoli.db'))).toEqual(['luoli']);
     expect(rows(join(dir, 'feeds.db'))).toEqual(['feeds']);
     expect(rows(join(dir, 'workers.db'))).toEqual(['workers']);
+    expect(rows(join(dir, 'location.db'))).toEqual(['location']);
     expect(readFileSync(join(dir, 'settings.json'), 'utf8')).toBe('{"LUOLI_NAME":"小璃"}');
     expect(readFileSync(join(dir, 'prompts', 'summary.md'), 'utf8')).toBe('改过的摘要提示词');
     expect(readFileSync(join(dir, 'plugins', 'package.json'), 'utf8')).toBe('{"type":"module"}');
@@ -144,6 +147,7 @@ describe('备份', () => {
       'web.db',
       'feeds.db',
       'workers.db',
+      'location.db',
       'settings.json',
       'prompts/',
       'plugins/',
@@ -158,7 +162,7 @@ describe('备份', () => {
     const names = (extra: Record<string, string>) =>
       backupSources({ ...env, ...extra }).map((source) => source.path);
 
-    expect(names({})).toHaveLength(7);
+    expect(names({})).toHaveLength(8);
     expect(names({ LUOLI_PROMPT: '' })).toEqual(names({}));
     expect(names({ LUOLI_PROMPT: 'data/persona.md' }).at(-1)).toBe('data/persona.md');
 
@@ -218,6 +222,7 @@ describe('备份', () => {
       '/srv/luoli/data/web.db',
       '/srv/luoli/data/feeds.db',
       '/srv/luoli/data/workers.db',
+      '/srv/luoli/data/location.db',
       '/srv/luoli/data/settings.json',
       '/srv/luoli/data/prompts',
       '/srv/luoli/data/plugins',
@@ -228,6 +233,7 @@ describe('备份', () => {
         LUOLI_WEB_DB: '/b/web.db',
         LUOLI_FEEDS_DB: '/c/feeds.db',
         LUOLI_WORKERS_DB: '/f/workers.db',
+        LUOLI_LOCATION_DB: '/g/location.db',
         LUOLI_SETTINGS_FILE: '/d/settings.json',
         LUOLI_PROMPT: '/e/persona.md',
       }).map((source) => source.path),
@@ -236,6 +242,7 @@ describe('备份', () => {
       '/b/web.db',
       '/c/feeds.db',
       '/f/workers.db',
+      '/g/location.db',
       '/d/settings.json',
       '/a/prompts',
       '/a/plugins',

@@ -6,6 +6,7 @@ import {
   cliTokenPathOf,
   dataPaths,
   feedsDbPathOf,
+  locationDbPathOf,
   workerFilesDirOf,
   workersDbPathOf,
   promptsDirOf,
@@ -77,11 +78,14 @@ export type ServerConfig = {
    * dbPath：网页面板自己的状态（已读位置、网页和 CLI 会话的标题）存在这个 SQLite 文件里，LUOLI_WEB_DB，
    * 默认为数据库所在目录下的 web.db。
    * publicUrl：公网地址（ADR-0034），LUOLI_PUBLIC_URL；没设时没有，只认本机来的请求。
+   * locationDbPath：位置（ADR-0041）的 SQLite 文件，LUOLI_LOCATION_DB，默认为数据库所在目录下的 location.db；手机上报
+   * 从网页的接口进来，所以也只在开网页服务时打开。
    * cliTokenPath：CLI 的令牌文件，数据库所在目录下的 cli-token（ADR-0034），每次启动时写一个新的
    */
   web?: {
     port: number;
     dbPath: string;
+    locationDbPath: string;
     publicUrl?: PublicUrl;
     cliTokenPath: string;
   };
@@ -288,6 +292,7 @@ export function parseServerConfig(
   const webDbPath = webDbPathOf(env);
   const feedsDbPath = feedsDbPathOf(env);
   const workersDbPath = workersDbPathOf(env);
+  const locationDbPath = locationDbPathOf(env);
   const searchDbPath = env.LUOLI_SEARCH_DB || join(dirname(dbPath), 'search.db');
   const config: ServerConfig = {
     dbPath,
@@ -300,6 +305,7 @@ export function parseServerConfig(
       ? {
           port: web.port,
           dbPath: webDbPath,
+          locationDbPath,
           ...(publicUrl ? { publicUrl } : {}),
           cliTokenPath: cliTokenPathOf(env),
         }
@@ -328,6 +334,7 @@ export function parseServerConfig(
     ...(config.web ? [{ name: 'LUOLI_WEB_DB', value: resolve(webDbPath) }] : []),
     { name: 'LUOLI_FEEDS_DB', value: resolve(feedsDbPath) },
     { name: 'LUOLI_WORKERS_DB', value: resolve(workersDbPath) },
+    ...(config.web ? [{ name: 'LUOLI_LOCATION_DB', value: resolve(locationDbPath) }] : []),
     { name: 'LUOLI_SEARCH_DB', value: resolve(searchDbPath) },
     { name: 'LUOLI_SETTINGS_FILE', value: resolve(settingsPath) },
   ];
@@ -356,6 +363,7 @@ export const startupItemNames: readonly string[] = [
   'LUOLI_WEB_DB',
   'LUOLI_FEEDS_DB',
   'LUOLI_WORKERS_DB',
+  'LUOLI_LOCATION_DB',
   'LUOLI_SEARCH_DB',
   'LUOLI_SETTINGS_FILE',
 ];

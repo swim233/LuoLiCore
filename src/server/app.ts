@@ -17,6 +17,8 @@ import {
 } from './api.js';
 import type { Chats } from './chat.js';
 import type { Events } from './events.js';
+import { locationRoutes } from './location/api.js';
+import type { LocationService } from './location/service.js';
 import { logRoutes } from './logs/api.js';
 import type { LogSource } from './logs/read.js';
 import { memoryRoutes, type MemoriesApi } from './memories/api.js';
@@ -42,6 +44,7 @@ import type { Views } from './views.js';
  * - 对话（发消息、重试、中止）：见 api.ts 的 chatRoutes；取消任务：taskRoutes；worker 的详情、中止：workerRoutes；上传图片：见 upload.ts；
  * - 设置：见 api.ts 的 settingsRoutes；提示词：promptRoutes；
  * - 记忆：见 memories/api.ts；合并记忆、撤销：见 memories/sharing-api.ts；
+ * - 位置（安卓 app 用）：见 location/api.ts；
  * - 读日志：见 logs/api.ts；
  * - 插件的指令（CLI 用）：见 plugin-host/routes.ts；
  * - /api/ 下其余的路径：404 与 JSON；
@@ -63,6 +66,7 @@ export function createApp({
   settings,
   prompts,
   memories,
+  location,
   logs,
   commands,
   chatHeartbeat,
@@ -94,6 +98,8 @@ export function createApp({
   prompts?: PromptsApi;
   /** 记忆的接口（ADR-0019）；不给时没有 */
   memories?: MemoriesApi;
+  /** 位置的接口（ADR-0041）和核心服务是不是正在退出；不给时没有 */
+  location?: { service: LocationService; closing: () => boolean };
   /** 读日志的接口；不给时没有 */
   logs?: LogSource;
   /** 插件的指令（ADR-0030）和核心服务是不是正在退出；不给时没有指令的接口 */
@@ -129,6 +135,7 @@ export function createApp({
     app.route('/api', memoryRoutes(memories));
     app.route('/api', memorySharingRoutes(memories));
   }
+  if (location) app.route('/api', locationRoutes(location));
   if (logs) app.route('/api', logRoutes(logs));
   if (commands) app.route('/api', commandRoutes(commands));
   app.all('/api', (c) => c.json({ error: '没有这个接口' }, 404));

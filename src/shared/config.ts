@@ -41,6 +41,14 @@ export function workersDbPathOf(env: Env): string {
 }
 
 /**
+ * 位置的数据库 location.db：LUOLI_LOCATION_DB，默认在主库所在目录下。核心服务和备份脚本共用这一份算法（空字符串按
+ * 未设置处理）
+ */
+export function locationDbPathOf(env: Env): string {
+  return env.LUOLI_LOCATION_DB || join(dirname(dataPaths(env).dbPath), 'location.db');
+}
+
+/**
  * worker 存的文件：主库所在目录下的 worker-files/，不另设环境变量
  */
 export function workerFilesDirOf(env: Env): string {

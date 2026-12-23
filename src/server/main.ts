@@ -34,6 +34,8 @@ import { createGistQueue } from './gists/queue.js';
 import { createGists, type Gists } from './gists/service.js';
 import { hostname, listen, type Listener } from './listen.js';
 import { createLive } from './live.js';
+import { openLocationDb, type LocationDb } from './location/location-db.js';
+import { createLocationService } from './location/service.js';
 import { openFeedsDb, type FeedsDb } from './feeds-db.js';
 import { createMemoryMerging, mergeNotifier, startMemoryMergeSchedule } from './memories/merge.js';
 import { startBackupPruning } from './memories/prune.js';
@@ -569,6 +571,21 @@ if (config.web) {
     process.exit(1);
   }
 }
+// 位置的 location.db（ADR-0041）：手机上报从网页的接口进来，也只在开网页服务时打开；打不开时退出
+let locationDb: LocationDb | undefined;
+if (config.web) {
+  const { locationDbPath } = config.web;
+  try {
+    mkdirSync(dirname(locationDbPath), { recursive: true });
+    locationDb = openLocationDb(locationDbPath);
+  } catch (error) {
+    console.error(`打开 location.db 失败（${locationDbPath}）：${(error as Error).message}`);
+    webState?.close();
+    await requestLogging.close();
+    storage.close();
+    process.exit(1);
+  }
+}
 
 let telegram: Awaited<ReturnType<typeof startTelegram>> | undefined;
 
@@ -615,6 +632,14 @@ const events = config.web
       logger,
     })
   : undefined;
+// 位置：收下手机上报的点，管标记的地点和上报的间隔
+const location =
+  locationDb &&
+  createLocationService({
+    db: locationDb,
+    notify: () => events?.broadcast('location', {}),
+    logger,
+  });
 // 白名单里 id 的名称：Telegram 会话的标题，用到时现读
 const names = () => telegramNames(storage, logger);
 // 改了插件的项（ADR-0023）：工具箱照当时的设置重新算服务和工具的安装情况，监听的引擎把刚装上的服务的
@@ -899,6 +924,8 @@ async function fail(message: string, web?: { events: Events; listener: Listener 
   await Promise.all([captioner.close(), titles?.close(), gists?.close()]);
   avatars?.close();
   webState?.close();
+  location?.stop();
+  locationDb?.close();
   await closeServices();
   await requestLogging.close();
   storage.close();
@@ -1032,6 +1059,7 @@ if (config.web && events && views && webState) {
       exists: (conversationId) => views.hasConversation(conversationId),
       closing: () => stopping,
     },
+    ...(location ? { location: { service: location, closing: () => stopping } } : {}),
     logs: { file: logFile, redact },
     // 插件的指令（CLI 用）
     commands: {
@@ -1056,6 +1084,8 @@ if (config.web && events && views && webState) {
     );
   }
   logger.info({ port }, 'web.start');
+  // 位置满 30 天的点清一次，之后每天清一次；改过的上报间隔接着等它到时。放在连 Telegram 之前：连不上时那里会一直等
+  location?.start();
 }
 
 if (config.telegram) {
@@ -1164,6 +1194,8 @@ const stop = async () => {
   await web?.listener.close();
   await avatars?.settled();
   webState?.close();
+  location?.stop();
+  locationDb?.close();
   // 插件：会话都关了，不会再有工具调用；不再重新加载，卸载全部插件（关掉它们的请求器等）
   pluginWatcher?.close();
   await host.dispose();

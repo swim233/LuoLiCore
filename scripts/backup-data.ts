@@ -14,6 +14,7 @@ import {
   dataPaths,
   dataPluginsDirOf,
   feedsDbPathOf,
+  locationDbPathOf,
   promptsDirOf,
   webDbPathOf,
   workersDbPathOf,
@@ -21,8 +22,8 @@ import {
 } from '../src/shared/config.js';
 import { settingsFilePath } from '../src/server/settings/file.js';
 
-// 每天的备份（ADR-0034）：用 SQLite 的在线备份拷主库、web.db、feeds.db、workers.db，再拷设置文件、数据目录的 prompts/
-// 和 plugins/、人设文件（LUOLI_PROMPT 指向的；没设时用的是仓库里的，不用备份），放进备份目录下以时间命名的一个子目录；
+// 每天的备份（ADR-0034）：用 SQLite 的在线备份拷主库、web.db、feeds.db、workers.db、location.db，再拷设置文件、数据目录的
+// prompts/ 和 plugins/、人设文件（LUOLI_PROMPT 指向的；没设时用的是仓库里的，不用备份），放进备份目录下以时间命名的一个子目录；
 // 超过保留天数的子目录删掉。requests.db（最大、只是记录）、search.db（能从主库重建）、文件目录和
 // worker 存的文件不备份（用户定的）。
 // 核心服务开着时也能备份：在线备份读的是一个一致的快照，不挡核心服务写。每个库拷完用 quick_check 查一遍，再改成
@@ -56,6 +57,7 @@ export function backupSources(env: Env): Array<{ path: string; kind: 'sqlite' | 
     { path: webDbPathOf(env), kind: 'sqlite' },
     { path: feedsDbPathOf(env), kind: 'sqlite' },
     { path: workersDbPathOf(env), kind: 'sqlite' },
+    { path: locationDbPathOf(env), kind: 'sqlite' },
     { path: settingsFilePath(env), kind: 'file' },
     // 面板里改过的提示词（覆盖目录）、数据目录的插件
     { path: promptsDirOf(env), kind: 'dir' },

@@ -1990,6 +1990,82 @@ export type GroupCard = {
   firstAt?: string;
 };
 
+// ─── 位置（ADR-0041）─────────────────────────────────────────────────────
+// 给安卓 app 用，都要登录。坐标一律是 WGS-84（手机给的就是），接高德时再换算。
+// - GET    /api/location               LocationResponse
+// - POST   /api/location/points        LocationPointsRequest → LocationPointsResponse
+// - DELETE /api/location/points        清空上报过的点，地点和间隔不动，204
+// - DELETE /api/location/interval      恢复默认的间隔，204
+// - POST   /api/location/places        LocationPlaceRequest → LocationPlace
+// - PUT    /api/location/places/:id    LocationPlaceRequest → LocationPlace，整个换掉
+// - DELETE /api/location/places/:id    记着它的点留着，只是不再指向它，204
+// 增、改、删地点不成时是 LocationPlaceErrorResponse，别的出错是 ErrorResponse；正在退出时写的几个回 503
+
+/** 为什么上报：scheduled 到时间了，enter 进入、leave 离开标记的地点，requested 现取 */
+export type LocationReason = 'scheduled' | 'enter' | 'leave' | 'requested';
+
+/** 上报的一个点 */
+export type LocationPoint = {
+  /** 手机生成的，最多 100 个字符。见过的不再记，所以没收到回应时能整批重发 */
+  id: string;
+  /** 手机取得位置的时间（ISO，带时差或 Z），不是发出的时间 */
+  at: string;
+  latitude: number;
+  longitude: number;
+  /** 精度（米） */
+  accuracy: number;
+} & (
+  | { reason: Exclude<LocationReason, 'enter' | 'leave'> }
+  | {
+      reason: Extract<LocationReason, 'enter' | 'leave'>;
+      /** 进入、离开的是哪个地点（LocationPlace 的 id）。已经删掉的也收，记下时不指向它 */
+      placeId: string;
+    }
+);
+
+/** 一批 1 到 500 个，先后不限。有一个比现在晚 5 分钟以上就整批不收，400 */
+export type LocationPointsRequest = { points: LocationPoint[] };
+
+/** 收下了几个：这一批的全部，含见过的，和早于 30 天、没有存的。手机可以把它们从待发的里去掉 */
+export type LocationPointsResponse = { received: number };
+
+/** 一个标记的地点 */
+export type LocationPlace = {
+  id: string;
+  /** 1 到 30 个字，首尾没有空白，不和别的地点重名 */
+  name: string;
+  latitude: number;
+  longitude: number;
+  /** 半径（米），100 到 1000 */
+  radius: number;
+  /** 那里的 Wi-Fi 的名字，可以没有 */
+  wifi: string[];
+  /** 是常住的地点（可以有几个） */
+  resident: boolean;
+};
+
+/** 增、改一个地点。没给的：半径 150 米，没有 Wi-Fi，不是常住的；改的时候也这样，不沿用原来的 */
+export type LocationPlaceRequest = Pick<LocationPlace, 'name' | 'latitude' | 'longitude'> &
+  Partial<Pick<LocationPlace, 'radius' | 'wifi' | 'resident'>>;
+
+/** duplicate 重名（409）；full 已有 100 个（409）；missing 没有这个地点（404） */
+export type LocationPlaceErrorCode = 'duplicate' | 'full' | 'missing';
+export type LocationPlaceErrorResponse = { code: LocationPlaceErrorCode; error: string };
+
+export type LocationResponse = {
+  /** 现在多少分钟上报一次。until（ISO）、by（谁改的）改过、还没到恢复的时候才有 */
+  interval: { minutes: number; until?: string; by?: 'assistant' | 'user' };
+  /** 按标记的先后 */
+  places: LocationPlace[];
+  /**
+   * 最近一个点，照取得的时间算；一个都没有时为 null。placeId 是那时在哪个标记的地点里，不在时为 null。不带坐标
+   */
+  last: { at: string; accuracy: number; placeId: string | null } | null;
+};
+
+/** SSE 的 location 事件：间隔（含到时恢复的那一刻）、标记的地点变了，不带内容，收到的重新取。来了新的点不推 */
+export type LocationEvent = Record<string, never>;
+
 // ─── SSE ────────────────────────────────────────────────────────────────
 
 /** SSE 的 message 事件 */
@@ -2059,6 +2135,8 @@ export type ServerEvents = {
    * 换上。hello 不带，看图层打开时取的 ImageDetail 里有当时的状态
    */
   'image-description': ImageDescriptionEvent;
+  /** 上报的间隔、标记的地点变了，见 LocationEvent */
+  location: LocationEvent;
 };
 
 /**

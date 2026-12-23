@@ -68,6 +68,8 @@ import { createToolBox, createToolCatalog, type ToolBox, type ToolCatalog } from
 import { createGistQueue } from './gists/queue.js';
 import { createGists, type Gists } from './gists/service.js';
 import { createLive } from './live.js';
+import { openLocationDb, type LocationDb } from './location/location-db.js';
+import { createLocationService } from './location/service.js';
 import { observeStorage } from './observed-storage.js';
 import { createPromptStore } from './prompts.js';
 import { relayChanges } from './relay.js';
@@ -315,6 +317,7 @@ export async function testService({
   history,
   workersDb = openWorkersDb(':memory:'),
   workerFilesDir = '/dev/null/worker-files',
+  locationDb = openLocationDb(':memory:'),
 }: {
   storage?: Storage;
   fileStore?: FileStore;
@@ -358,7 +361,9 @@ export async function testService({
   workersDb?: WorkersDb;
   /** worker 存的文件放在哪里；没给时存不进去（保存失败） */
   workerFilesDir?: string;
-  /** 任务服务、worker 那一层的时钟（测试里用假的） */
+  /** 位置（ADR-0041）的 location.db，默认在内存里；返回的 location 是那一层，测试里调 location.start() */
+  locationDb?: LocationDb;
+  /** 任务服务、worker、位置那几层的时钟（测试里用假的） */
   clock?: Clock;
   /** 监听（ADR-0014）：服务层与 feeds.db */
   monitors?: { layer: ServiceLayer; feeds: FeedsDb };
@@ -663,6 +668,12 @@ export async function testService({
     lastReply: () => live.lastReply,
   });
   const statusOf = status ?? service.status;
+  const location = createLocationService({
+    db: locationDb,
+    notify: () => events.broadcast('location', {}),
+    logger,
+    clock,
+  });
   const relay = relayChanges({ views, events, logger });
   const observed = observeStorage(storage, (change) => {
     relay.onChange(change);
@@ -1052,6 +1063,7 @@ export async function testService({
       exists: (conversationId) => views.hasConversation(conversationId),
       closing: () => leaving,
     },
+    location: { service: location, closing: () => leaving },
     ...(commands
       ? {
           commands: {
@@ -1121,9 +1133,11 @@ export async function testService({
     workers,
     /** 给了 gists 时的那一层；start 由测试调，测试结束时关掉 */
     gists,
+    /** 位置的那一层；start 由测试调 */
+    location,
     /** 给了 captions 时：照启动时的做法补写全部会话当前段里缺描述的图 */
     backfillCaptions: backfillAll,
-    /** 当作核心服务开始退出了（设置的修改、提示词的保存、记忆的写入回 503） */
+    /** 当作核心服务开始退出了（设置的修改、提示词的保存、记忆和位置的写入回 503） */
     closing: () => {
       leaving = true;
     },

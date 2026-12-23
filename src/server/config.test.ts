@@ -107,7 +107,12 @@ describe('洛璃服务的配置', () => {
       promptsDir: 'data/prompts',
       requestsDbPath: 'data/requests.db',
       telegram: undefined,
-      web: { port: 7310, dbPath: 'data/web.db', cliTokenPath: 'data/cli-token' },
+      web: {
+        port: 7310,
+        dbPath: 'data/web.db',
+        locationDbPath: 'data/location.db',
+        cliTokenPath: 'data/cli-token',
+      },
       feedsDbPath: 'data/feeds.db',
       workersDbPath: 'data/workers.db',
       workerFilesDir: 'data/worker-files',
@@ -139,6 +144,16 @@ describe('洛璃服务的配置', () => {
     expect(pathOf({ LUOLI_DB: '/srv/luoli/luoli.db' })).toBe('/srv/luoli/workers.db');
     expect(pathOf({ LUOLI_WORKERS_DB: '/tmp/workers.db' })).toBe('/tmp/workers.db');
     expect(pathOf({ LUOLI_WORKERS_DB: '' })).toBe('data/workers.db');
+  });
+
+  it('LUOLI_LOCATION_DB：位置的 location.db 的路径，默认在数据库所在目录下；空的按没设', () => {
+    const pathOf = (env: Record<string, string>) => {
+      const result = parse(env);
+      return result.ok ? result.config.web?.locationDbPath : undefined;
+    };
+    expect(pathOf({ LUOLI_DB: '/srv/luoli/luoli.db' })).toBe('/srv/luoli/location.db');
+    expect(pathOf({ LUOLI_LOCATION_DB: '/tmp/location.db' })).toBe('/tmp/location.db');
+    expect(pathOf({ LUOLI_LOCATION_DB: '' })).toBe('data/location.db');
   });
 
   it('LUOLI_SEARCH_DB：检索历史消息用的 search.db 的路径，默认在数据库所在目录下；空的按没设', () => {
@@ -173,6 +188,7 @@ describe('洛璃服务的配置', () => {
     expect(port.ok && port.config.web).toEqual({
       port: 8080,
       dbPath: 'data/web.db',
+      locationDbPath: 'data/location.db',
       cliTokenPath: 'data/cli-token',
     });
   });
@@ -794,6 +810,7 @@ describe('启动时读设置文件', () => {
       { name: 'LUOLI_WEB_DB', value: join(dir, 'web.db') },
       { name: 'LUOLI_FEEDS_DB', value: join(dir, 'feeds.db') },
       { name: 'LUOLI_WORKERS_DB', value: join(dir, 'workers.db') },
+      { name: 'LUOLI_LOCATION_DB', value: join(dir, 'location.db') },
       { name: 'LUOLI_SEARCH_DB', value: join(dir, 'search.db') },
       { name: 'LUOLI_SETTINGS_FILE', value: join(dir, 'settings.json') },
     ]);

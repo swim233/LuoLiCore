@@ -683,6 +683,7 @@ const STARTUP: StartupItem[] = [
   { name: 'LUOLI_WEB_DB', value: '/srv/luoli/data/web.db' },
   { name: 'LUOLI_FEEDS_DB', value: '/srv/luoli/data/feeds.db' },
   { name: 'LUOLI_WORKERS_DB', value: '/srv/luoli/data/workers.db' },
+  { name: 'LUOLI_LOCATION_DB', value: '/srv/luoli/data/location.db' },
   { name: 'LUOLI_SEARCH_DB', value: '/srv/luoli/data/search.db' },
   { name: 'LUOLI_SETTINGS_FILE', value: '/srv/luoli/data/settings.json' },
 ];

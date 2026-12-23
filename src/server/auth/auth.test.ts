@@ -198,6 +198,14 @@ describe('全部接口挡在登录后', () => {
     ['GET', '/api/conversations/c1/memories'],
     // 手动合并往事（ADR-0035）
     ['POST', '/api/conversations/c1/memories/merge', { headers: json, body: '{}' }],
+    // 位置（ADR-0041）
+    ['GET', '/api/location'],
+    ['POST', '/api/location/points', { headers: json, body: '{"points":[]}' }],
+    ['DELETE', '/api/location/points', { headers: json, body: '{}' }],
+    ['DELETE', '/api/location/interval', { headers: json, body: '{}' }],
+    ['POST', '/api/location/places', { headers: json, body: '{}' }],
+    ['PUT', '/api/location/places/p1', { headers: json, body: '{}' }],
+    ['DELETE', '/api/location/places/p1', { headers: json, body: '{}' }],
     ['POST', '/api/commands/ping', { headers: json, body: '{}' }],
     ['POST', '/api/conversations/c1/compact', { headers: json, body: '{}' }],
     ['POST', '/api/auth/password', { headers: json, body: '{}' }],
