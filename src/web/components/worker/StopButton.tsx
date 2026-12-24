@@ -1,4 +1,5 @@
 import { ConfirmButton } from '@luoli/ui/controls';
+import { focusWhileHeld } from '../../lib/held-key';
 import { stopWorker } from '../../model/workers';
 
 const FOCUSABLE = 'button:not(:disabled), [tabindex="0"]';
@@ -24,7 +25,7 @@ function neighbour(slot: Element) {
       if (!n.hasAttribute('data-gone')) return n.querySelector<HTMLElement>('.wk-item-main');
 }
 
-/** 确认以后这个钮就没了：用键盘按的，先把焦点交出去，不让它掉到页面上 */
+/** 确认以后这个钮就没了：用键盘按的，先把焦点交出去，不让它掉到页面上；回车可能还按着，接手的钮、折叠头不能被自动重复按下 */
 function handOff() {
   const at = document.activeElement;
   if (!at?.matches('.wk-stop:focus-visible')) return;
@@ -33,7 +34,7 @@ function handOff() {
     ? (neighbour(slot) ?? outside(slot.closest('.wk-now')!))
     : (at.closest('.wk-row')?.querySelector('summary') ??
       at.closest('.wk-dlg')?.querySelector<HTMLElement>('[aria-current="true"]'));
-  to?.focus();
+  if (to) focusWhileHeld(to);
 }
 
 /** 两次点击的「中止」 */

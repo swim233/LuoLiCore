@@ -16,7 +16,7 @@ import { convNameOf } from '../../model/conv-kind';
      scope 是「all」（任务全屏）时再加所在会话（点它去「会话」的全屏），是「conv」（已经在这个会话的右栏里）时不写所在会话；
    - TaskLastRun：监听任务「上次执行」的情况：检查的一到两行（执行失败的是出错色）、触发过几次（结束了的任务也写）；
    - TaskDescription：监听任务的描述原文（默认收着）；
-   - CancelTask：「取消任务」，危险的样子、要点两次，失败时在下面写原因；
+   - CancelTask：「取消任务」，危险的样子、要点两次，失败时写原因（钮还在写在钮上面，卸掉了出提示条）；
    - CheckBrief：行右边那一小格：监听任务检查的情况（「上次执行 21:38」、「尚未执行」、红色的「执行失败」、状态色的「条件成立」）。
    样式在 styles/task-parts.css。 */
 
@@ -111,9 +111,13 @@ export function TaskDescription({ task }: { task: TaskRow }) {
 
 const ERR_MS = 6000;
 
+/* 这一页里取消成功过的任务：切走又切回时钮是能点的，多发出去的那一个会回「任务已经结束了」，已经报过成功的不再报失败 */
+const cancelled = new Set<number>();
+
 /** 「取消任务」：第一次点变成「再点一次确认」，3 秒内再点才取消；取消中钮不能点，失败时在钮上面写原因（6 秒后收掉；全屏里钮在底栏，底栏往上长，钮的位置不动）。
     取消成功出提示条「已取消任务」，任务换成结束的样子（数据层里）。提示条在这里出，不留给用的地方：
-    卡片和会话右栏里取消以后任务马上离开列表，钮已经卸掉了，卸掉以后也照样出 */
+    卡片和会话右栏里取消以后任务马上离开列表，钮已经卸掉了，卸掉以后也照样出。
+    失败时钮已经卸掉了（切到别的任务、离开那一页）的，同一句用提示条出。用的地方换任务要换一个实例（按任务编号给 key） */
 export function CancelTask({ task }: { task: TaskRow }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -131,13 +135,18 @@ export function CancelTask({ task }: { task: TaskRow }) {
     setErr('');
     try {
       await getSource().cancelTask(task.id);
+      cancelled.add(task.id);
       toast('已取消任务');
       if (!alive.current) return;
       setBusy(false);
     } catch (e) {
-      if (!alive.current) return;
+      const why = e instanceof Error ? e.message : '取消失败';
+      if (!alive.current) {
+        if (!cancelled.has(task.id)) toast(`取消失败：${why}`, { tone: 'danger' });
+        return;
+      }
       setBusy(false);
-      setErr(e instanceof Error ? e.message : '取消失败');
+      setErr(why);
       clearTimeout(errTimer.current);
       errTimer.current = setTimeout(() => alive.current && setErr(''), ERR_MS);
     }

@@ -122,9 +122,10 @@ export function applyWorkers(running: WorkerRow[]) {
   const listed = new Set(running.map((r) => r.ref));
   for (const r of Object.values(workers.get().rows))
     if (isActive(r) && !listed.has(r.ref)) void confirmWorker(r.ref);
-  /* 开着的详情上一次没取到（或还在取）：连上了再取 */
-  const { ref, open } = workers.get().detail;
-  if (open && ref && (workers.get().errors[ref] || flights.has(ref))) void fetchDetail(ref);
+  /* 上一次没取到、或还在取的详情（详情窗开着的、时间线里展开的）：连上了再取。清理掉了的不取 */
+  const { errors, cleared } = workers.get();
+  for (const ref of new Set([...Object.keys(errors), ...flights.keys()]))
+    if (!cleared[ref]) void fetchDetail(ref);
 }
 
 /* 详情：同一个 worker 同时只取一次；上一次还没回来时又要取，回来以后再取一次 */

@@ -7,12 +7,23 @@ import { db } from '../../model/db';
 import { WORKER_STATE, stepBrief, workerElapsed } from '../../model/worker-rules';
 import { closeWorker, isActive, newerOf, useWorkerDetail, useWorkers } from '../../model/workers';
 import type { WorkerDetail, WorkerStep } from '../../../server/types';
+import { Catch } from '../ErrorBoundary';
 import { StopButton } from './StopButton';
 import { Conclusion, Files, Instructions, StepBody, StepMark } from './WorkerParts';
 
 /* worker 的详情窗（库的对话框）：上面是状态、用时、步数、编号和「中止」；下面两栏，左边是工作说明、各步、结论、保存的文件，右边是选中的那一项。
-   两栏各自滚。开着时 worker 还在做：步数跟着长，两栏都还没动过时跟到最新一步；点过、滚过以后停在选中的那一步 */
+   两栏各自滚。开着时 worker 还在做：步数跟着长，两栏都还没动过时跟到最新一步；点过、滚过以后停在选中的那一步。
+   整个页面一个，挂在最外面；出错时只收起它，下次点开重新画 */
 export function WorkerDialog() {
+  const open = useWorkers((s) => s.detail.open);
+  return (
+    <Catch at="worker-dlg" resetKey={open} onError={closeWorker}>
+      <Win />
+    </Catch>
+  );
+}
+
+function Win() {
   const { ref, open } = useWorkers((s) => s.detail);
   const { detail, error } = useWorkerDetail(ref, open);
   return (

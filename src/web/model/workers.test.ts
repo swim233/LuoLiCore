@@ -143,15 +143,31 @@ describe('详情', () => {
     expect(status('#1')).toBeUndefined();
   });
 
-  it('开着的详情没取到：连上以后再取一次', async () => {
-    api.worker.mockRejectedValueOnce(new ApiError('与核心服务的连接中断', 0));
-    openWorker('#1');
-    await fetchDetail('#1');
-    api.worker.mockResolvedValue(detail('#1', { status: 'completed' }));
+  it('没取到、还在取的详情（详情窗开着的、时间线里展开的）：连上以后再取一次，清理掉了的不取', async () => {
+    const down = new ApiError('与核心服务的连接中断', 0);
+    api.worker.mockRejectedValue(down);
+    // 时间线里展开的：结束了、早就从「此刻」收走了的
+    putWorker(row('#fold', { status: 'completed' }));
+    await fetchDetail('#fold');
+    openWorker('#open');
+    await fetchDetail('#open');
+    // 先是没取到，后来核心服务说没有
+    await fetchDetail('#gone');
+    api.worker.mockRejectedValueOnce(new ApiError('未找到此 worker', 404));
+    await fetchDetail('#gone');
+    let fail!: (e: Error) => void;
+    api.worker.mockReturnValueOnce(new Promise((_, r) => (fail = r)));
+    void fetchDetail('#slow');
+
+    api.worker.mockClear();
+    api.worker.mockImplementation(async (ref: string) => detail(ref, { status: 'completed' }));
     applyWorkers([]);
+    fail(down);
     await settle();
-    expect(workers.get().details['#1']).toBeDefined();
-    expect(workers.get().errors['#1']).toBeUndefined();
+    expect(api.worker.mock.calls.map(([ref]) => ref).sort()).toEqual(['#fold', '#open', '#slow']);
+    expect(Object.keys(workers.get().details).sort()).toEqual(['#fold', '#open', '#slow']);
+    expect(workers.get().errors['#fold']).toBeUndefined();
+    expect(workers.get().leaving).toEqual({});
   });
 });
 

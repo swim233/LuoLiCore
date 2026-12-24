@@ -5,6 +5,7 @@ import { Button, Empty, IconButton } from '@luoli/ui/controls';
 import { IconMin } from '@luoli/ui/icons';
 import { toast } from '@luoli/ui/overlay';
 import { devSlot } from '../lib/dev-slot';
+import { focusWhileHeld, ignoreRepeat } from '../lib/held-key';
 import { closePop } from '../state/now-pop';
 import type { WidgetDef } from '../widgets/types';
 import { MOON_PATH } from './badge/geometry';
@@ -30,16 +31,6 @@ const PANEL_TEXT = {
 };
 const AGAIN_NOTE =
   '重新加载后仍然出错。刷新页面会丢失未发送的消息和未保存的设置，并中止正在生成的回复。';
-
-/* 按住回车、空格的自动重复不按下任何钮 */
-const ignoreRepeat = (e: { repeat: boolean; key: string; preventDefault(): void }) => {
-  if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
-};
-
-/* 只拦按在这个元素自己身上的：它可能是整个全屏窗口，里面输入框的自动重复要照常 */
-function ignoreOwnRepeat(e: KeyboardEvent) {
-  if (e.target === e.currentTarget) ignoreRepeat(e);
-}
 
 /* 开发模式的抛错开关（dev/crash.tsx），正式构建里没有 */
 const probe = (at: string) => devSlot.crash && <devSlot.crash.Probe at={at} />;
@@ -108,16 +99,8 @@ export class ErrorBoundary extends Component<Props, State> {
     const to = el?.matches('[tabindex]')
       ? el
       : el?.querySelector('.dk-btns > :last-child, #top-status .sb-hit');
-    if (!(to instanceof HTMLElement)) return;
     /* 回车可能还按着，接着的自动重复不能按下刚拿到焦点的钮 */
-    const release = (e: KeyboardEvent) => {
-      if (e.key !== 'Enter' && e.key !== ' ') return;
-      to.removeEventListener('keydown', ignoreOwnRepeat);
-      to.removeEventListener('keyup', release);
-    };
-    to.addEventListener('keydown', ignoreOwnRepeat);
-    to.addEventListener('keyup', release);
-    to.focus({ preventScroll: true });
+    if (to instanceof HTMLElement) focusWhileHeld(to, { preventScroll: true });
   }
 
   private retry = () => {

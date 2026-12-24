@@ -65,7 +65,8 @@ export function TaskDetail({
           </ColScroll>
           {task.status === 'active' && (
             <div className="tk-foot">
-              <CancelTask task={task} />
+              {/* 按任务分开：上一个任务的「取消中…」「取消失败」不能带到这一个上 */}
+              <CancelTask key={task.id} task={task} />
             </div>
           )}
         </>
