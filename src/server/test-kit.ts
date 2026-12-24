@@ -89,6 +89,7 @@ import { toolSummaries } from './tool-summary.js';
 import { openRequestLogging, type RequestLogging } from '../shared/request-log.js';
 import { announceSettings } from './settings/announce.js';
 import { createConnectionTest, describeFailure } from './settings/connection.js';
+import { createModelList } from './settings/model-list.js';
 import { createEmbed, createEmbeddingTest } from './history/embedding.js';
 import {
   canDispatch,
@@ -379,10 +380,10 @@ export async function testService({
    * 另推 status）；助手名称、发言人名称取它当时的值（author 不再用）；设置里的 API key 记进要抹掉的
    * 秘密（和 secrets 同一份）。给了 model 或 endpoint 时会话的回复类设置也从它取（经设置来源，maxRetries
    * 不再用）。
-   * endpoint 是假的模型服务（fetch）：给了时模型对象照服务的接法按当前的接口四项用 createModel 建（按四样
-   * 缓存），测试连接也发给它；没给时模型对象总是 model，测试连接不能用。requestLog 给了时照服务的接法打开
-   * 请求记录（开关、保留天数取设置，跟着设置切换），回复的请求经它那一层。connectionTimeoutMs 是测试连接的
-   * 时限（默认 30 秒）。startup、tools、services、requestsToday 是 GET 里只读的几样，默认空的
+   * endpoint 是假的模型服务（fetch）：给了时模型对象照服务的接法从模型来源取，用 createModel 建（没变时
+   * 不重建），测试连接也发给它；没给时模型对象总是 model，测试连接不能用。requestLog 给了时照服务的接法打开
+   * 请求记录（开关、保留天数取设置，跟着设置切换），回复的请求经它那一层。connectionTimeoutMs 是测试连接、
+   * 获取模型列表的时限（默认 30 秒）。startup、tools、services、requestsToday 是 GET 里只读的几样，默认空的
    */
   /**
    * 提示词（ADR-0016），照服务的接法：给了时会话的提示词从这几个目录读（每次回复、摘要开始时重读，覆盖目录里的
@@ -586,7 +587,7 @@ export async function testService({
     });
     followRequestLog(settings.current, requestLogging);
   }
-  // 建过几个模型对象（按接口四项缓存，四样都没变时不重建）
+  // 建过几个模型对象（来源的接口、模型都没变时不重建）
   let modelsBuilt = 0;
   const endpoint = settings?.endpoint;
   const models =
@@ -1033,6 +1034,11 @@ export async function testService({
         },
         timeoutMs: settings.connectionTimeoutMs,
       }),
+      // 获取模型列表用真的 fetch：假的模型服务只认聊天接口
+      listModels: createModelList({
+        secrets: secretSet,
+        timeoutMs: settings.connectionTimeoutMs,
+      }),
       // 检索历史消息：照服务的接法，索引的状态、向量服务的测试连接（假的向量服务是本地的 HTTP 服务，用全局的 fetch）
       history: {
         status: () => {
@@ -1145,7 +1151,7 @@ export async function testService({
     secrets: secretSet,
     /** 给了 settings.requestLog 时的请求记录（测试结束时关掉） */
     requestLogging,
-    /** 按接口四项建过几个模型对象 */
+    /** 建过几个模型对象 */
     modelsBuilt: () => modelsBuilt,
     /** 给了 captions 时的描述的队列（测试结束时关掉） */
     captioner,

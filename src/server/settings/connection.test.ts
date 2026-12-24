@@ -12,7 +12,7 @@ import {
   type EndpointCall,
 } from './test-model.js';
 
-// 测试连接 POST /api/settings/test（ADR-0016）：拿送来的接口三项（没送的用当前的）发一次最小的请求，
+// 测试连接 POST /api/settings/model-sources/test（ADR-0016）：拿送来的几项（没送的用来源存着的）发一次最小的请求，
 // 不保存任何东西
 
 const keyA = 'sk-key-a-0123456789';
@@ -41,9 +41,9 @@ describe('通、不通', () => {
     });
 
     const { status, body } = await testConnection({
-      LUOLI_BASE_URL: 'http://b.test/v1',
-      LUOLI_API_KEY: keyB,
-      LUOLI_MODEL: 'model-b',
+      baseURL: 'http://b.test/v1',
+      apiKey: keyB,
+      model: 'model-b',
     });
 
     expect(status).toBe(200);
@@ -64,27 +64,64 @@ describe('通、不通', () => {
     expect(call!.body.tools).toBeUndefined();
   });
 
-  it('没送的项用当前的值；values 是空的时测当前的三项', async () => {
-    const { testConnection, endpoints, patch } = await setup({
+  it('没送的项用来源存着的；什么都没送时测它当前的模型', async () => {
+    const { testConnection, endpoints, patchSource } = await setup({
       routes: {
         'a.test': (call) => answer(call, 'pong'),
         'b.test': (call) => answer(call, 'pong'),
       },
     });
-    await patch({ LUOLI_MODEL: 'model-a2' });
+    await patchSource({ model: 'model-a2' });
 
     expect((await testConnection({})).body).toMatchObject({ ok: true, model: 'model-a2' });
-    expect((await testConnection({ LUOLI_BASE_URL: 'http://b.test/v1' })).body).toMatchObject({
+    expect((await testConnection({ baseURL: 'http://b.test/v1' })).body).toMatchObject({
       ok: true,
     });
-    // 只送了 key：地址、模型照当前的；null 是「恢复以后的值」
-    await testConnection({ LUOLI_API_KEY: keyB, LUOLI_MODEL: null });
+    // 只送了 key：地址、模型照存着的
+    await testConnection({ apiKey: keyB });
+    // 空字符串是没有 key
+    await testConnection({ apiKey: '' });
 
     expect(endpoints.calls.map((call) => [call.host, call.model, call.authorization])).toEqual([
       ['a.test', 'model-a2', `Bearer ${keyA}`],
       ['b.test', 'model-a2', `Bearer ${keyA}`],
-      ['a.test', 'model-a', `Bearer ${keyB}`],
+      ['a.test', 'model-a2', `Bearer ${keyB}`],
+      ['a.test', 'model-a2', null],
     ]);
+  });
+
+  it('还没保存的新来源（没给 source）：只用送来的，不带存着的 key、附加请求头、会话请求头', async () => {
+    const { sources, endpoints } = await setup({
+      env: { LUOLI_MODEL_HEADERS: 'X-Demo-Team: team-a' },
+      routes: { 'b.test': (call) => answer(call, 'pong') },
+    });
+    const test = (body: object) => sources('POST', 'model-sources/test', body);
+
+    expect((await test({ baseURL: 'http://b.test/v1', model: 'model-b' })).body).toMatchObject({
+      ok: true,
+      model: 'model-b',
+    });
+    expect(endpoints.calls).toHaveLength(1);
+    const { headers } = endpoints.calls[0]!;
+    for (const name of ['authorization', 'x-demo-team', 'x-session-id']) {
+      expect(headers.get(name)).toBeNull();
+    }
+
+    expect(await test({ apiKey: keyB })).toMatchObject({
+      status: 400,
+      body: {
+        error: '未进行测试：2 项有误',
+        problems: [
+          { name: 'baseURL', code: 'required' },
+          { name: 'model', code: 'required' },
+        ],
+      },
+    });
+    expect(await test({ source: 'nope', baseURL: 'http://b.test/v1' })).toMatchObject({
+      status: 400,
+      body: { problems: [{ name: 'source', code: 'source-missing', text: '此来源已不存在' }] },
+    });
+    expect(endpoints.calls).toHaveLength(1);
   });
 
   it('500：带服务说的原因；服务没说原因时只有状态码', async () => {
@@ -96,7 +133,7 @@ describe('通、不通', () => {
     });
 
     expect(failed((await testConnection({})).body)).toBe('请求失败（500）：upstream exploded');
-    expect(failed((await testConnection({ LUOLI_BASE_URL: 'http://b.test/v1' })).body)).toBe(
+    expect(failed((await testConnection({ baseURL: 'http://b.test/v1' })).body)).toBe(
       '请求失败（500）',
     );
   });
@@ -104,7 +141,7 @@ describe('通、不通', () => {
   it('连不上：一行说明', async () => {
     const { testConnection } = await setup({ routes: {} });
 
-    const error = failed((await testConnection({ LUOLI_BASE_URL: 'http://nowhere.test/v1' })).body);
+    const error = failed((await testConnection({ baseURL: 'http://nowhere.test/v1' })).body);
 
     expect(error).not.toBe('');
     expect(error).not.toContain('\n');
@@ -128,10 +165,10 @@ describe('通、不通', () => {
     const controller = new AbortController();
 
     const pending = Promise.resolve(
-      service.request('/api/settings/test', {
+      service.request('/api/settings/model-sources/test', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ values: {} }),
+        body: JSON.stringify({ source: 'default' }),
         signal: controller.signal,
       }),
     ).catch(() => undefined);
@@ -150,9 +187,9 @@ describe('校验', () => {
     const { testConnection, endpoints } = await setup({ routes: {} });
 
     const { status, body } = await testConnection({
-      LUOLI_BASE_URL: 'ftp://example.com',
-      LUOLI_MODEL: '',
-      LUOLI_API_KEY: 5,
+      baseURL: 'ftp://example.com',
+      model: '',
+      apiKey: 5,
     });
 
     expect(status).toBe(400);
@@ -160,39 +197,38 @@ describe('校验', () => {
       error: '未进行测试：3 项有误',
       problems: [
         {
-          name: 'LUOLI_BASE_URL',
+          name: 'baseURL',
           code: 'url-scheme',
           text: '须以 http:// 或 https:// 开头',
         },
-        { name: 'LUOLI_API_KEY', code: 'type', text: '值的类型有误' },
-        { name: 'LUOLI_MODEL', code: 'required', text: '须填写' },
+        { name: 'apiKey', code: 'type', text: '值的类型有误' },
+        { name: 'model', code: 'required', text: '须填写' },
       ],
     } satisfies SettingsPatchError);
     expect(endpoints.calls).toEqual([]);
   });
 
   it('地址原样送回抹过的样子：用当前的（原值）；照着它改了别处、留着 *** 的：400 masked-url，不发请求', async () => {
-    const { testConnection, endpoints, get } = await setup({
+    const { testConnection, endpoints, source } = await setup({
       env: { LUOLI_BASE_URL: 'http://user:pw@a.test/v1?key=k1' },
       routes: { 'a.test': (call) => answer(call, 'pong') },
     });
-    const shown = (await get()).items.find((item) => item.name === 'LUOLI_BASE_URL');
-    expect(shown).toMatchObject({ value: 'http://***:***@a.test/v1?key=***' });
+    expect(await source()).toMatchObject({ baseURL: 'http://***:***@a.test/v1?key=***' });
 
     const same = await testConnection({
-      LUOLI_BASE_URL: 'http://***:***@a.test/v1?key=***',
-      LUOLI_MODEL: 'model-x',
+      baseURL: 'http://***:***@a.test/v1?key=***',
+      model: 'model-x',
     });
     expect(same.body).toMatchObject({ ok: true });
     expect(endpoints.calls.map((call) => [call.url, call.model])).toEqual([
       ['http://user:pw@a.test/v1?key=k1/chat/completions', 'model-x'],
     ]);
 
-    const edited = await testConnection({ LUOLI_BASE_URL: 'http://***:***@b.test/v1?key=***' });
+    const edited = await testConnection({ baseURL: 'http://***:***@b.test/v1?key=***' });
     expect(edited.status).toBe(400);
     expect((edited.body as unknown as SettingsPatchError).problems).toEqual([
       {
-        name: 'LUOLI_BASE_URL',
+        name: 'baseURL',
         code: 'masked-url',
         text: '地址中的 *** 是隐藏的原值，请填写完整的地址',
       },
@@ -200,36 +236,28 @@ describe('校验', () => {
     expect(endpoints.calls).toHaveLength(1);
   });
 
-  it('送了三项以外的名字：not-testable', async () => {
+  it('送了别的名字：unknown，不发请求', async () => {
     const { testConnection, endpoints } = await setup({ routes: {} });
 
     const { status, body } = await testConnection({
-      LUOLI_MODEL: 'model-b',
+      model: 'model-b',
       LUOLI_MAX_STEPS: 80,
-      LUOLI_FOO: 'x',
+      sessionHeader: true,
     });
 
     expect(status).toBe(400);
     expect((body as SettingsPatchError).problems).toEqual([
-      {
-        name: 'LUOLI_MAX_STEPS',
-        code: 'not-testable',
-        text: '测试连接仅可指定接口地址、API key、附加请求头、模型',
-      },
-      {
-        name: 'LUOLI_FOO',
-        code: 'not-testable',
-        text: '测试连接仅可指定接口地址、API key、附加请求头、模型',
-      },
+      { name: 'LUOLI_MAX_STEPS', code: 'unknown', text: '不认识的项' },
+      { name: 'sessionHeader', code: 'unknown', text: '不认识的项' },
     ]);
     expect(endpoints.calls).toEqual([]);
   });
 
-  it('请求体不是 { values: { … } }：400', async () => {
+  it('请求体不是 JSON 对象：400', async () => {
     const { service } = await setup({ routes: {} });
 
-    for (const body of ['[]', '{"values": 1}', 'not json']) {
-      const response = await service.request('/api/settings/test', {
+    for (const body of ['[]', '1', 'not json']) {
+      const response = await service.request('/api/settings/model-sources/test', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body,
@@ -251,8 +279,8 @@ describe('不保存任何东西', () => {
     const before = await get();
     const seen = events.received.length;
 
-    await testConnection({ LUOLI_MODEL: 'model-x', LUOLI_API_KEY: keyB });
-    await testConnection({ LUOLI_BASE_URL: 'http://b.test/v1' });
+    await testConnection({ model: 'model-x', apiKey: keyB });
+    await testConnection({ baseURL: 'http://b.test/v1' });
     await sleep(30);
 
     expect(endpoints.calls).toHaveLength(2);
@@ -302,11 +330,11 @@ describe('不保存任何东西', () => {
       connectionTimeoutMs: 50,
     });
 
-    await testConnection({ LUOLI_BASE_URL: 'http://b.test/v1', LUOLI_MODEL: 'model-b' });
+    await testConnection({ baseURL: 'http://b.test/v1', model: 'model-b' });
     await testConnection({
-      LUOLI_BASE_URL: 'http://c.test/v1',
-      LUOLI_MODEL: 'model-c',
-      LUOLI_API_KEY: keyB,
+      baseURL: 'http://c.test/v1',
+      model: 'model-c',
+      apiKey: keyB,
     });
 
     const lines = logs('settings.test').map((entry) => entry.fields);
@@ -332,16 +360,16 @@ describe('访问控制、退出', () => {
       routes: { 'a.test': (call: EndpointCall) => answer(call, 'pong') },
     });
 
-    const text = await service.request('/api/settings/test', {
+    const text = await service.request('/api/settings/model-sources/test', {
       method: 'POST',
       headers: { 'content-type': 'text/plain' },
-      body: JSON.stringify({ values: {} }),
+      body: JSON.stringify({ source: 'default' }),
     });
     expect(text.status).toBe(415);
-    const host = await service.app.request('/api/settings/test', {
+    const host = await service.app.request('/api/settings/model-sources/test', {
       method: 'POST',
       headers: { host: 'evil.example:7310', 'content-type': 'application/json' },
-      body: JSON.stringify({ values: {} }),
+      body: JSON.stringify({ source: 'default' }),
     });
     expect(host.status).toBe(403);
 

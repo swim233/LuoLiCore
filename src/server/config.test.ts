@@ -5,9 +5,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { defaultPersonaPath } from '../core/index.js';
 import type { ConversationSettings } from '../core/index.js';
 import { loadServerConfig, parseServerConfig } from './config.js';
-import { conversationSource, modelOptionsOf } from './settings/runtime.js';
+import { conversationSource } from './settings/runtime.js';
 import type { PluginSettingDefinition } from './settings/definitions.js';
 import type { SettingsFileRead } from './settings/file.js';
+import { currentModelOptions } from './settings/test-model.js';
 import { recordingLogger } from './test-kit.js';
 import { workerEventNote } from './worker/texts.js';
 
@@ -70,7 +71,7 @@ function requestLogOf(result: ReturnType<typeof parse>) {
 /** 当前的接口三项（运行中能改，从当前的设置取） */
 function modelOf(result: ReturnType<typeof parse>) {
   if (!result.ok) throw new Error(result.error);
-  return modelOptionsOf(result.settings.values());
+  return currentModelOptions(result.settings);
 }
 
 /** 设置文件里有这些键（设置文件的路径照默认，在数据库所在目录下） */

@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -18,9 +18,11 @@ import {
   type SettingValues,
 } from './definitions.js';
 import { readSettingsFile } from './file.js';
+import { modelOptionsOf } from './runtime.js';
+import type { Settings } from './settings.js';
 
 // 测试用：假的 openai-compatible 模型服务（按主机名分；或者真的本地 HTTP 服务，见 httpEndpoint），和照服务的接法
-// 装好的一套（设置文件在临时目录里，模型对象按当前的接口四项建、发给假的服务）。模型、请求记录、测试连接的测试共用。
+// 装好的一套（设置文件在临时目录里，模型对象从模型来源取、发给假的服务）。模型、请求记录、测试连接的测试共用。
 // 另有设置的各个测试装一套时共用的几样：解析配置（parseTestConfig）、改设置和读设置（settingsApi）、读 SSE 事件
 // （panel）、等待（sleep、waitUntil、gate）；照名字解析原有的一项（parseSetting）
 
@@ -221,6 +223,31 @@ export function parseSetting<N extends SettingName>(
   return parseValue(definitionOf(name), raw) as ParseResult<SettingValues[N]>;
 }
 
+/** 模型的接口那七项都写错（来源单独存着以后不再看它们） */
+export const brokenItems = {
+  LUOLI_BASE_URL: 'ftp://nowhere',
+  LUOLI_API_KEY: 'sk-old\nkey',
+  LUOLI_MODEL_HEADERS: 'no colon here',
+  LUOLI_MODEL: '',
+  LUOLI_SESSION_HEADER: 'maybe',
+  LUOLI_FILES_API: 'maybe',
+  LUOLI_FILES_API_DAYS: '3',
+};
+
+/** 设置文件里单独存着的来源（原样）；还没有那一块时抛错 */
+export function storedSources(path: string): Array<Record<string, unknown>> {
+  const { modelSources } = JSON.parse(readFileSync(path, 'utf8')) as {
+    modelSources: { sources: Array<Record<string, unknown>> };
+  };
+  return modelSources.sources;
+}
+
+/** 第一个来源当前的模型建模型对象时用的几样 */
+export function currentModelOptions(settings: Pick<Settings, 'modelSources'>) {
+  const [first] = settings.modelSources().sources;
+  return modelOptionsOf(first, first.currentModel);
+}
+
 /**
  * 照启动时的做法解析配置（系统用户名是 alice）：设置文件是 path，file 给了时先原样写进去；env 里另加
  * LUOLI_SETTINGS_FILE 指向它（env 里写了的照 env）。解析不过时抛错
@@ -232,7 +259,7 @@ export function parseTestConfig(
     file,
     ...options
   }: {
-    file?: Record<string, string> | undefined;
+    file?: Record<string, unknown> | undefined;
     pluginSettings?: readonly PluginSettingDefinition[];
   } = {},
 ) {
@@ -245,7 +272,7 @@ export function parseTestConfig(
   return parsed;
 }
 
-/** 经接口改设置（PATCH）、读设置（GET 的整份），查服务记下的日志（按消息名） */
+/** 经接口改设置（PATCH）、改模型来源、读设置（GET 的整份），查服务记下的日志（按消息名） */
 export function settingsApi(
   service: Pick<Awaited<ReturnType<typeof testService>>, 'request' | 'entries'>,
 ) {
@@ -259,10 +286,34 @@ export function settingsApi(
     const text = await response.text();
     return { status: response.status, text, body: JSON.parse(text) as unknown };
   };
+  /** 模型来源的接口：path 接在 /api/settings/ 后面 */
+  const sources = async (method: string, path: string, body?: unknown) => {
+    const response = await service.request(`/api/settings/${path}`, {
+      method,
+      // 没有请求体的 DELETE 也要带：访问控制不收别的
+      headers: { 'content-type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const text = await response.text();
+    return { status: response.status, text, body: JSON.parse(text) as unknown };
+  };
+  /** 改原来的那一个来源的几项；model 是换成用这个模型，来源里还没有时先加上 */
+  const patchSource = async ({ model, ...fields }: Record<string, unknown>) => {
+    if (model !== undefined) {
+      await sources('POST', 'model-sources/default/models', { models: [{ id: model }] });
+    }
+    return sources('PATCH', 'model-sources/default', {
+      ...fields,
+      ...(model === undefined ? {} : { currentModel: model }),
+    });
+  };
   const get = async () =>
     (await (await service.request('/api/settings')).json()) as SettingsResponse;
+  /** 原来的那一个来源此刻的样子 */
+  const source = async () =>
+    (await get()).modelSources!.sources.find(({ id }) => id === 'default')!;
   const logs = (msg: string) => service.entries.filter((entry) => entry.msg === msg);
-  return { patch, get, logs };
+  return { patch, sources, patchSource, get, source, logs };
 }
 
 /**
@@ -273,6 +324,7 @@ export function settingsApi(
  */
 export async function modelService({
   env = {},
+  file,
   routes,
   requestLog = false,
   tools = [],
@@ -284,6 +336,8 @@ export async function modelService({
   originalImages = false,
 }: {
   env?: Env;
+  /** 启动时设置文件的内容；不给时没有这个文件 */
+  file?: Record<string, unknown>;
   routes: Record<string, Route>;
   requestLog?: boolean | string;
   tools?: ToolDefinition[];
@@ -303,13 +357,17 @@ export async function modelService({
   mkdirSync(settingsDir);
   const path = join(settingsDir, 'settings.json');
   const requestsPath = typeof requestLog === 'string' ? requestLog : join(dir, 'requests.db');
-  const parsed = parseTestConfig(path, {
-    LUOLI_BASE_URL: 'http://a.test/v1',
-    LUOLI_MODEL: 'model-a',
-    LUOLI_API_KEY: keyA,
-    LUOLI_MAX_RETRIES: '0',
-    ...env,
-  });
+  const parsed = parseTestConfig(
+    path,
+    {
+      LUOLI_BASE_URL: 'http://a.test/v1',
+      LUOLI_MODEL: 'model-a',
+      LUOLI_API_KEY: keyA,
+      LUOLI_MAX_RETRIES: '0',
+      ...env,
+    },
+    { file },
+  );
   const endpoints = fakeEndpoints(routes);
   const service = await testService({
     tools: installTools(tools, {}).tools,
@@ -332,9 +390,15 @@ export async function modelService({
       body: JSON.stringify(body),
       ...init,
     });
-  const { patch, get, logs } = settingsApi(service);
-  const testConnection = async (values: unknown, init: RequestInit = {}) => {
-    const response = await json('POST', '/api/settings/test', { values }, init);
+  const { patch, sources, patchSource, get, source, logs } = settingsApi(service);
+  /** 测试原来的那一个来源，draft 是没保存的几项 */
+  const testConnection = async (draft: object, init: RequestInit = {}) => {
+    const response = await json(
+      'POST',
+      '/api/settings/model-sources/test',
+      { source: 'default', ...draft },
+      init,
+    );
     const text = await response.text();
     return { status: response.status, text, body: JSON.parse(text) as SettingsTestResponse };
   };
@@ -366,9 +430,12 @@ export async function modelService({
     requestsPath,
     events,
     patch,
+    sources,
+    patchSource,
     testConnection,
     send,
     get,
+    source,
     logs,
     cleanup,
   };

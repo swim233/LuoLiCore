@@ -1,9 +1,15 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { closeAll } from '../../net/test-server.js';
 import { parseServerConfig } from '../config.js';
-import type { SettingItem } from '../types.js';
-import { modelOptionsOf } from './runtime.js';
-import { answer, httpEndpoint, modelService, type EndpointCall, type Route } from './test-model.js';
+import {
+  answer,
+  currentModelOptions,
+  storedSources,
+  httpEndpoint,
+  modelService,
+  type EndpointCall,
+  type Route,
+} from './test-model.js';
 
 // 会话请求头（LUOLI_SESSION_HEADER）：开着时连模型的请求带 X-Session-Id，值是 session id（一段一个）；运行中改了下一次
 // 调用生效；附加请求头里写了同名的一行时开着以开关为准、关着照发那一行；测试连接带一个现生成的。模型服务端是真的本地
@@ -41,20 +47,11 @@ async function setup(
 const sent = (call: EndpointCall) => call.headers.get('x-session-id');
 
 describe('开关', () => {
-  it('默认开，在「模型」一组；回复带当前段的 session id，同一段里不变，手动压缩以后换新的（整理记忆、摘要带被总结的那一段的）', async () => {
-    const { get, send, calls, service, sessionIdOf, logs } = await setup(undefined, {
+  it('默认开；回复带当前段的 session id，同一段里不变，手动压缩以后换新的（整理记忆、摘要带被总结的那一段的）', async () => {
+    const { source, send, calls, service, sessionIdOf, logs } = await setup(undefined, {
       memoryTools: true,
     });
-    const item = (await get()).items.find((one) => one.name === 'LUOLI_SESSION_HEADER');
-    expect(item).toEqual({
-      name: 'LUOLI_SESSION_HEADER',
-      group: 'model',
-      kind: 'switch',
-      source: 'default',
-      required: false,
-      value: true,
-      default: true,
-    } satisfies SettingItem);
+    expect(await source()).toMatchObject({ sessionHeader: true });
 
     const { conversationId } = await send('一');
     const first = await sessionIdOf(conversationId);
@@ -80,15 +77,14 @@ describe('开关', () => {
   });
 
   it('运行中关掉以后下一次调用就不带，再开又带上（同一段，还是那个）；不用重启', async () => {
-    const { patch, send, calls, sessionIdOf, fileContent } = await setup();
+    const { patchSource, send, calls, sessionIdOf, path } = await setup();
     const { conversationId } = await send('一');
     const id = await sessionIdOf(conversationId);
 
-    expect((await patch({ LUOLI_SESSION_HEADER: false })).status).toBe(200);
-    const file = fileContent();
-    expect(file.ok && file.content?.LUOLI_SESSION_HEADER).toBe('off');
+    expect((await patchSource({ sessionHeader: false })).status).toBe(200);
+    expect(storedSources(path)[0]!.sessionHeader).toBe(false);
     await send('二', conversationId);
-    expect((await patch({ LUOLI_SESSION_HEADER: null })).status).toBe(200);
+    expect((await patchSource({ sessionHeader: true })).status).toBe(200);
     await send('三', conversationId);
 
     expect(calls.map(sent)).toEqual([id, null, id]);
@@ -98,14 +94,14 @@ describe('开关', () => {
 describe('附加请求头里写了同名的一行', () => {
   it('不分大小写：开着时只发一个，值是 session id；关着时照发那一行的值；别的附加请求头照发', async () => {
     for (const name of ['X-Session-Id', 'x-session-id', 'X-SESSION-ID', 'x-Session-ID']) {
-      const { patch, send, calls, sessionIdOf } = await setup(undefined, {
+      const { patchSource, send, calls, sessionIdOf } = await setup(undefined, {
         env: { LUOLI_MODEL_HEADERS: `X-Demo-Team: ${teamA}\n${name}: ${own}` },
       });
       const { conversationId } = await send('一');
       const id = await sessionIdOf(conversationId);
-      expect((await patch({ LUOLI_SESSION_HEADER: false })).status).toBe(200);
+      expect((await patchSource({ sessionHeader: false })).status).toBe(200);
       await send('二', conversationId);
-      expect((await patch({ LUOLI_SESSION_HEADER: true })).status).toBe(200);
+      expect((await patchSource({ sessionHeader: true })).status).toBe(200);
       await send('三', conversationId);
 
       expect(calls.map(sent), name).toEqual([id, own, id]);
@@ -118,7 +114,7 @@ describe('附加请求头里写了同名的一行', () => {
   });
 
   it('开关开着时模型对象自带的请求头里没有那一行，关着时有；开关变了才重建模型对象', async () => {
-    const values = (env: Record<string, string>) => {
+    const optionsOf = (env: Record<string, string>) => {
       const parsed = parseServerConfig(
         {
           LUOLI_BASE_URL: 'http://a.test/v1',
@@ -129,22 +125,22 @@ describe('附加请求头里写了同名的一行', () => {
         { systemUser: () => 'alice' },
       );
       if (!parsed.ok) throw new Error(parsed.error);
-      return parsed.settings.values();
+      return currentModelOptions(parsed.settings);
     };
-    expect(modelOptionsOf(values({})).headers).toEqual({ 'X-Demo-Team': teamA });
-    expect(modelOptionsOf(values({ LUOLI_SESSION_HEADER: 'off' })).headers).toEqual({
+    expect(optionsOf({}).headers).toEqual({ 'X-Demo-Team': teamA });
+    expect(optionsOf({ LUOLI_SESSION_HEADER: 'off' }).headers).toEqual({
       'X-Demo-Team': teamA,
       'x-session-id': own,
     });
 
-    const { patch, send, service } = await setup(undefined, {
+    const { patchSource, send, service } = await setup(undefined, {
       env: { LUOLI_MODEL_HEADERS: `X-Demo-Team: ${teamA}\nx-session-id: ${own}` },
     });
     const { conversationId } = await send('一');
     const built = service.modelsBuilt();
     await send('二', conversationId);
     expect(service.modelsBuilt()).toBe(built);
-    await patch({ LUOLI_SESSION_HEADER: false });
+    await patchSource({ sessionHeader: false });
     await send('三', conversationId);
     expect(service.modelsBuilt()).toBe(built + 1);
   });
@@ -152,17 +148,17 @@ describe('附加请求头里写了同名的一行', () => {
 
 describe('测试连接', () => {
   it('开着时带一个现生成的 session id（每次不同），附加请求头里同名的一行不发；关着时不带，那一行照发', async () => {
-    const { testConnection, patch, calls } = await setup((call) => answer(call, 'pong'));
+    const { testConnection, patchSource, calls } = await setup((call) => answer(call, 'pong'));
 
     expect((await testConnection({})).body).toMatchObject({ ok: true });
-    expect(
-      (await testConnection({ LUOLI_MODEL_HEADERS: `X-Session-Id: ${own}` })).body,
-    ).toMatchObject({ ok: true });
-    expect((await patch({ LUOLI_SESSION_HEADER: false })).status).toBe(200);
+    expect((await testConnection({ headers: `X-Session-Id: ${own}` })).body).toMatchObject({
+      ok: true,
+    });
+    expect((await patchSource({ sessionHeader: false })).status).toBe(200);
     expect((await testConnection({})).body).toMatchObject({ ok: true });
-    expect(
-      (await testConnection({ LUOLI_MODEL_HEADERS: `x-session-id: ${own}` })).body,
-    ).toMatchObject({ ok: true });
+    expect((await testConnection({ headers: `x-session-id: ${own}` })).body).toMatchObject({
+      ok: true,
+    });
 
     const [first, second, off, line] = calls.map(sent);
     expect(first).toMatch(uuidV4);

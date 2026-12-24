@@ -51,7 +51,7 @@ describe('换模型：下一次回复用新的', () => {
         return 'ok';
       },
     });
-    const { patch, send, endpoints } = await setup({
+    const { patchSource, send, endpoints } = await setup({
       tools: [wait],
       routes: {
         'a.test': toolThenAnswer('wait', '旧的回答'),
@@ -62,10 +62,10 @@ describe('换模型：下一次回复用新的', () => {
     // 第一次回复：第一步调工具，工具执行期间把接口三项都换掉
     const first = send('一');
     await waitUntil(() => toolStarted);
-    const changed = await patch({
-      LUOLI_BASE_URL: 'http://b.test/v1',
-      LUOLI_MODEL: 'model-b',
-      LUOLI_API_KEY: keyB,
+    const changed = await patchSource({
+      baseURL: 'http://b.test/v1',
+      model: 'model-b',
+      apiKey: keyB,
     });
     expect(changed.status).toBe(200);
     toolGate.open();
@@ -87,17 +87,17 @@ describe('换模型：下一次回复用新的', () => {
     ]);
   });
 
-  it('只换一项也行；清除 key 以后请求不带 Authorization；恢复以后退回环境变量里的', async () => {
-    const { patch, send, endpoints } = await setup({
+  it('只换一项也行；清除 key 以后请求不带 Authorization；换回来以后照旧', async () => {
+    const { patchSource, send, endpoints } = await setup({
       routes: { 'a.test': (call) => answer(call, '好') },
     });
 
     const { conversationId } = await send('一');
-    expect((await patch({ LUOLI_MODEL: 'model-a2' })).status).toBe(200);
+    expect((await patchSource({ model: 'model-a2' })).status).toBe(200);
     await send('二', conversationId);
-    expect((await patch({ LUOLI_API_KEY: '' })).status).toBe(200);
+    expect((await patchSource({ apiKey: '' })).status).toBe(200);
     await send('三', conversationId);
-    expect((await patch({ LUOLI_API_KEY: null, LUOLI_MODEL: null })).status).toBe(200);
+    expect((await patchSource({ apiKey: keyA, model: 'model-a' })).status).toBe(200);
     await send('四', conversationId);
 
     expect(endpoints.calls.map(where)).toEqual([
@@ -109,7 +109,7 @@ describe('换模型：下一次回复用新的', () => {
   });
 
   it('三样都没变时不重建模型对象；有一样变了才建新的', async () => {
-    const { patch, send, service } = await setup({
+    const { patch, patchSource, send, service } = await setup({
       routes: { 'a.test': (call) => answer(call, '好') },
     });
 
@@ -121,29 +121,29 @@ describe('换模型：下一次回复用新的', () => {
     await patch({ LUOLI_MAX_STEPS: 80, LUOLI_NAME: '小璃' });
     await send('三', conversationId);
     // 写成同样的值：没有变化
-    await patch({ LUOLI_MODEL: 'model-a', LUOLI_API_KEY: keyA });
+    await patchSource({ model: 'model-a', apiKey: keyA });
     await send('四', conversationId);
     expect(service.modelsBuilt()).toBe(1);
 
-    await patch({ LUOLI_MODEL: 'model-a2' });
+    await patchSource({ model: 'model-a2' });
     await send('五', conversationId);
     await send('六', conversationId);
     expect(service.modelsBuilt()).toBe(2);
-    await patch({ LUOLI_API_KEY: keyB });
+    await patchSource({ apiKey: keyB });
     await send('七', conversationId);
     expect(service.modelsBuilt()).toBe(3);
   });
 
-  it('必填的两项清空、恢复以后没有值时回 required，不存，照旧用原来的', async () => {
-    const { patch, send, endpoints } = await setup({
+  it('必填的两项清空时回 required，不存，照旧用原来的', async () => {
+    const { patchSource, send, endpoints } = await setup({
       routes: { 'a.test': (call) => answer(call, '好') },
     });
 
-    const cleared = await patch({ LUOLI_BASE_URL: '', LUOLI_MODEL: '  ' });
+    const cleared = await patchSource({ baseURL: '', model: '  ' });
     expect(cleared.status).toBe(400);
     expect((cleared.body as SettingsPatchError).problems).toEqual([
-      { name: 'LUOLI_BASE_URL', code: 'required', text: '须填写' },
-      { name: 'LUOLI_MODEL', code: 'required', text: '须填写' },
+      { name: 'baseURL', code: 'required', text: '须填写' },
+      { name: 'currentModel', code: 'required', text: '须填写' },
     ]);
     await send('一');
     expect(endpoints.calls.map(where)).toEqual([['a.test', 'model-a', `Bearer ${keyA}`]]);
@@ -159,13 +159,13 @@ describe('抹密钥：新旧两把都抹', () => {
     );
 
   it('换 key 以后服务端回显旧 key、新 key：对话的流、「此刻」的事件、日志、请求记录里都是 ***', async () => {
-    const { patch, send, events, service, requestsPath, dir } = await setup({
+    const { patchSource, send, events, service, requestsPath, dir } = await setup({
       requestLog: true,
       routes: { 'a.test': echoing(keyA) },
     });
 
     const { conversationId } = await send('一');
-    expect((await patch({ LUOLI_API_KEY: keyB })).status).toBe(200);
+    expect((await patchSource({ apiKey: keyB })).status).toBe(200);
     const { stream } = await send('二', conversationId);
     await waitUntil(() => events.of('live').some((event) => event.raw.includes('"failed"')));
     await waitUntil(
@@ -217,7 +217,7 @@ describe('抹密钥：新旧两把都抹', () => {
       routes: { 'a.test': echoing(keyC) },
     });
 
-    const tested = await testConnection({ LUOLI_API_KEY: keyC });
+    const tested = await testConnection({ apiKey: keyC });
     expect(tested.body).toMatchObject({ ok: false });
     expect(tested.text).toContain('***');
     expect(tested.text).not.toContain(keyC);
@@ -236,18 +236,18 @@ describe('日志每行的 host', () => {
   });
 
   it('换了地址以后跟着变', async () => {
-    const { patch, parsed, service } = await setup({ routes: {} });
+    const { patchSource, parsed, service } = await setup({ routes: {} });
     const dir = mkdtempSync(join(tmpdir(), 'luoli-log-host-'));
     dirs.push(dir);
     const dest = join(dir, 'luoli.log');
     const logger = createLogger({
-      baseURL: () => parsed.settings.values().LUOLI_BASE_URL!,
+      baseURL: () => parsed.settings.modelSources().sources[0].baseURL,
       redact: service.secrets.redact,
       dest,
     });
 
     logger.info({}, 'before');
-    await patch({ LUOLI_BASE_URL: 'https://b.example.com:8443/v1' });
+    await patchSource({ baseURL: 'https://b.example.com:8443/v1' });
     logger.info({}, 'after');
 
     const lines = readFileSync(dest, 'utf8')

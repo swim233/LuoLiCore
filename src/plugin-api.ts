@@ -451,7 +451,10 @@ export interface FeedsModule {
 /** 核心服务自己的一项设置的值 */
 export type CoreSettingValue = string | number | boolean | readonly string[] | undefined;
 
-/** ctx.settings：读核心服务自己的设置（只读）。密钥（LUOLI_API_KEY、LUOLI_MODEL_HEADERS）读不到；插件自己的项从 apply 的 config 拿 */
+/**
+ * ctx.settings：读核心服务自己的设置（只读）。密钥（LUOLI_API_KEY、LUOLI_MODEL_HEADERS）读不到；LUOLI_BASE_URL、LUOLI_MODEL
+ * 等模型的接口几项是排在第一的模型来源的；插件自己的项从 apply 的 config 拿
+ */
 export interface SettingsModule {
   /** 一项此刻的值；密钥、不是核心服务自己的项是 undefined */
   get(name: string): CoreSettingValue;

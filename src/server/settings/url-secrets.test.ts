@@ -63,16 +63,16 @@ describe('地址里的凭据（ADR-0034）', () => {
   });
 
   it('运行中改成带凭据的地址（PATCH）、测试连接时送来的地址：同样抹掉', async () => {
-    const { testConnection, patch, send, writtenLogs, origin } = await setup(
+    const { testConnection, patchSource, send, writtenLogs, origin } = await setup(
       (base) => `${base}/v1`,
     );
     const withQuery = `${origin.replace('http://', `http://fu:${password}@`)}/v1?${bareKey}`;
 
-    const tried = await testConnection({ LUOLI_BASE_URL: withQuery });
+    const tried = await testConnection({ baseURL: withQuery });
     expectClean(tried.text, '测试连接送来的地址');
 
     const changed = `${origin.replace('http://', `http://u:${token}@`)}/v1`;
-    expect((await patch({ LUOLI_BASE_URL: changed })).status).toBe(200);
+    expect((await patchSource({ baseURL: changed })).status).toBe(200);
     const { stream } = await send('你好');
     expectClean(stream, '改了以后的对话');
     expectClean(writtenLogs(), '日志');
@@ -109,7 +109,7 @@ describe('地址里的凭据（ADR-0034）', () => {
   it('没有凭据的地址不记进秘密：出错文字、日志里的地址照原样', async () => {
     const { testConnection, origin, service } = await setup((base) => `${base}/v9`);
 
-    await testConnection({ LUOLI_BASE_URL: 'http://127.0.0.1:1/v1' });
+    await testConnection({ baseURL: 'http://127.0.0.1:1/v1' });
 
     expect(service.secrets.redact(`${origin}/v9`)).toBe(`${origin}/v9`);
     expect(service.secrets.redact('http://127.0.0.1:1/v1')).toBe('http://127.0.0.1:1/v1');

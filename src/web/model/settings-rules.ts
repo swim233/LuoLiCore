@@ -71,6 +71,7 @@ export interface Problem {
     | 'url-bad'
     | 'model-empty'
     | 'tz-bad'
+    | 'name-taken'
     | 'not-allowed'
     | 'failed'
     | 'rejected';
@@ -104,6 +105,8 @@ export function problemText(problem: Problem, label: string): string {
       return '请填写模型 id';
     case 'tz-bad':
       return '时区无效';
+    case 'name-taken':
+      return '此名称已在使用';
     case 'not-allowed':
       return '须为允许私聊的用户';
     case 'failed':

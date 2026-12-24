@@ -2,19 +2,6 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { SettingItem, SettingValue } from '../../server/types';
 import { ApiError } from './api';
 import { draftCount } from './drafts';
-import {
-  applyEndpoint,
-  blurEndpoint,
-  dropEndpointDrafts,
-  dropKeyDraft,
-  endpoint,
-  focusEndpoint,
-  probeEndpoint,
-  setEndpointDraft,
-  startKeyEdit,
-} from './endpoint';
-import { API_KEY, BASE_URL, HEADERS, MODEL } from './endpoint-rules';
-import type { EndpointName, EndpointSecret } from './endpoint-rules';
 import { link } from './link';
 import {
   applyService,
@@ -27,17 +14,29 @@ import {
   setCredDraft,
   svcDraftCount,
 } from './service-creds';
-import { settings } from './settings';
+import { settings, setModelSources } from './settings';
+import {
+  applySource,
+  blurDraft,
+  dropDraft,
+  dropDrafts,
+  focusDraft,
+  probeSource,
+  resetSources,
+  setDraft,
+  sources,
+} from './sources';
+import type { DraftName, SecretName } from './sources-rules';
 import { bindApi } from './sync';
-import { applyPatch, fakeApi, resetSettings, tick } from './test-kit';
+import { MODELS, applyPatch, fakeApi, resetSettings, tick } from './test-kit';
+import type { SourceCall } from './test-kit';
 
-/* 模型的接口四项（endpoint.ts）和一个服务的凭据（service-creds.ts）是两套草稿、测试、应用的流程，共有的规矩只写在这里一遍，
+/* 一个模型来源的接口（sources.ts）和一个服务的凭据（service-creds.ts）是两套草稿、测试、应用的流程，共有的规矩只写在这里一遍，
    对两套各跑一遍：草稿怎么算、别处改了同一项草稿怎么办、测试送什么和结果、应用送什么和成败以后草稿与红字落在哪。
-   各自独有的规矩（接口四项失焦先校验、附加请求头照原样送、测试结果带模型名；服务凭据按服务各一份、应用后看服务是否启用）在各自的测试文件里。
+   各自独有的规矩（来源的失焦先校验、附加请求头照原样送、测试结果带模型名；服务凭据按服务各一份、应用后看服务是否启用）在各自的测试文件里。
    接口换成假的，结果由测试里的 deferred 控制 */
 
 const fake = fakeApi();
-const { saves } = fake;
 
 /** 一次挂起的测试请求（两套的请求形状不同，这里换成一样的） */
 interface ProbeCall {
@@ -58,6 +57,15 @@ interface Flow {
   text: string;
   stored: string;
   secret: string;
+  /** 测试里写的值在这一项里实际填什么（地址要是个地址） */
+  val(v: string): string;
+  /** 存着的这一项、密钥设没设 */
+  current(name: string): unknown;
+  secretSet(): boolean;
+  /** 别处（别的标签页）把一项存着的值改了 */
+  elsewhere(name: string, value: string): void;
+  /** 发出去的保存请求；ok 是照送的值存下了 */
+  saves(): { values: unknown; ok(): void; fail(e: unknown): void }[];
   /** 测试被核心服务回 400 以后，测试结果是什么（接口四项回到没测过，服务凭据写「N 项有误」） */
   afterRejectedProbe: object;
   reset(): void;
@@ -80,43 +88,8 @@ interface Flow {
   probes(): ProbeCall[];
 }
 
-/** 别处（别的标签页）把一项存着的值改了 */
-const storeElsewhere = (name: string, value: string) =>
-  settings.set((s) => ({
-    items: { ...s.items, [name]: { ...s.items[name], value } as SettingItem },
-  }));
-
 const reasonOf = (p: { code: string; detail?: string; text?: string }): string =>
   p.code === 'rejected' ? (p.detail ?? p.text ?? '') : p.code;
-
-const endpointItems = (): SettingItem[] => [
-  {
-    name: BASE_URL,
-    group: 'model',
-    kind: 'url',
-    source: 'env',
-    required: true,
-    value: 'https://llm.example.invalid/v1',
-  } as SettingItem,
-  { name: API_KEY, group: 'model', kind: 'secret', source: 'env', required: false, set: true },
-  {
-    name: HEADERS,
-    group: 'model',
-    kind: 'secret',
-    source: 'default',
-    required: false,
-    multiline: true,
-    set: false,
-  },
-  {
-    name: MODEL,
-    group: 'model',
-    kind: 'text',
-    source: 'env',
-    required: true,
-    value: 'demo-chat',
-  } as SettingItem,
-];
 
 const owner = { plugin: 'p', service: 'svc', role: 'credential' } as const;
 const serviceItems = (): SettingItem[] => [
@@ -171,50 +144,81 @@ function resetAll(items: SettingItem[]) {
       },
     ],
   });
-  endpoint.set({
-    drafts: {},
-    focused: null,
-    errors: {},
-    footError: null,
-    applying: false,
-    probe: { phase: 'idle' },
-  });
+  resetSources();
   serviceCreds.set({ by: {} });
 }
 
-const endpointFlow: Flow = {
-  name: '接口四项',
-  text: MODEL,
-  stored: 'demo-chat',
-  secret: API_KEY,
+const sourceState = () => sources.get().by['main'];
+const main = () => settings.get().modelSources!.sources[0];
+const calls = (method: SourceCall['method']) => fake.sourceCalls.filter((c) => c.method === method);
+const changeMain = (patch: object) =>
+  setModelSources({ ...MODELS, sources: [{ ...main(), ...patch }] });
+const address = (v: string) => v.replace(/[\w-]+/, (word) => `https://${word}.example.invalid`);
+const sourceFlow: Flow = {
+  name: '模型来源的接口',
+  text: 'baseURL',
+  stored: 'https://main.example.invalid/v1',
+  secret: 'apiKey',
+  val: address,
+  current: (name) => main()[name as 'baseURL'],
+  secretSet: () => main().apiKeySet,
+  elsewhere: (name, value) => changeMain({ [name]: value }),
+  saves: () =>
+    calls('patch').map((c) => {
+      const values = c.args[1] as Record<string, string>;
+      return {
+        values,
+        ok: () => {
+          const { apiKey, headers, ...text } = values;
+          changeMain({
+            ...text,
+            ...(apiKey === undefined ? {} : { apiKeySet: apiKey !== '' }),
+            ...(headers === undefined ? {} : { headersSet: headers !== '' }),
+          });
+          c.ok({ modelSources: settings.get().modelSources });
+        },
+        fail: c.fail,
+      };
+    }),
   afterRejectedProbe: { phase: 'idle' },
-  reset: () => resetAll(endpointItems()),
-  draft: (name, v) => setEndpointDraft(name as EndpointName, v),
-  openSecret: () => startKeyEdit(API_KEY),
-  dropDraft: (name) => dropKeyDraft(name as EndpointSecret),
-  dropAll: dropEndpointDrafts,
-  focus: (name) => focusEndpoint(name as EndpointName),
-  blur: (name) => blurEndpoint(name as EndpointName),
-  drafts: () => endpoint.get().drafts,
+  reset: () => resetAll([]),
+  draft: (name, v) =>
+    setDraft(
+      'main',
+      name as DraftName,
+      name === 'baseURL' && v !== null && !v.startsWith('https:') ? address(v) : v,
+    ),
+  openSecret: () => setDraft('main', 'apiKey', ''),
+  dropDraft: (name) => dropDraft('main', name as SecretName),
+  dropAll: () => dropDrafts('main'),
+  focus: (name) => focusDraft('main', name as DraftName),
+  blur: (name) => blurDraft('main', name as DraftName),
+  drafts: () => sourceState()?.drafts ?? {},
   count: () => draftCount('model'),
-  probe: probeEndpoint,
-  apply: applyEndpoint,
-  applying: () => endpoint.get().applying,
-  probeState: () => endpoint.get().probe,
+  probe: () => probeSource('main'),
+  apply: () => applySource('main'),
+  applying: () => sourceState()?.applying ?? false,
+  probeState: () => sourceState()?.probe ?? { phase: 'idle' },
   rowReasons: () =>
-    Object.fromEntries(Object.entries(endpoint.get().errors).map(([k, p]) => [k, reasonOf(p)])),
+    Object.fromEntries(
+      Object.entries(sourceState()?.errors ?? {}).map(([k, p]) => [k, reasonOf(p)]),
+    ),
   foot: () => {
-    const f = endpoint.get().footError;
+    const f = sourceState()?.footError;
     if (!f) return null;
     return f.code === 'failed' ? { kind: 'failed' } : { kind: 'rejected', text: f.detail ?? '' };
   },
   probes: () =>
-    fake.tests.map((t) => ({
-      values: t.values,
-      ok: (ms) => t.ok({ ok: true, model: 'demo-chat', durationMs: ms }),
-      notOk: (error) => t.ok({ ok: false, durationMs: 300, error }),
-      fail: t.fail,
-    })),
+    calls('test').map((c) => {
+      const { source, ...values } = c.args[0] as Record<string, string>;
+      expect(source).toBe('main');
+      return {
+        values,
+        ok: (ms) => c.ok({ ok: true, model: 'demo-chat', durationMs: ms }),
+        notOk: (error) => c.ok({ ok: false, durationMs: 300, error }),
+        fail: c.fail,
+      };
+    }),
 };
 
 const credState = () => serviceCreds.get().by['svc'] ?? { drafts: {}, errors: {}, foot: null };
@@ -223,6 +227,19 @@ const serviceFlow: Flow = {
   text: 'HOST',
   stored: 'h.example.invalid',
   secret: 'KEY',
+  val: (v) => v,
+  current: (name) => (settings.get().items[name] as { value?: unknown }).value,
+  secretSet: () => (settings.get().items['KEY'] as { set: boolean }).set,
+  elsewhere: (name, value) =>
+    settings.set((s) => ({
+      items: { ...s.items, [name]: { ...s.items[name], value } as SettingItem },
+    })),
+  saves: () =>
+    fake.saves.map((c) => ({
+      values: c.values,
+      ok: () => c.ok(applyPatch(c.values)),
+      fail: c.fail,
+    })),
   afterRejectedProbe: { phase: 'invalid', n: 1 },
   reset: () => resetAll(serviceItems()),
   draft: (name, v) => setCredDraft('svc', name, v),
@@ -252,7 +269,7 @@ const serviceFlow: Flow = {
 const rejected = (name: string, text = '太长了') =>
   new ApiError('有项不合规', 400, [{ name, code: 'too-long', text }]);
 
-describe.each([endpointFlow, serviceFlow])('$name', (m) => {
+describe.each([sourceFlow, serviceFlow])('$name', (m) => {
   beforeEach(() => m.reset());
 
   describe('草稿', () => {
@@ -285,15 +302,15 @@ describe.each([endpointFlow, serviceFlow])('$name', (m) => {
 
     it('别处把同一项改成了和草稿一样的值：不再算草稿，键也去掉', () => {
       m.draft(m.text, 'v-new');
-      storeElsewhere(m.text, 'v-new');
+      m.elsewhere(m.text, m.val('v-new'));
       expect(m.count()).toBe(0);
       expect(m.drafts()).toEqual({});
     });
 
     it('别处改了同一项（和草稿不一样）：草稿不动', () => {
       m.draft(m.text, 'mine');
-      storeElsewhere(m.text, 'theirs');
-      expect(m.drafts()[m.text]).toBe('mine');
+      m.elsewhere(m.text, m.val('theirs'));
+      expect(m.drafts()[m.text]).toBe(m.val('mine'));
       expect(m.count()).toBe(1);
     });
 
@@ -313,7 +330,7 @@ describe.each([endpointFlow, serviceFlow])('$name', (m) => {
       const done = m.probe();
       await tick();
       expect(m.probes()).toHaveLength(1);
-      expect(m.probes()[0].values).toEqual({ [m.text]: 'v-new' });
+      expect(m.probes()[0].values).toEqual({ [m.text]: m.val('v-new') });
       expect(m.probeState()).toEqual({ phase: 'busy' });
       m.probes()[0].ok(812);
       await done;
@@ -356,7 +373,7 @@ describe.each([endpointFlow, serviceFlow])('$name', (m) => {
       await tick();
       await m.probe();
       expect(m.probes()).toHaveLength(0);
-      saves[0].ok(applyPatch(saves[0].values));
+      m.saves()[0].ok();
       await applying;
     });
 
@@ -403,28 +420,28 @@ describe.each([endpointFlow, serviceFlow])('$name', (m) => {
       m.draft(m.secret, ' k-new ');
       const done = m.apply();
       await tick();
-      expect(saves).toHaveLength(1);
-      expect(saves[0].values).toEqual({ [m.text]: 'v-new', [m.secret]: 'k-new' });
+      expect(m.saves()).toHaveLength(1);
+      expect(m.saves()[0].values).toEqual({ [m.text]: m.val('v-new'), [m.secret]: 'k-new' });
       expect(m.applying()).toBe(true);
       expect(await m.apply()).toBeUndefined();
-      expect(saves).toHaveLength(1);
-      saves[0].ok(applyPatch(saves[0].values));
+      expect(m.saves()).toHaveLength(1);
+      m.saves()[0].ok();
       expect(await done).toMatchObject({ ok: true });
       expect(m.applying()).toBe(false);
       expect(m.drafts()).toEqual({});
       expect(m.count()).toBe(0);
-      expect(settings.get().items[m.text]).toMatchObject({ value: 'v-new', source: 'file' });
-      expect(settings.get().items[m.secret]).toMatchObject({ set: true });
+      expect(m.current(m.text)).toBe(m.val('v-new'));
+      expect(m.secretSet()).toBe(true);
     });
 
     it('清除密钥送空字符串，成功后密钥是没设置', async () => {
       m.draft(m.secret, null);
       const done = m.apply();
       await tick();
-      expect(saves[0].values).toEqual({ [m.secret]: '' });
-      saves[0].ok(applyPatch(saves[0].values));
+      expect(m.saves()[0].values).toEqual({ [m.secret]: '' });
+      m.saves()[0].ok();
       await done;
-      expect(settings.get().items[m.secret]).toMatchObject({ set: false });
+      expect(m.secretSet()).toBe(false);
     });
 
     it('只清掉送出去的那几项：应用中又改的别的项还在', async () => {
@@ -432,7 +449,7 @@ describe.each([endpointFlow, serviceFlow])('$name', (m) => {
       const done = m.apply();
       await tick();
       m.draft(m.secret, 'later');
-      saves[0].ok(applyPatch(saves[0].values));
+      m.saves()[0].ok();
       await done;
       expect(m.drafts()).toEqual({ [m.secret]: 'later' });
     });
@@ -442,7 +459,7 @@ describe.each([endpointFlow, serviceFlow])('$name', (m) => {
       m.draft(m.text, 'x');
       link.set({ phase: 'down' });
       expect(await m.apply()).toBeUndefined();
-      expect(saves).toHaveLength(0);
+      expect(m.saves()).toHaveLength(0);
       expect(m.count()).toBe(1);
     });
 
@@ -456,11 +473,11 @@ describe.each([endpointFlow, serviceFlow])('$name', (m) => {
         m.draft(field, 'x-bad');
         const done = m.apply();
         await tick();
-        saves[0].fail(rejected(field));
+        m.saves()[0].fail(rejected(field));
         expect(await done).toEqual({ ok: false });
         expect(m.rowReasons()).toEqual({ [field]: '太长了' });
         expect(m.foot()).toBeNull();
-        expect(m.drafts()).toEqual({ [field]: 'x-bad' });
+        expect(m.drafts()).toEqual({ [field]: which === 'text' ? m.val('x-bad') : 'x-bad' });
         expect(m.applying()).toBe(false);
       },
     );
@@ -469,7 +486,7 @@ describe.each([endpointFlow, serviceFlow])('$name', (m) => {
       m.draft(m.text, 'x');
       const first = m.apply();
       await tick();
-      saves[0].fail(
+      m.saves()[0].fail(
         new ApiError('有项不合规', 400, [
           { name: 'UNRELATED', code: 'type', text: '值的类型有误' },
         ]),
@@ -477,11 +494,11 @@ describe.each([endpointFlow, serviceFlow])('$name', (m) => {
       await first;
       expect(m.rowReasons()).toEqual({});
       expect(m.foot()).toEqual({ kind: 'rejected', text: '值的类型有误' });
-      expect(m.drafts()).toEqual({ [m.text]: 'x' });
+      expect(m.drafts()).toEqual({ [m.text]: m.val('x') });
 
       const second = m.apply();
       await tick();
-      saves[1].fail(new ApiError('请求有误', 400));
+      m.saves()[1].fail(new ApiError('请求有误', 400));
       await second;
       expect(m.foot()).toEqual({ kind: 'rejected', text: '请求有误' });
     });
@@ -491,16 +508,16 @@ describe.each([endpointFlow, serviceFlow])('$name', (m) => {
       m.draft(m.secret, 'k-1');
       const first = m.apply();
       await tick();
-      saves[0].fail(new ApiError('与核心服务的连接中断', 0));
+      m.saves()[0].fail(new ApiError('与核心服务的连接中断', 0));
       expect(await first).toEqual({ ok: false });
       expect(m.foot()).toEqual({ kind: 'failed' });
-      expect(m.drafts()).toEqual({ [m.text]: 'x', [m.secret]: 'k-1' });
+      expect(m.drafts()).toEqual({ [m.text]: m.val('x'), [m.secret]: 'k-1' });
 
       const second = m.apply();
       await tick();
-      expect(saves).toHaveLength(2);
+      expect(m.saves()).toHaveLength(2);
       expect(m.foot()).toBeNull();
-      saves[1].fail(new ApiError('请求失败（HTTP 500）', 500));
+      m.saves()[1].fail(new ApiError('请求失败（HTTP 500）', 500));
       expect(await second).toEqual({ ok: false });
       expect(m.foot()).toEqual({ kind: 'failed' });
     });
@@ -509,13 +526,13 @@ describe.each([endpointFlow, serviceFlow])('$name', (m) => {
       m.draft(m.text, 'bad');
       const first = m.apply();
       await tick();
-      saves[0].fail(rejected(m.text));
+      m.saves()[0].fail(rejected(m.text));
       await first;
       expect(m.rowReasons()).toEqual({ [m.text]: '太长了' });
       void m.apply();
       await tick();
       expect(m.rowReasons()).toEqual({});
-      expect(saves).toHaveLength(2);
+      expect(m.saves()).toHaveLength(2);
     });
 
     it('草稿一动，这一项的红字和底下一条的失败就清掉，别的项的红字不动', async () => {
@@ -523,7 +540,7 @@ describe.each([endpointFlow, serviceFlow])('$name', (m) => {
       m.draft(m.secret, 'bad');
       const first = m.apply();
       await tick();
-      saves[0].fail(
+      m.saves()[0].fail(
         new ApiError('有项不合规', 400, [
           { name: m.text, code: 'too-long', text: '太长了' },
           { name: m.secret, code: 'too-long', text: '太长了' },
@@ -537,7 +554,7 @@ describe.each([endpointFlow, serviceFlow])('$name', (m) => {
 
       const second = m.apply();
       await tick();
-      saves[1].fail(new ApiError('请求失败（HTTP 500）', 500));
+      m.saves()[1].fail(new ApiError('请求失败（HTTP 500）', 500));
       await second;
       expect(m.foot()).toEqual({ kind: 'failed' });
       m.draft(m.text, 'better');

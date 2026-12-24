@@ -539,20 +539,16 @@ describe('改设置的接口收插件的项', () => {
     for (const secret of [tokenOne, tokenTwo, keyOne]) expect(texts).not.toContain(secret);
   });
 
-  it('测试连接照旧只收接口三项：送插件的项回 not-testable', async () => {
+  it('测试连接只收来源的几项：送插件的项回 unknown', async () => {
     const { service } = await setup();
-    const response = await service.request('/api/settings/test', {
+    const response = await service.request('/api/settings/model-sources/test', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ values: { OTHER_ID: 'x' } }),
+      body: JSON.stringify({ source: 'default', OTHER_ID: 'x' }),
     });
     expect(response.status).toBe(400);
     expect(((await response.json()) as SettingsPatchError).problems).toEqual([
-      {
-        name: 'OTHER_ID',
-        code: 'not-testable',
-        text: '测试连接仅可指定接口地址、API key、附加请求头、模型',
-      },
+      { name: 'OTHER_ID', code: 'unknown', text: '不认识的项' },
     ]);
   });
 });

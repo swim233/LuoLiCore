@@ -19,6 +19,7 @@ import type {
   SettingsResponse,
 } from '../types.js';
 import { settingDefinitions } from './definitions.js';
+import { isLegacyModelItem } from './model-sources.js';
 import { readSettingsFile } from './file.js';
 
 afterEach(closeAll);
@@ -109,6 +110,7 @@ async function setup({
       file ?? {
         LUOLI_NAME: '小璃',
         LUOLI_API_KEY: apiKeyInFile,
+        LUOLI_EMBEDDING_API_KEY: `${apiKeyInFile}-embed`,
         LUOLI_MAX_STEPS: '80',
         LUOLI_TELEGRAM_CHATS: '-1003',
         ALPHA_COUNT: '7',
@@ -119,6 +121,8 @@ async function setup({
     LUOLI_BASE_URL: 'https://api.example.com/v1',
     LUOLI_MODEL: 'some-model',
     LUOLI_API_KEY: apiKeyInEnv,
+    LUOLI_EMBEDDING_BASE_URL: 'https://embed.example.com/v1',
+    LUOLI_EMBEDDING_API_KEY: `${apiKeyInEnv}-embed`,
     LUOLI_TELEGRAM_TOKEN: botToken,
     LUOLI_MAX_STEPS: '30',
     LUOLI_TELEGRAM_CHATS: '-1001,-1002',
@@ -218,12 +222,12 @@ const pluginItemNames = [
 ];
 
 describe('GET /api/settings', () => {
-  it('44 项照表里的次序，插件的项接在后面；值、来历、恢复以后的值、默认值、范围对；密钥只给有没有设置', async () => {
+  it('37 项照表里的次序（没有模型的接口那七项），插件的项接在后面；值、来历、恢复以后的值、默认值、范围对；密钥只给有没有设置', async () => {
     const { get } = await setup();
     const { body } = await get();
 
     expect(body.items.map((item) => item.name)).toEqual([
-      ...settingDefinitions.map((definition) => definition.name),
+      ...settingDefinitions.map(({ name }) => name).filter((name) => !isLegacyModelItem(name)),
       ...pluginItemNames,
     ]);
     expect(itemOf(body, 'LUOLI_NAME')).toEqual({
@@ -256,16 +260,34 @@ describe('GET /api/settings', () => {
       min: 0,
       max: 36500,
     });
-    expect(itemOf(body, 'LUOLI_BASE_URL')).toEqual({
-      name: 'LUOLI_BASE_URL',
+    // 没单独存着来源时由那七项合出一个
+    expect(body.modelSources).toEqual({
+      sources: [
+        {
+          id: 'default',
+          name: '默认',
+          baseURL: 'https://api.example.com/v1',
+          apiKeySet: true,
+          headersSet: false,
+          models: [{ id: 'some-model', contextLimit: null, images: true }],
+          currentModel: 'some-model',
+          sessionHeader: true,
+          filesApi: false,
+          filesApiDays: 7,
+        },
+      ],
+      purposes: {},
+    });
+    expect(itemOf(body, 'LUOLI_EMBEDDING_BASE_URL')).toEqual({
+      name: 'LUOLI_EMBEDDING_BASE_URL',
       group: 'model',
       kind: 'url',
       source: 'env',
-      required: true,
-      value: 'https://api.example.com/v1',
+      required: false,
+      value: 'https://embed.example.com/v1',
     });
-    expect(itemOf(body, 'LUOLI_API_KEY')).toEqual({
-      name: 'LUOLI_API_KEY',
+    expect(itemOf(body, 'LUOLI_EMBEDDING_API_KEY')).toEqual({
+      name: 'LUOLI_EMBEDDING_API_KEY',
       group: 'model',
       kind: 'secret',
       source: 'file',

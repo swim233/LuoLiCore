@@ -11,9 +11,9 @@ import {
 import { closeAll } from '../../net/test-server.js';
 import { createLogger } from '../../shared/logger.js';
 import { parseServerConfig } from '../config.js';
-import type { SettingItem, SettingsPatchError } from '../types.js';
+import type { SettingsPatchError } from '../types.js';
 import { problemText } from './definitions.js';
-import { modelOptionsOf, trackModelSecrets } from './runtime.js';
+import { trackModelSecrets } from './runtime.js';
 import {
   answer,
   httpError,
@@ -25,6 +25,8 @@ import {
   waitUntil,
   type EndpointCall,
   type Route,
+  currentModelOptions,
+  storedSources,
 } from './test-model.js';
 
 // 连模型时附加的请求头（LUOLI_MODEL_HEADERS）：写法和校验、发给模型的每一种请求都带上、测试连接、运行中改了下一次
@@ -93,7 +95,7 @@ describe('写法与校验', () => {
       { systemUser: () => 'alice' },
     );
     if (!parsed.ok) throw new Error(parsed.error);
-    expect(modelOptionsOf(parsed.settings.values()).headers).toEqual({
+    expect(currentModelOptions(parsed.settings).headers).toEqual({
       'X-Demo-Team': teamA,
       'X-Demo-Note': 'a:b: c',
     });
@@ -103,7 +105,7 @@ describe('写法与校验', () => {
       { systemUser: () => 'alice' },
     );
     if (!none.ok) throw new Error(none.error);
-    expect(modelOptionsOf(none.settings.values())).not.toHaveProperty('headers');
+    expect(currentModelOptions(none.settings)).not.toHaveProperty('headers');
   });
 
   it('不合规的几种：报第一处，说第几行（空行也算）或请求头的名称，不带值', () => {
@@ -149,11 +151,11 @@ describe('写法与校验', () => {
       'LUOLI_MODEL_HEADERS 第 5 行须写作「名称: 值」',
     );
 
-    const { patch } = await setup((call) => answer(call, '好'));
-    const rejected = await patch({ LUOLI_MODEL_HEADERS: '\n\nX-Demo-Team: 中文' });
+    const { patchSource } = await setup((call) => answer(call, '好'));
+    const rejected = await patchSource({ headers: '\n\nX-Demo-Team: 中文' });
     expect((rejected.body as SettingsPatchError).problems).toEqual([
       {
-        name: 'LUOLI_MODEL_HEADERS',
+        name: 'headers',
         code: 'header-ascii',
         text: '第 3 行的值仅可包含 ASCII 字符',
         line: 3,
@@ -224,11 +226,11 @@ describe('发给模型的请求都带上', () => {
   it('测试连接：送了就用送来的（清除就不带），没送用当前的；不合规时 400、不发请求', async () => {
     const { testConnection, calls } = await setup((call) => answer(call, 'pong'));
 
-    expect((await testConnection({ LUOLI_MODEL_HEADERS: headersB })).body).toMatchObject({
+    expect((await testConnection({ headers: headersB })).body).toMatchObject({
       ok: true,
     });
     expect((await testConnection({})).body).toMatchObject({ ok: true });
-    expect((await testConnection({ LUOLI_MODEL_HEADERS: '' })).body).toMatchObject({ ok: true });
+    expect((await testConnection({ headers: '' })).body).toMatchObject({ ok: true });
     expect(calls.map(sent)).toEqual([
       { team: teamB, region: null, ...always },
       withA,
@@ -236,12 +238,12 @@ describe('发给模型的请求都带上', () => {
     ]);
 
     const rejected = await testConnection({
-      LUOLI_MODEL_HEADERS: `X-Demo-Team: ${teamB}\nAuthorization: Bearer ${teamB}`,
+      headers: `X-Demo-Team: ${teamB}\nAuthorization: Bearer ${teamB}`,
     });
     expect(rejected.status).toBe(400);
     expect((rejected.body as unknown as SettingsPatchError).problems).toEqual([
       {
-        name: 'LUOLI_MODEL_HEADERS',
+        name: 'headers',
         code: 'header-reserved',
         text: 'Authorization 不可写在附加请求头中',
         header: 'Authorization',
@@ -257,7 +259,7 @@ describe('发给模型的请求都带上', () => {
     });
 
     await send('一');
-    await testConnection({ LUOLI_MODEL_HEADERS: 'USER-AGENT: my-client/3.0' });
+    await testConnection({ headers: 'USER-AGENT: my-client/3.0' });
 
     expect(calls.map((call) => sent(call).userAgent)).toEqual([
       'my-client/2.0 (demo)',
@@ -268,30 +270,21 @@ describe('发给模型的请求都带上', () => {
 
 describe('运行中修改', () => {
   it('改了下一次请求生效，清除以后不再附加；接口、事件、日志里只说有没有设置，设置文件里是规整过的', async () => {
-    const { send, patch, get, calls, fileContent, events, logs } = await setup((call) =>
-      answer(call, '好'),
+    const { send, patchSource, get, source, calls, parsed, path, events, logs } = await setup(
+      (call) => answer(call, '好'),
     );
     const { conversationId } = await send('一');
 
-    expect((await patch({ LUOLI_MODEL_HEADERS: `${headersB}\r\n` })).status).toBe(200);
+    expect((await patchSource({ headers: `${headersB}\r\n` })).status).toBe(200);
     await send('二', conversationId);
-    const file = fileContent();
-    expect(file.ok && file.content?.LUOLI_MODEL_HEADERS).toBe(headersB);
-    const item = (await get()).items.find((one) => one.name === 'LUOLI_MODEL_HEADERS');
-    expect(item).toEqual({
-      name: 'LUOLI_MODEL_HEADERS',
-      group: 'model',
-      kind: 'secret',
-      source: 'file',
-      required: false,
-      multiline: true,
-      set: true,
-      fallback: { source: 'env', set: true },
-    } satisfies SettingItem);
+    expect(storedSources(path)[0]!.headers).toBe(headersB);
+    expect(parsed.settings.values().LUOLI_MODEL_HEADERS).toBe(headersB);
+    expect(await source()).toMatchObject({ headersSet: true });
 
-    expect((await patch({ LUOLI_MODEL_HEADERS: '' })).status).toBe(200);
+    expect((await patchSource({ headers: '' })).status).toBe(200);
+    expect(await source()).toMatchObject({ headersSet: false });
     await send('三', conversationId);
-    expect((await patch({ LUOLI_MODEL_HEADERS: null })).status).toBe(200);
+    expect((await patchSource({ headers: headersA })).status).toBe(200);
     await send('四', conversationId);
 
     expect(calls.map(sent)).toEqual([
@@ -300,12 +293,12 @@ describe('运行中修改', () => {
       { team: null, region: null, ...always },
       withA,
     ]);
-    expect(logs('settings.changed')).toHaveLength(3);
+    expect(logs('settings.sources_changed')).toHaveLength(3);
     expect(events.of('settings')).toHaveLength(3);
     const shown = [
       JSON.stringify(await get()),
       events.received.map((event) => event.raw).join('\n'),
-      JSON.stringify(logs('settings.changed')),
+      JSON.stringify(logs('settings.sources_changed')),
     ].join('\n');
     for (const value of [teamA, regionA, teamB]) expect(shown).not.toContain(value);
   });
@@ -323,7 +316,7 @@ describe('抹掉值', () => {
     );
     if (!parsed.ok) throw new Error(parsed.error);
     // 生效的是设置文件里的
-    expect(modelOptionsOf(parsed.settings.values()).headers).toEqual({ 'X-Demo-Team': teamB });
+    expect(currentModelOptions(parsed.settings).headers).toEqual({ 'X-Demo-Team': teamB });
     const secrets = createSecrets();
     trackModelSecrets(parsed.settings, secrets);
 
@@ -344,12 +337,15 @@ describe('抹掉值', () => {
     );
 
   it('启动时的、改成的、改之前的值：对话的流、「此刻」的事件、日志、请求记录里都是 ***；请求记录不存请求头', async () => {
-    const { patch, send, events, service, requestsPath, dir } = await setup(echoing(regionA), {
-      requestLog: true,
-    });
+    const { patchSource, send, events, service, requestsPath, dir } = await setup(
+      echoing(regionA),
+      {
+        requestLog: true,
+      },
+    );
 
     const { conversationId, stream: first } = await send('一');
-    expect((await patch({ LUOLI_MODEL_HEADERS: headersB })).status).toBe(200);
+    expect((await patchSource({ headers: headersB })).status).toBe(200);
     const { stream: second } = await send('二', conversationId);
     await waitUntil(
       () =>
@@ -399,7 +395,7 @@ describe('抹掉值', () => {
     const teamC = 'team-c9d0e1f2a3b4';
     const { testConnection, send } = await setup(echoing(teamC));
 
-    const tested = await testConnection({ LUOLI_MODEL_HEADERS: `X-Demo-Team: ${teamC}` });
+    const tested = await testConnection({ headers: `X-Demo-Team: ${teamC}` });
     expect(tested.body).toMatchObject({ ok: false });
     expect(tested.text).toContain('rejected *** null');
     expect(tested.text).not.toContain(teamC);
@@ -410,11 +406,11 @@ describe('抹掉值', () => {
   });
 
   it('短于 8 个字符的值不单独抹（不然日志里同样的字都成了 ***），整份文字照抹', async () => {
-    const { testConnection, patch, service } = await setup((call) => answer(call, '好'), {
+    const { testConnection, patchSource, service } = await setup((call) => answer(call, '好'), {
       env: { LUOLI_MODEL_HEADERS: `${headersA}\nX-Demo-Flag: 1` },
     });
-    await testConnection({ LUOLI_MODEL_HEADERS: 'X-Demo-Beta: beta\nX-Demo-Note: 1234567' });
-    expect((await patch({ LUOLI_MODEL_HEADERS: `${headersB}\nX-Demo-Mode: on` })).status).toBe(200);
+    await testConnection({ headers: 'X-Demo-Beta: beta\nX-Demo-Note: 1234567' });
+    expect((await patchSource({ headers: `${headersB}\nX-Demo-Mode: on` })).status).toBe(200);
 
     const { redact } = service.secrets;
     expect(redact('2026-12-16T10:11:01Z status 401 beta on 1234567')).toBe(

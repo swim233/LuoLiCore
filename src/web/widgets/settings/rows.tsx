@@ -32,9 +32,9 @@ import type { FieldDef } from './schema';
    各项的值和保存状态在 model/settings.ts。 */
 
 /** 点加减钮后停手多久再存（毫秒） */
-const STEP_SAVE_MS = 600;
+export const STEP_SAVE_MS = 600;
 /** 整数项：数字框不收小数 */
-const INT_FORMAT = { maximumFractionDigits: 0 };
+export const INT_FORMAT = { maximumFractionDigits: 0 };
 
 /* ---------- 小零件 ---------- */
 
@@ -265,7 +265,7 @@ export function RowMark({ name }: { name: string }) {
  * dirty：用户改过、还没交给 commit 的。失焦时只有 dirty 的才存：没存进去时点「放弃修改」，
  * 点它让输入框失了焦，不能因此又把没存进去的那个值再送一次
  */
-function useLocalCopy<T>(
+export function useLocalCopy<T>(
   stored: T,
   same: (a: T, b: T) => boolean,
   /** 有焦点时被外面换成了新值（控件自己留着打下的字、换了值也不跟的，用它把字也换掉） */
@@ -308,7 +308,7 @@ function useLocalCopy<T>(
 }
 
 /** 把输入框里的字换成 text：走原生的 value 写入加 input 事件，数字框当成用户改的（和组件库清除钮的做法一样） */
-function setInputText(el: HTMLInputElement, text: string) {
+export function setInputText(el: HTMLInputElement, text: string) {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(el, text);
   el.dispatchEvent(new Event('input', { bubbles: true }));
 }

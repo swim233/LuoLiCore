@@ -1,7 +1,12 @@
 import { ApiError } from '../model/api';
+import type { ModelSourcesApi } from '../model/api';
+import { applyOp, toModel } from '../model/sources-rules';
+import type { SourceOp } from '../model/sources-rules';
 import type {
   EmbeddingTestResponse,
   HistoryStatusResponse,
+  ListedModel,
+  ModelSourcesState,
   SettingGroup,
   SettingItem,
   SettingKind,
@@ -15,7 +20,6 @@ import type {
   SettingsProbeResponse,
   SettingsResponse,
   SettingsService,
-  SettingsTestResponse,
   SettingsTool,
   SettingsToolGroup,
   StartupItem,
@@ -422,38 +426,6 @@ const DEFS: Def[] = [
   },
   // 时区（ADR-0034）：没填写时值是空串，default 是系统时区（接口给）
   { name: 'LUOLI_TIMEZONE', group: 'general', kind: 'text', unset: true },
-  {
-    name: 'LUOLI_BASE_URL',
-    group: 'model',
-    kind: 'url',
-    required: true,
-    initial: { value: 'https://llm.example.invalid/v1', source: 'env' },
-  },
-  {
-    name: 'LUOLI_API_KEY',
-    group: 'model',
-    kind: 'secret',
-    initial: { value: 'set', source: 'env' },
-  },
-  { name: 'LUOLI_MODEL_HEADERS', group: 'model', kind: 'secret', multiline: true },
-  {
-    name: 'LUOLI_MODEL',
-    group: 'model',
-    kind: 'text',
-    required: true,
-    initial: { value: 'demo-chat', source: 'env' },
-  },
-  { name: 'LUOLI_SESSION_HEADER', group: 'model', kind: 'switch', default: true },
-  { name: 'LUOLI_FILES_API', group: 'model', kind: 'switch', default: false },
-  {
-    name: 'LUOLI_FILES_API_DAYS',
-    group: 'model',
-    kind: 'int',
-    default: 7,
-    min: 1,
-    max: 30,
-    options: [1, 7, 30],
-  },
   { name: 'LUOLI_MAX_RETRIES', group: 'model', kind: 'int', default: 2, min: 0 },
   {
     name: 'LUOLI_FIRST_CHUNK_TIMEOUT',
@@ -792,14 +764,171 @@ const same = (a: SettingValue | undefined, b: SettingValue | undefined) =>
 const copy = (v: SettingValue | undefined) => (Array.isArray(v) ? [...v] : v);
 const delay = (ms: number) => new Promise<void>((res) => setTimeout(res, ms));
 
+/* ---------- 模型来源（名字、地址都是假的） ---------- */
+
+const SOURCES: ModelSourcesState = {
+  sources: [
+    {
+      id: 'main',
+      name: '主网关',
+      baseURL: 'https://llm.example.invalid/v1',
+      apiKeySet: true,
+      headersSet: false,
+      models: [
+        { id: 'demo-chat', contextLimit: 128000, images: true },
+        { id: 'demo-large', contextLimit: null, images: true },
+        { id: 'demo-mini', contextLimit: 32000, images: false },
+      ],
+      currentModel: 'demo-chat',
+      sessionHeader: true,
+      filesApi: false,
+      filesApiDays: 7,
+    },
+    {
+      id: 'backup',
+      name: '备用',
+      baseURL: 'https://backup.example.invalid/v1',
+      apiKeySet: true,
+      headersSet: true,
+      models: [{ id: 'backup-chat', contextLimit: 64000, images: true }],
+      currentModel: 'backup-chat',
+      sessionHeader: false,
+      filesApi: false,
+      filesApiDays: 7,
+    },
+  ],
+  purposes: {},
+};
+
+/** 「接口给出的模型列表」：42 个，含主网关已有的三个和两个特别长的名字 */
+const LISTED: ListedModel[] = [
+  { id: 'demo-chat', contextLimit: 128000, images: true },
+  { id: 'demo-large' },
+  { id: 'demo-mini', contextLimit: 32000, images: false },
+  { id: 'demo-pro', contextLimit: 1048000, images: true },
+  { id: 'demo-reasoning-preview-with-extended-context-and-tool-use-2026-11-20', images: true },
+  { id: 'demo-experimental-multimodal-grounded-answering-checkpoint-preview' },
+  ...Array.from({ length: 36 }, (_, i) => ({
+    id: `demo-model-${String(i + 1).padStart(2, '0')}`,
+    ...(i % 3 === 0 ? { contextLimit: 128000 } : {}),
+    ...(i % 4 === 0 ? { images: i % 8 === 0 } : {}),
+  })),
+];
+
+/** 模型来源的假接口：只照着改，不查（重名、上限这些由真的服务查） */
+export class MockSources {
+  private state = structuredClone(SOURCES);
+  private seq = 0;
+  reset() {
+    this.state = structuredClone(SOURCES);
+  }
+
+  view(): ModelSourcesState {
+    return structuredClone(this.state);
+  }
+
+  externalModel(model: string, onChange: () => void) {
+    const [first] = this.state.sources;
+    if (!first.models.some((m) => m.id === model)) {
+      first.models.push({ id: model, contextLimit: null, images: true });
+    }
+    first.currentModel = model;
+    onChange();
+  }
+
+  api(onChange: () => void): ModelSourcesApi {
+    // 照演示面板「保存的结果」；field 是被拒时记在哪一项上
+    const save = async (field = '') => {
+      await delay(200);
+      const mode = devUi.get().settingsSave;
+      if (mode === 'fail') throw new ApiError('与核心服务的连接中断', 0);
+      if (mode === 'reject') {
+        throw new ApiError('有项不合规', 400, [
+          { name: field, code: 'type', text: '值的类型有误' },
+        ]);
+      }
+    };
+    const apply = async (op: SourceOp, field?: string) => {
+      await save(field);
+      this.state = applyOp(this.state, op);
+      onChange();
+      return { modelSources: this.view() };
+    };
+    return {
+      add: async (body) => {
+        await save('name');
+        const id = `new-${++this.seq}`;
+        const models = body.models.map(toModel);
+        this.state.sources.push({
+          id,
+          name: body.name,
+          baseURL: body.baseURL,
+          apiKeySet: !!body.apiKey,
+          headersSet: !!body.headers,
+          models,
+          currentModel: models[0].id,
+          sessionHeader: false,
+          filesApi: false,
+          filesApiDays: 7,
+        });
+        onChange();
+        return { modelSources: this.view(), id };
+      },
+      patch: async (id, { name, baseURL, apiKey, headers, ...patch }) => {
+        const draft = Object.entries({ name, baseURL, apiKey, headers }).find(
+          ([, v]) => v !== undefined,
+        );
+        const res = await apply({ t: 'source', id, patch }, draft?.[0]);
+        const source = this.state.sources.find((s) => s.id === id);
+        if (source) {
+          if (name !== undefined) source.name = name;
+          if (baseURL !== undefined) source.baseURL = baseURL;
+          if (apiKey !== undefined) source.apiKeySet = apiKey !== '';
+          if (headers !== undefined) source.headersSet = headers !== '';
+          onChange();
+        }
+        return { ...res, modelSources: this.view() };
+      },
+      remove: (id) => apply({ t: 'remove', id }),
+      order: (ids) => apply({ t: 'order', ids }),
+      addModels: async (id, models) => {
+        const have = this.state.sources.find((s) => s.id === id)?.models ?? [];
+        const added = models.filter((m) => !have.some((x) => x.id === m.id)).map((m) => m.id);
+        return { ...(await apply({ t: 'add-models', id, models })), added };
+      },
+      patchModel: (id, { model, ...patch }) => apply({ t: 'model', id, model, patch }),
+      removeModels: (id, models) => apply({ t: 'remove-models', id, models }),
+      choose: (purpose, choice) => apply({ t: 'purpose', purpose, choice }),
+      test: async (body) => {
+        await delay(900);
+        const source = this.state.sources.find((s) => s.id === body.source);
+        const mode = devUi.get().settingsProbe;
+        if (mode === 'down') throw new ApiError('与核心服务的连接中断', 0);
+        if (mode === 'fail') return { ok: false, durationMs: 340, error: '请求失败（401）' };
+        return { ok: true, model: body.model ?? source?.currentModel ?? '', durationMs: 812 };
+      },
+      fetchModels: async () => {
+        await delay(900);
+        const mode = devUi.get().modelList;
+        if (mode === 'unsupported') return { result: 'unsupported' };
+        if (mode === 'fail') return { result: 'failed', error: 'API key 无效或无权限' };
+        return { result: 'ok', models: LISTED };
+      },
+    };
+  }
+}
+
 export class MockSettings {
   private states = new Map<string, State>();
+  /** 模型来源 */
+  readonly models = new MockSources();
 
   constructor() {
     this.reset();
   }
 
   reset() {
+    this.models.reset();
     this.states.clear();
     for (const def of DEFS) {
       const init = def.initial;
@@ -1008,12 +1137,12 @@ export class MockSettings {
 
   /** settings 事件：改了插件的项（工具的开关也算）时另带工具、服务此刻的情况；只在 GET 里有的几样（说明、用量、监听任务数）事件里没有 */
   private event(withInfo: boolean): SettingsEvent {
-    const items = this.items();
-    if (!withInfo) return { items };
+    const base = { items: this.items(), modelSources: this.models.view() };
+    if (!withInfo) return base;
     const omit = <T extends object>(row: T, keys: string[]): T =>
       Object.fromEntries(Object.entries(row).filter(([k]) => !keys.includes(k))) as T;
     return {
-      items,
+      ...base,
       tools: this.tools().map((t) => omit(t, ['callsToday', 'quota', 'description'])),
       services: this.services().map((x) => omit(x, ['monitorTasks'])),
     };
@@ -1023,6 +1152,7 @@ export class MockSettings {
     await delay(160);
     return {
       items: this.items(),
+      modelSources: this.models.view(),
       startup: STARTUP,
       tools: this.tools(),
       toolGroups: this.groups(),
@@ -1183,12 +1313,14 @@ export class MockSettings {
     return def.kind === 'words' ? [...new Set(xs.map((x) => x.toLowerCase()))] : xs;
   }
 
-  /** 演示：另一个标签页把「模型」改成了 value（接口四项里的一项；推 settings 事件） */
+  /** 演示：另一个标签页把第一个来源的当前模型改成了 value（推 settings 事件） */
   externalModel(value: string, onChange: (ev: SettingsEvent) => void) {
-    const st = this.states.get('LUOLI_MODEL')!;
-    st.value = value;
-    st.source = 'file';
-    onChange(this.event(false));
+    this.models.externalModel(value, () => onChange(this.event(false)));
+  }
+
+  /** 模型来源的假接口；改了东西以后经 onChange 推 settings 事件 */
+  sourcesApi(onChange: (ev: SettingsEvent) => void): ModelSourcesApi {
+    return this.models.api(() => onChange(this.event(false)));
   }
 
   /**
@@ -1263,42 +1395,6 @@ export class MockSettings {
     if (mode === 'down') throw new ApiError('与核心服务的连接中断', 0);
     if (mode === 'fail') return { ok: false, durationMs: 340, error: '请求失败（401）' };
     return { ok: true, durationMs: 412 };
-  }
-
-  /**
-   * 测试连接：只收接口四项，规矩同改设置（叠到当前的值上看）；结果由演示面板里「测试连接的结果」定：
-   * 通、不通（接口回了错）、核心服务没响应。不保存，不推事件
-   */
-  async test(values: Record<string, SettingValue | null>): Promise<SettingsTestResponse> {
-    await delay(900);
-    const mode = devUi.get().settingsProbe;
-    if (mode === 'down') throw new ApiError('与核心服务的连接中断', 0);
-    const entries = Object.entries(values);
-    const problems: SettingProblemItem[] = entries
-      .filter(
-        ([name]) =>
-          !['LUOLI_BASE_URL', 'LUOLI_API_KEY', 'LUOLI_MODEL_HEADERS', 'LUOLI_MODEL'].includes(name),
-      )
-      .map(([name]) => ({ name, code: 'not-testable', text: '不能用于测试连接' }));
-    const merged = (name: string) => {
-      const v = name in values ? values[name] : undefined;
-      return v === null || v === undefined ? this.states.get(name)?.value : v;
-    };
-    for (const [name, v] of entries) {
-      if (v === null || problems.some((p) => p.name === name)) continue;
-      const p = this.problem(name, v, merged);
-      if (p) problems.push(p);
-    }
-    if (problems.length) throw new ApiError('有项不合规', 400, problems);
-    const model = String(merged('LUOLI_MODEL') ?? '');
-    if (mode === 'fail') {
-      return {
-        ok: false,
-        durationMs: 340,
-        error: '请求失败（401）：Incorrect API key provided: ***',
-      };
-    }
-    return { ok: true, model, durationMs: 812 };
   }
 
   /** 「正在算」档位里已算的片段数：每取一次状态往前走一截 */

@@ -17,6 +17,7 @@ const ctx = (over: Partial<SelContext> = {}): SelContext => ({
   services: ['qweather'],
   plugins: ['repo/fetch', 'data/demo'],
   keptCount: 2,
+  sources: ['main'],
   ...over,
 });
 
@@ -63,6 +64,15 @@ describe('选中的项不在了', () => {
     expect(
       selReady({ t: 'plugin', id: 'repo/fetch' }, { settingsReady: false, promptsReady: true }),
     ).toBe(false);
+  });
+
+  it('一个模型来源：删掉了就不在了，没读到时不能说不在了；「新来源」表单一直在', () => {
+    expect(selGone({ t: 'source', id: 'main' }, ctx())).toBe(false);
+    expect(selGone({ t: 'source', id: 'gone' }, ctx())).toBe(true);
+    expect(selGone({ t: 'source', id: 'main' }, ctx({ settingsReady: false, sources: [] }))).toBe(
+      false,
+    );
+    expect(selGone({ t: 'source-new' }, ctx({ sources: [] }))).toBe(false);
   });
 
   it('设置、提示词还没读到（重连、刚打开）时不能说不在了', () => {

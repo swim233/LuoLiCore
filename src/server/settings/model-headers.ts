@@ -1,7 +1,7 @@
 import type { SettingProblem } from './definitions.js';
 
-// 连模型时附加的请求头（LUOLI_MODEL_HEADERS）：一项多行的密钥，每行一个「名称: 值」。这里是它的写法：
-// 校验（解析设置时）、拆成请求头（建模型对象时）、要抹掉的秘密（记进秘密时）。值一律不进报错
+// 连模型时附加的请求头（模型来源的 headers，和 LUOLI_MODEL_HEADERS）：一项多行的密钥，每行一个「名称: 值」。这里是它的
+// 写法：校验（解析设置时）、拆成请求头（建模型对象时）、要抹掉的秘密（记进秘密时）。值一律不进报错
 
 /** 程序自己会带的请求头，不许写（不分大小写）：key 照旧填在 API key */
 const reserved = new Set(['authorization', 'content-type', 'content-length', 'host']);

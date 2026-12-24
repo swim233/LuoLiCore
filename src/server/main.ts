@@ -70,6 +70,7 @@ import { createSessions, type Sessions } from './sessions.js';
 import { announceSettings } from './settings/announce.js';
 import { toolSwitchDefinitions } from './settings/plugin-settings.js';
 import { createConnectionTest, describeFailure } from './settings/connection.js';
+import { createModelList } from './settings/model-list.js';
 import { createProbe } from './settings/probe.js';
 import { problemText } from './settings/definitions.js';
 import { keptKeyNotices } from './settings/layout.js';
@@ -94,6 +95,7 @@ import {
   describeServices,
   describeTools,
   monitorTaskCounts,
+  modelSourcesView,
   settingItems,
   settingsResponse,
   toolDescriptions,
@@ -256,7 +258,10 @@ const credentialSecrets = createCredentialSecrets((value) => secrets.add(value))
 trackCredentials(settings, credentialSecrets);
 const redact = secrets.redact;
 // 日志每行带的 host 跟着当前的模型地址
-const logger = createLogger({ baseURL: () => settings.values().LUOLI_BASE_URL!, redact });
+const logger = createLogger({
+  baseURL: () => settings.modelSources().sources[0].baseURL,
+  redact,
+});
 ready.logger = logger;
 for (const write of earlyLogs.splice(0)) write(logger);
 
@@ -745,6 +750,7 @@ host.onChange(async () => {
   }
   events?.broadcast('settings', {
     items: settingItems(settings, await names(), host.statuses),
+    modelSources: modelSourcesView(settings.modelSources()),
     tools: toolRows(),
     services: serviceRows(),
     ...pluginsNow(),
@@ -1066,6 +1072,8 @@ if (config.web && events && views && webState) {
       plugins: pluginsNow,
       // 测试连接不经请求记录（用全局的 fetch），也不经核心
       test: createConnectionTest({ secrets, createModel }),
+      // 获取模型列表同样不进请求记录
+      listModels: createModelList({ secrets }),
       // 检索历史消息：索引的状态（search.db 打不开时没有）、向量服务的测试连接（通了时后台的计算立刻重来）
       history: {
         status: () => {

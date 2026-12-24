@@ -7,9 +7,13 @@
 // 「没定义的键」，在最外层的（老的写法）先留在最外层；插件注册以后由设置（settings.ts 的 define）转成生效的
 
 import type { SettingCatalog } from './definitions.js';
+import type { ModelSources } from './model-sources.js';
 
 /** 设置文件里放插件的项的那个键 */
 const pluginsKey = 'plugins';
+
+/** 设置文件里放模型来源的那个键（见 model-sources.ts）；没有时由接口那七项合出一个 */
+const modelSourcesKey = 'modelSources';
 
 /** 照定义表看一项属于哪个插件的块：插件声明的项、服务的三项、插件的工具的开关；核心服务自己的项是 undefined */
 export function blockOfIn(catalog: SettingCatalog): (name: string) => string | undefined {
@@ -56,6 +60,8 @@ export type FileLayout = {
   readonly plugins: readonly string[];
   /** 原样写回的部分 */
   readonly kept?: KeptSettings;
+  /** 单独存着的模型来源；还没有时不写那一块 */
+  readonly modelSources?: ModelSources;
 };
 
 /** 设置文件的结构有误（值的问题、不认识的键另由合并时查） */
@@ -72,6 +78,8 @@ export type SplitSettings = {
   /** 平的一份（最外层的项和找到的插件的块里它定义了的项）：交给合并、校验 */
   flat: Record<string, unknown>;
   kept: KeptSettings;
+  /** 模型来源的那一块，还没查；文件里没有时没有这个键 */
+  modelSources?: unknown;
   /** 写在最外层的插件的项（老的写法，含 kept.top 里的），照文件里的次序：有的话要迁移 */
   legacy: string[];
   issues: LayoutIssue[];
@@ -113,7 +121,7 @@ export function splitSettingsFile(
   const top: Array<[string, unknown]> = [];
 
   for (const [key, value] of Object.entries(content)) {
-    if (key === pluginsKey) continue;
+    if (key === pluginsKey || key === modelSourcesKey) continue;
     // 看样子是插件运行时才定义的项：先留着，插件注册以后认领；认领了才算要迁移（没人认领的照原样留在最外层）
     if (!defined(key) && !startupNames.includes(key) && runtime(key)) {
       top.push([key, value]);
@@ -171,19 +179,20 @@ export function splitSettingsFile(
       keys: new Map([...keys].map(([block, entries]) => [block, Object.fromEntries(entries)])),
       ...(top.length > 0 ? { top: Object.fromEntries(top) } : {}),
     },
+    ...(Object.hasOwn(content, modelSourcesKey) ? { modelSources: content[modelSourcesKey] } : {}),
     legacy,
     issues,
   };
 }
 
 /**
- * 照分块的写法排出要写进文件的对象：最外层的项照定义表的次序，后面接最外层留着的（kept.top），plugins 放最后；块照插件名的次序，块里的键
+ * 照分块的写法排出要写进文件的对象：最外层的项照定义表的次序，后面接最外层留着的（kept.top）、模型来源，plugins 放最后；块照插件名的次序，块里的键
  * 照定义表的次序，后面接这个插件原样留着的键；没找到的插件的整块接在后面（照读到时的次序）。空的块去掉，
  * plugins 空了也去掉。values 里不在定义表里的键（不该有）接在最外层的最后、不丢
  */
 export function layoutSettingsFile(
   values: Readonly<Partial<Record<string, string>>>,
-  { order, blockOf, plugins, kept = noKept }: FileLayout,
+  { order, blockOf, plugins, kept = noKept, modelSources }: FileLayout,
 ): Record<string, unknown> {
   const top: Array<[string, unknown]> = [];
   const placedTop = new Set<string>();
@@ -209,6 +218,7 @@ export function layoutSettingsFile(
     placedTop.add(name);
     top.push([name, value]);
   }
+  if (modelSources) top.push([modelSourcesKey, modelSources]);
   // 块先收成键值对、最后用 Object.fromEntries 拼（没装的插件的块名是 __proto__ 时也是普通的键，不丢）
   const section: Array<[string, unknown]> = [];
   const placed = new Set<string>();

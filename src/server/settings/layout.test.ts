@@ -11,6 +11,7 @@ import { loadServerConfig, migrateSettingsFile, parseServerConfig } from '../con
 import { checkPlugins } from '../plugins.js';
 import { fakeDocs } from '../services/test-services.js';
 import { keptKeyNotices } from './layout.js';
+import { patchSource } from './model-sources.js';
 import { toolSwitchDefinitions } from './plugin-settings.js';
 
 // 设置文件分块（ADR-0030）：插件的项写在 plugins.<插件名> 那一块里；老的写法读进来以后迁移；没装的插件的块、
@@ -365,6 +366,13 @@ describe('原样留着的部分', () => {
       'LUOLI_TOOL_OLD_TOOL',
     ]);
 
+    // 第一次改模型来源：只多出来源那一块
+    const changed = await settings.updateModelSources(patchSource('default', { name: '网关' }));
+    expect(changed.ok).toBe(true);
+    const modelSources = settings.modelSources();
+    expect(content()).toEqual({ ...written, modelSources });
+    expect(settings.pluginValue('ACME_COUNT')).toBe(6);
+
     expect((await settings.update({ ACME_HOST: null, ACME_COUNT: null })).ok).toBe(true);
     expect(content()).toEqual({
       LUOLI_NAME: '小璃',
@@ -374,6 +382,7 @@ describe('原样留着的部分', () => {
         beta: { BETA_RETIRED: { any: true } },
         gone: { GONE_KEY: 'k-1', GONE_LIMIT: 3, nested: { a: ['x'] } },
       },
+      modelSources,
     });
   });
 

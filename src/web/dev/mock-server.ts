@@ -46,7 +46,6 @@ import type {
   SettingsProbeRequest,
   SettingsProbeResponse,
   SettingsResponse,
-  SettingsTestResponse,
   LogsQuery,
   TelegramGroupsResponse,
   TelegramUsersResponse,
@@ -938,9 +937,9 @@ class MockServer implements Api {
   patchSettings(values: Record<string, SettingValue | null>): Promise<SettingsPatchResponse> {
     return this.settingsMock.patch(values, (ev) => this.fire(() => this.hooks!.settings(ev)));
   }
-  testSettings(values: Record<string, SettingValue | null>): Promise<SettingsTestResponse> {
-    return this.settingsMock.test(values);
-  }
+  readonly modelSources = this.settingsMock.sourcesApi((ev) =>
+    this.fire(() => this.hooks!.settings(ev)),
+  );
   probeSettings(req: SettingsProbeRequest): Promise<SettingsProbeResponse> {
     return this.settingsMock.probe(req);
   }

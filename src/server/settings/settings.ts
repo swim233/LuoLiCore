@@ -21,13 +21,25 @@ import {
 import { writeSettingsFile } from './file.js';
 import { hasMaskMark, maskUrl } from './mask-url.js';
 import { blockOfIn, noKept, pluginOrderOf, type FileLayout, type KeptSettings } from './layout.js';
+import {
+  isLegacyModelItem,
+  itemsFromSources,
+  sourcesDiff,
+  sourcesFromItems,
+  withValidPurposes,
+  type ModelSources,
+  type SourcesDiff,
+  type SourcesEdit,
+} from './model-sources.js';
 
 // 三层（ADR-0016）：默认值、环境变量、设置文件，后面的盖过前面的。
 // 一项的原始值：设置文件里有这个键就用设置文件里的（值是空字符串时就是「未设置」，用默认值，不退回环境变量），
 // 没有时用环境变量里的。校验分三处，问题一次列全：环境变量里设了的每一项（被设置文件盖住的也查，
 // 恢复时要退回它）；设置文件里的每一项；合并以后（必填的两项有值、等待合并不大于最长等待）。
 // 插件的项（ADR-0023）照定义表（SettingCatalog）一起合并、校验；原有的项和插件的项分两份给出：
-// 前者的名字和值有静态的类型，后者按名字取
+// 前者的名字和值有静态的类型，后者按名字取。
+// 模型的接口那七项（见 model-sources.ts）合出一个模型来源；第一次改来源以后，来源单独存在设置文件的一块里，这七项哪一层的都
+// 不再看
 
 /** 一项此刻的样子：名字 N，解析好的值的类型 V */
 type StateOf<N extends string, V> = {
@@ -94,7 +106,7 @@ export type ResolveResult =
 /**
  * 合并三层，得出每一项的值和来历。file 是设置文件里的对象（没有设置文件时不给）；
  * startupNames：启动项的名字，写进设置文件时单独说一句；catalog：定义表（插件的项接在原有的后面），
- * 不给时只有原有的项
+ * 不给时只有原有的项；ownSources：模型来源已经单独存着，接口那七项不查、不在结果里
  */
 export function resolveSettings({
   env,
@@ -102,13 +114,18 @@ export function resolveSettings({
   systemUser,
   startupNames = [],
   catalog = coreCatalog,
+  ownSources = false,
 }: {
   env: Env;
   file?: Readonly<Record<string, unknown>>;
   systemUser: () => string;
   startupNames?: readonly string[];
   catalog?: SettingCatalog;
+  ownSources?: boolean;
 }): ResolveResult {
+  const definitions = ownSources
+    ? catalog.definitions.filter(({ name }) => !isLegacyModelItem(name))
+    : catalog.definitions;
   const envIssues: SettingIssue[] = [];
   const fileIssues: Array<SettingIssue | FileKeyIssue> = [];
   const keyIssues: FileKeyIssue[] = [];
@@ -130,7 +147,7 @@ export function resolveSettings({
   const states: AnyState[] = [];
   // 生效的那一层合规的项（合并以后的检查只看它们）
   const valid = new Map<string, AnyState>();
-  for (const definition of catalog.definitions) {
+  for (const definition of definitions) {
     const { name } = definition;
     const defaultValue = defaultFor(definition, systemUser);
     // 能由文件给出的凭据：那个环境变量（启动项）设没设
@@ -200,7 +217,7 @@ export function resolveSettings({
   fileIssues.push(...keyIssues);
 
   // 合并以后：必填的有值；等待合并不大于最长等待
-  for (const definition of catalog.definitions) {
+  for (const definition of definitions) {
     const state = valid.get(definition.name);
     if (definition.required && state && state.raw === undefined) {
       merged.push({ name: definition.name, problem: { code: 'required' } });
@@ -249,10 +266,11 @@ export type SettingsChange = {
   readonly after: SettingValues;
 };
 
-/** 一次修改改完以后的样子（还没存）：原有的项的值、插件的各项（检查、副作用用） */
+/** 一次修改改完以后的样子（还没存）：原有的项的值、插件的各项、模型来源（检查、副作用用） */
 export type SettingsNext = {
   readonly values: SettingValues;
   readonly plugin: readonly PluginSettingState[];
+  readonly modelSources: ModelSources;
 };
 
 /**
@@ -265,8 +283,8 @@ export type SettingsCheck = (
   touched: readonly string[],
 ) => readonly UpdateProblem[];
 
-/** 修改里不过的一项：name 是请求里的名字（不认识的也照原样） */
-export type UpdateProblem = { name: string; problem: SettingProblem };
+/** 修改里不过的一项：name 是请求里的名字（不认识的也照原样）；item 是模型来源的 models 里的第几个（从 1 数） */
+export type UpdateProblem = { name: string; problem: SettingProblem; item?: number };
 
 /**
  * 修改的结果。ok 时 change 是这次的变化；这次没有让任何一项变（值和原来存的一样、恢复一个本来就不在
@@ -275,8 +293,12 @@ export type UpdateProblem = { name: string; problem: SettingProblem };
 export type UpdateResult =
   { ok: true; change?: SettingsChange } | { ok: false; problems: UpdateProblem[] };
 
+/** 改模型来源的结果：result 是这次修改另外给的（如新来源的 id），diff 是改了什么，没有变时是空的 */
+export type SourcesUpdateResult<T> =
+  { ok: true; result: T; diff: SourcesDiff } | { ok: false; problems: UpdateProblem[] };
+
 /**
- * 只看不存（测试连接、测试凭据）的结果：ok 时 values 是把送来的叠到当前的设置上以后原有的项的值，plugin 是
+ * 只看不存（向量服务的测试连接、测试凭据）的结果：ok 时 values 是把送来的叠到当前的设置上以后原有的项的值，plugin 是
  * 插件的各项叠好以后的样子
  */
 export type PreviewResult =
@@ -336,10 +358,14 @@ export type Settings = {
    * 出表（ADR-0030，见 define），取的是此刻的
    */
   readonly catalog: SettingCatalog;
-  /** 原有的项此刻的样子，照表里的次序 */
+  /** 原有的项此刻的样子，照表里的次序。模型的接口那七项只在来源还没有单独存着时有 */
   items(): readonly SettingState[];
-  /** 原有的项此刻解析好的值 */
+  /** 原有的项此刻解析好的值。模型的接口那七项总是有，是第一个来源的 */
   values(): SettingValues;
+  /** 模型来源和各用途选的模型 */
+  modelSources(): ModelSources;
+  /** 一项在启动时的环境变量里的原始值，被设置文件盖住的、不再用的也给（记要抹掉的秘密用） */
+  envRaw(name: SettingName): string | undefined;
   /** 插件的项此刻的样子，照表里的次序（ADR-0023） */
   pluginItems(): readonly PluginSettingState[];
   /** 插件的一项此刻解析好的值（按名字取）；不是插件的项、未设置的凭据是 undefined */
@@ -359,6 +385,11 @@ export type Settings = {
    * （准备好的副作用已放弃）
    */
   update(values: Readonly<Record<string, unknown>>): Promise<UpdateResult>;
+  /**
+   * 改模型来源：edit 拿此刻的来源给出改完以后的。和 update 排在同一串里，写文件、副作用、通知、失败时都同它；没有变时
+   * 什么都不做。第一次有变化时，此刻合出来的来源连同修改写进设置文件单独的一块，原来的七项在同一次写里去掉
+   */
+  updateModelSources<T>(edit: SourcesEdit<T>): Promise<SourcesUpdateResult<T>>;
   /**
    * 只看不存：照 update 的规矩校验（不跑额外检查），把送来的叠到当前的设置上，给出叠好以后的值。only 是允许
    * 送的项（原有的、插件的项都可以），别的名字（含不认识的）回 not-testable。不写文件、不换内存、不准备副作用、
@@ -437,6 +468,7 @@ export function createSettings({
   systemUser,
   env: startEnv = {},
   file = {},
+  modelSources,
   startupNames = [],
   plugins,
   kept: initialKept = noKept,
@@ -458,6 +490,8 @@ export function createSettings({
    * 启动时设置文件里的内容，平的（块里的项已经拿出来；都是表里的项、值都是字符串）；没有设置文件时是空的
    */
   file?: Readonly<Record<string, string>>;
+  /** 启动时设置文件里单独存着的模型来源；没有时由接口那七项合出一个 */
+  modelSources?: ModelSources;
   /** 找到的插件，照插件名的次序（写文件时块照它排）；不给时照定义表里插件出现的先后 */
   plugins?: readonly string[];
   /** 启动时读到的、原样写回的部分（见 splitSettingsFile） */
@@ -475,7 +509,10 @@ export function createSettings({
   logger?: () => Pick<Logger, 'error'>;
 }): Settings {
   let current = [...items];
-  let values = valuesOf(current);
+  // 单独存着的模型来源；还没有时，此刻用的由七项合出来
+  let stored = modelSources;
+  let sources = stored ?? sourcesFromItems(valuesOf(current));
+  let values = valuesOf(current, sources);
   let currentPlugin = [...plugin];
   let pluginValues = pluginValuesOf(currentPlugin);
   let catalog = initialCatalog;
@@ -484,7 +521,7 @@ export function createSettings({
   let kept = initialKept;
   const blockOrder = plugins ?? pluginOrderOf(catalog);
   // 设置文件的排法：键照定义表的次序，插件的项在各自的块里，块照插件名的次序，留着的部分原样写回
-  const layoutOf = (keptNow: KeptSettings = kept): FileLayout => ({
+  const layoutOf = (keptNow = kept, storedNow = stored): FileLayout => ({
     order: catalog.definitions.map((definition) => definition.name),
     blockOf: blockOfIn(catalog),
     // 运行中新找到的插件（数据目录里新放进来的）接在启动时找到的后面
@@ -493,6 +530,7 @@ export function createSettings({
       ...pluginOrderOf(catalog).filter((name) => !blockOrder.includes(name)),
     ],
     kept: keptNow,
+    ...(storedNow ? { modelSources: storedNow } : {}),
   });
   /** 留着的部分里有没有这一项（块里的、最外层的；换定义时值不合规转回留着的就在这里） */
   const isKept = (name: string) =>
@@ -518,7 +556,7 @@ export function createSettings({
   let layout = layoutOf();
   // 设置文件里此刻的内容：表里的名字 → 原始值（写回文件时整份写，插件的项也在里面）
   let saved = new Map<string, string>(
-    Object.entries(file).flatMap(([key, value]) => (catalog.get(key) ? [[key, value]] : [])),
+    Object.entries(file).filter(([key]) => catalog.get(key) && !(stored && isLegacyModelItem(key))),
   );
   const listeners = new Set<(change: SettingsChange) => void>();
   const keptListeners = new Set<() => void>();
@@ -576,8 +614,8 @@ export function createSettings({
         problems.push({ name: key, problem: { code: 'not-testable' } });
         continue;
       }
-      // 原有的项、插件的项都照定义表认
-      const definition = catalog.get(key);
+      // 原有的项、插件的项都照定义表认；模型的接口那七项只能经模型来源改
+      const definition = isLegacyModelItem(key) ? undefined : catalog.get(key);
       if (!definition) {
         problems.push({
           name: key,
@@ -627,6 +665,7 @@ export function createSettings({
       systemUser,
       startupNames,
       catalog,
+      ownSources: stored !== undefined,
     });
     if (!resolved.ok) {
       const flagged = new Set(problems.map((entry) => entry.name));
@@ -650,7 +689,7 @@ export function createSettings({
     if (problems.length > 0 || !resolved.ok) return { ok: false, problems };
     // 登录通知（ADR-0034）：这次修改动了它、改完以后有值时，须在改完以后的私聊白名单里（启动时、以后从白名单里删掉
     // 不查：发不出只记日志）
-    const values = valuesOf(resolved.items);
+    const values = valuesOf(resolved.items, sources);
     if (
       touched.includes('LUOLI_LOGIN_NOTIFY') &&
       values.LUOLI_LOGIN_NOTIFY !== undefined &&
@@ -663,7 +702,7 @@ export function createSettings({
     }
     // 额外的检查（只在修改时）：逐项都过了才跑
     if (!only) {
-      const nextState = { values, plugin: resolved.plugin };
+      const nextState = { values, plugin: resolved.plugin, modelSources: sources };
       for (const extra of checks) problems.push(...extra(nextState, touched));
       if (problems.length > 0) return { ok: false, problems };
     }
@@ -686,10 +725,52 @@ export function createSettings({
     if (changed.length === 0 && restored.length === 0) return { ok: true };
     // 存了新值、恢复了的项，留着的同名的（值不合规、当作没写的）不再写回：不然重启以后又盖过存下的
     const unkept = [...changed, ...restored].filter(isKept);
-    const nextKept = unkept.length > 0 ? withoutKept(unkept) : kept;
+    return commit({
+      saved: next,
+      items: checked.items,
+      plugin: checked.plugin,
+      kept: unkept.length > 0 ? withoutKept(unkept) : kept,
+      changed,
+      restored,
+    });
+  }
 
-    // 先准备副作用（可能失败，如打开请求记录），再写文件，最后换内存、生效
-    const after = valuesOf(checked.items);
+  async function applySources<T>(edit: SourcesEdit<T>): Promise<SourcesUpdateResult<T>> {
+    const edited = edit(sources);
+    if (!edited.ok) return edited;
+    const next = withValidPurposes(edited.next);
+    const diff = sourcesDiff(sources, next);
+    const { result } = edited;
+    if (Object.keys(diff).length === 0) return { ok: true, result, diff };
+    const done = await commit({
+      saved: new Map([...saved].filter(([name]) => !isLegacyModelItem(name))),
+      items: current.filter(({ name }) => !isLegacyModelItem(name)),
+      plugin: currentPlugin,
+      stored: next,
+      kept,
+      changed: [],
+      restored: [],
+    });
+    return done.ok ? { ok: true, result, diff } : done;
+  }
+
+  /** 查过的一次修改：先准备副作用（可能失败，如打开请求记录），再写文件，最后换内存、生效 */
+  async function commit(next: {
+    /** 改完以后设置文件里的内容 */
+    saved: Map<string, string>;
+    items: SettingState[];
+    plugin: PluginSettingState[];
+    /** 改了模型来源时才给 */
+    stored?: ModelSources;
+    kept: KeptSettings;
+    changed: readonly string[];
+    restored: readonly string[];
+  }): Promise<UpdateResult> {
+    const { changed, restored } = next;
+    const nextStored = next.stored ?? stored;
+    // 没单独存着时照样是那七项合出来的：别的修改动不了它们
+    const nextSources = nextStored ?? sources;
+    const after = valuesOf(next.items, nextSources);
     const prepared: PreparedEffect[] = [];
     const abortAll = () => {
       for (const effect of prepared.reverse()) {
@@ -701,7 +782,7 @@ export function createSettings({
       }
     };
     try {
-      const nextState = { values: after, plugin: checked.plugin };
+      const nextState = { values: after, plugin: next.plugin, modelSources: nextSources };
       for (const effect of effects) {
         const ready = effect(after, nextState);
         if (ready) prepared.push(ready);
@@ -710,21 +791,33 @@ export function createSettings({
       abortAll();
       throw error;
     }
-    const previous = { saved, current, values, currentPlugin, pluginValues, kept, layout };
-    const nextLayout = nextKept === kept ? layout : layoutOf(nextKept);
+    const previous = {
+      saved,
+      current,
+      stored,
+      sources,
+      values,
+      currentPlugin,
+      pluginValues,
+      kept,
+      layout,
+    };
+    const nextLayout = layoutOf(next.kept, nextStored);
     try {
-      await write(path, Object.fromEntries(next), nextLayout);
+      await write(path, Object.fromEntries(next.saved), nextLayout);
     } catch (error) {
       abortAll();
       throw new SettingsWriteError(error);
     }
     const before = values;
-    kept = nextKept;
+    kept = next.kept;
     layout = nextLayout;
-    saved = next;
-    current = checked.items;
+    saved = next.saved;
+    current = next.items;
+    stored = nextStored;
+    sources = nextSources;
     values = after;
-    currentPlugin = checked.plugin;
+    currentPlugin = next.plugin;
     pluginValues = pluginValuesOf(currentPlugin);
     const change: SettingsChange = { changed, restored, before, after: values };
     // 生效的步骤（插件按新的配置重新安装）：给出问题时设置文件和内存改回去，副作用放弃
@@ -734,7 +827,8 @@ export function createSettings({
       if (problems.length > 0) break;
     }
     if (problems.length > 0) {
-      ({ saved, current, values, currentPlugin, pluginValues, kept, layout } = previous);
+      ({ saved, current, stored, sources, values, currentPlugin, pluginValues, kept, layout } =
+        previous);
       abortAll();
       try {
         await write(path, Object.fromEntries(saved), layout);
@@ -885,6 +979,7 @@ export function createSettings({
       systemUser,
       startupNames,
       catalog: nextCatalog,
+      ownSources: stored !== undefined,
     });
     if (!resolved.ok) {
       for (const issue of resolved.env) {
@@ -911,6 +1006,7 @@ export function createSettings({
         systemUser,
         startupNames,
         catalog: nextCatalog,
+        ownSources: stored !== undefined,
       });
       // 原有的项、启动时就在表里的项启动时查过，这里只会是新进表的项，上面都去掉了
       if (!resolved.ok) throw new Error('换定义以后设置仍不合规');
@@ -925,7 +1021,7 @@ export function createSettings({
     };
     layout = layoutOf();
     current = resolved.items;
-    values = valuesOf(current);
+    values = valuesOf(current, sources);
     currentPlugin = resolved.plugin;
     pluginValues = pluginValuesOf(currentPlugin);
     return { dropped, claimed };
@@ -938,14 +1034,17 @@ export function createSettings({
     },
     items: () => current,
     values: () => values,
+    modelSources: () => sources,
+    envRaw: (name) => normalizeRaw(startEnv[name]),
     pluginItems: () => currentPlugin,
     pluginValue: (name) => pluginValues.get(name),
     defaultOf: (name) => defaultOf(name, systemUser),
     update: (request) => serial(() => apply(request)),
+    updateModelSources: (edit) => serial(() => applySources(edit)),
     preview(request, only) {
       const checked = check(request, only);
       return checked.ok
-        ? { ok: true, values: valuesOf(checked.items), plugin: checked.plugin }
+        ? { ok: true, values: valuesOf(checked.items, sources), plugin: checked.plugin }
         : checked;
     },
     addEffect: (effect) => register(effects, effect),
@@ -981,8 +1080,10 @@ export function createSettings({
   };
 }
 
-function valuesOf(items: readonly SettingState[]): SettingValues {
-  return Object.fromEntries(items.map((item) => [item.name, item.value])) as SettingValues;
+/** 各项的值；给了模型来源时，接口那七项照第一个来源 */
+function valuesOf(items: readonly SettingState[], sources?: ModelSources): SettingValues {
+  const values = Object.fromEntries(items.map((item) => [item.name, item.value])) as SettingValues;
+  return sources ? { ...values, ...itemsFromSources(sources) } : values;
 }
 
 function pluginValuesOf(items: readonly PluginSettingState[]): ReadonlyMap<string, PluginValue> {

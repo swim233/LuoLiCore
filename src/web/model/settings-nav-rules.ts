@@ -6,7 +6,7 @@ import type { SettingItem } from '../../server/types';
 /**
  * 右栏里选中的项：提示词（主栏换成编辑器，右栏是它的说明和变量）、Telegram 里点开才能改的四项、
  * 「工具与服务」里的一组工具（组的 id）、一个服务（服务名）、一个插件（插件清单里的 id，如 repo/fetch）、设置文件里留着的设置（只有一处）、
- * 「日志」里的一行
+ * 「日志」里的一行、「模型」里的一个来源、「新来源」表单
  */
 export type Sel =
   | { t: 'prompt'; id: string }
@@ -15,6 +15,8 @@ export type Sel =
   | { t: 'service'; name: string }
   | { t: 'plugin'; id: string }
   | { t: 'kept' }
+  | { t: 'source'; id: string }
+  | { t: 'source-new' }
   /** 日志里的一行：内容跟着带上，换了筛选、重新取以后详情照旧 */
   | { t: 'log'; at: number; line: string };
 
@@ -25,12 +27,20 @@ export interface NavState {
   sel: Sel | null;
 }
 
-export const selKey = (sel: Sel): string =>
-  sel.t === 'kept'
-    ? 'kept'
-    : sel.t === 'log'
-      ? `log:${sel.at}`
-      : `${sel.t}:${sel.t === 'prompt' || sel.t === 'tool' || sel.t === 'plugin' ? sel.id : sel.name}`;
+export function selKey(sel: Sel): string {
+  switch (sel.t) {
+    case 'kept':
+    case 'source-new':
+      return sel.t;
+    case 'log':
+      return `log:${sel.at}`;
+    case 'tg':
+    case 'service':
+      return `${sel.t}:${sel.name}`;
+    default:
+      return `${sel.t}:${sel.id}`;
+  }
+}
 
 export const sameSel = (a: Sel | null, b: Sel | null): boolean =>
   a === b || (a !== null && b !== null && selKey(a) === selKey(b));
@@ -57,6 +67,8 @@ export interface SelContext {
   /** 插件清单里的 id（「工具与服务」里选中的插件）、设置文件里留着的设置有几处 */
   plugins: readonly string[];
   keptCount: number;
+  /** 模型来源的 id */
+  sources: readonly string[];
 }
 
 /** 右栏要用的数据读到了没有：没读到（还在读、被清空）时右栏先不显示，读到以后选中的项还在就照旧显示 */
@@ -79,6 +91,9 @@ export function selGone(sel: Sel, c: SelContext): boolean {
       return c.settingsReady && !c.plugins.includes(sel.id);
     case 'kept':
       return c.settingsReady && c.keptCount === 0;
+    case 'source':
+      return c.settingsReady && !c.sources.includes(sel.id);
+    case 'source-new':
     case 'log':
       return false;
   }
@@ -89,7 +104,7 @@ interface PickGroup {
   /** 整个分组是自己的版面（提示词、工具与服务的列表，运行信息的只读几节） */
   custom?: string;
   /** 一节节的行；每个字段只看名字 */
-  sections: readonly { fields: readonly { name: string }[] }[];
+  sections: readonly { kind?: string; fields: readonly { name: string }[] }[];
 }
 
 /** 自己有版面的分组里，行能点的版面（运行信息是只读的几节，没有能点的行） */
@@ -97,11 +112,13 @@ const PICKABLE_LAYOUTS: readonly string[] = ['prompts', 'tools'];
 
 /**
  * 分组的主栏里有没有名称能点（带箭头、点了在右栏看详情）的行：自己有版面的看版面是哪一种；一节节的行里看有没有 picks 里的字段
- * （Telegram 四项那样点开才能改的）。没有的分组，右栏没有选中时不写提示
+ * （Telegram 四项那样点开才能改的），或有模型来源那一节。没有的分组，右栏没有选中时不写提示
  */
 export function groupHasPick(g: PickGroup, picks: ReadonlySet<string>): boolean {
   if (g.custom !== undefined) return PICKABLE_LAYOUTS.includes(g.custom);
-  return g.sections.some((sec) => sec.fields.some((f) => picks.has(f.name)));
+  return g.sections.some(
+    (sec) => sec.kind === 'sources' || sec.fields.some((f) => picks.has(f.name)),
+  );
 }
 
 /**

@@ -20,7 +20,7 @@ import { reachText, without } from './store-util';
 import { boundApi } from './sync';
 
 /* 「历史消息」一组的语义检索五项（向量服务）的草稿、测试连接、应用，和索引的状态（检索历史消息，docs/behavior/history.md）。
-   做法同模型的接口四项（endpoint.ts）：改了的先是草稿，点「应用」才一起存、一起生效（一次 PATCH，五项一起成败）；
+   做法同模型来源接口的草稿（sources.ts）：改了的先是草稿，点「应用」才一起存、一起生效（一次 PATCH，五项一起成败）；
    「测试连接」把有草稿的地址、模型、API key 送去试一次（POST /api/settings/history/test），不保存，前缀不送。
    草稿只留在页面的状态里（这个 store），不进浏览器的存储，刷新就没了；API key 的草稿不写日志，输入框是密码框。
    应用成功后草稿清掉；没成功时草稿留着，原因写在对应的行下面（核心服务说了是哪一项）或底下一条里。

@@ -22,7 +22,7 @@ import {
   valueOf,
 } from './settings';
 import { bindApi } from './sync';
-import { fakeApi, resetSettings, tick } from './test-kit';
+import { MODELS, fakeApi, resetSettings, tick } from './test-kit';
 
 /* 设置的数据层：改一项存一项、已保存和撤销、没存进去的原因、正在存时又改了、事件不再闪「已保存」、连不上时不改。
    接口换成假的，保存的结果由测试里的 deferred 控制 */
@@ -360,7 +360,10 @@ describe('别处改了（settings 事件）', () => {
     const next = fixtures().map((it) =>
       it.name === 'LUOLI_MAX_STEPS' ? ({ ...it, value: 90 } as SettingItem) : it,
     );
-    applySettingsEvent({ items: next });
+    applySettingsEvent({
+      modelSources: MODELS,
+      items: next,
+    });
     const s = settings.get();
     expect(s.items['LUOLI_MAX_STEPS']).toMatchObject({ value: 90 });
     expect(s.flash).toEqual({});
@@ -373,14 +376,20 @@ describe('别处改了（settings 事件）', () => {
     saves[0].ok(after);
     await done;
     const n = settings.get().flash['LUOLI_REPLY_TIMEOUT']?.n;
-    applySettingsEvent({ items: after });
+    applySettingsEvent({
+      modelSources: MODELS,
+      items: after,
+    });
     expect(settings.get().flash['LUOLI_REPLY_TIMEOUT']?.n).toBe(n);
 
     // 反过来：事件先到，响应后到
     const done2 = commit('LUOLI_TELEGRAM_RICH', false);
     await tick();
     const after2 = appliedWithFallback(saves[1].values);
-    applySettingsEvent({ items: after2 });
+    applySettingsEvent({
+      modelSources: MODELS,
+      items: after2,
+    });
     expect(settings.get().flash['LUOLI_TELEGRAM_RICH']).toBeUndefined();
     saves[1].ok(after2);
     await done2;
@@ -392,6 +401,7 @@ describe('别处改了（settings 事件）', () => {
     await tick();
     const stale = appliedWithFallback(saves[0].values); // 别的项还是旧的
     applySettingsEvent({
+      modelSources: MODELS,
       items: stale.map((it) =>
         it.name === 'LUOLI_MAX_STEPS' ? ({ ...it, value: 95 } as SettingItem) : it,
       ),
@@ -419,6 +429,7 @@ describe('读', () => {
       api({
         settings: async () => ({
           items: fixtures(),
+          modelSources: MODELS,
           startup: [{ name: 'LUOLI_TELEGRAM_TOKEN', secret: true, set: true }],
           tools: [],
           toolGroups: [],
@@ -436,6 +447,7 @@ describe('读', () => {
   it('系统时区只在取设置时给：取到了记下，之后取到的没给就沿用，settings 事件和保存的返回不动它', async () => {
     const res = (extra: Partial<SettingsResponse>): SettingsResponse => ({
       items: fixtures(),
+      modelSources: MODELS,
       startup: [],
       tools: [],
       toolGroups: [],
@@ -446,7 +458,10 @@ describe('读', () => {
     bindApi(api({ settings: async () => res({ systemTimeZone: 'Asia/Singapore' }) }));
     await loadSettings();
     expect(settings.get().systemTimeZone).toBe('Asia/Singapore');
-    applySettingsEvent({ items: fixtures() });
+    applySettingsEvent({
+      modelSources: MODELS,
+      items: fixtures(),
+    });
     expect(settings.get().systemTimeZone).toBe('Asia/Singapore');
     bindApi(api({ settings: async () => res({}) }));
     await loadSettings();
@@ -485,12 +500,20 @@ describe('读', () => {
         settings: () =>
           new Promise((res) => {
             finish = (items) =>
-              res({ items, startup: [], tools: [], toolGroups: [], services: [] });
+              res({
+                items,
+                modelSources: MODELS,
+                startup: [],
+                tools: [],
+                toolGroups: [],
+                services: [],
+              });
           }),
       }),
     );
     const loading = loadSettings();
     applySettingsEvent({
+      modelSources: MODELS,
       items: fixtures().map((it) =>
         it.name === 'LUOLI_MAX_STEPS' ? ({ ...it, value: 90 } as SettingItem) : it,
       ),
@@ -516,6 +539,7 @@ describe('插件、留着的设置', () => {
   const kept: SettingsKept[] = [{ block: 'gone', reason: 'missing', keys: ['A'] }];
   const response = (extra: Partial<SettingsResponse>): SettingsResponse => ({
     items: fixtures(),
+    modelSources: MODELS,
     startup: [],
     tools: [],
     toolGroups: [],
@@ -536,13 +560,26 @@ describe('插件、留着的设置', () => {
   });
 
   it('settings 事件每次整份换掉；事件里没带的（老的核心服务）不动', () => {
-    applySettingsEvent({ items: fixtures(), plugins: [plugin()], kept });
+    applySettingsEvent({
+      modelSources: MODELS,
+      items: fixtures(),
+      plugins: [plugin()],
+      kept,
+    });
     expect(settings.get().plugins).toEqual([plugin()]);
     expect(settings.get().kept).toEqual(kept);
-    applySettingsEvent({ items: fixtures(), plugins: [plugin({ status: 'running' })], kept: [] });
+    applySettingsEvent({
+      modelSources: MODELS,
+      items: fixtures(),
+      plugins: [plugin({ status: 'running' })],
+      kept: [],
+    });
     expect(settings.get().plugins[0].status).toBe('running');
     expect(settings.get().kept).toEqual([]);
-    applySettingsEvent({ items: fixtures() });
+    applySettingsEvent({
+      modelSources: MODELS,
+      items: fixtures(),
+    });
     expect(settings.get().plugins).toHaveLength(1);
   });
 
@@ -551,7 +588,12 @@ describe('插件、留着的设置', () => {
     let finish: (res: SettingsResponse) => void = () => {};
     bindApi(api({ settings: () => new Promise((res) => (finish = res)) }));
     const loading = loadSettings();
-    applySettingsEvent({ items: fixtures(), plugins: [plugin({ status: 'running' })], kept: [] });
+    applySettingsEvent({
+      modelSources: MODELS,
+      items: fixtures(),
+      plugins: [plugin({ status: 'running' })],
+      kept: [],
+    });
     finish(response({ plugins: [plugin()], kept }));
     await loading;
     expect(settings.get().plugins[0].status).toBe('running');

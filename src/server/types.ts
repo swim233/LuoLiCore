@@ -1126,7 +1126,7 @@ type SettingItemCommon = {
   name: string;
   group: SettingGroup;
   source: SettingSource;
-  /** 合并以后必须有值（LUOLI_BASE_URL、LUOLI_MODEL）；插件的项都不是 */
+  /** 合并以后必须有值；现在没有这样的项（接口地址、模型在模型来源里，见 ModelSource） */
   required: boolean;
   /**
    * 插件的项才有（ADR-0023）：插件声明的名称；服务的两项限制的名称由服务端给（「每日请求上限」
@@ -1141,7 +1141,7 @@ type SettingItemCommon = {
   unit?: string;
   /** 插件的整数设置项声明了步长时才有：数字框的加减钮一次加减多少（不写时是 1；不参与校验） */
   step?: number;
-  /** 多行的项（附加请求头 LUOLI_MODEL_HEADERS、私钥的 PEM 这样的凭据）才有：值可以有换行 */
+  /** 多行的项（私钥的 PEM 这样的凭据）才有：值可以有换行 */
   multiline?: true;
   /**
    * 能由文件给出的凭据才有：那个环境变量（启动项）的名字、设没设。自己没有值、那个环境变量设了时，
@@ -1368,12 +1368,15 @@ export type SettingsKept = {
 };
 
 /**
- * GET /api/settings 的返回：各项设置（原有的 44 项照定义表的次序，后面是插件的项，ADR-0023）、只读的启动项、
+ * GET /api/settings 的返回：各项设置（原有的 37 项照定义表的次序，后面是插件的项，ADR-0023）、模型来源、只读的启动项、
  * 工具、服务、插件、留着的设置、系统时区。任何密钥的值、文件的路径都不在里面（API key、附加请求头、Bot token、标了密钥的凭据）；不是密钥的
- * 凭据给值
+ * 凭据给值。模型的接口那七项（LUOLI_BASE_URL、LUOLI_API_KEY、LUOLI_MODEL_HEADERS、LUOLI_MODEL、LUOLI_SESSION_HEADER、
+ * LUOLI_FILES_API、LUOLI_FILES_API_DAYS）不在 items 里，PATCH 它们回 400（unknown）：看、改都经 modelSources
  */
 export type SettingsResponse = {
   items: SettingItem[];
+  /** 模型来源和各用途选的模型 */
+  modelSources: ModelSourcesState;
   startup: StartupItem[];
   tools: SettingsTool[];
   /** 工具的组（启动时定下来，不在 settings 事件里） */
@@ -1414,15 +1417,156 @@ export type SettingsPatchRequest = { values: Record<string, SettingValue | null>
 /** PATCH /api/settings 成功：改完以后的各项（同 GET 的 items） */
 export type SettingsPatchResponse = { items: SettingItem[] };
 
+// ─── 模型来源 ────────────────────────────────────────────────────────────
+
+/** 来源里的一个模型 */
+export type SourceModel = {
+  /** 交给接口的模型名，如 org/model-a：里面可能有斜杠，所以只放在请求体里 */
+  id: string;
+  /** 上下文上限，单位是 token：1000 的整数倍，最少 1000；null 是不限 */
+  contextLimit: number | null;
+  /** 支持图片 */
+  images: boolean;
+};
+
+/** 上传到 Files API 的文件保留几天 */
+export type FilesApiDays = 1 | 7 | 30;
+
+/** 一个模型来源：一个接口地址，和那里能用的几个模型 */
+export type ModelSource = {
+  /** 不变、不重用。原来的那一个是 default */
+  id: string;
+  /** 不和别的来源重名（不分大小写） */
+  name: string;
+  /** 抹过的：用户名、密码和查询参数的值换成 ***，同 SettingItem 的地址 */
+  baseURL: string;
+  /** API key、附加请求头是密钥，只说设没设 */
+  apiKeySet: boolean;
+  headersSet: boolean;
+  /** 照添加的先后，至少一个 */
+  models: SourceModel[];
+  /** 当前的模型：models 里一个的 id */
+  currentModel: string;
+  /** 附加会话请求头 */
+  sessionHeader: boolean;
+  /** 通过 Files API 发送图片 */
+  filesApi: boolean;
+  /** 文件保留时间；filesApi 关着时照样有 */
+  filesApiDays: FilesApiDays;
+};
+
 /**
- * POST /api/settings/test 的请求体（测试连接）：写法同 PATCH，只收 LUOLI_BASE_URL、LUOLI_API_KEY、LUOLI_MODEL、
- * LUOLI_MODEL_HEADERS；没送的项用当前的值，values 可以是空的（测当前的四项）。照 PATCH 的规矩校验（叠到当前的设置
- * 上看），不过的回 400 和 SettingsPatchError（带 problems；送了别的名字是 not-testable）。然后拿这四样发一次最小的
- * 请求（流式，一条用户消息，没有 system、工具，不重试，最长 30 秒，客户端断开就中止），回 200 和
- * SettingsTestResponse。
- * 不保存任何东西，不推事件。核心服务正在退出：503
+ * 能另选模型的用途：caption 图片描述；title 标题与 worker 摘要；merge 合并往事；worker；summary 整理记忆与摘要。
+ * 名字和模型调用记录里的 purpose 一致（那里 curate 和 summary 分开记，这里合成一项）
  */
-export type SettingsTestRequest = { values: Record<string, SettingValue | null> };
+export type ModelPurpose = 'caption' | 'title' | 'merge' | 'worker' | 'summary';
+
+/** 选了哪个来源（id）的哪个模型（id） */
+export type ModelChoice = { source: string; model: string };
+
+/** 各来源和各用途选的模型 */
+export type ModelSourcesState = {
+  /** 照使用的先后，1 到 20 个 */
+  sources: ModelSource[];
+  /** 没有的用途是「与回复相同」 */
+  purposes: Partial<Record<ModelPurpose, ModelChoice>>;
+};
+
+/**
+ * 改来源的几个接口，都在 /api/settings/ 下，请求体是 JSON：
+ * - POST   model-sources                  ModelSourceAddRequest → ModelSourceAddResponse     添加一个，排在最后
+ * - PATCH  model-sources/:id              ModelSourcePatchRequest → ModelSourcesResponse     改一个的几项
+ * - DELETE model-sources/:id              （没有请求体，仍须带 JSON 的 Content-Type）→ ModelSourcesResponse  删除
+ * - PUT    model-sources/order            ModelSourceOrderRequest → ModelSourcesResponse     调整先后
+ * - POST   model-sources/:id/models       SourceModelsAddRequest → SourceModelsAddResponse   加几个模型
+ * - PATCH  model-sources/:id/models       SourceModelPatchRequest → ModelSourcesResponse     改一个模型
+ * - DELETE model-sources/:id/models       SourceModelsRemoveRequest → ModelSourcesResponse   移除几个模型
+ * - PUT    model-purposes/:purpose        ModelPurposeRequest → ModelSourcesResponse         改一个用途选的模型
+ * 成功回 200，带改完以后的整份样子，下一次回复起生效，推一次 settings 事件；没有让任何东西变时同样回 200，不写文件、不推
+ * 事件。来源、模型没有了，或者图片描述选的模型改成了不支持图片时，指着它的用途一起改回「与回复相同」。
+ * 不合规的回 400 和 SettingsPatchError，problems 里 name 是请求体里的字段名，一次列全，什么都不存；说的是来源本身的
+ * （没有这个来源、是最后一个、来源太多）name 是 id。请求体的形状不对时只有 error。
+ * 地址里的来源没有了（别处刚删了）是 404，也带 problems（source-missing）；请求体里写的来源、模型没有时仍是 400。没有
+ * 这个用途是 404，只有 error。写设置文件失败 500，什么都不存；核心服务正在退出 503；请求体超过 256 KB 是 413
+ */
+export type ModelSourcesResponse = { modelSources: ModelSourcesState };
+
+/** 要加的一个模型：没写上限是不限，没写支不支持图片是支持 */
+export type NewSourceModel = { id: string; contextLimit?: number | null; images?: boolean };
+
+/**
+ * 添加来源。name、baseURL 必填；models 至少一个，第一个是当前的模型，重复的只留前面的；没写 apiKey、headers 或写空
+ * 字符串是没有。三个开关类的项不收，用默认的：不附加会话请求头，不用 Files API，保留 7 天。已经有 20 个时是 too-many
+ */
+export type ModelSourceAddRequest = {
+  name: string;
+  baseURL: string;
+  apiKey?: string;
+  /** 每行一个「名称: 值」 */
+  headers?: string;
+  models: NewSourceModel[];
+};
+
+/** 添加来源成功：id 是新来源的 */
+export type ModelSourceAddResponse = ModelSourcesResponse & { id: string };
+
+/**
+ * 改一个来源：只写要改的几项，一起成败。apiKey、headers 写空字符串是清除。baseURL 送回抹过的样子（和读到的一样）算没改；
+ * 照着它改了别处、还留着 *** 的是 masked-url。currentModel 须是这个来源里的模型，不是时是 model-missing
+ */
+export type ModelSourcePatchRequest = {
+  name?: string;
+  baseURL?: string;
+  apiKey?: string;
+  headers?: string;
+  currentModel?: string;
+  sessionHeader?: boolean;
+  filesApi?: boolean;
+  filesApiDays?: FilesApiDays;
+};
+
+/** 调整先后：全部来源的 id，照新的次序。和现有的对不上（别处刚加了、删了）时是 order-stale */
+export type ModelSourceOrderRequest = { ids: string[] };
+
+/** 给一个来源加模型，接在后面。已经有的跳过，不改它的上限和支不支持图片。加完超过 200 个时是 too-many，一个都不加 */
+export type SourceModelsAddRequest = { models: NewSourceModel[] };
+
+/** 加模型成功：added 是这次真的加了的（跳过的不在里面），撤销时照它移除 */
+export type SourceModelsAddResponse = ModelSourcesResponse & { added: string[] };
+
+/** 改一个模型：model 是哪一个，另外两项写要改的 */
+export type SourceModelPatchRequest = {
+  model: string;
+  contextLimit?: number | null;
+  images?: boolean;
+};
+
+/** 移除几个模型。里面有当前的模型时是 model-in-use，一个都不移除；已经没有的不管 */
+export type SourceModelsRemoveRequest = { models: string[] };
+
+/**
+ * 改一个用途选的模型；null 是「与回复相同」。图片描述选了不支持图片的是 no-images；三种不合规的 name 都是 choice
+ */
+export type ModelPurposeRequest = { choice: ModelChoice | null };
+
+/**
+ * 测试连接、获取模型列表用哪个接口。给了 source（来源的 id）时，没写的几项用它存着的，写了的用这里的（空字符串是没有，
+ * 就是草稿里的「清除」）；没给时是还没保存的新来源，baseURL 必填。校验同改来源，不合规的回 400 和
+ * SettingsPatchError
+ */
+export type ModelEndpointDraft = {
+  source?: string;
+  baseURL?: string;
+  apiKey?: string;
+  headers?: string;
+};
+
+/**
+ * POST /api/settings/model-sources/test 的请求体（测试连接）。model 没写时用这个来源当前的模型；没给 source 时必填。
+ * 发一次最小的请求（流式，一条用户消息，没有 system、工具，不重试，最长 30 秒，客户端断开就中止），回 200 和
+ * SettingsTestResponse。会话请求头照这个来源存着的开关，新来源不带。不保存任何东西，不推事件。核心服务正在退出：503
+ */
+export type SettingsTestRequest = ModelEndpointDraft & { model?: string };
 
 /**
  * 测试连接的结果：通了时 model 是服务端回的模型名（没回时是请求的那个）；不通时 error 是一句话（认出状态码时
@@ -1431,6 +1575,30 @@ export type SettingsTestRequest = { values: Record<string, SettingValue | null> 
 export type SettingsTestResponse =
   | { ok: true; model: string; durationMs: number }
   | { ok: false; durationMs: number; error: string };
+
+/**
+ * POST /api/settings/model-sources/fetch-models 的请求体（获取模型列表）：核心服务请求一次 GET <地址>/models，不带会话
+ * 请求头，不重试，不跟随重定向，最长 30 秒，客户端断开就中止。请求发出去了就回 200 和 ModelListResponse，不管成没成。
+ * 不保存任何东西，不推事件。核心服务正在退出：503
+ */
+export type ModelListRequest = ModelEndpointDraft;
+
+/** 接口给的一个模型。上下文长度（往下取到 1000 的整数倍）、支不支持图片，对方给了才有 */
+export type ListedModel = { id: string; contextLimit?: number; images?: boolean };
+
+/**
+ * 获取模型列表的结果：
+ * - ok：models 照对方给的次序，去掉重复的，1 到 5000 个；已经在来源里的也在里面；
+ * - unsupported：这个接口没有模型列表（404、405、501，或者回的不是认得的写法、太大）；
+ * - empty：列表是空的；
+ * - failed：别的失败。error 是原因（「API key 无效或无权限」「30 秒内未完成」等，密钥抹成 ***），前面的「无法获取模型列表：」
+ *   由面板写
+ */
+export type ModelListResponse =
+  | { result: 'ok'; models: ListedModel[] }
+  | { result: 'unsupported' }
+  | { result: 'empty' }
+  | { result: 'failed'; error: string };
 
 /**
  * 语义检索的向量此刻的情况（检索历史消息，docs/behavior/history.md「向量」）：
@@ -1500,13 +1668,17 @@ export type SettingsProbeResponse =
  * 启动时也用：required、url、url-scheme、int-range、int-min、int-options、switch、words、ids、too-long、control、wait-order；
  * 只在修改时出现：unknown（不认识的名字）、startup（启动项）、type（值的类型不对）、
  * comma（列表的项里有逗号）、max-wait-order（改了最长等待，比等待合并还小）、masked-url（送来的地址里有写成 *** 的
- * 用户名、密码或查询值，又不是原样送回的抹过的样子，ADR-0034；测试连接时也会有）；只在测试连接、测试凭据时出现：
- * not-testable（送了接口四项以外的名字；测试凭据时是送了不属于这个目标的凭据，或者目标没有声明测试方法）。config：一个服务的凭据一起检查没过（只在修改时，ADR-0023；text 是检查给的那句话，
+ * 用户名、密码或查询值，又不是原样送回的抹过的样子，ADR-0034；测试连接时也会有）；只在向量服务的测试连接、测试凭据时出现：
+ * not-testable（送了向量服务那三项以外的名字；测试凭据时是送了不属于这个目标的凭据，或者目标没有声明测试方法）。config：一个服务的凭据一起检查没过（只在修改时，ADR-0023；text 是检查给的那句话，
  * 不带值、路径）；control-multiline：多行的项里有换行以外的控制字符（启动时也用）；header-line、header-escape、
- * header-ascii、header-reserved、header-duplicate：附加请求头（LUOLI_MODEL_HEADERS）的一行不是「名称: 值」、值里有
+ * header-ascii、header-reserved、header-duplicate：附加请求头的一行不是「名称: 值」、值里有
  * 字面的 \n、值里有可见的 ASCII 以外的字、写了程序自己会带的请求头、请求头重复（启动时也用）；timezone：时区
  * （LUOLI_TIMEZONE）不是 Intl.DateTimeFormat 当 timeZone 认的名字，或者是 UTC 偏移量（+08:00 这样的，ADR-0034；
- * 启动时也用）
+ * 启动时也用）。
+ * 只有模型来源的接口有的：name-taken（名称和别的来源重复）、context-limit（上下文上限不是 1000 的整数倍，或者小于
+ * 1000）、too-many（来源、模型超过上限）、no-images（图片描述选了不支持图片的模型）、last-source（删最后一个来源）、
+ * model-in-use（移除当前的模型）、order-stale（调整先后时给的名单和现有的对不上）、source-missing、model-missing（没有
+ * 这个来源、模型）
  */
 export type SettingProblemCode =
   | 'required'
@@ -1536,11 +1708,21 @@ export type SettingProblemCode =
   | 'not-private-user'
   | 'timezone'
   | 'masked-url'
-  | 'config';
+  | 'config'
+  | 'name-taken'
+  | 'context-limit'
+  | 'too-many'
+  | 'no-images'
+  | 'last-source'
+  | 'model-in-use'
+  | 'order-stale'
+  | 'source-missing'
+  | 'model-missing';
 
 /**
- * 一项不过：名字（请求里的原样）、代号、一句说法（不带名字、不带值），以及代号带的数：int-range 有 min、max，
- * int-min 有 min，int-options 有 options（只许的几个值），too-long 有 max（最多几个字符），ids 有 item（第几项），
+ * 一项不过：名字（请求里的原样；模型来源的接口是请求体里的字段名）、代号、一句说法（不带名字、不带值），以及代号带的
+ * 数：int-range 有 min、max，int-min 有 min，int-options 有 options（只许的几个值），too-long 有 max（最多几个字符），
+ * too-many 有 max（最多几个），ids 有 item（第几项），models 里的一个不过时也有 item（从 1 数），
  * header-line、header-escape、header-ascii 有 line（输入里的第几行，空行也算），header-reserved、header-duplicate 有
  * header（请求头的名称，照写的原样）
  */
@@ -1566,6 +1748,8 @@ export type SettingsPatchError = ErrorResponse & { problems?: SettingProblemItem
  */
 export type SettingsEvent = {
   items: SettingItem[];
+  /** 模型来源此刻的样子（同 GET 的 modelSources）：核心服务每次都给 */
+  modelSources: ModelSourcesState;
   /** 这次修改动了插件的项时（ADR-0023）、插件变了以后：工具此刻的情况（同 GET 的 tools） */
   tools?: SettingsTool[];
   /** 这次修改动了插件的项时、插件变了以后：服务此刻的情况（同 GET 的 services） */

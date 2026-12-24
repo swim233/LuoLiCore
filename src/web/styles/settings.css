@@ -113,10 +113,6 @@
   font: var(--ll-text-md) / 1 var(--ll-font-mono);
   letter-spacing: var(--ll-space-2);
 }
-.set-note {
-  color: var(--ll-warning);
-  font-size: var(--ll-text-sm);
-}
 /* 输入框、编辑框这类要打中文、读中文的等宽字，中文用界面字的字形（--ll-font-mono-ui），不用终端那种宽的中文等宽 */
 .st-mono {
   font-family: var(--ll-font-mono-ui);
@@ -202,7 +198,7 @@
   }
 }
 
-/* ---------- 模型的接口：三行下面的一条（测试连接；有草稿时「放弃」「保存 n 项修改」） ---------- */
+/* ---------- 来源的接口：四行下面的一条（测试连接；有草稿时「放弃」「保存 n 项修改」） ---------- */
 .set-actions {
   display: flex;
   align-items: center;
@@ -893,4 +889,249 @@
 .ac-dialog-form .st-err {
   justify-content: flex-start;
   text-align: left;
+}
+
+/* ---------- 模型来源：中栏的两节 ---------- */
+.ms-srcs {
+  display: flex;
+  flex-direction: column;
+}
+.ms-src {
+  position: relative;
+  border-radius: var(--ll-radius-md);
+}
+.ms-src + .ms-src::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: var(--ll-line);
+}
+/* 拖动的把手占行左边 36 */
+.ms-src[data-movable] > .ll-setrow {
+  padding-left: calc(var(--ll-row-bleed) + var(--ll-space-12) + var(--ll-space-24));
+}
+.ms-grip {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  translate: 0 -50%;
+  z-index: 2;
+  cursor: grab;
+  touch-action: none;
+}
+.motion .ms-srcs[data-dragging] > .ms-src:not([data-dragging]) {
+  transition: transform 0.16s ease-out;
+}
+.ms-src[data-dragging] {
+  z-index: 3;
+  background: var(--ll-ctl-bg);
+}
+.ms-src[data-dragging] .ms-grip {
+  cursor: grabbing;
+}
+.ms-current.ll-dd {
+  width: 160px;
+}
+.ms-purpose.ll-dd {
+  width: 260px;
+}
+/* 「来源 · 模型」：放不下时先省略来源的名字，模型名至少看得到大半 */
+.ms-choice {
+  display: flex;
+  gap: var(--ll-space-4);
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+}
+.ms-choice-src,
+.ms-choice-model {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ms-choice-src {
+  flex: 0 1 auto;
+  min-width: var(--ll-space-24);
+}
+.ms-choice-model {
+  flex: 0 0 auto;
+  max-width: 70%;
+}
+.ms-srcname {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ms-src .ll-setname > .ll-chev {
+  flex: none;
+}
+.ms-addrow {
+  padding-top: var(--ll-space-12);
+  border-top: 1px solid var(--ll-line);
+}
+
+/* ---------- 模型来源：右栏 ---------- */
+.ms-actions {
+  flex-wrap: wrap;
+}
+.ms-save {
+  margin-left: auto;
+}
+.ms-addactions {
+  justify-content: flex-end;
+}
+.ms-note {
+  padding-bottom: var(--ll-space-4);
+}
+.ms-mrow .ll-setname,
+.ms-newrow .ll-setname {
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.ms-mrow .ll-setrow-text,
+.ms-newrow .ll-setrow-text {
+  min-width: 0;
+}
+.ms-mname {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--ll-font-mono-ui);
+  font-size: var(--ll-text-sm);
+}
+.ms-mctl {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-8);
+}
+.ms-limit > * {
+  width: 156px;
+}
+.ms-lbl {
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-sm);
+  white-space: nowrap;
+}
+.ms-sp {
+  flex: 1 1 0;
+}
+.ms-remove[aria-disabled='true'],
+.ms-getrow > [aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: default;
+}
+.ms-adder {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-10);
+  padding-top: var(--ll-space-10);
+  border-top: 1px solid var(--ll-line);
+}
+.ms-getrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ll-space-8) var(--ll-space-10);
+}
+.ms-getrow > .ms-fail {
+  white-space: normal;
+}
+.ms-addmodel {
+  display: flex;
+  gap: var(--ll-space-8);
+}
+.ms-addmodel > .ll-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ms-list {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--ll-space-8);
+}
+/* 搜索框（users.css）在横排里撑满用的 flex 在这里会把它压扁 */
+.ms-list > .us-search {
+  flex: none;
+}
+.ms-opts {
+  max-height: 260px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-block: 1px solid var(--ll-line);
+}
+.ms-opt {
+  display: block;
+}
+.ms-opt > .ll-check {
+  display: flex;
+  min-height: 32px;
+  padding-inline: var(--ll-space-6);
+  border-radius: var(--ll-radius-xs);
+}
+@media (hover: hover) {
+  .ms-opt > .ll-check:hover {
+    background: var(--ll-ctl-bg);
+  }
+}
+.ms-opt > .ll-check:has([data-disabled]) {
+  cursor: default;
+}
+.ms-opt .ll-check-label {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: var(--ll-space-10);
+}
+.ms-oname {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--ll-font-mono-ui);
+  font-size: var(--ll-text-sm);
+}
+.ms-oinfo {
+  flex: none;
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-xs);
+}
+.ms-nomatch {
+  padding: var(--ll-space-10) var(--ll-space-6);
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-sm);
+}
+.ms-listfoot {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-8);
+}
+.ms-listfoot > :first-child {
+  margin-right: auto;
+}
+.ms-newmodels {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-8);
+  padding-block: var(--ll-space-10);
+  border-top: 1px solid var(--ll-line);
+}
+.ms-newmodels > .ms-adder {
+  padding-top: 0;
+  border-top: 0;
+}
+.ms-newlabel {
+  color: var(--ll-fg);
+  font-size: var(--ll-text-md);
+}
+.ms-delete {
+  padding-top: var(--ll-space-12);
+  border-top: 1px solid var(--ll-line);
 }

@@ -28,6 +28,18 @@ import type {
   PromptsResponse,
   SettingProblemItem,
   SettingValue,
+  ModelChoice,
+  ModelListRequest,
+  ModelListResponse,
+  ModelPurpose,
+  ModelSourceAddRequest,
+  ModelSourceAddResponse,
+  ModelSourcePatchRequest,
+  ModelSourcesResponse,
+  NewSourceModel,
+  SourceModelPatchRequest,
+  SourceModelsAddResponse,
+  SettingsTestRequest,
   SettingsKeptDeleteRequest,
   SettingsKeptDeleteResponse,
   SettingsPatchResponse,
@@ -41,6 +53,20 @@ import type {
   WorkerDetail,
   WorkerRow,
 } from '../../server/types';
+
+/** 改模型来源的几个接口（/api/settings/ 下，见 server/types.ts「模型来源」） */
+export interface ModelSourcesApi {
+  add(body: ModelSourceAddRequest): Promise<ModelSourceAddResponse>;
+  patch(id: string, body: ModelSourcePatchRequest): Promise<ModelSourcesResponse>;
+  remove(id: string): Promise<ModelSourcesResponse>;
+  order(ids: string[]): Promise<ModelSourcesResponse>;
+  addModels(id: string, models: NewSourceModel[]): Promise<SourceModelsAddResponse>;
+  patchModel(id: string, body: SourceModelPatchRequest): Promise<ModelSourcesResponse>;
+  removeModels(id: string, models: string[]): Promise<ModelSourcesResponse>;
+  choose(purpose: ModelPurpose, choice: ModelChoice | null): Promise<ModelSourcesResponse>;
+  test(body: SettingsTestRequest): Promise<SettingsTestResponse>;
+  fetchModels(body: ModelListRequest): Promise<ModelListResponse>;
+}
 
 /* 洛璃服务的数据接口（src/server/api.ts）：用普通的 fetch 调，类型来自 src/server/types.ts。
    开发模式里模拟服务（dev/mock-server.ts）实现同一个接口，所以取数据、翻页、标记已读的逻辑只有一份（sync.ts） */
@@ -66,8 +92,8 @@ export interface Api {
   settings(): Promise<SettingsResponse>;
   /** 改设置：一次几项，名字（环境变量名）→ 新的值，null 是恢复。几项一起成败；有项不合规时抛 400，problems 里是各项的原因 */
   patchSettings(values: Record<string, SettingValue | null>): Promise<SettingsPatchResponse>;
-  /** 测试连接：用这些值（没送的用当前的）发一次最小的请求，不保存；通没通都回 200，送的值不合规时抛 400（problems） */
-  testSettings(values: Record<string, SettingValue | null>): Promise<SettingsTestResponse>;
+  /** 模型来源的接口 */
+  modelSources: ModelSourcesApi;
   /** 检索历史消息的索引和向量此刻的状态（「工具与服务」里「历史消息」一组打开时取）；没有检索功能的装配回 404 */
   historyStatus(): Promise<HistoryStatusResponse>;
   /** 向量服务的测试连接：用这些值（只收地址、模型、API key，没送的用当前的）发一次最小的 embedding 请求，不保存；通没通都回 200，送的值不合规时抛 400（problems） */
@@ -186,6 +212,14 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 const seg = encodeURIComponent;
 
+/** 设置接口里带请求体的请求。删除来源没有请求体，也要带 JSON 的 Content-Type */
+const send = <T>(method: string, path: string, body?: unknown): Promise<T> =>
+  request<T>(`/api/settings/${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+
 export const httpApi: Api = {
   conversations: () => request('/api/conversations'),
   conversation: (id) => request(`/api/conversations/${seg(id)}`),
@@ -235,12 +269,18 @@ export const httpApi: Api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ values }),
     }),
-  testSettings: (values) =>
-    request('/api/settings/test', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ values }),
-    }),
+  modelSources: {
+    add: (body) => send('POST', 'model-sources', body),
+    patch: (id, body) => send('PATCH', `model-sources/${seg(id)}`, body),
+    remove: (id) => send('DELETE', `model-sources/${seg(id)}`),
+    order: (ids) => send('PUT', 'model-sources/order', { ids }),
+    addModels: (id, models) => send('POST', `model-sources/${seg(id)}/models`, { models }),
+    patchModel: (id, body) => send('PATCH', `model-sources/${seg(id)}/models`, body),
+    removeModels: (id, models) => send('DELETE', `model-sources/${seg(id)}/models`, { models }),
+    choose: (purpose, choice) => send('PUT', `model-purposes/${purpose}`, { choice }),
+    test: (body) => send('POST', 'model-sources/test', body),
+    fetchModels: (body) => send('POST', 'model-sources/fetch-models', body),
+  },
   historyStatus: () => request('/api/settings/history'),
   testHistory: (values) =>
     request('/api/settings/history/test', {

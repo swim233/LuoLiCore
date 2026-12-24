@@ -1,5 +1,6 @@
 import { createStore, useStore } from '@luoli/ui/store';
 import type {
+  ModelSourcesState,
   SettingItem,
   SettingValue,
   SettingsEvent,
@@ -41,6 +42,8 @@ interface SettingsState {
   loadError: string;
   /** 各项设置，按名字（环境变量名） */
   items: Record<string, SettingItem>;
+  /** 模型来源和各用途选的模型；还没读到是 undefined */
+  modelSources: ModelSourcesState | undefined;
   /** 只读的启动项（Bot token 设没设在这里） */
   startup: StartupItem[];
   /** 全部可能出现的工具（发给模型的次序，不管此刻装没装上） */
@@ -69,6 +72,7 @@ export const settings = createStore<SettingsState>({
   load: 'loading',
   loadError: '',
   items: {},
+  modelSources: undefined,
   startup: [],
   tools: [],
   toolGroups: [],
@@ -100,6 +104,15 @@ export function valueOf(s: SettingsState, name: string): SettingValue | undefine
 let loadGen = 0;
 /** settings 事件到过几次：取设置期间有事件到了，事件的比取回来的新 */
 let eventN = 0;
+/** 模型来源换过几次（事件带来的、改完的回复带来的） */
+let sourcesN = 0;
+export const sourcesSeq = () => sourcesN;
+
+/** 换成这份模型来源（settings 事件、改来源的回复） */
+export function setModelSources(modelSources: ModelSourcesState) {
+  sourcesN++;
+  settings.set({ modelSources });
+}
 
 /**
  * GET 回来的启动项、工具、服务、时区，和插件、留着的设置：loadSettings、refreshInfo 共用。
@@ -120,6 +133,7 @@ function infoPatch(res: SettingsResponse, s: SettingsState, seen: number) {
 export async function loadSettings(): Promise<void> {
   const gen = ++loadGen;
   const seen = eventN;
+  const seenSources = sourcesN;
   const had = settings.get().load === 'ready';
   if (!had) settings.set({ load: 'loading', loadError: '' });
   try {
@@ -129,6 +143,7 @@ export async function loadSettings(): Promise<void> {
       load: 'ready',
       loadError: '',
       items: eventN === seen ? byName(res.items) : s.items,
+      modelSources: sourcesN === seenSources ? res.modelSources : s.modelSources,
       ...infoPatch(res, s, seen),
     }));
   } catch (e) {
@@ -177,6 +192,7 @@ export function applySettingsEvent(ev: SettingsEvent) {
     ...(ev.plugins ? { plugins: ev.plugins } : {}),
     ...(ev.kept ? { kept: ev.kept } : {}),
   }));
+  setModelSources(ev.modelSources);
   if (ev.tools || ev.services) void refreshInfo();
 }
 

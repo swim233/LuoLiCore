@@ -408,11 +408,6 @@ describe('图像描述生成：「工具与服务」里这一组的总开关，F
     source: 'default',
     value: true,
   });
-  const filesApi = item('LUOLI_FILES_API', 'switch', true, 'file', {
-    source: 'default',
-    value: false,
-  });
-  const days = item('LUOLI_FILES_API_DAYS', 'int', 30, 'file', { source: 'default', value: 7 });
 
   it('总开关列在「工具与服务」下，排在记忆的几项后面；「回复」里没有它', () => {
     const items = Object.fromEntries([captions, memory, curate].map((i) => [i.name, i]));
@@ -425,15 +420,6 @@ describe('图像描述生成：「工具与服务」里这一组的总开关，F
     expect(r[2]).toMatchObject({ now: '关', to: '开（默认）', secret: false });
     const reply = CHANGED_LAYOUT.find((x) => x.id === 'reply');
     expect(reply?.fields.map((f) => f.name)).not.toContain('LUOLI_IMAGE_CAPTIONS');
-  });
-
-  it('Files API 两项列在「模型」下，带单位', () => {
-    const items = Object.fromEntries([filesApi, days].map((i) => [i.name, i]));
-    const r = changedRows(CHANGED_LAYOUT, items, [], names);
-    expect(r.map((x) => [x.key, x.group, x.label, x.now, x.to])).toEqual([
-      ['LUOLI_FILES_API', '模型', '通过 Files API 发送图片', '开', '关（默认）'],
-      ['LUOLI_FILES_API_DAYS', '模型', 'Files API 文件保留时间', '30 天', '7 天（默认）'],
-    ]);
   });
 });
 

@@ -12,6 +12,7 @@ import { startFakeTelegram } from '../../telegram/fake-api.js';
 import type { TelegramSettings } from '../../telegram/config.js';
 import { layerFor } from '../monitors/test-monitors.js';
 import { createTaskService } from '../tasks/service.js';
+import { addSource, orderSources, patchSource } from '../settings/model-sources.js';
 import { startTelegramFrontend } from '../telegram.js';
 import { fakeClock, recordingLogger, testService } from '../test-kit.js';
 import type { LiveEvent, LiveTask, MemoriesResponse, TasksResponse } from '../types.js';
@@ -1025,8 +1026,23 @@ describe('settings', () => {
     const changes: string[][] = [];
     helper.settings.subscribe(({ changed }) => void changes.push([...changed]));
     await trial.settings.update({ LUOLI_NAME: '小璃' });
-    await trial.settings.update({ LUOLI_API_KEY: 'sk-other' });
+    // 模型的接口那几项照第一个来源；密钥变了不通知
+    const { updateModelSources } = trial.settings;
+    expect(helper.settings.get('LUOLI_MODEL')).toBe('test');
+    await updateModelSources(patchSource('default', { apiKey: 'sk-other' }));
     expect(changes).toEqual([['LUOLI_NAME']]);
+    const added = await updateModelSources(
+      addSource({ name: '备用', baseURL: 'http://b.test/v1', models: [{ id: 'model-b' }] }),
+    );
+    if (!added.ok) throw new Error('应当加得上');
+    expect(helper.settings.get('LUOLI_BASE_URL')).toBe('http://127.0.0.1:9/v1');
+    expect(changes).toHaveLength(1);
+    await updateModelSources(orderSources({ ids: [added.result.id, 'default'] }));
+    expect(helper.settings.get('LUOLI_BASE_URL')).toBe('http://b.test/v1');
+    expect(helper.settings.values().LUOLI_MODEL).toBe('model-b');
+    expect(changes.splice(1).map((names) => names.sort())).toEqual([
+      ['LUOLI_BASE_URL', 'LUOLI_MODEL', 'LUOLI_SESSION_HEADER'],
+    ]);
 
     await uninstall();
     await trial.settings.update({ LUOLI_NAME: '洛璃' });

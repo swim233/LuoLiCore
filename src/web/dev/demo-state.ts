@@ -13,6 +13,8 @@ export const devUi = createStore<{
   settingsSave: 'ok' | 'reject' | 'fail';
   /** 测试连接（模型接口、凭据、向量服务）的结果：通、不通、核心服务没响应 */
   settingsProbe: 'ok' | 'fail' | 'down';
+  /** 模型来源「获取模型列表」的结果 */
+  modelList: 'ok' | 'fail' | 'unsupported';
   /** 服务：插件声明的服务装上了、缺环境变量没装上、一个都没有 */
   service: 'installed' | 'missing' | 'none';
   /** 「历史消息」一组的索引状态：已就绪、正在计算、不可用（向量服务连不上）、未启用、检索库打不开（这一组写「不可用」） */
@@ -30,6 +32,7 @@ export const devUi = createStore<{
   dataset: 'normal',
   settingsSave: 'ok',
   settingsProbe: 'ok',
+  modelList: 'ok',
   service: 'installed',
   historyState: 'ready',
   today: 'actual',

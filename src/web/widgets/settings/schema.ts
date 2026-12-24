@@ -2,6 +2,7 @@
    值、默认值、上下限、是不是必填不在这里，用核心服务的接口给的（见 model/settings.ts）；这里的 name 是设置的名字（环境变量名），和接口里的对得上。
    说明（desc）是空的就不写，那一行只有名称。 */
 
+import { FALLBACK_READY } from '../../model/sources-rules';
 import type { GroupMeta } from '../../model/changed-rules';
 
 export interface FieldDef {
@@ -26,8 +27,8 @@ export interface FieldDef {
 export interface SectionDef {
   id: string;
   title: string;
-  /** endpoint：模型的接口四项（草稿、测试连接、保存），不逐项保存 */
-  kind?: 'endpoint';
+  /** 不是一行行设置项的两节：模型来源的列表、各用途的模型 */
+  kind?: 'sources' | 'purposes';
   /** 小节名字后面的小字 */
   note?: string;
   fields: FieldDef[];
@@ -50,7 +51,7 @@ export interface GroupDef {
   name: string;
   /** 大标题下面的一句；没有就不显示 */
   blurb?: string;
-  /** browser：存在浏览器里、改了立刻生效；server：存在核心服务里，改一项存一项（接口四项、提示词、服务的凭据除外，见 SectionDef.kind）；info：只读 */
+  /** browser：存在浏览器里、改了立刻生效；server：存在核心服务里，改一项存一项（模型来源的接口、提示词、服务的凭据除外）；info：只读 */
   scope: 'browser' | 'server' | 'info';
   /** 整个分组是自己的版面（提示词：列表，编辑器在右栏；工具与服务：工具的组和服务的列表；账号：改密码、通行密钥、登录通知、退出登录；运行信息：只读的几节），不是一节节的行；
    自己有版面的分组里 sections 只给版面里要用的设置项（账号里是登录通知） */
@@ -124,65 +125,25 @@ export const GROUPS: GroupDef[] = [
     scope: 'server',
     sections: [
       {
-        id: 'endpoint',
-        title: '接口',
-        kind: 'endpoint',
-        note: '四项一并保存，同时生效。',
-        fields: [
-          {
-            name: 'LUOLI_BASE_URL',
-            label: '接口地址',
-            desc: 'OpenAI 兼容接口的地址。',
-            placeholder: 'https://example.invalid/v1',
-            mono: true,
-          },
-          {
-            name: 'LUOLI_API_KEY',
-            label: 'API key',
-            desc: '仅可替换，保存后不再显示。',
-          },
-          {
-            name: 'LUOLI_MODEL_HEADERS',
-            label: '附加请求头',
-            desc: '连接模型时附加的请求头，每行一个，写作「名称: 值」。',
-          },
-          {
-            name: 'LUOLI_MODEL',
-            label: '模型',
-            desc: '回复与摘要使用的模型 id。',
-            placeholder: 'demo-chat',
-            mono: true,
-          },
-        ],
+        id: 'sources',
+        title: '来源',
+        kind: 'sources',
+        note: FALLBACK_READY
+          ? '按顺序使用：排在前面的失败时，改用下一个。'
+          : '使用排在第一的来源，调整顺序即可更换。',
+        fields: [],
       },
-      {
-        id: 'session',
-        title: '会话 id',
-        fields: [
-          {
-            name: 'LUOLI_SESSION_HEADER',
-            label: '附加会话请求头',
-            desc: '开启时，连接模型的请求附加请求头 X-Session-Id，值为会话 id：同一会话内相同，会话压缩、清空或空闲过久后更换。',
-          },
-        ],
-      },
-      {
-        id: 'files',
-        title: 'Files API',
-        fields: [
-          {
-            name: 'LUOLI_FILES_API',
-            label: '通过 Files API 发送图片',
-            desc: '开启时，图片先上传到模型服务的 Files API，请求中仅引用文件，不再重复上传图片数据。须模型服务支持（如 DeepSeek 官方 API）；上传失败时照常发送图片数据。',
-          },
-          {
-            name: 'LUOLI_FILES_API_DAYS',
-            label: 'Files API 文件保留时间',
-            desc: '上传到模型服务的图片保留的时间，过期后需要时重新上传。',
-            unit: '天',
-          },
-        ],
-      },
+      ...(FALLBACK_READY
+        ? ([
+            {
+              id: 'purposes',
+              title: '各用途的模型',
+              kind: 'purposes',
+              note: '未另选时与回复相同。所选模型失败时，按来源的顺序改用。',
+              fields: [],
+            },
+          ] satisfies SectionDef[])
+        : []),
       {
         id: 'retry',
         title: '重试与超时',

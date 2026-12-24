@@ -17,9 +17,10 @@ import type { ConversationPlace } from '../memories/shared.js';
 import { originalImageToolName } from '../original-image.js';
 import { stopWorkerToolName, workerToolName } from '../worker/service.js';
 import { workerEventNote } from '../worker/texts.js';
-import { coreCatalog, unitMs, type SettingValues } from './definitions.js';
+import { coreCatalog, unitMs, type SettingName, type SettingValues } from './definitions.js';
 import { urlSecretsOf } from './mask-url.js';
 import { modelHeaderSecrets, modelHeadersOf } from './model-headers.js';
+import type { ModelSources, SourceEndpoint, StoredSource } from './model-sources.js';
 import { toolEnabledFrom } from './plugin-settings.js';
 import { SettingsApplyError, type Settings } from './settings.js';
 
@@ -102,76 +103,91 @@ export type ModelOptions = {
 const sessionHeaderName = 'X-Session-Id';
 
 /**
- * 当前的接口四项（必填的两项合并以后一定有值；附加请求头是校验过的）。会话请求头（LUOLI_SESSION_HEADER）开着时，
- * 附加请求头里名称是 X-Session-Id 的那一行（不分大小写）不要：以开关为准，每次调用另带 session id（见 sessionHeadersOf）。
- * 在这里就去掉，不靠 SDK 合并两份请求头的做法来保证线上只有一个 X-Session-Id（现在的版本先都转成小写、每次调用的
- * 盖过建模型时的；要是大小写不同的同名键两个都留下，发出去会合成「值1, 值2」）
+ * 一个来源的接口和要用的模型，拼成建模型对象要的四样。会话请求头开着时，附加请求头里名称是 X-Session-Id 的那一行
+ * （不分大小写）不要：以开关为准，每次调用另带 session id（见 sessionHeadersOf）。在这里就去掉，不靠 SDK 合并两份请求头
+ * 的做法来保证线上只有一个 X-Session-Id（现在的版本先都转成小写、每次调用的盖过建模型时的；要是大小写不同的同名键两个都
+ * 留下，发出去会合成「值1, 值2」）
  */
-export function modelOptionsOf(values: SettingValues): ModelOptions {
+export function modelOptionsOf(endpoint: SourceEndpoint, modelId: string): ModelOptions {
   const headers = modelHeadersOf(
-    values.LUOLI_MODEL_HEADERS,
-    values.LUOLI_SESSION_HEADER ? sessionHeaderName : undefined,
+    endpoint.headers,
+    endpoint.sessionHeader ? sessionHeaderName : undefined,
   );
   return {
-    baseURL: values.LUOLI_BASE_URL!,
-    apiKey: values.LUOLI_API_KEY,
-    modelId: values.LUOLI_MODEL!,
+    baseURL: endpoint.baseURL,
+    apiKey: endpoint.apiKey,
+    modelId,
     ...(headers ? { headers } : {}),
   };
 }
 
 /**
- * 会话请求头（交给核心的 sessionHeaders）：开关开着时，拿 session id 换出 `X-Session-Id: <session id>`；关着时没有，
+ * 会话请求头（交给核心的 sessionHeaders）：来源的开关开着时，拿 session id 换出 `X-Session-Id: <session id>`；关着时没有，
  * 请求不带它（附加请求头里写了同名的一行时照发那一行）
  */
-export function sessionHeadersOf(values: SettingValues): SessionHeaders | undefined {
-  if (!values.LUOLI_SESSION_HEADER) return undefined;
+export function sessionHeadersOf({
+  sessionHeader,
+}: Pick<SourceEndpoint, 'sessionHeader'>): SessionHeaders | undefined {
+  if (!sessionHeader) return undefined;
   return (sessionId) => ({ [sessionHeaderName]: sessionId });
 }
 
+/** 回复和各种别的用途现在都用排在第一的来源、它当前的模型 */
+const firstSource = (settings: Pick<Settings, 'modelSources'>): StoredSource =>
+  settings.modelSources().sources[0];
+
+/** 一个来源的一个模型的模型对象 */
+export type ModelOf = (source: StoredSource, modelId: string) => Model;
+
 /**
- * 模型对象按地址、key、模型、附加请求头缓存（ADR-0016）：四样都没变时给同一个对象；有一样变了，下一次要的时候
- * 用 create 建新的。附加请求头按拆好、去掉同名的一行以后的比（见 modelOptionsOf）：会话请求头的开关变了，要不要
- * 去掉那一行跟着变。只留最近的一个：旧的不专门清，正在用它的回复用到结束
+ * 模型对象按来源和模型缓存（ADR-0016）：地址、key、模型、附加请求头都没变时给同一个对象；有一样变了，下一次要的时候用
+ * create 建新的。附加请求头按拆好、去掉同名的一行以后的比（见 modelOptionsOf）：会话请求头的开关变了，要不要去掉那一行
+ * 跟着变。同一个来源的同一个模型只留最近的一个：旧的不专门清，正在用它的回复用到结束
  */
-export function modelCache(
-  create: (options: ModelOptions) => Model,
-): (values: SettingValues) => Model {
-  let last: { key: string; model: Model } | undefined;
-  return (values) => {
-    const options = modelOptionsOf(values);
+export function modelCache(create: (options: ModelOptions) => Model): ModelOf {
+  const last = new Map<string, { key: string; model: Model }>();
+  return (source, modelId) => {
+    const options = modelOptionsOf(source, modelId);
     const key = JSON.stringify([
       options.baseURL,
       options.apiKey ?? null,
       options.modelId,
       options.headers ? Object.entries(options.headers) : null,
     ]);
-    if (last?.key !== key) last = { key, model: create(options) };
-    return last.model;
+    const slot = JSON.stringify([source.id, modelId]);
+    let entry = last.get(slot);
+    if (entry?.key !== key) last.set(slot, (entry = { key, model: create(options) }));
+    return entry.model;
   };
 }
 
+/** 一个来源通过 Files API 发送图片用的上传；它的开关关着时没有 */
+export type UploadsOf = (source: StoredSource) => FileUploads | undefined;
+
 /**
- * 通过 Files API 发送图片（LUOLI_FILES_API）：开关关着时没有（照发图片的数据）；开着时给当前的接口（地址、key、
- * 附加请求头，同模型对象，见 modelOptionsOf）和保留时间（LUOLI_FILES_API_DAYS）对应的上传，按这几样缓存，有一样
- * 变了下一次要的时候用 create 建新的。只留最近的一个，同 modelCache。上传记在主库里按账号（地址加 key）分，换了
- * 附加请求头、保留时间，已经上传的照样用
+ * 通过 Files API 发送图片：来源的开关关着时没有（照发图片的数据）；开着时给它的接口（地址、key、附加请求头，同模型对象，
+ * 见 modelOptionsOf）和保留时间对应的上传，按这几样缓存，有一样变了下一次要的时候用 create 建新的。每个来源只留最近的
+ * 一个，同 modelCache。上传记在主库里按账号（地址加 key）分，换了附加请求头、保留时间，已经上传的照样用
  */
 export function fileUploadsCache(
   create: (options: ModelOptions & { days: number }) => FileUploads,
-): (values: SettingValues) => FileUploads | undefined {
-  let last: { key: string; uploads: FileUploads } | undefined;
-  return (values) => {
-    if (!values.LUOLI_FILES_API) return undefined;
-    const options = { ...modelOptionsOf(values), days: values.LUOLI_FILES_API_DAYS };
+): UploadsOf {
+  const last = new Map<string, { key: string; uploads: FileUploads }>();
+  return (source) => {
+    if (!source.filesApi) return undefined;
+    const options = {
+      ...modelOptionsOf(source, source.currentModel),
+      days: source.filesApiDays,
+    };
     const key = JSON.stringify([
       options.baseURL,
       options.apiKey ?? null,
       options.headers ? Object.entries(options.headers) : null,
       options.days,
     ]);
-    if (last?.key !== key) last = { key, uploads: create(options) };
-    return last.uploads;
+    let entry = last.get(source.id);
+    if (entry?.key !== key) last.set(source.id, (entry = { key, uploads: create(options) }));
+    return entry.uploads;
   };
 }
 
@@ -187,7 +203,7 @@ export type ReplyTools = {
 
 /**
  * 交给核心的设置来源（ADR-0016）：每次调用都从当前的设置里取回复类的 12 项（秒、分钟换成毫秒）和
- * 当前的接口四项对应的模型对象（modelOf，见 modelCache），交给核心的都是明确的值，不靠「没给就用核心的
+ * 第一个来源当前的模型对应的模型对象（modelOf，见 modelCache），交给核心的都是明确的值，不靠「没给就用核心的
  * 默认值」。记忆的开关（ADR-0019）关着时，这次回复不带记忆，也不给记忆的三个工具（disabledTools）；图像描述生成
  * 关着时不给查看原图；worker 的开关关着时不给分派、中止 worker，能分派时格式说明里多一句讲它的事件（eventNote）。
  * 工具清单总是给（ADR-0023，toolsOf）：此刻安装着的服务、凭据齐了的插件工具对应的那一份；创建会话时给核心的
@@ -200,21 +216,22 @@ export type ReplyTools = {
  * 不给时照不知道是哪个会话处理
  */
 export function conversationSource(
-  settings: Pick<Settings, 'values'>,
-  modelOf: (values: SettingValues) => Model,
+  settings: Pick<Settings, 'values' | 'modelSources'>,
+  modelOf: ModelOf,
   toolsOf: (platform?: string) => ReplyTools,
-  uploadsOf: (values: SettingValues) => FileUploads | undefined = () => undefined,
+  uploadsOf: UploadsOf = () => undefined,
   unavailable?: UnavailableTools,
 ): (conversation?: ConversationPlace) => ConversationSettings {
   const replyTools = replyToolsFrom(settings, toolsOf, unavailable);
   return (conversation) => {
     const values = settings.values();
+    const source = firstSource(settings);
     const { tools, disabled, disabledTools, arrange } = replyTools(conversation);
-    const sessionHeaders = sessionHeadersOf(values);
-    const fileUploads = uploadsOf(values);
+    const sessionHeaders = sessionHeadersOf(source);
+    const fileUploads = uploadsOf(source);
     const priorNotes = historyNotesFor(tools, disabledTools);
     return {
-      model: modelOf(values),
+      model: modelOf(source, source.currentModel),
       maxRetries: values.LUOLI_MAX_RETRIES,
       timeouts: {
         firstChunkMs: values.LUOLI_FIRST_CHUNK_TIMEOUT * unitMs.seconds,
@@ -235,7 +252,7 @@ export function conversationSource(
       curateTools: curateToolsOf(values.LUOLI_MEMORY, values.LUOLI_MEMORY_CURATE, disabled),
       tools,
       ...(arrange ? { arrangeTools: arrange } : {}),
-      // 和模型对象取自同一份设置：开关开着时模型对象自带的请求头里已经去掉了同名的一行
+      // 和模型对象取自同一个来源：开关开着时模型对象自带的请求头里已经去掉了同名的一行
       ...(sessionHeaders ? { sessionHeaders } : {}),
       ...(fileUploads ? { fileUploads } : {}),
       ...(priorNotes ? { priorNotes } : {}),
@@ -251,16 +268,17 @@ export function conversationSource(
  * 一次）。不给会话请求头：写描述的请求不属于哪一段对话。核心在放进队列时看开关，开始写一张图时取一份
  */
 export function captionSource(
-  settings: Pick<Settings, 'values'>,
-  modelOf: (values: SettingValues) => Model,
-  uploadsOf: (values: SettingValues) => FileUploads | undefined = () => undefined,
+  settings: Pick<Settings, 'values' | 'modelSources'>,
+  modelOf: ModelOf,
+  uploadsOf: UploadsOf = () => undefined,
 ): () => CaptionSettings {
   return () => {
     const values = settings.values();
-    const fileUploads = uploadsOf(values);
+    const source = firstSource(settings);
+    const fileUploads = uploadsOf(source);
     return {
       enabled: values.LUOLI_IMAGE_CAPTIONS,
-      model: modelOf(values),
+      model: modelOf(source, source.currentModel),
       maxRetries: values.LUOLI_MAX_RETRIES,
       ...(fileUploads ? { fileUploads } : {}),
     };
@@ -273,13 +291,14 @@ export function captionSource(
  * 合并的请求不属于哪一段对话。每次合并开始时取一份
  */
 export function mergeSource(
-  settings: Pick<Settings, 'values'>,
-  modelOf: (values: SettingValues) => Model,
+  settings: Pick<Settings, 'values' | 'modelSources'>,
+  modelOf: ModelOf,
 ): () => MemoryMergeSettings {
   return () => {
     const values = settings.values();
+    const source = firstSource(settings);
     return {
-      model: modelOf(values),
+      model: modelOf(source, source.currentModel),
       maxRetries: values.LUOLI_MAX_RETRIES,
       timeouts: {
         firstChunkMs: values.LUOLI_FIRST_CHUNK_TIMEOUT * unitMs.seconds,
@@ -295,12 +314,15 @@ export function mergeSource(
  * 对象（modelOf，和会话的设置来源用同一个缓存，带着附加请求头）、重试次数。不给会话请求头，同写描述。每次开始时取一份
  */
 export function gistSource(
-  settings: Pick<Settings, 'values'>,
-  modelOf: (values: SettingValues) => Model,
+  settings: Pick<Settings, 'values' | 'modelSources'>,
+  modelOf: ModelOf,
 ): () => GistSettings {
   return () => {
-    const values = settings.values();
-    return { model: modelOf(values), maxRetries: values.LUOLI_MAX_RETRIES };
+    const source = firstSource(settings);
+    return {
+      model: modelOf(source, source.currentModel),
+      maxRetries: settings.values().LUOLI_MAX_RETRIES,
+    };
   };
 }
 
@@ -387,39 +409,32 @@ export function modelSecretsOf(
 /** 地址类（url）的项的名字：它们里面的凭据也记进秘密（ADR-0034，见 urlSecretsOf） */
 const urlItemNames = coreCatalog.definitions
   .filter((definition) => definition.kind === 'url')
-  .map((definition) => definition.name);
+  .map((definition) => definition.name as SettingName);
 
 /**
- * 设置里出现过的 API key（模型的、向量服务的）、附加请求头，地址类的项（模型的、向量服务的）里的凭据（ADR-0034：
- * 用户名、密码、查询值，见 urlSecretsOf）都记进秘密（只增不减）：启动时设置文件里的和环境变量里的（被设置文件
- * 盖住的也记），以后每次改成的在写设置文件、生效之前记
+ * 设置里出现过的 API key（各模型来源的、向量服务的）、附加请求头，地址里的凭据（ADR-0034：用户名、密码、查询值，见
+ * urlSecretsOf）都记进秘密（只增不减）：启动时设置文件里的和环境变量里的（被设置文件盖住的、不再用的也记），以后每次改成
+ * 的在写设置文件、生效之前记
  */
 export function trackModelSecrets(
-  settings: Pick<Settings, 'items' | 'addEffect'>,
+  settings: Pick<Settings, 'values' | 'modelSources' | 'envRaw' | 'addEffect'>,
   secrets: Pick<Secrets, 'add'>,
 ): void {
   const add = (values: ReadonlyArray<string | undefined>) =>
     values.forEach((value) => secrets.add(value));
-  for (const item of settings.items()) {
-    if (item.name === 'LUOLI_API_KEY' || item.name === 'LUOLI_EMBEDDING_API_KEY') {
-      add([item.raw, item.fallback?.raw]);
+  const track = (values: SettingValues, { sources }: ModelSources) => {
+    for (const { apiKey, headers, baseURL } of sources) {
+      add([...modelSecretsOf(apiKey, headers), ...urlSecretsOf(baseURL)]);
     }
-    if (item.name === 'LUOLI_MODEL_HEADERS') {
-      add(modelHeaderSecrets(item.raw));
-      add(modelHeaderSecrets(item.fallback?.raw));
-    }
-    if (urlItemNames.includes(item.name)) {
-      add(urlSecretsOf(item.raw));
-      add(urlSecretsOf(item.fallback?.raw));
-    }
-  }
-  settings.addEffect((after) => {
-    add(modelSecretsOf(after.LUOLI_API_KEY, after.LUOLI_MODEL_HEADERS));
-    add([after.LUOLI_EMBEDDING_API_KEY]);
-    for (const name of urlItemNames) {
-      const value: unknown = after[name as keyof SettingValues];
-      if (typeof value === 'string') add(urlSecretsOf(value));
-    }
+    add([values.LUOLI_EMBEDDING_API_KEY]);
+    for (const name of urlItemNames) add(urlSecretsOf(values[name] as string | undefined));
+  };
+  add(modelSecretsOf(settings.envRaw('LUOLI_API_KEY'), settings.envRaw('LUOLI_MODEL_HEADERS')));
+  add([settings.envRaw('LUOLI_EMBEDDING_API_KEY')]);
+  for (const name of urlItemNames) add(urlSecretsOf(settings.envRaw(name)));
+  track(settings.values(), settings.modelSources());
+  settings.addEffect((after, next) => {
+    track(after, next.modelSources);
     return undefined;
   });
 }

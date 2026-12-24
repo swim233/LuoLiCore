@@ -7,6 +7,7 @@ import type { PluginSettingDefinition } from './definitions.js';
 import { keptKeyNotices } from './layout.js';
 import { toolSwitchDefinitions } from './plugin-settings.js';
 import type { SettingsChange } from './settings.js';
+import { brokenItems } from './test-model.js';
 
 // 设置跟着插件变（ADR-0030）：插件的工具的开关、服务的三项在插件注册以后才进定义表、卸载以后出表，设置文件里的
 // 值不丢；修改以后插件按新的配置重新安装，装不上时设置文件和内存都改回去
@@ -44,6 +45,23 @@ const registered = toolSwitchDefinitions([{ name: 'demo_tool', title: '示例', 
 
 /** 核心服务自己的工具的开关（不属于哪个插件，写在最外层） */
 const core = toolSwitchDefinitions([{ name: 'call_service', title: '调用服务' }]);
+
+/** 设置文件里单独存着的模型来源 */
+const modelSources = {
+  sources: [
+    {
+      id: 'default',
+      name: '默认',
+      baseURL: 'http://a.test/v1',
+      models: [{ id: 'model-a', contextLimit: null, images: true }],
+      currentModel: 'model-a',
+      sessionHeader: true,
+      filesApi: false,
+      filesApiDays: 7,
+    },
+  ],
+  purposes: {},
+};
 
 function load(
   file: Record<string, unknown>,
@@ -98,25 +116,32 @@ describe('定义表在运行中换', () => {
     expect(settings.pluginValue('LUOLI_TOOL_DEMO_TOOL')).toBe(true);
   });
 
-  it('新进表的项的值不合规：当作没写，各给一条；文件里的原样留着，环境变量里的以后修改时也不再查', async () => {
-    const { settings, content } = load(
-      { plugins: { demo: { LUOLI_TOOL_DEMO_TOOL: 'maybe' } } },
-      { LUOLI_TOOL_OTHER_TOOL: 'yes' },
-    );
-    const other = toolSwitchDefinitions([{ name: 'other_tool', title: '别的', plugin: 'demo' }]);
+  it.each([
+    ['', {}, {}],
+    ['；模型来源单独存着、环境变量里接口那七项写错时也一样', { modelSources }, brokenItems],
+  ])(
+    '新进表的项的值不合规：当作没写，各给一条；文件里的原样留着，环境变量里的以后修改时也不再查%s',
+    async (_, others, env) => {
+      const { settings, content } = load(
+        { plugins: { demo: { LUOLI_TOOL_DEMO_TOOL: 'maybe' } }, ...others },
+        { LUOLI_TOOL_OTHER_TOOL: 'yes', ...env },
+      );
+      const other = toolSwitchDefinitions([{ name: 'other_tool', title: '别的', plugin: 'demo' }]);
 
-    const { dropped } = await settings.define([...always, ...registered, ...other]);
-    expect(dropped).toEqual([
-      { source: 'env', name: 'LUOLI_TOOL_OTHER_TOOL', problem: { code: 'switch' } },
-      { source: 'file', name: 'LUOLI_TOOL_DEMO_TOOL', problem: { code: 'switch' } },
-    ]);
-    expect(settings.pluginValue('LUOLI_TOOL_DEMO_TOOL')).toBe(true);
-    expect(settings.pluginValue('LUOLI_TOOL_OTHER_TOOL')).toBe(true);
-    expect((await settings.update({ DEMO_COUNT: 4 })).ok).toBe(true);
-    expect(content()).toEqual({
-      plugins: { demo: { DEMO_COUNT: '4', LUOLI_TOOL_DEMO_TOOL: 'maybe' } },
-    });
-  });
+      const { dropped } = await settings.define([...always, ...registered, ...other]);
+      expect(dropped).toEqual([
+        { source: 'env', name: 'LUOLI_TOOL_OTHER_TOOL', problem: { code: 'switch' } },
+        { source: 'file', name: 'LUOLI_TOOL_DEMO_TOOL', problem: { code: 'switch' } },
+      ]);
+      expect(settings.pluginValue('LUOLI_TOOL_DEMO_TOOL')).toBe(true);
+      expect(settings.pluginValue('LUOLI_TOOL_OTHER_TOOL')).toBe(true);
+      expect((await settings.update({ DEMO_COUNT: 4 })).ok).toBe(true);
+      expect(content()).toEqual({
+        plugins: { demo: { DEMO_COUNT: '4', LUOLI_TOOL_DEMO_TOOL: 'maybe' } },
+        ...others,
+      });
+    },
+  );
 
   it('最外层老的写法里插件运行时才定义的项：启动时先留着、不报不认识；插件注册以后认领，迁移时写进它的块；没人认领的照原样留在最外层', async () => {
     const { settings, content, migrate } = load({

@@ -6,7 +6,8 @@ import type { Env } from '../../shared/config.js';
 import { recordingLogger } from '../test-kit.js';
 import { problemText } from './definitions.js';
 import { readSettingsFile, writeSettingsFile } from './file.js';
-import type { KeptSettings } from './layout.js';
+import type { FileLayout, KeptSettings } from './layout.js';
+import { patchSource } from './model-sources.js';
 import {
   createSettings,
   resolveSettings,
@@ -121,7 +122,7 @@ describe('修改：几项一起成败', () => {
       LUOLI_TELEGRAM_USERS: [11],
       LUOLI_WAKE_WORDS: ['nori', '小诺,洛璃'],
       LUOLI_NAME: ['小璃'],
-      LUOLI_API_KEY: 42,
+      LUOLI_EMBEDDING_API_KEY: 42,
     });
 
     expect(problemsOf(result)).toEqual([
@@ -132,7 +133,7 @@ describe('修改：几项一起成败', () => {
       'LUOLI_TELEGRAM_USERS type：值的类型有误',
       'LUOLI_WAKE_WORDS comma：不可包含逗号',
       'LUOLI_NAME type：值的类型有误',
-      'LUOLI_API_KEY type：值的类型有误',
+      'LUOLI_EMBEDDING_API_KEY type：值的类型有误',
     ]);
   });
 
@@ -216,20 +217,6 @@ describe('订阅', () => {
   });
 });
 
-describe('恢复', () => {
-  it('只在设置文件里有的必填项：恢复以后没有值，回 required', async () => {
-    const { settings } = settingsOf({
-      env: { LUOLI_MODEL: '' },
-      file: { LUOLI_MODEL: 'file-model' },
-    });
-
-    expect(problemsOf(await settings.update({ LUOLI_MODEL: null }))).toEqual([
-      'LUOLI_MODEL required：须填写',
-    ]);
-    expect(settings.values().LUOLI_MODEL).toBe('file-model');
-  });
-});
-
 describe('副作用：先准备、再写文件、再生效', () => {
   it('按登记的先后准备、生效；准备时拿到改完以后的值；生效在换好内存之后、通知之前', async () => {
     const { settings } = settingsOf();
@@ -301,6 +288,41 @@ describe('副作用：先准备、再写文件、再生效', () => {
     fail = false;
     expect((await settings.update({ LUOLI_MAX_STEPS: 80 })).ok).toBe(true);
     expect(steps).toEqual(['甲放弃', '甲生效']);
+  });
+
+  it('改模型来源也这样：副作用拿到改完以后的来源；第一次改时合出来的来源、修改、去掉原来的几项是一次写文件', async () => {
+    const written: Array<[object, FileLayout | undefined]> = [];
+    const { settings, changes } = settingsOf({
+      file: { LUOLI_MODEL: 'file-model', LUOLI_NAME: '小璃' },
+      write: async (_path, values, layout) => void written.push([values, layout]),
+    });
+    const names: string[][] = [];
+    settings.addEffect((after, { modelSources: { sources } }) => {
+      names.push([after.LUOLI_BASE_URL!, ...sources.map(({ name }) => name)]);
+      return undefined;
+    });
+
+    const baseURL = 'http://b.test/v1';
+    expect(await settings.updateModelSources(patchSource('default', { baseURL }))).toMatchObject({
+      ok: true,
+      diff: { changed: { default: ['baseURL'] } },
+    });
+
+    expect(names).toEqual([[baseURL, '默认']]);
+    expect(written).toEqual([
+      [{ LUOLI_NAME: '小璃' }, expect.objectContaining({ modelSources: settings.modelSources() })],
+    ]);
+    // 生效时出问题：改回去，设置文件也写回原来的
+    settings.addApplier(async () => [{ name: 'name', problem: { code: 'type' } }]);
+    const kept = settings.modelSources();
+    const refused = await settings.updateModelSources(patchSource('default', { name: '改名' }));
+    expect(refused.ok).toBe(false);
+    expect(settings.modelSources()).toBe(kept);
+    expect(written).toHaveLength(3);
+    expect(written[2]).toEqual(written[0]);
+    expect(
+      changes.map(({ before, after }) => [before.LUOLI_BASE_URL, after.LUOLI_BASE_URL]),
+    ).toEqual([[baseEnv.LUOLI_BASE_URL, baseURL]]);
   });
 
   it('生效、放弃时抛错：别的副作用、订阅者照常，修改照常成败；各记一行 settings.effect_failed', async () => {

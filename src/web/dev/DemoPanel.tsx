@@ -28,6 +28,7 @@ export function DemoPanel() {
   const today = useDevUi((s) => s.today);
   const settingsSave = useDevUi((s) => s.settingsSave);
   const settingsProbe = useDevUi((s) => s.settingsProbe);
+  const modelList = useDevUi((s) => s.modelList);
   const memoryMerge = useDevUi((s) => s.memoryMerge);
   const service = useDevUi((s) => s.service);
   const historyState = useDevUi((s) => s.historyState);
@@ -244,6 +245,19 @@ export function DemoPanel() {
                   ['down', '没响应', '核心服务没响应'],
                 ]}
                 onPick={(v) => devUi.set({ settingsProbe: v })}
+              />
+            </div>
+            <div className="demo-row" style={{ marginTop: 6 }}>
+              <span>模型列表</span>
+              <Seg
+                id="demo-settings-models"
+                value={modelList}
+                items={[
+                  ['ok', '成功'],
+                  ['fail', '出错', 'API key 无效或无权限'],
+                  ['unsupported', '无此功能', '此接口未提供模型列表'],
+                ]}
+                onPick={(v) => devUi.set({ modelList: v })}
               />
             </div>
             <div className="demo-row" style={{ marginTop: 6 }}>

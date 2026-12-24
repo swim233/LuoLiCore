@@ -1,7 +1,7 @@
 import type { SettingProblemItem } from '../../server/types';
 import { ApiError, settingProblems } from './api';
 
-/* 模型的接口四项（endpoint-rules.ts、endpoint.ts）、一个服务的凭据（creds-rules.ts、service-creds.ts）、语义检索的五项
+/* 模型来源的接口（sources-rules.ts、sources.ts）、一个服务的凭据（creds-rules.ts、service-creds.ts）、语义检索的五项
    （history-rules.ts、history.ts）是三套草稿流程，下面是几套逐句相同的那几条规矩；各自不同的（密钥清除算不算草稿、哪一项照原样送、
    失焦校验等）留在各自的文件里。 */
 

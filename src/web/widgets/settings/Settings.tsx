@@ -26,12 +26,13 @@ import { ChatPicker } from './ChatPicker';
 import { TgDetail } from './Detail';
 import { LogDetail } from './LogDetail';
 import { LogsMain } from './Logs';
-import { EndpointSection, applyDrafts } from './Endpoint';
 import { AccountBody } from './Account';
 import { applyHistoryDrafts } from './History';
 import { AboutBody } from './Info';
 import { PromptAbout, PromptEditor, PromptList, savePrompt } from './Prompts';
 import { SecBlock } from './parts';
+import { NewSourceDetail, SourceDetail, saveSource } from './SourceDetail';
+import { PurposesSection, SourcesSection } from './Sources';
 import { SavedToasts, SettingRow } from './rows';
 import { GROUPS, HISTORY_GROUP, NAV_CAPTIONS, SINGLE_PICK, TG_PICK, groupOf } from './schema';
 import type { GroupDef, SectionDef } from './schema';
@@ -42,8 +43,8 @@ import { ServiceDetail, ToolDetail, applyCreds } from './ToolDetail';
 import { ToolsMiddle } from './Tools';
 
 /* 设置：「外观」是浏览器里的偏好，改了立刻生效（存 localStorage，不经核心服务）；「通用」「回复」「Telegram」是核心服务里的设置，
-   改一项存一项（ADR-0016，数据层在 model/settings.ts，行和控件在 rows.tsx）。「模型」里的接口四项和「提示词」点了钮才生效（草稿，
-   接口四项在 Endpoint.tsx、数据层 model/endpoint.ts，提示词在 Prompts.tsx、model/prompts.ts），分组名后面标出草稿的数目。
+   改一项存一项（ADR-0016，数据层在 model/settings.ts，行和控件在 rows.tsx）。「模型」里是模型来源和各用途的模型（Sources.tsx，
+   右栏 SourceDetail.tsx，数据层 model/sources.ts）。来源的接口和「提示词」点了钮才生效（草稿，提示词在 Prompts.tsx、model/prompts.ts），分组名后面标出草稿的数目。
    「工具与服务」（ADR-0023）中栏是工具的组和服务的列表（Tools.tsx），右栏是一组工具、一个服务的详情（ToolDetail.tsx）：开关马上存，
    服务的凭据是草稿、「保存」时一起送；「运行信息」是只读的（Info.tsx）。
    「日志」的中栏是筛选和日志列表（Logs.tsx），右栏是一行的详情（LogDetail.tsx）。
@@ -55,7 +56,8 @@ import { ToolsMiddle } from './Tools';
 /** 一节：小节标题，下面是一行行设置。核心服务没给的项（版本旧）不显示，一项都没有时整节不显示 */
 function Section({ sec }: { sec: SectionDef }) {
   const s = useSettings();
-  if (sec.kind === 'endpoint') return <EndpointSection sec={sec} />;
+  if (sec.kind === 'sources') return <SourcesSection sec={sec} />;
+  if (sec.kind === 'purposes') return <PurposesSection sec={sec} />;
   const shown = sec.fields.filter((f) => f.locked || isValueItem(s.items[f.name]));
   if (!shown.length) return null;
   return (
@@ -170,6 +172,10 @@ function DetailView({ sel }: { sel: Sel }) {
       return <KeptDetail />;
     case 'log':
       return <LogDetail at={sel.at} line={sel.line} />;
+    case 'source':
+      return <SourceDetail id={sel.id} />;
+    case 'source-new':
+      return <NewSourceDetail />;
   }
 }
 
@@ -187,6 +193,7 @@ function useSelState(sel: Sel | null): { ready: boolean; gone: boolean } {
     services: s.services.map((x) => x.name),
     plugins: s.plugins.map((x) => x.id),
     keptCount: s.kept.length,
+    sources: s.modelSources?.sources.map((x) => x.id) ?? [],
   };
   return { ready: selReady(sel, c), gone: selGone(sel, c) };
 }
@@ -227,7 +234,7 @@ function StopDialog() {
 
 /* ---------- 全屏：左边分组，中栏，右栏 ---------- */
 
-/** 左边的一个分组：名字后面有没生效的草稿时标出数目（接口四项、提示词的编辑） */
+/** 左边的一个分组：名字后面有没生效的草稿时标出数目（来源的接口、提示词的编辑） */
 function NavItem({ g, on }: { g: GroupDef; on: boolean }) {
   const n = useDraftCount(g.id);
   return (
@@ -311,7 +318,7 @@ function SettingsFull() {
   useEffect(() => {
     if (gone) closeDetail();
   }, [gone]);
-  // Ctrl+S：「模型」里是保存接口四项，「提示词」里编辑器开着一份时是保存它，「工具与服务」里右栏开着一个服务、一个插件时是保存它的凭据，开着「历史消息」一组时是应用语义检索的五项，
+  // Ctrl+S：「模型」里是保存右栏开着的那个来源的接口，「提示词」里编辑器开着一份时是保存它，「工具与服务」里右栏开着一个服务、一个插件时是保存它的凭据，开着「历史消息」一组时是应用语义检索的五项，
   // 别的什么都不存，只拦住浏览器的「另存为」
   const cur = useRef({ group: g.id, sel });
   cur.current = { group: g.id, sel };
@@ -320,7 +327,7 @@ function SettingsFull() {
       if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's') return;
       e.preventDefault();
       const { group: gid, sel: now } = cur.current;
-      if (gid === 'model') void applyDrafts();
+      if (gid === 'model' && now?.t === 'source') void saveSource(now.id);
       else if (gid === 'prompts' && now?.t === 'prompt') void savePrompt(now.id);
       else if (gid === 'tools' && now?.t === 'tool' && now.id === HISTORY_GROUP) {
         void applyHistoryDrafts();

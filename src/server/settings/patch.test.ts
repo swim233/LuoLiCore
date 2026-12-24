@@ -22,6 +22,7 @@ import {
   type SettingDefinition,
 } from './definitions.js';
 import { readSettingsFile } from './file.js';
+import { isLegacyModelItem } from './model-sources.js';
 import { panel, parseTestConfig, settingsApi, sleep, waitUntil } from './test-model.js';
 
 // PATCH /api/settings（ADR-0016）：经洛璃服务的接口改设置，settings 事件，名称变了推 status，
@@ -131,6 +132,9 @@ async function send(
   return response.headers.get('x-conversation-id')!;
 }
 
+/** 接口里能改的项：模型的接口那七项在模型来源里改 */
+const editable = settingDefinitions.filter(({ name }) => !isLegacyModelItem(name));
+
 const valueOf = (item: SettingItem) => ('value' in item ? item.value : undefined);
 
 /** 一项的一个合规的值：照类型给，格式特别的几项另给（登录通知的 id 在私聊白名单里） */
@@ -162,7 +166,7 @@ describe('PATCH /api/settings：改一项、几项', () => {
 
     expect(status).toBe(200);
     const items = (body as SettingsPatchResponse).items;
-    expect(items).toHaveLength(settingDefinitions.length);
+    expect(items).toHaveLength(editable.length);
     expect(items.find((item) => item.name === 'LUOLI_MAX_STEPS')).toMatchObject({
       source: 'file',
       value: 80,
@@ -185,15 +189,13 @@ describe('PATCH /api/settings：改一项、几项', () => {
 
     try {
       const { status } = await patch(
-        Object.fromEntries(
-          settingDefinitions.map((definition) => [definition.name, validValue(definition)]),
-        ),
+        Object.fromEntries(editable.map((definition) => [definition.name, validValue(definition)])),
       );
 
       expect(status).toBe(200);
       const file = fileContent();
       expect(file.ok && Object.keys(file.content ?? {})).toEqual(
-        settingDefinitions.map((definition) => definition.name),
+        editable.map((definition) => definition.name),
       );
     } finally {
       // 时区改的是进程的 TZ：恢复，不留给后面的用例
@@ -220,6 +222,8 @@ describe('PATCH /api/settings：校验', () => {
     const { status, body } = await patch({
       LUOLI_MAX_STEPS: 80,
       LUOLI_FOO: 1,
+      LUOLI_MODEL: 'another-model',
+      LUOLI_API_KEY: null,
       LUOLI_WEB_PORT: 8080,
       QWEATHER_PRIVATE_KEY_FILE: 'x',
       LUOLI_TELEGRAM_RICH: 'off',
@@ -232,9 +236,12 @@ describe('PATCH /api/settings：校验', () => {
 
     expect(status).toBe(400);
     expect(body).toEqual({
-      error: '设置未保存：9 项有误',
+      error: '设置未保存：11 项有误',
       problems: [
         { name: 'LUOLI_FOO', code: 'unknown', text: '不认识的项' },
+        // 模型的接口那七项只能经模型来源的接口改，恢复也不行
+        { name: 'LUOLI_MODEL', code: 'unknown', text: '不认识的项' },
+        { name: 'LUOLI_API_KEY', code: 'unknown', text: '不认识的项' },
         { name: 'LUOLI_WEB_PORT', code: 'startup', text: '是启动项，不可在运行中修改' },
         { name: 'QWEATHER_PRIVATE_KEY_FILE', code: 'startup', text: '是启动项，不可在运行中修改' },
         { name: 'LUOLI_TELEGRAM_RICH', code: 'type', text: '值的类型有误' },
@@ -371,14 +378,14 @@ describe('地址里的凭据（ADR-0034）', () => {
   it('GET、PATCH 的返回、settings 事件里只有抹过的样子：值、退回的值都是；启动项里的 Bot API 地址也是', async () => {
     const { get, patch, events, parsed } = await setup({
       env: {
-        LUOLI_BASE_URL: secretUrl,
+        LUOLI_EMBEDDING_BASE_URL: secretUrl,
         LUOLI_TELEGRAM_API_URL: 'https://u:p@tg.example.com/bot?key=k3y',
       },
-      file: { LUOLI_BASE_URL: otherUrl },
+      file: { LUOLI_EMBEDDING_BASE_URL: otherUrl },
     });
 
     const response = await get();
-    expect(response.items.find((item) => item.name === 'LUOLI_BASE_URL')).toMatchObject({
+    expect(response.items.find((item) => item.name === 'LUOLI_EMBEDDING_BASE_URL')).toMatchObject({
       source: 'file',
       value: maskedOther,
       fallback: { source: 'env', value: shownUrl },
@@ -406,32 +413,48 @@ describe('地址里的凭据（ADR-0034）', () => {
     }
   });
 
-  it('原样送回抹过的样子（接口三项一起送）：地址算没改，原值留着，别的照改', async () => {
+  it('原样送回抹过的样子（几项一起送）：地址算没改，原值留着，别的照改', async () => {
     const { patch, fileContent, parsed, itemOf } = await setup({
-      env: { LUOLI_BASE_URL: secretUrl },
+      env: { LUOLI_EMBEDDING_BASE_URL: secretUrl },
     });
 
-    const { status } = await patch({ LUOLI_BASE_URL: shownUrl, LUOLI_MODEL: 'another-model' });
+    const { status } = await patch({
+      LUOLI_EMBEDDING_BASE_URL: shownUrl,
+      LUOLI_EMBEDDING_MODEL: 'another-model',
+    });
 
     expect(status).toBe(200);
     // 环境变量里的照旧是环境变量里的，不写进设置文件
-    expect(fileContent()).toEqual({ ok: true, content: { LUOLI_MODEL: 'another-model' } });
-    expect(parsed.settings.values().LUOLI_BASE_URL).toBe(secretUrl);
-    expect(await itemOf('LUOLI_BASE_URL')).toMatchObject({ source: 'env', value: shownUrl });
+    expect(fileContent()).toEqual({
+      ok: true,
+      content: { LUOLI_EMBEDDING_MODEL: 'another-model' },
+    });
+    expect(parsed.settings.values().LUOLI_EMBEDDING_BASE_URL).toBe(secretUrl);
+    expect(await itemOf('LUOLI_EMBEDDING_BASE_URL')).toMatchObject({
+      source: 'env',
+      value: shownUrl,
+    });
 
     // 在设置文件里的也一样：原值留着
-    expect((await patch({ LUOLI_BASE_URL: otherUrl })).status).toBe(200);
+    expect((await patch({ LUOLI_EMBEDDING_BASE_URL: otherUrl })).status).toBe(200);
     expect(
-      (await patch({ LUOLI_BASE_URL: ` ${maskedOther} `, LUOLI_MODEL: 'third-model' })).status,
+      (
+        await patch({
+          LUOLI_EMBEDDING_BASE_URL: ` ${maskedOther} `,
+          LUOLI_EMBEDDING_MODEL: 'third-model',
+        })
+      ).status,
     ).toBe(200);
-    expect(parsed.settings.values().LUOLI_BASE_URL).toBe(otherUrl);
-    expect(fileContent()).toMatchObject({ content: { LUOLI_BASE_URL: otherUrl } });
+    expect(parsed.settings.values().LUOLI_EMBEDDING_BASE_URL).toBe(otherUrl);
+    expect(fileContent()).toMatchObject({ content: { LUOLI_EMBEDDING_BASE_URL: otherUrl } });
   });
 
   it('照着抹过的样子改了别处、留着 ***：拒收，什么都不存；填了完整的地址照常', async () => {
-    const { patch, parsed, fileContent } = await setup({ env: { LUOLI_BASE_URL: secretUrl } });
+    const { patch, parsed, fileContent } = await setup({
+      env: { LUOLI_EMBEDDING_BASE_URL: secretUrl },
+    });
     const problem = {
-      name: 'LUOLI_BASE_URL',
+      name: 'LUOLI_EMBEDDING_BASE_URL',
       code: 'masked-url',
       text: '地址中的 *** 是隐藏的原值，请填写完整的地址',
     };
@@ -441,25 +464,27 @@ describe('地址里的凭据（ADR-0034）', () => {
       'https://***:***@api.example.com/v2?api-key=***&region=***',
       'https://api.example.com/v1?api-key=***',
     ]) {
-      expect(await patch({ LUOLI_BASE_URL: value, LUOLI_MODEL: 'another-model' })).toEqual({
+      expect(
+        await patch({ LUOLI_EMBEDDING_BASE_URL: value, LUOLI_EMBEDDING_MODEL: 'another-model' }),
+      ).toEqual({
         status: 400,
         text: expect.any(String),
         body: { error: '设置未保存：1 项有误', problems: [problem] },
       });
     }
-    expect(parsed.settings.values().LUOLI_BASE_URL).toBe(secretUrl);
+    expect(parsed.settings.values().LUOLI_EMBEDDING_BASE_URL).toBe(secretUrl);
     expect(fileContent()).toEqual({ ok: true });
 
-    expect((await patch({ LUOLI_BASE_URL: otherUrl })).status).toBe(200);
-    expect(parsed.settings.values().LUOLI_BASE_URL).toBe(otherUrl);
+    expect((await patch({ LUOLI_EMBEDDING_BASE_URL: otherUrl })).status).toBe(200);
+    expect(parsed.settings.values().LUOLI_EMBEDDING_BASE_URL).toBe(otherUrl);
   });
 
   it('值本来就写着 *** 的：原样送回照常（和以前一样写进设置文件）', async () => {
     const literal = 'https://api.example.com/v1?mode=***';
-    const { patch, parsed } = await setup({ env: { LUOLI_BASE_URL: literal } });
+    const { patch, parsed } = await setup({ env: { LUOLI_EMBEDDING_BASE_URL: literal } });
 
-    expect((await patch({ LUOLI_BASE_URL: literal })).status).toBe(200);
-    expect(parsed.settings.values().LUOLI_BASE_URL).toBe(literal);
+    expect((await patch({ LUOLI_EMBEDDING_BASE_URL: literal })).status).toBe(200);
+    expect(parsed.settings.values().LUOLI_EMBEDDING_BASE_URL).toBe(literal);
   });
 });
 
@@ -481,7 +506,7 @@ describe('PATCH /api/settings：恢复、空值、没有变化', () => {
 
     const again = await patch({ LUOLI_KEEP_MESSAGES: null });
     expect(again.status).toBe(200);
-    expect((again.body as SettingsPatchResponse).items).toHaveLength(settingDefinitions.length);
+    expect((again.body as SettingsPatchResponse).items).toHaveLength(editable.length);
     await sleep(20);
     expect(events.of('settings')).toHaveLength(1);
     expect(logs('settings.changed')).toHaveLength(1);
@@ -512,7 +537,7 @@ describe('PATCH /api/settings：恢复、空值、没有变化', () => {
     const { status, body } = await patch({ LUOLI_MAX_STEPS: 80 });
 
     expect(status).toBe(200);
-    expect((body as SettingsPatchResponse).items).toHaveLength(settingDefinitions.length);
+    expect((body as SettingsPatchResponse).items).toHaveLength(editable.length);
     const after = statSync(path);
     expect([after.ino, after.mtimeMs]).toEqual([before.ino, before.mtimeMs]);
     await sleep(20);

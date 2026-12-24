@@ -34,6 +34,7 @@ import {
 import { maskUrl } from './settings/mask-url.js';
 import { fileEnvNames, mayBeRuntimeItem } from './settings/plugin-settings.js';
 import { telegramSettings } from './settings/runtime.js';
+import { parseModelSources } from './settings/model-sources.js';
 import { createSettings, issueLine, resolveSettings, type Settings } from './settings/settings.js';
 import type { StartupItem } from './types.js';
 
@@ -216,12 +217,16 @@ export function parseServerConfig(
         })
       : undefined;
   const fileContent = split?.flat;
+  // 模型来源单独存着时以它为准，接口那七项哪一层的、写得对不对都不管
+  const modelSources =
+    split && 'modelSources' in split ? parseModelSources(split.modelSources) : undefined;
   const resolved = resolveSettings({
     env,
     file: fileContent,
     systemUser,
     startupNames: allStartupNames,
     catalog,
+    ownSources: modelSources !== undefined,
   });
 
   // 设置文件整个读不了时那一块只有一行；合并以后的检查要看文件里的值，这时不报（不知道文件里写了什么）
@@ -231,6 +236,7 @@ export function parseServerConfig(
     ? [file.problem]
     : [
         ...(resolved.ok ? [] : resolved.file.map(issueLine)),
+        ...(modelSources && !modelSources.ok ? modelSources.lines : []),
         ...(split?.issues ?? []).map(layoutIssueLine),
       ];
   const mergedLines = unreadable || resolved.ok ? [] : resolved.merged.map(issueLine);
@@ -278,6 +284,7 @@ export function parseServerConfig(
     systemUser,
     env,
     file: (fileContent ?? {}) as Record<string, string>,
+    ...(modelSources?.ok ? { modelSources: modelSources.modelSources } : {}),
     startupNames: allStartupNames,
     plugins: pluginNames,
     kept: split?.kept ?? noKept,

@@ -9,7 +9,7 @@ import type { Problem } from './settings-rules';
 
 /* 「历史消息」一组的语义检索五项（向量服务：接口地址、模型、API key、查询前缀、文档前缀）的纯逻辑：哪几项算草稿、应用和测试连接各送什么、
    核心服务回 400 时换成什么字、两个前缀的「默认」「不加前缀」、测试连接的结果和状态一行的字。不碰界面和网络；状态与操作在 history.ts，
-   界面在 widgets/settings/History.tsx。做法同模型的接口四项（endpoint-rules.ts）：改了的先是草稿，「应用」时五项一起送、一起成败。
+   界面在 widgets/settings/History.tsx。做法同模型来源接口的草稿（sources-rules.ts）：改了的先是草稿，「应用」时五项一起送、一起成败。
    字是用户审过的（.grill/history-search/final.md「面板上的字」，第 5 步新写的在 .handoff/history-search/step-5/strings.md）。 */
 
 export const EMB_URL = 'LUOLI_EMBEDDING_BASE_URL';

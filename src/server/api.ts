@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { zValidator } from '@hono/zod-validator';
 import { createUIMessageStreamResponse } from 'ai';
 import { Hono, type Context } from 'hono';
@@ -31,13 +30,11 @@ import type {
   PromptItem,
   PromptSaveError,
   PromptsResponse,
-  SettingProblemItem,
   SettingsKeptDeleteResponse,
   SettingsPatchError,
   SettingsPatchResponse,
   SettingsResponse,
   SettingsProbeResponse,
-  SettingsTestResponse,
   StatsHistory,
   TasksResponse,
   TelegramGroupsResponse,
@@ -52,11 +49,11 @@ import { PromptReadError, PromptWriteError, type PromptStore } from './prompts.j
 import type { EmbeddingTest } from './history/embedding.js';
 import type { ConnectionTest } from './settings/connection.js';
 import type { Probe, ProbeTarget } from './settings/probe.js';
-import { problemText } from './settings/definitions.js';
 import type { PluginRows } from './settings/plugins-view.js';
-import { modelOptionsOf, sessionHeadersOf } from './settings/runtime.js';
+import type { ModelList } from './settings/model-list.js';
+import { modelSourceRoutes } from './settings/model-routes.js';
+import { problemCount, problemItems, saveFailure } from './settings/problems.js';
 import {
-  SettingsApplyError,
   SettingsWriteError,
   type Settings,
   type UpdateProblem,
@@ -384,16 +381,27 @@ export type SettingsApi = {
   /** 插件的设置项的状态（插件安装时报的，ADR-0025、ADR-0030；PATCH 的返回带上） */
   statuses?: PluginStatuses;
   /**
-   * 当前的设置：PATCH 改它，DELETE /settings/kept 删它留着的；改成以后 settings 事件由它的订阅者推。测试连接只看不存
+   * 当前的设置：PATCH 和模型来源的接口改它，DELETE /settings/kept 删它留着的；改成以后 settings 事件由它的订阅者推。
+   * 测试连接只看不存
    */
   current: Pick<
     Settings,
-    'update' | 'preview' | 'items' | 'defaultOf' | 'pluginItems' | 'catalog' | 'forget'
+    | 'update'
+    | 'preview'
+    | 'items'
+    | 'defaultOf'
+    | 'pluginItems'
+    | 'catalog'
+    | 'forget'
+    | 'modelSources'
+    | 'updateModelSources'
   >;
   /** 插件、留着的设置（ADR-0030，见 pluginRows）：不给时 DELETE /settings/kept 回 404 */
   plugins?: () => PluginRows;
-  /** 测试连接：拿这四样发一次最小的请求 */
+  /** 测试连接：拿一个来源的接口和模型发一次最小的请求 */
   test: ConnectionTest;
+  /** 获取一个接口的模型列表 */
+  listModels: ModelList;
   /** 测试凭据（ADR-0023）：不给时 POST /settings/probe 回 404 */
   probe?: Probe;
   /**
@@ -438,33 +446,12 @@ function keptTargetOf(
   };
 }
 
-/** 测试连接能送的四项 */
-const connectionNames = [
-  'LUOLI_BASE_URL',
-  'LUOLI_API_KEY',
-  'LUOLI_MODEL',
-  'LUOLI_MODEL_HEADERS',
-] as const;
-
 /** 向量服务的测试连接能送的三项 */
 const embeddingTestNames = [
   'LUOLI_EMBEDDING_BASE_URL',
   'LUOLI_EMBEDDING_MODEL',
   'LUOLI_EMBEDDING_API_KEY',
 ] as const;
-
-/** 不过的项写成接口里的样子：代号、说法和代号带的数 */
-function problemItems(problems: readonly UpdateProblem[]): SettingProblemItem[] {
-  return problems.map(({ name, problem }): SettingProblemItem => {
-    const { code, ...numbers } = problem;
-    return { name, code, text: problemText(problem), ...numbers };
-  });
-}
-
-/** 有几项不过（同一项有两个问题时算一项） */
-function problemCount(problems: readonly SettingProblemItem[]): number {
-  return new Set(problems.map((problem) => problem.name)).size;
-}
 
 /**
  * 设置的接口（挂在 /api 下，经过访问控制，ADR-0016）：
@@ -473,8 +460,7 @@ function problemCount(problems: readonly SettingProblemItem[]): number {
  *   见 types.ts 的 SettingsPatchRequest。每次成功的修改记一行 settings.changed（改了的、恢复了的名字，
  *   不记值）；写设置文件失败记一行 settings.write_failed，要打开请求记录却打不开记一行
  *   settings.apply_failed（都是系统给的原因）
- * - POST  /settings/test  SettingsTestRequest → SettingsTestResponse（测试连接），见 types.ts。
- *   记一行 settings.test：通没通、用了多久、状态码或错误的类别；不记地址、模型、值
+ * - 模型来源、测试连接、获取模型列表：见 settings/model-routes.ts
  * - POST  /settings/probe  SettingsProbeRequest → SettingsProbeResponse（测试凭据，ADR-0023），见 types.ts。
  *   测了的记一行 settings.probe：目标是服务还是工具、名字、通没通、用了多久、状态码或错误的类别；不记值
  * - DELETE /settings/kept  SettingsKeptDeleteRequest → SettingsKeptDeleteResponse（删留着的设置，ADR-0030），见
@@ -485,7 +471,18 @@ function problemCount(problems: readonly SettingProblemItem[]): number {
  *   抹掉密钥）；不记模型和送来的值
  */
 export function settingsRoutes(
-  { read, names, statuses, current, plugins, test, probe, history, closing }: SettingsApi,
+  {
+    read,
+    names,
+    statuses,
+    current,
+    plugins,
+    test,
+    listModels,
+    probe,
+    history,
+    closing,
+  }: SettingsApi,
   logger: Logger,
 ) {
   const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -506,6 +503,7 @@ export function settingsRoutes(
   );
   const leaving = (c: Context) => c.json<ErrorResponse>({ error: '核心服务正在退出' }, 503);
   return new Hono()
+    .route('/', modelSourceRoutes({ settings: current, test, listModels, closing }, logger))
     .get('/settings', async (c) => c.json<SettingsResponse>(await read()))
     .patch('/settings', tooLarge, async (c) => {
       if (closing()) return leaving(c);
@@ -520,15 +518,7 @@ export function settingsRoutes(
       try {
         result = await current.update(values);
       } catch (error) {
-        if (error instanceof SettingsWriteError) {
-          logger.error({ error: error.message }, 'settings.write_failed');
-          return c.json<SettingsPatchError>({ error: '设置未保存：设置文件写入失败' }, 500);
-        }
-        if (error instanceof SettingsApplyError) {
-          logger.error({ error: error.message }, 'settings.apply_failed');
-          return c.json<SettingsPatchError>({ error: `设置未保存：${error.reason}` }, 500);
-        }
-        throw error;
+        return c.json<SettingsPatchError>({ error: saveFailure(error, logger) }, 500);
       }
       if (!result.ok) {
         const problems = problemItems(result.problems);
@@ -579,36 +569,6 @@ export function settingsRoutes(
       if (!removed) return c.json<ErrorResponse>({ error: '未找到这项保留的设置' }, 404);
       logger.info({ block: target.block, keys }, 'settings.kept_removed');
       return c.json<SettingsKeptDeleteResponse>({ kept: plugins().kept });
-    })
-    .post('/settings/test', tooLarge, async (c) => {
-      if (closing()) return leaving(c);
-      const values = await valuesOf(c);
-      if (!values) return c.json<SettingsPatchError>({ error: settingsBodyShape }, 400);
-      const checked = current.preview(values, connectionNames);
-      if (!checked.ok) {
-        const problems = problemItems(checked.problems);
-        return c.json<SettingsPatchError>(
-          { error: `未进行测试：${problemCount(problems)} 项有误`, problems },
-          400,
-        );
-      }
-      // 会话请求头照存着的开关（测试连接不收这一项）：开着时带一个现生成的 session id，附加请求头里同名的一行不发
-      const sessionHeaders = sessionHeadersOf(checked.values);
-      const result = await test({
-        ...modelOptionsOf(checked.values),
-        ...(checked.values.LUOLI_MODEL_HEADERS !== undefined
-          ? { headersText: checked.values.LUOLI_MODEL_HEADERS }
-          : {}),
-        ...(sessionHeaders ? { requestHeaders: sessionHeaders(randomUUID()) } : {}),
-        signal: c.req.raw.signal,
-      });
-      if (result.ok) {
-        logger.info({ ok: true, durationMs: result.durationMs }, 'settings.test');
-        return c.json<SettingsTestResponse>(result);
-      }
-      const { durationMs, error, statusCode, errorType } = result;
-      logger.info({ ok: false, durationMs, statusCode, errorType }, 'settings.test');
-      return c.json<SettingsTestResponse>({ ok: false, durationMs, error });
     })
     .post('/settings/probe', tooLarge, async (c) => {
       if (!probe) return c.json<ErrorResponse>({ error: '未找到' }, 404);

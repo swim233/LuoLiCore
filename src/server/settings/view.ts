@@ -15,6 +15,7 @@ import { monitorOf } from '../monitors/engine.js';
 import type { ServiceInfo } from '../services/layer.js';
 import { workerHas, workerToolName } from '../worker/service.js';
 import type {
+  ModelSourcesState,
   SettingItem,
   SettingValue,
   SettingsResponse,
@@ -25,6 +26,7 @@ import type {
 } from '../types.js';
 import { defaultFor, definitionOf, isMultiline, type SettingDefinition } from './definitions.js';
 import { maskUrl } from './mask-url.js';
+import { isLegacyModelItem, type ModelSources } from './model-sources.js';
 import type { PluginRows } from './plugins-view.js';
 import type { ReplyTools } from './runtime.js';
 import type { PluginSettingState, Settings, SettingState } from './settings.js';
@@ -338,6 +340,7 @@ export async function settingsResponse({
   const described = await descriptions?.();
   return {
     items: settingItems(settings, known, statuses),
+    modelSources: modelSourcesView(settings.modelSources()),
     startup: [...startup],
     tools: tools().map((row) => ({
       ...row,
@@ -358,7 +361,7 @@ export async function settingsResponse({
  * 后面是插件的项（ADR-0023）。密钥只给有没有设置。给了 names 时两个白名单各带当前值里认得的 id 的名称；
  * 没给（读不出来）时不带。多行的项（附加请求头、插件的多行凭据）带 multiline。插件的项另带名称、属于谁，设置项有
  * 说明、单位时带上（服务的两项限制带单位「次」「分钟」），能由文件给出的凭据带 file（那个环境变量的名字、设没设，不带路径）；插件安装时给它报了状态时带 status
- * （ADR-0025）
+ * （ADR-0025）。模型的接口那七项不列（见 modelSourcesView）
  */
 export function settingItems(
   settings: Pick<Settings, 'items' | 'defaultOf' | 'pluginItems' | 'catalog'>,
@@ -367,6 +370,7 @@ export function settingItems(
 ): SettingItem[] {
   const core = settings
     .items()
+    .filter((state) => !isLegacyModelItem(state.name))
     .map((state) => itemOf(state, definitionOf(state.name), settings.defaultOf(state.name), names));
   const plugin = settings.pluginItems().flatMap((state): SettingItem[] => {
     const definition = settings.catalog.pluginOf(state.name);
@@ -391,6 +395,25 @@ export function settingItems(
     ];
   });
   return [...core, ...plugin];
+}
+
+/** 模型来源写成接口里的样子：key、附加请求头只给设没设，地址抹掉凭据（同 itemOf） */
+export function modelSourcesView({ sources, purposes }: ModelSources): ModelSourcesState {
+  return {
+    sources: sources.map((source) => ({
+      id: source.id,
+      name: source.name,
+      baseURL: maskUrl(source.baseURL),
+      apiKeySet: source.apiKey !== undefined,
+      headersSet: source.headers !== undefined,
+      models: [...source.models],
+      currentModel: source.currentModel,
+      sessionHeader: source.sessionHeader,
+      filesApi: source.filesApi,
+      filesApiDays: source.filesApiDays,
+    })),
+    purposes: { ...purposes },
+  };
 }
 
 /** 一项此刻的样子写成接口里的样子（原有的、插件的通用的部分） */

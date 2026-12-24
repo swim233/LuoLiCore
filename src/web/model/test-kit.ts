@@ -1,12 +1,13 @@
 import type {
+  ModelSource,
+  ModelSourcesState,
   PromptItem,
   SettingItem,
   SettingValue,
   SettingsProbeRequest,
   SettingsProbeResponse,
-  SettingsTestResponse,
 } from '../../server/types';
-import type { Api } from './api';
+import type { Api, ModelSourcesApi } from './api';
 import { settings } from './settings';
 
 /* 数据层（model/）的测试共用的装置：假的接口、设置 store 的重置、等一轮事件循环。
@@ -24,10 +25,29 @@ interface Deferred<R> {
 export interface SaveCall extends Deferred<SettingItem[]> {
   values: Record<string, SettingValue | null>;
 }
-/** 测试连接（接口四项） */
-export interface TestCall extends Deferred<SettingsTestResponse> {
-  values: Record<string, SettingValue | null>;
+/** 模型来源接口的一次请求：调的是哪个方法，送了什么（照方法的参数） */
+export interface SourceCall extends Deferred<unknown> {
+  method: keyof ModelSourcesApi;
+  args: unknown[];
 }
+
+/** 一个模型来源，名字、地址按 id 编 */
+export const modelSource = (id: string, over: Partial<ModelSource> = {}): ModelSource => ({
+  id,
+  name: id,
+  baseURL: `https://${id}.example.invalid/v1`,
+  apiKeySet: true,
+  headersSet: false,
+  models: [{ id: 'demo-chat', contextLimit: null, images: true }],
+  currentModel: 'demo-chat',
+  sessionHeader: false,
+  filesApi: false,
+  filesApiDays: 7,
+  ...over,
+});
+
+/** 只有一个来源、各用途都没另选 */
+export const MODELS: ModelSourcesState = { sources: [modelSource('main')], purposes: {} };
 /** 测试凭据（服务、工具） */
 export interface ProbeCall extends Deferred<SettingsProbeResponse> {
   req: SettingsProbeRequest;
@@ -43,28 +63,34 @@ export interface PromptRestoreCall extends Deferred<PromptItem> {
 }
 
 /**
- * 假的接口，用 bindApi 绑上：改设置、测试连接、测试凭据、保存和恢复提示词这五个调用挂起，记在 saves、tests、probes、
- * promptSaves、promptRestores 里；别的方法由 extra 给（没给的，被调用时就是没有这个方法）。每个用例开头 clear()
+ * 假的接口，用 bindApi 绑上：改设置、测试凭据、保存和恢复提示词、模型来源的各个调用挂起，记在 saves、probes、
+ * promptSaves、promptRestores、sourceCalls 里；别的方法由 extra 给（没给的，被调用时就是没有这个方法）。每个用例开头 clear()
  */
 export function fakeApi(extra: Partial<Api> = {}) {
   const saves: SaveCall[] = [];
-  const tests: TestCall[] = [];
   const probes: ProbeCall[] = [];
   const promptSaves: PromptSaveCall[] = [];
   const promptRestores: PromptRestoreCall[] = [];
+  const sourceCalls: SourceCall[] = [];
+  const modelSources = new Proxy({} as ModelSourcesApi, {
+    get:
+      (_target, method: keyof ModelSourcesApi) =>
+      (...args: unknown[]) =>
+        new Promise((ok, fail) => sourceCalls.push({ method, args, ok, fail })),
+  });
   const api = {
     patchSettings: (values) =>
       new Promise((res, fail) => saves.push({ values, ok: (items) => res({ items }), fail })),
-    testSettings: (values) => new Promise((ok, fail) => tests.push({ values, ok, fail })),
     probeSettings: (req) => new Promise((ok, fail) => probes.push({ req, ok, fail })),
     savePrompt: (id, text) => new Promise((ok, fail) => promptSaves.push({ id, text, ok, fail })),
     restorePrompt: (id) => new Promise((ok, fail) => promptRestores.push({ id, ok, fail })),
+    modelSources,
     ...extra,
   } as Partial<Api> as Api;
   const clear = () => {
-    for (const calls of [saves, tests, probes, promptSaves, promptRestores]) calls.length = 0;
+    for (const calls of [saves, probes, promptSaves, promptRestores, sourceCalls]) calls.length = 0;
   };
-  return { api, saves, tests, probes, promptSaves, promptRestores, clear };
+  return { api, saves, probes, promptSaves, promptRestores, sourceCalls, clear };
 }
 
 /** 服务端那样应用一次修改：密钥只记有没有设置（空字符串是清除），别的项写进设置文件 */
@@ -86,6 +112,7 @@ export function resetSettings(
     load: 'ready',
     loadError: '',
     items: Object.fromEntries(items.map((item) => [item.name, item])),
+    modelSources: MODELS,
     startup: [],
     tools: [],
     toolGroups: [],

@@ -390,13 +390,14 @@ export const coreCatalog: SettingCatalog = createCatalog();
  * （LUOLI_LOGIN_NOTIFY、LUOLI_TELEGRAM_OWNER）；not-private-user 是 LUOLI_LOGIN_NOTIFY 不是正整数，或者修改时不在 LUOLI_TELEGRAM_USERS 里；unknown、startup、comma
  * 只出在运行中修改（PATCH /api/settings）和测试连接、测试凭据时；type 也出在这几处，另外换定义（插件注册以后）时
  * 设置文件里留着的值不是字符串也是它（见 Settings 的 define）；not-testable 只出在测试连接、测试凭据时
- * （测试凭据时带 text：不是这个服务、工具的凭据，没有声明测试方法；unknown 带 text 时是没有这个服务、工具）；
+ * （说法由那两处给：不是这个服务、工具的凭据，没有声明测试方法等；unknown 带 text 时是没有这个服务、工具）；
  * config（一个服务的
  * 凭据一起检查没过，ADR-0023；text 是检查给的那句话，不带值、路径）只出在修改时；control-multiline 是多行的
  * 项里有换行以外的控制字符（别的项是 control）。header-line、header-escape、header-ascii、header-reserved、
  * header-duplicate 只出在附加请求头（见 model-headers.ts）：带第几行或请求头的名称，不带值。masked-url 只出在
  * 修改和测试连接：地址里有写成 *** 的部分、又不是原样送回的抹过的样子（见 mask-url.ts）。timezone 是 LUOLI_TIMEZONE
- * 不是认得的时区（见 time-zone.ts 的 timeZoneName）
+ * 不是认得的时区（见 time-zone.ts 的 timeZoneName）。最后九个只出在模型来源（见 model-sources.ts），意思见 types.ts
+ * 的 SettingProblemCode
  */
 export type SettingProblem =
   | { code: 'unknown'; text?: string }
@@ -426,17 +427,25 @@ export type SettingProblem =
   | { code: 'header-ascii'; line: number }
   | { code: 'header-reserved'; header: string }
   | { code: 'header-duplicate'; header: string }
-  | { code: 'wait-order' };
+  | { code: 'wait-order' }
+  | { code: 'name-taken' }
+  | { code: 'context-limit' }
+  | { code: 'too-many'; max: number; text: string }
+  | { code: 'no-images' }
+  | { code: 'last-source' }
+  | { code: 'model-in-use' }
+  | { code: 'order-stale' }
+  | { code: 'source-missing' }
+  | { code: 'model-missing' };
 
 /** 原因的说法（不带变量名；启动时前面接变量名和一个空格）。不回显值 */
 export function problemText(problem: SettingProblem): string {
   switch (problem.code) {
     case 'unknown':
+    case 'not-testable':
       return problem.text ?? '不认识的项';
     case 'startup':
       return '是启动项，不可在运行中修改';
-    case 'not-testable':
-      return problem.text ?? '测试连接仅可指定接口地址、API key、附加请求头、模型';
     case 'config':
       return problem.text;
     case 'type':
@@ -487,6 +496,24 @@ export function problemText(problem: SettingProblem): string {
       return `请求头 ${problem.header} 重复`;
     case 'wait-order':
       return '不可大于 LUOLI_TELEGRAM_MAX_WAIT_SECONDS';
+    case 'name-taken':
+      return '此名称已在使用';
+    case 'context-limit':
+      return '须为 1000 的整数倍，且不小于 1000';
+    case 'too-many':
+      return problem.text;
+    case 'no-images':
+      return '不支持图片';
+    case 'last-source':
+      return '须至少保留一个来源';
+    case 'model-in-use':
+      return '使用中的模型无法移除';
+    case 'order-stale':
+      return '来源已有变动，请重新调整顺序';
+    case 'source-missing':
+      return '此来源已不存在';
+    case 'model-missing':
+      return '此模型已不存在';
   }
 }
 
