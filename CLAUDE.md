@@ -29,6 +29,7 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
   - `ui-lib.md`：组件库和它的展示页，Markdown 解析。
   - `amap.md`：高德地图。
   - `cli.md`：CLI。
+  - `android.md`：安卓 app。
 
 ## 现状
 
@@ -97,6 +98,8 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
 - 根包是洛璃本体：`src/core`、`src/cli`、`src/telegram`、`src/server`（核心服务）、`src/web`（网页面板）、`src/net`（安全请求）、`src/shared`（CLI、导出脚本和核心服务共用的配置、日志等）、`src/requests`（请求记录的导出脚本），加上根目录的 `plugins/`。
 - `packages/ui`：组件库 `@luoli/ui`。
 - `packages/markdown`：Markdown 解析 `@luoli/markdown`。
+
+安卓 app 在 `android/`，是另外的 Gradle 工程，不在 workspace 里（ADR-0041）。`data` 是纯 Kotlin，只管接口和数据，不引安卓。
 
 ## 约束规则
 
