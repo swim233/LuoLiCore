@@ -13,6 +13,8 @@ import {
   finish,
   textParts,
   hangUntilAbort,
+  contentFiltered,
+  filteredInStream,
   type StreamPart,
   type FinishPart,
   type LogEntry,
@@ -496,7 +498,11 @@ describe('重试与日志', () => {
     const { chunks, entries, messages } = await replyOnce(model);
 
     expect(retryChunks(chunks)).toEqual([]);
-    expect(chunks).toContainEqual({ type: 'error', errorText: 'HTTP 401' });
+    expect(chunks).toContainEqual({
+      type: 'error',
+      errorText: 'API key 无效或无权限',
+      statusCode: 401,
+    });
     expect(model.doStreamCalls).toHaveLength(1);
     expect(messages.map((m) => m.role)).toEqual(['user']);
 
@@ -506,6 +512,7 @@ describe('重试与日志', () => {
     expect(failed[0]?.level).toBe('error');
     expect(failed[0]?.fields).toMatchObject({
       attempts: 1,
+      failure: 'auth',
       error: { type: 'AI_APICallError', statusCode: 401, responseBody: { message: 'status 401' } },
     });
     expect(logsOf(entries, 'reply.end')).toHaveLength(0);
@@ -544,7 +551,7 @@ describe('重试与日志', () => {
     const { chunks, entries } = await replyOnce(model, { maxRetries: 0 });
 
     expect(retryChunks(chunks)).toEqual([]);
-    expect(chunks).toContainEqual({ type: 'error', errorText: 'HTTP 429' });
+    expect(chunks).toContainEqual({ type: 'error', errorText: '请求过于频繁', statusCode: 429 });
     expect(model.doStreamCalls).toHaveLength(1);
     expect(logsOf(entries, 'model.attempt')[0]?.fields).toMatchObject({
       statusCode: 429,
@@ -556,6 +563,64 @@ describe('重试与日志', () => {
     });
   });
 
+  it('内容过滤回的 400 照样重试：两次以后成功；每次的日志带着种类', async () => {
+    const { chunks, entries, messages } = await replyOnce(
+      scriptedModel(contentFiltered(), contentFiltered(), ['好的']),
+    );
+
+    expect(retryChunks(chunks).map((c) => c.data)).toEqual([
+      { phase: 'request', attempt: 1, maxRetries: 2, statusCode: 400 },
+      { phase: 'request', attempt: 2, maxRetries: 2, statusCode: 400 },
+    ]);
+    expect(textOf(messages[1])).toBe('好的');
+    expect(
+      logsOf(entries, 'model.attempt').map(({ fields }) => [
+        fields.statusCode,
+        fields.failure,
+        fields.willRetry,
+      ]),
+    ).toEqual([
+      [400, 'content-filter', true],
+      [400, 'content-filter', true],
+      [undefined, undefined, undefined],
+    ]);
+  });
+
+  it('一直是内容过滤：试 3 遍后失败，写明原因', async () => {
+    const { chunks, entries } = await replyOnce(
+      scriptedModel(contentFiltered(), contentFiltered(), contentFiltered()),
+    );
+
+    expect(chunks.at(-1)).toEqual({
+      type: 'error',
+      errorText: '内容被模型服务拒绝',
+      statusCode: 400,
+    });
+    expect(logsOf(entries, 'reply.failed')[0]?.fields).toMatchObject({
+      attempts: 3,
+      requestRetries: 2,
+      failure: 'content-filter',
+      error: { statusCode: 400, retries: 2 },
+    });
+  });
+
+  it('余额不足回的 429 不重试', async () => {
+    const broke = new APICallError({
+      message: 'You exceeded your current quota',
+      url: 'http://mock.test/v1/chat/completions',
+      requestBodyValues: {},
+      statusCode: 429,
+      responseBody: JSON.stringify({ error: { message: 'quota', code: 'insufficient_quota' } }),
+    });
+    const { chunks, entries } = await replyOnce(scriptedModel(broke, ['不该用到']));
+
+    expect(retryChunks(chunks)).toEqual([]);
+    expect(chunks.at(-1)).toMatchObject({ errorText: '模型服务余额不足', statusCode: 429 });
+    expect(logsOf(entries, 'model.attempt').map(({ fields }) => fields)).toMatchObject([
+      { statusCode: 429, failure: 'balance', willRetry: false },
+    ]);
+  });
+
   it('网络错误：data-retry 不带状态码，日志标为网络错误', async () => {
     const { chunks, entries } = await replyOnce(scriptedModel(httpErrorWithSecret(), ['好的']));
 
@@ -564,6 +629,7 @@ describe('重试与日志', () => {
     ]);
     expect(logsOf(entries, 'model.attempt')[0]?.fields).toMatchObject({
       networkError: true,
+      failure: 'unreachable',
       willRetry: true,
     });
   });
@@ -671,6 +737,30 @@ describe('流式中途重试', () => {
     });
   });
 
+  it('流里报的内容过滤照样重试，日志带着种类；一直是它时写明原因', async () => {
+    const filtered = { parts: [filteredInStream] };
+    const recovered = await replyOnce(scriptedModel(filtered, streamError('半'), ['好的']));
+    expect(textOf(recovered.messages[1])).toBe('好的');
+    expect(
+      logsOf(recovered.entries, 'model.attempt').map(({ fields }) => [
+        fields.failure,
+        fields.willRetry,
+      ]),
+    ).toEqual([
+      ['content-filter', true],
+      ['interrupted', true],
+      [undefined, undefined],
+    ]);
+
+    const { chunks, entries } = await replyOnce(scriptedModel(filtered, filtered, filtered));
+    expect(chunks).toContainEqual({ type: 'error', errorText: '内容被模型服务拒绝' });
+    expect(logsOf(entries, 'reply.failed')[0]?.fields).toMatchObject({
+      attempts: 3,
+      streamRetries: 2,
+      failure: 'content-filter',
+    });
+  });
+
   it('失败那次在新内容段刚开始时出错（含推理段）：仍在新尝试之前插入，历史里没有失败那次的任何段', async () => {
     const failed: StreamPart[] = [
       { type: 'reasoning-start', id: 'r' },
@@ -758,7 +848,7 @@ describe('流式中途重试', () => {
     expect(chunks).toContainEqual({ type: 'error', errorText: '连接中途断开' });
     expect(messages.map((m) => m.role)).toEqual(['user']);
     expect(logsOf(entries, 'model.attempt').map((e) => e.fields)).toMatchObject([
-      { phase: 'stream', ok: false, willRetry: false },
+      { phase: 'stream', ok: false, failure: 'interrupted', willRetry: false },
     ]);
     expect(logsOf(entries, 'reply.failed')[0]?.fields).toMatchObject({
       attempts: 1,
@@ -1734,7 +1824,7 @@ describe('超时', () => {
     expect(model.doStreamCalls).toHaveLength(1);
     expect((await conversation.messages()).map((m) => m.role)).toEqual(['user']);
     expect(logsOf(entries, 'model.attempt').map((e) => e.fields)).toMatchObject([
-      { ok: false, timeout: true, willRetry: false },
+      { ok: false, timeout: true, failure: 'timeout', willRetry: false },
     ]);
     expect(logsOf(entries, 'reply.failed')[0]?.fields).toMatchObject({
       error: { type: 'TimeoutError', message: '等待模型输出超时：0.05 秒内没有收到第一段输出' },

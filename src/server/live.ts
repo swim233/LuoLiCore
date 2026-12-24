@@ -1,6 +1,6 @@
 import type { Logger, MessageChunk, RecentReply, Usage } from '../core/index.js';
 import type { RoundNotice } from '../telegram/bot.js';
-import { errorLine, type ErrorLine } from './error-line.js';
+import { shortLine, type ErrorLine } from './error-line.js';
 import type { ReplyWatcher } from './sessions.js';
 import { createStreamParts, runningTool, type PartChange } from './stream-parts.js';
 import { noSummaries, type Summarize } from './tool-summary.js';
@@ -381,7 +381,11 @@ export function createLive({
         case 'error':
           flush();
           failed = true;
-          error ??= errorLine(redact(chunk.errorText));
+          // 核心已经写成给人看的一句话，状态码另外带着，不从文字里认：对方的说明里可能有别的数字
+          error ??= {
+            text: shortLine(redact(chunk.errorText)),
+            ...(chunk.statusCode === undefined ? {} : { statusCode: chunk.statusCode }),
+          };
           return;
         case 'abort':
           flush();

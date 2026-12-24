@@ -4,11 +4,11 @@ import { clip } from './clip.js';
 /** 错误的一句话最多这么多个字符 */
 const errorLineChars = 200;
 
-/** 回复出错时给面板看的一句话 */
+/** 错误写成给面板看的一句话 */
 export type ErrorLine = {
-  /** 认出 HTTP 状态码时为「请求失败（429）」；否则为错误说明的第一行（截到 errorLineChars） */
+  /** 最多 errorLineChars 个字符 */
   text: string;
-  /** 认出的 HTTP 状态码（400～599） */
+  /** HTTP 状态码（400～599），有才写 */
   statusCode?: number;
 };
 
@@ -21,7 +21,7 @@ const phrases = new Map(
 );
 
 /**
- * 把核心 error 段的错误说明整理成一句话。核心的错误段里只有文字，这里从文字认状态码：
+ * 把错误说明整理成一句话。从文字认状态码，认出时写成「请求失败（429）」：
  * - 明写的：「HTTP 401」「status 503」「status code: 502」；
  * - 开头是三位数：整句只有这个数，或者数后面紧跟它的标准原因短语（「429 Too Many Requests」）。
  *   别的说明碰巧以数字开头（「400 tokens is the max…」）不算；
@@ -31,10 +31,14 @@ const phrases = new Map(
  * 只认 400～599。认不出（超时、网络错误、服务端自己写的说明等）时原样取第一行
  */
 export function errorLine(errorText: string): ErrorLine {
-  const line = firstLine(errorText);
-  const statusCode = statusOf(innerError(line));
+  const statusCode = statusOf(innerError(firstLine(errorText)));
   if (statusCode !== undefined) return { text: `请求失败（${statusCode}）`, statusCode };
-  return { text: clip(line, errorLineChars) || '请求失败' };
+  return { text: shortLine(errorText) };
+}
+
+/** 说明的第一行，截到 errorLineChars；空的时为「请求失败」 */
+export function shortLine(errorText: string): string {
+  return clip(firstLine(errorText), errorLineChars) || '请求失败';
 }
 
 /**

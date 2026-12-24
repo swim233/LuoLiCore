@@ -298,5 +298,13 @@ export type MessageData = {
 
 export type Message = UIMessage<MessageMetadata, MessageData>;
 
+type StandardChunk = InferUIMessageChunk<Message>;
+
+/**
+ * 回复出错的那一段。模型服务回了出错的状态码（400 到 599）时另带着它：errorText 里不一定写着，给推「回复结束」的一方用。
+ * 界面协议里没有这一项
+ */
+export type ErrorChunk = Extract<StandardChunk, { type: 'error' }> & { statusCode?: number };
+
 /** `reply()` 输出的 UI message stream 中的一段 */
-export type MessageChunk = InferUIMessageChunk<Message>;
+export type MessageChunk = Exclude<StandardChunk, { type: 'error' }> | ErrorChunk;

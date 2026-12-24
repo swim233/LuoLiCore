@@ -967,7 +967,7 @@ function relayChunks(
           { ...chunk, errorText: redact(chunk.errorText) },
         ];
       case 'error':
-        return [{ ...chunk, errorText: redact(chunk.errorText) }];
+        return [{ type: 'error', errorText: redact(chunk.errorText) }];
       default:
         return [chunk as ChatChunk];
     }

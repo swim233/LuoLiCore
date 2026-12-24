@@ -15,6 +15,7 @@ import {
   type UIMessage,
 } from 'ai';
 import { errorFields, errorKind, errorStatus } from './errors.js';
+import { failureOf, isContentFilter } from './failure.js';
 import { createMemoryFileStore, type FileStore } from './files.js';
 import { silentLogger, type Logger } from './logger.js';
 import type { Message, MessageChunk, Usage } from './message.js';
@@ -219,7 +220,12 @@ export async function runWorker({
   } catch (error) {
     // 提示词有误：还没发请求，不记模型调用
     logger.warn(
-      { ...logFields, durationMs: Date.now() - startedAt, ...errorFields(error) },
+      {
+        ...logFields,
+        durationMs: Date.now() - startedAt,
+        failure: failureOf(error).kind,
+        ...errorFields(error),
+      },
       'worker.failed',
     );
     return { workerId, outcome: 'failed', reason: failureReason(error) };
@@ -573,7 +579,12 @@ export async function runWorker({
     logger.info(summary, 'worker.aborted');
   } else {
     logger.warn(
-      { ...summary, ...(failure === undefined ? { empty: true } : errorFields(failure)) },
+      {
+        ...summary,
+        ...(failure === undefined
+          ? { empty: true }
+          : { failure: failureOf(failure).kind, ...errorFields(failure) }),
+      },
       'worker.failed',
     );
   }
@@ -623,11 +634,12 @@ const partError = (error: unknown) => (error instanceof Error ? error.message : 
 
 /**
  * 这次失败是断了（等输出超时、连接断开、可重试的错误重试用完、输出途中的错误），再请求一次可能就好。请求本身不对、key 不对
- * 这样的（400 到 499 里不可重试的）再来一次也一样，收尾步里模型硬要调用工具也不是断了，都不算。中止和硬时限由调用方先排除
+ * 这样的（400 到 499 里不可重试的）再来一次也一样，收尾步里模型硬要调用工具也不是断了，都不算。内容过滤（请求时回的、流里
+ * 报的）重试用完了仍被拒，也不算。中止和硬时限由调用方先排除
  */
 function isInterruption(error: unknown): boolean {
   if (RetryError.isInstance(error)) return isInterruption(error.lastError);
-  if (ToolChoiceViolationError.isInstance(error)) return false;
+  if (ToolChoiceViolationError.isInstance(error) || isContentFilter(error)) return false;
   if (!APICallError.isInstance(error) && !StreamProviderError.isInstance(error)) return true;
   const status = error.statusCode ?? 0;
   return error.isRetryable || status < 400 || status > 499;

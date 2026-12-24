@@ -7,6 +7,7 @@ import {
 } from 'ai';
 import { trackAttempts } from './attempts.js';
 import { errorKind, summarizeError } from './errors.js';
+import { failureOf } from './failure.js';
 import { fileRefsMiddleware, type FileUploads } from './file-refs.js';
 import { isRejectedRequest } from './image-fallback.js';
 import type { Logger } from './logger.js';
@@ -27,8 +28,8 @@ const noThinking = { openaiCompatible: { thinking: { type: 'disabled' } } };
 const labels = { caption: '描述图片', title: '概括' } as const;
 
 /**
- * 问到的结果：text 是模型的回答，原样（可能是空的）；rejected 是模型服务拒收（400、413、422），去掉关思考的参数再发
- * 一次仍被拒收；failed 是别的错误、超时；aborted 是被调用方中止
+ * 问到的结果：text 是模型的回答，原样（可能是空的）；rejected 是模型服务拒收（见 isRejectedRequest），去掉关思考的参数
+ * 再发一次仍被拒收；failed 是别的错误（内容过滤、余额不足也是）、超时；aborted 是被调用方中止
  */
 export type Answer =
   | { type: 'text'; text: string }
@@ -145,7 +146,7 @@ export async function askOnce({
     finishReason = reason;
     return text;
   };
-  /** 拒收：不是被中止、不是到了时限，模型服务回了 400、413、422 */
+  /** 拒收：不是被中止、不是到了时限，模型服务拒收了请求 */
   const rejected = (error: unknown) =>
     !abortSignal?.aborted && !deadline.signal.aborted && isRejectedRequest(error);
 
@@ -195,7 +196,13 @@ export async function askOnce({
       ...(withoutThinking ? { withoutThinking: true } : {}),
       ...(usage ? { usage: toUsage(usage) } : {}),
       ...(finishReason === undefined ? {} : { finishReason }),
-      ...('error' in answer ? { errorType: errorKind(error), error: summarizeError(error) } : {}),
+      ...('error' in answer
+        ? {
+            errorType: errorKind(error),
+            failure: failureOf(error).kind,
+            error: summarizeError(error),
+          }
+        : {}),
     },
   };
 }

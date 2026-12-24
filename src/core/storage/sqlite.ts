@@ -348,6 +348,13 @@ CREATE TABLE memory_join_originals (
 CREATE INDEX memory_join_originals_join ON memory_join_originals(join_id);
 CREATE INDEX memory_join_originals_ref  ON memory_join_originals(ref);
 `,
+  // 2026-12-23 23:56（北京时间）有一张图写描述时被内容过滤拦下，那时把它当成拒收图片，记成了读不了、以后不再写。图没有
+  // 问题，删掉这一条，下次用到时重写。只删那一分钟里的：别的读不了是模型服务真的不收
+  `
+DELETE FROM image_captions
+WHERE status = 'unreadable'
+  AND updated_at >= '2026-12-23T15:56:00.000Z' AND updated_at < '2026-12-23T15:57:00.000Z';
+`,
 ];
 
 const schemaVersion = migrations.length;

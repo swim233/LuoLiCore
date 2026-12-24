@@ -33,6 +33,7 @@ import {
 } from './context-size.js';
 import { createContextReader, type ContextHistory, type MeasuredReply } from './dismissed.js';
 import { errorKind, summarizeError } from './errors.js';
+import { failureOf, failureText, isContentFilter } from './failure.js';
 import type { FileUploads } from './file-refs.js';
 import {
   assertImage,
@@ -906,6 +907,7 @@ export function createConversation({
           ...logFields,
           durationMs: Date.now() - startedAt,
           errorType: errorKind(error),
+          failure: failureOf(error).kind,
           error: summarizeError(error),
         },
         'memory_curate.failed',
@@ -1697,7 +1699,7 @@ export function createConversation({
       let failure: { error: unknown } | undefined;
       const describeError = (error: unknown) => {
         failure ??= { error };
-        return error instanceof Error ? error.message : String(error);
+        return failureText(error);
       };
       // 工具的错误（执行出错、超时、参数不合结构、不存在的工具）也经过 UI 流的 onError，
       // 用来生成工具段的 errorText。它们以错误结果交给模型、循环继续，不算回复失败：
@@ -1712,10 +1714,16 @@ export function createConversation({
       // SDK 超时（以及上面的首段计时）都以 abort 段结束回复流。用户没有中止却收到 abort，
       // 就是超时：换成 error 段，按失败处理（不写入，记 reply.failed）。
       // 是哪种超时看超时那次请求（当前这一步的最近一次请求）有没有输出过内容，
-      // 由跟踪每次请求的中间件判断，不解析 SDK 的错误文字
+      // 由跟踪每次请求的中间件判断，不解析 SDK 的错误文字。
+      // 别的 error 段带上模型服务回的状态码（见 ErrorChunk）
       const timeoutAsFailure = () =>
         new TransformStream<MessageChunk, MessageChunk>({
           transform(chunk, controller) {
+            if (chunk.type === 'error') {
+              const { statusCode } = failureOf(failure?.error);
+              controller.enqueue(statusCode === undefined ? chunk : { ...chunk, statusCode });
+              return;
+            }
             if (chunk.type !== 'abort' || abortSignal?.aborted) {
               controller.enqueue(chunk);
               return;
@@ -2048,10 +2056,11 @@ export function createConversation({
             loop(),
             headers,
           ).stream;
-          // 还没有输出就被拒收：可能是新来的图片模型读不了，换成占位重试一次（同一段、同一个序号）。
+          // 还没有输出就被拒收：可能是新来的图片模型读不了，换成占位重试一次（同一段、同一个序号）。被内容过滤拒绝也是
+          // 这样，走到这里时重试已经用完了。
           // 开着图片的描述时，可疑的是这一次真的以原图发出去的图（不管在最后一条助手消息前后）
           const stream = withFallback(first, async (error) => {
-            if (!isRejectedRequest(error)) return undefined;
+            if (!isRejectedRequest(error) && !isContentFilter(error)) return undefined;
             const suspects = await suspectImages(
               { messages: history, sinceReply },
               async (url) => (await fileStore.read(url)) !== undefined,
@@ -2130,7 +2139,7 @@ export function createConversation({
               steps: tracker.steps(),
               toolCalls: toolCalls.count(),
               ...(fallback ? { imageFallback: true } : {}),
-              ...(call.unreadableToolImages().length > 0 ? { toolImageFallback: true } : {}),
+              ...(call.toolImagesReplaced() ? { toolImageFallback: true } : {}),
               ...(captionWait ? waitFields({ waited: captionWait }) : {}),
             };
             // 先记模型调用：之后写历史出错也不影响这一行。没有发出请求时不记：提示词文件有误、
@@ -2167,7 +2176,13 @@ export function createConversation({
               // 不再算可疑，之后的请求会一直带着它们被拒
               const marked = saved ? await markUnreadable() : {};
               logger.error(
-                { ...summary, saved, ...marked, error: summarizeError(failure?.error) },
+                {
+                  ...summary,
+                  saved,
+                  ...marked,
+                  failure: failureOf(failure?.error).kind,
+                  error: summarizeError(failure?.error),
+                },
                 'reply.failed',
               );
             } else if (outcome === 'aborted') {

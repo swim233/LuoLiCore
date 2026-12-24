@@ -8,6 +8,7 @@ import {
 } from 'ai';
 import { trackAttempts } from './attempts.js';
 import { errorKind, summarizeError } from './errors.js';
+import { failureOf } from './failure.js';
 import { createMemoryFileStore, type FileStore } from './files.js';
 import { silentLogger, type Logger } from './logger.js';
 import { combineSteps, toUsage } from './model.js';
@@ -174,6 +175,7 @@ export async function runMemoryMerge({
         ...logFields,
         durationMs: Date.now() - createdAt,
         errorType: errorKind(error),
+        failure: failureOf(error).kind,
         ...(error instanceof PromptFileError ? {} : { error: summarizeError(error) }),
       },
       'memory_merge.failed',
@@ -369,7 +371,11 @@ export async function runMemoryMerge({
           ...summary,
           ...(failure === undefined
             ? {}
-            : { errorType: errorKind(failure), error: summarizeError(failure) }),
+            : {
+                errorType: errorKind(failure),
+                failure: failureOf(failure).kind,
+                error: summarizeError(failure),
+              }),
         },
         'memory_merge.failed',
       );

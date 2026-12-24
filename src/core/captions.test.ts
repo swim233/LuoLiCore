@@ -33,6 +33,8 @@ import {
   usage,
   finish,
   textParts,
+  contentFiltered,
+  outOfQuota,
   httpError,
   type StreamPart,
 } from './test-kit.js';
@@ -531,7 +533,33 @@ describe('失败、写不出、读不了', () => {
     }
   });
 
-  it('请求重试用 AI SDK 自带的（同回复）：可重试的错误照设置的次数重试，算一次', async () => {
+  it.each<[string, () => Error, string]>([
+    ['内容过滤', contentFiltered, 'content-filter'],
+    ['余额不足回的 400', () => outOfQuota(400), 'balance'],
+  ])(
+    '%s算失败，不算拒收：不去掉关思考的参数重发，记成待重写；下次有人要它时重写',
+    async (_name, refused, failure) => {
+      const replies: Reply[] = [refused(), answer('一张测试图')];
+      const model = captionModel((call, index) => replies[index] ?? answer('不该再写'));
+      const t = setup(model);
+      const { conversation } = await t.conversation();
+      const [url] = urlsOf(await conversation.append({ author: alice, files: [png(19)] }));
+      await t.captioner.wait([url!]);
+
+      expect(model.doStreamCalls).toHaveLength(1);
+      expect(await t.captionOf(url!)).toMatchObject({ status: 'pending', failures: 1 });
+      expect(t.logs('caption.end')[0]?.fields).toMatchObject({ failure });
+
+      await conversation.append({ author: alice, files: [png(19)] });
+      await t.captioner.wait([url!]);
+      expect(model.doStreamCalls[1]?.providerOptions).toEqual(
+        model.doStreamCalls[0]?.providerOptions,
+      );
+      expect(await t.captionOf(url!)).toMatchObject({ status: 'done', failures: 0 });
+    },
+  );
+
+  it('请求重试用 AI SDK 自带的（同回复）：可重试的错误、内容过滤照设置的次数重试，算一次', async () => {
     const replies: Reply[] = [
       new APICallError({
         message: 'HTTP 429',
@@ -541,6 +569,7 @@ describe('失败、写不出、读不了', () => {
         isRetryable: true,
         responseHeaders: { 'retry-after-ms': '0' },
       }),
+      contentFiltered(),
       answer('重试以后写好'),
     ];
     const model = captionModel((call, index) => replies[index]!);
@@ -558,8 +587,8 @@ describe('失败、写不出、读不了', () => {
     const url = await fileStore.save(png(14));
     captioner.request([{ url, kind: 'image' }], { conversationId: id, store });
     await captioner.wait([url]);
-    expect(model.doStreamCalls).toHaveLength(2);
-    expect(await store.calls()).toMatchObject([{ purpose: 'caption', attempts: 2 }]);
+    expect(model.doStreamCalls).toHaveLength(3);
+    expect(await store.calls()).toMatchObject([{ purpose: 'caption', attempts: 3 }]);
     expect((await storage.imageCaptions([contentHashOf(url)!]))[0]?.text).toBe('重试以后写好');
   });
 

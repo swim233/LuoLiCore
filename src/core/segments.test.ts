@@ -599,6 +599,7 @@ describe('压缩', () => {
     expect(logsOf(entries, 'summary.failed')[0]?.fields).toMatchObject({
       modelId: model.modelId,
       reason: 'compress',
+      failure: 'auth',
       error: { statusCode: 401 },
     });
     expect((await store.currentSegment()).startReason).toBe('first');

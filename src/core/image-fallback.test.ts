@@ -24,6 +24,9 @@ import {
   recordingLogger,
   answer,
   httpError,
+  contentFiltered,
+  filteredInStream,
+  outOfQuota,
   type StreamPart,
 } from './test-kit.js';
 import { createMemoryStore } from './storage/memory.js';
@@ -58,7 +61,7 @@ function imagesIn(prompt: Prompt): string[] {
 }
 
 /**
- * 模型：请求里有 rejected 这张图时以 status 拒收（status 为函数时按第几次请求给），
+ * 模型：请求里有 rejected 这张图时以 status 拒收（status 为函数时按第几次请求给；也可以直接给错误），
  * 否则依次给出 replies（用完后回复「好」）
  */
 function rejecting({
@@ -67,7 +70,7 @@ function rejecting({
   replies = [],
 }: {
   rejected?: Uint8Array;
-  status?: number | ((call: number) => number | undefined);
+  status?: number | Error | ((call: number) => number | undefined);
   replies?: Array<string | StreamPart[]>;
 } = {}) {
   let call = 0;
@@ -77,7 +80,7 @@ function rejecting({
       const index = call++;
       const code = typeof status === 'function' ? status(index) : status;
       if (code !== undefined && imagesIn(prompt).includes(base64(rejected))) {
-        throw httpError(code);
+        throw code instanceof Error ? code : httpError(code);
       }
       const next = replies[reply++] ?? '好';
       const chunks = typeof next === 'string' ? answer(next) : next;
@@ -472,8 +475,77 @@ describe('模型拒收图片时恢复', () => {
     expect(reply?.parts.filter((part) => part.type === 'text')).toMatchObject([{ text: '看不清' }]);
   });
 
+  describe('内容过滤', () => {
+    const filtered: Array<[string, () => StreamPart[] | Error]> = [
+      ['请求时回 400', contentFiltered],
+      ['流里报的', () => [filteredInStream]],
+    ];
+    /** 依次照 replies 回；用完后回答「好」 */
+    const answering = (...replies: Array<StreamPart[] | Error>) => {
+      let call = 0;
+      return new MockLanguageModelV4({
+        doStream: async () => {
+          const next = replies[call++] ?? answer('好');
+          if (next instanceof Error) throw next;
+          return { stream: simulateReadableStream({ chunks: next }) };
+        },
+      });
+    };
+
+    it.each(filtered)(
+      '%s：先重试，次数用完了仍是它才换成占位；换了以后成功，写标记',
+      async (_name, refused) => {
+        const model = answering(refused(), refused(), refused(), answer('看不清'));
+        const { conversation, store } = setup({ model });
+        await conversation.append({ author: alice, text: '看图', files: [broken] });
+
+        const chunks = await readAll(conversation.reply());
+
+        expect(errorsOf(chunks)).toEqual([]);
+        expect(textOf(chunks)).toBe('看不清');
+        expect(model.doStreamCalls.map(({ prompt }) => imagesIn(prompt).length)).toEqual([
+          1, 1, 1, 0,
+        ]);
+        expect((await store.list())[0]?.metadata?.unreadableFiles).toHaveLength(1);
+      },
+    );
+
+    it.each(filtered)('%s：重试时通过了，图照发，不写标记', async (_name, refused) => {
+      const model = answering(refused(), refused(), answer('一只猫'));
+      const { conversation, store } = setup({ model });
+      await conversation.append({ author: alice, text: '看图', files: [broken] });
+
+      expect(textOf(await readAll(conversation.reply()))).toBe('一只猫');
+      expect(imagesIn(model.doStreamCalls[2]!.prompt)).toHaveLength(1);
+      expect((await store.list())[0]?.metadata).not.toHaveProperty('unreadableFiles');
+    });
+
+    it.each(filtered)(
+      '%s：换了占位仍是它，重试的次数重新算，用完后失败，不写标记',
+      async (_name, refused) => {
+        const model = answering(...Array.from({ length: 6 }, refused));
+        const { conversation, store } = setup({ model });
+        await conversation.append({ author: alice, text: '看图', files: [broken] });
+
+        expect(errorsOf(await readAll(conversation.reply()))).toMatchObject([
+          { errorText: '内容被模型服务拒绝' },
+        ]);
+        expect(model.doStreamCalls.map(({ prompt }) => imagesIn(prompt).length)).toEqual([
+          1, 1, 1, 0, 0, 0,
+        ]);
+        expect((await store.list())[0]?.metadata).not.toHaveProperty('unreadableFiles');
+      },
+    );
+  });
+
   describe('不恢复的情况：与原来一致', () => {
-    it.each([401, 403, 404])('%i：只请求一次', async (status) => {
+    it.each<[string, number | Error]>([
+      ['401', 401],
+      ['403', 403],
+      ['404', 404],
+      ['余额不足回的 400', outOfQuota(400)],
+      ['余额不足回的 422', outOfQuota(422)],
+    ])('%s：只请求一次', async (_name, status) => {
       const model = rejecting({ status });
       const { conversation, store } = setup({ model });
       await conversation.append({ author: alice, text: '看图', files: [broken] });

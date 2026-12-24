@@ -243,6 +243,38 @@ const sampleRows: Record<string, Array<Record<string, SQLInputValue>>> = {
     },
   ],
   memory_merge_schedule: [{ id: 1, last_run_at: time }],
+  memory_joins: [
+    {
+      id: 2,
+      joined_at: time,
+      joined_by: 'panel',
+      owner: 'u-alice',
+      existing: 0,
+      duplicates: 1,
+      total: 3,
+      has_originals: 1,
+      tidied_at: time,
+      tidy_attempts: 1,
+      undone_at: null,
+    },
+  ],
+  memory_join_conversations: [{ join_id: 2, conversation_id: 'c1', joined: 1, memories: 1 }],
+  memory_join_originals: [
+    {
+      id: 4,
+      join_id: 2,
+      conversation_id: 'c1',
+      ref: 'c0ffee',
+      content: 'Alice 喜欢喝茶',
+      created_at: time,
+      updated_at: time,
+      created_by: 'assistant',
+      updated_by: 'panel',
+      digest: 0,
+      shared: 0,
+      own_version: null,
+    },
+  ],
   image_captions: [
     {
       hash: 'hash-1',
@@ -476,6 +508,60 @@ CREATE TABLE memory_merge_schedule (
   last_run_at TEXT NOT NULL
 );
 `,
+  // 13 几个会话的记忆合并成一份
+  `
+ALTER TABLE conversations ADD COLUMN shared_memory INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE memories ADD COLUMN shared INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE memories ADD COLUMN own_version TEXT;
+ALTER TABLE memory_backups ADD COLUMN join_id INTEGER;
+ALTER TABLE memory_backups ADD COLUMN own_version TEXT;
+
+DROP INDEX memories_ref;
+DROP INDEX memories_digest;
+CREATE UNIQUE INDEX memories_ref           ON memories(conversation_id, ref) WHERE shared = 0;
+CREATE UNIQUE INDEX memories_digest        ON memories(conversation_id) WHERE digest = 1 AND shared = 0;
+CREATE UNIQUE INDEX memories_shared_ref    ON memories(ref) WHERE shared = 1;
+CREATE UNIQUE INDEX memories_shared_digest ON memories(digest) WHERE digest = 1 AND shared = 1;
+
+CREATE TABLE memory_joins (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  joined_at      TEXT NOT NULL,
+  joined_by      TEXT NOT NULL,
+  owner          TEXT,
+  existing       INTEGER NOT NULL,
+  duplicates     INTEGER NOT NULL,
+  total          INTEGER NOT NULL,
+  has_originals  INTEGER NOT NULL DEFAULT 1,
+  tidied_at      TEXT,
+  tidy_attempts  INTEGER NOT NULL DEFAULT 0,
+  undone_at      TEXT
+);
+
+CREATE TABLE memory_join_conversations (
+  join_id         INTEGER NOT NULL REFERENCES memory_joins(id),
+  conversation_id TEXT NOT NULL REFERENCES conversations(id),
+  joined          INTEGER NOT NULL,
+  memories        INTEGER NOT NULL,
+  PRIMARY KEY (join_id, conversation_id)
+);
+
+CREATE TABLE memory_join_originals (
+  id              INTEGER PRIMARY KEY,
+  join_id         INTEGER NOT NULL REFERENCES memory_joins(id),
+  conversation_id TEXT NOT NULL REFERENCES conversations(id),
+  ref             TEXT NOT NULL,
+  content         TEXT NOT NULL,
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL,
+  created_by      TEXT NOT NULL,
+  updated_by      TEXT NOT NULL,
+  digest          INTEGER NOT NULL,
+  shared          INTEGER NOT NULL,
+  own_version     TEXT
+);
+CREATE INDEX memory_join_originals_join ON memory_join_originals(join_id);
+CREATE INDEX memory_join_originals_ref  ON memory_join_originals(ref);
+`,
 ];
 
 describe('旧版本的库升级', () => {
@@ -502,25 +588,59 @@ describe('旧版本的库升级', () => {
 
   it('升级到一半出错：整个不算，版本号、表结构、数据都和原来一样；修好以后照常升上来', async () => {
     const path = join(await tempDir(), 'luoli.db');
-    createOldLibrary(path, versions.length);
-    // 占掉最后一版最后建的那个索引的名字：前面的都做完了，做到它时出错
-    inspect(path, (db) => db.exec('CREATE INDEX memory_join_originals_ref ON memories(content)'));
+    // 拿走最后一版要改的那张表：前面那一版都做完了，做到最后一版时出错
+    const { image_captions, ...columns } = createOldLibrary(path, versions.length - 1);
+    expect(image_captions).toBeDefined();
+    inspect(path, (db) => db.exec('ALTER TABLE image_captions RENAME TO taken_away'));
     const look = () =>
       inspect(path, (db) => ({
         version: versionOf(db),
         structure: structureOf(db),
-        rows: rowsOf(
-          db,
-          Object.fromEntries(Object.keys(sampleRows).map((table) => [table, columnsOf(db, table)])),
-        ),
+        rows: rowsOf(db, columns),
       }));
     const before = look();
 
-    expect(() => openSqliteStorage(path)).toThrow('memory_join_originals_ref');
+    expect(() => openSqliteStorage(path)).toThrow('image_captions');
     expect(look()).toEqual(before);
 
-    inspect(path, (db) => db.exec('DROP INDEX memory_join_originals_ref'));
+    inspect(path, (db) => db.exec('ALTER TABLE taken_away RENAME TO image_captions'));
     openSqliteStorage(path).close();
     expect(look().version).toBe(versions.length + 1);
+  });
+
+  it('版本 13 的库：删掉 2026-12-23 23:56（北京时间）那一分钟里误记成读不了的描述；那一分钟里别的状态的、别的时间读不了的都留着', async () => {
+    const path = join(await tempDir(), 'luoli.db');
+    createOldLibrary(path, 13);
+    const rows: Array<[hash: string, status: string, updatedAt: string]> = [
+      ['first', 'unreadable', '2026-12-23T15:56:00.000Z'],
+      ['mistaken', 'unreadable', '2026-12-23T15:56:06.358Z'],
+      ['last', 'unreadable', '2026-12-23T15:56:59.999Z'],
+      ['before', 'unreadable', '2026-12-23T15:55:59.999Z'],
+      ['after', 'unreadable', '2026-12-23T15:57:00.000Z'],
+      ['pending', 'pending', '2026-12-23T15:56:06.358Z'],
+      ['failed', 'failed', '2026-12-23T15:56:06.358Z'],
+      ['done', 'done', '2026-12-23T15:56:06.358Z'],
+    ];
+    const read = () =>
+      inspect(path, (db) =>
+        db
+          .prepare('SELECT hash, status, updated_at FROM image_captions ORDER BY rowid')
+          .all()
+          .map((row) => Object.values(row)),
+      );
+    inspect(path, (db) => {
+      const insert = db.prepare(
+        `INSERT INTO image_captions (hash, kind, status, failures, updated_at)
+         VALUES (?, 'image', ?, 0, ?)`,
+      );
+      for (const row of rows) insert.run(...row);
+    });
+    const before = read();
+
+    openSqliteStorage(path).close();
+
+    expect(read()).toEqual(
+      before.filter(([hash]) => !['first', 'mistaken', 'last'].includes(String(hash))),
+    );
   });
 });

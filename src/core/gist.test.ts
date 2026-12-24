@@ -16,8 +16,10 @@ import { fixture, testPrompts } from './test-prompts.js';
 import {
   answer,
   hangUntilAbort,
+  contentFiltered,
   httpError,
   logsOf,
+  outOfQuota,
   promptOf,
   recordingLogger,
   until,
@@ -162,6 +164,15 @@ describe('拒收、超时、中止', () => {
     expect(again.calls).toMatchObject([
       { purpose: 'title', attempts: 2, outcome: 'failed', error: 'APICallError 400' },
     ]);
+  });
+
+  it.each([
+    ['内容过滤', contentFiltered()],
+    ['余额不足回的 400', outOfQuota(400)],
+  ])('%s不算拒收：不去掉参数重发，算失败', async (_name, refused) => {
+    const { result, calls } = await run(gistModel(refused));
+    expect(result).toEqual({ outcome: 'failed' });
+    expect(calls).toMatchObject([{ purpose: 'title', attempts: 1, outcome: 'failed' }]);
   });
 
   it('到了时限算失败；调用方中止算被中止', async () => {

@@ -1,5 +1,6 @@
 import type { ContextHistory, ContextReader } from './dismissed.js';
 import { summarizeError } from './errors.js';
+import { failureOf } from './failure.js';
 import type { Logger } from './logger.js';
 import type { Author, Message, Usage } from './message.js';
 import { formatTime, type SummaryScope } from './prompt.js';
@@ -375,7 +376,10 @@ export function createSegmenter({
         logger.info({ ...fields, durationMs }, 'summary.aborted');
         return { outcome: 'aborted' };
       }
-      logger.error({ ...fields, durationMs, error: summarizeError(error) }, 'summary.failed');
+      logger.error(
+        { ...fields, durationMs, failure: failureOf(error).kind, error: summarizeError(error) },
+        'summary.failed',
+      );
       throw error;
     }
   }
@@ -518,7 +522,12 @@ export function createSegmenter({
         begin('idle', async () => plan, { startSeq: segment.startSeq, toSeq: last.seq });
       } catch (error) {
         logger.error(
-          { ...fieldsNow(), reason: 'idle', error: summarizeError(error) },
+          {
+            ...fieldsNow(),
+            reason: 'idle',
+            failure: failureOf(error).kind,
+            error: summarizeError(error),
+          },
           'summary.failed',
         );
       }

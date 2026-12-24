@@ -656,6 +656,8 @@ describe('CLI 会话', () => {
     expect(errorText).toContain('***');
     expect(errorText).not.toContain('secret');
     expect(errorText).not.toContain('TOKEN-abc');
+    // 错误带着状态码，只有「此刻」用它
+    expect(error).toEqual({ type: 'error', errorText });
     expect(seen).toContain('***');
     expect(seen).not.toContain('secret');
     expect(seen).not.toContain('TOKEN-abc');

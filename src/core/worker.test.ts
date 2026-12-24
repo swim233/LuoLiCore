@@ -27,6 +27,8 @@ import {
   fixedSettings,
   gate,
   hangUntilAbort,
+  contentFiltered,
+  filteredInStream,
   httpError,
   logsOf,
   promptOf,
@@ -1292,6 +1294,29 @@ describe('断了接着做', () => {
     });
     expect(model.doStreamCalls).toHaveLength(2);
     expect(logsOf(entries, 'worker.interrupted')).toHaveLength(0);
+  });
+
+  it.each<[string, () => Attempt, string]>([
+    ['请求时', contentFiltered, '请求模型失败（状态码 400）'],
+    ['输出途中', () => [...textParts('半截'), filteredInStream], '请求模型失败'],
+  ])('内容过滤（%s）：重试用完就失败，不接着做', async (_name, refused, reason) => {
+    const model = scripted(
+      calls(toolCall('alpha')),
+      ...Array.from({ length: 3 }, refused),
+      answer('不该请求'),
+    );
+    const { worker, entries } = await setup({
+      model,
+      tools: [tool('alpha').definition],
+      maxRetries: 2,
+    });
+
+    expect(await worker).toEqual({ workerId: 'worker-1', outcome: 'failed', reason });
+    expect(model.doStreamCalls).toHaveLength(4);
+    expect(logsOf(entries, 'worker.interrupted')).toHaveLength(0);
+    expect(logsOf(entries, 'worker.failed')[0]!.fields).toMatchObject({
+      failure: 'content-filter',
+    });
   });
 
   it('等输出时被中止：不接着做', async () => {

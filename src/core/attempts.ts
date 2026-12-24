@@ -1,4 +1,5 @@
 import { APICallError, type LanguageModelMiddleware } from 'ai';
+import { failureOf, withRetryRule } from './failure.js';
 import type { Logger } from './logger.js';
 import { withRequestContext, type RequestContext } from './request-log/capture.js';
 import type { MessageChunk, MessageData } from './message.js';
@@ -24,7 +25,7 @@ export type AttemptTracker = ReturnType<typeof trackAttempts>;
 /**
  * 跟踪一次模型调用（回复、摘要、整理记忆、合并往事、描述图片、概括）里的每次请求：写 `model.attempt` 日志、统计两类重试、
  * 通知前端。
- * 是否会重试的判断照搬 SDK，SDK 本身没有逐次重试的回调。
+ * 是否会重试的判断照搬 SDK，SDK 本身没有逐次重试的回调。请求阶段的错误先照 withRetryRule 改过能不能重试，再交给 SDK。
  */
 export function trackAttempts({
   logger,
@@ -73,6 +74,12 @@ export function trackAttempts({
    * 不算进请求阶段的连续失败，之后的重试序号与 SDK 一致
    */
   discountFailure: () => void;
+  /** 最近一次请求在请求阶段失败了，而且还会再试 */
+  retrying: () => boolean;
+  /** 同一步里换了内容再请求（工具图片因内容过滤换成占位），次数另算：请求阶段的重试重新计数 */
+  recount: () => void;
+  /** 到目前为止正常走完的请求有几次 */
+  completed: () => number;
   stats: AttemptStats;
   /**
    * 第一次出现输出（非空的文字、推理、工具调用参数，完整的工具调用）的时间（Date.now()），
@@ -111,6 +118,10 @@ export function trackAttempts({
   let attemptOutput = false;
   // 最近一次请求是否失败了
   let attemptFailed = false;
+  // 最近一次请求在请求阶段失败了，而且还会再试
+  let retrying = false;
+  // 正常走完的请求数
+  let completed = 0;
   // UI 流里已出现的内容段起点数（见 modelStarts），用来在 UI 流里定位尝试的边界
   let contentStarts = 0;
   // 等待插入 UI 流的流式重试提示。notices 首项是重新生成提示，其后是这次重新生成的
@@ -141,6 +152,7 @@ export function trackAttempts({
       steps = Math.max(steps, step + 1);
       attemptOutput = false;
       attemptFailed = false;
+      retrying = false;
       const startedAt = Date.now();
       const fields = () => ({
         ...logFields,
@@ -158,7 +170,7 @@ export function trackAttempts({
           logger.info({ ...fields(), phase, aborted: true, willRetry: false }, 'model.attempt');
         } else {
           logger.warn(
-            { ...fields(), phase, ok: false, timeout: true, willRetry: false },
+            { ...fields(), phase, ok: false, timeout: true, failure: 'timeout', willRetry: false },
             'model.attempt',
           );
         }
@@ -196,21 +208,30 @@ export function trackAttempts({
       let result;
       try {
         result = context ? await withRequestContext(context, doStream) : await doStream();
-      } catch (error) {
+      } catch (caught) {
         clearFirstChunkTimer();
         attemptFailed = true;
         if (abortedBy()) {
           logAborted('request');
-          throw error;
+          throw caught;
         }
+        const error = withRetryRule(caught);
         requestFailures++;
         // SDK：APICallError 且可重试，且本次调用的失败次数未超过 maxRetries
         const willRetry =
           APICallError.isInstance(error) && error.isRetryable && requestFailures <= maxRetries;
         logger.warn(
-          { ...fields(), phase: 'request', ok: false, ...describeFailure(error), willRetry },
+          {
+            ...fields(),
+            phase: 'request',
+            ok: false,
+            ...describeFailure(error),
+            failure: failureOf(error).kind,
+            willRetry,
+          },
           'model.attempt',
         );
+        retrying = willRetry;
         if (willRetry) {
           stats.requestRetries++;
           const statusCode = APICallError.isInstance(error) ? error.statusCode : undefined;
@@ -254,6 +275,7 @@ export function trackAttempts({
             contentStarts += held;
             held = 0;
             stepDone = true;
+            completed++;
           }
           if (part.type === 'error') {
             clearFirstChunkTimer();
@@ -266,7 +288,14 @@ export function trackAttempts({
           const willRetry = stepStreamRetries < maxRetries;
           const statusCode = statusCodeOf(part.error);
           logger.warn(
-            { ...fields(), phase: 'stream', ok: false, statusCode, willRetry },
+            {
+              ...fields(),
+              phase: 'stream',
+              ok: false,
+              statusCode,
+              failure: failureOf(part.error, { streaming: true }).kind,
+              willRetry,
+            },
             'model.attempt',
           );
           if (willRetry) {
@@ -305,6 +334,7 @@ export function trackAttempts({
               phase: 'stream',
               ok: false,
               ...describeFailure(error),
+              failure: failureOf(error, { streaming: true }).kind,
               willRetry: false,
             },
             'model.attempt',
@@ -378,12 +408,19 @@ export function trackAttempts({
     requestFailures = Math.max(0, requestFailures - 1);
   };
 
+  const recount = () => {
+    requestFailures = 0;
+  };
+
   return {
     middleware,
     markStreamRetries,
     restart,
     resume,
     discountFailure,
+    retrying: () => retrying,
+    recount,
+    completed: () => completed,
     stats,
     firstOutputAt: () => firstOutputAt,
     steps: () => steps,
@@ -453,6 +490,21 @@ function observe(
       return reader.cancel(reason);
     },
   });
+}
+
+/**
+ * 第 retry 次重试之前等多久（毫秒），照搬 SDK：2 秒起，每次翻倍；服务端在响应头里写了多久、又不到 1 分钟时照它
+ */
+export function retryDelay(error: unknown, retry: number): number {
+  const backoff = 2000 * 2 ** (retry - 1);
+  const headers = APICallError.isInstance(error) ? error.responseHeaders : undefined;
+  const after = headers?.['retry-after'] ?? '';
+  const asked = [
+    Number.parseFloat(headers?.['retry-after-ms'] ?? ''),
+    Number.parseFloat(after) * 1000,
+    Date.parse(after) - Date.now(),
+  ].find((ms) => !Number.isNaN(ms));
+  return asked !== undefined && asked >= 0 && (asked < 60_000 || asked < backoff) ? asked : backoff;
 }
 
 function describeFailure(error: unknown): object {

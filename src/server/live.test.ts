@@ -547,28 +547,45 @@ describe('「此刻」：回复的实时事件', () => {
       at: end.at,
       outcome: 'failed',
       startedAt: watcher.live()[0]!.at,
-      error: '请求失败（401）',
+      error: 'API key 无效或无权限',
       statusCode: 401,
     });
     expect(service.live.snapshot()).toEqual({ seq: 2, replies: [] });
     expect(service.live.lastReply).toBeUndefined();
   });
 
-  it('重试用尽：经 SDK 包了一层的错误也认出状态码；重试事件各推一次', async () => {
+  it('对方的说明只取第一行，截到 200 字；里面的数字不当成状态码', async () => {
+    const service = await setup({
+      model: scripted(
+        httpError(400, 'HTTP 503 from upstream\n第二行'),
+        httpError(400, '长'.repeat(300)),
+      ),
+    });
+    const watcher = await panel(service.request);
+    const { conversation } = await conversationWith(service);
+    await readAll(conversation.reply());
+    await readAll(conversation.reply());
+    const ends = () => watcher.live().filter((event) => event.type === 'end');
+    await waitUntil(() => ends().length === 2);
+
+    const prefix = '请求失败（400）：';
+    expect(ends()).toMatchObject([
+      { error: `${prefix}HTTP 503 from upstream`, statusCode: 400 },
+      { error: `${prefix}${'长'.repeat(199 - prefix.length)}…`, statusCode: 400 },
+    ]);
+  });
+
+  it('重试用尽：写明最后一次的原因，带着状态码；重试事件各推一次', async () => {
     const model = scripted(httpError(503), httpError(503), httpError(503));
     const service = await setup({ model });
     const watcher = await panel(service.request);
     const { conversation } = await conversationWith(service);
 
-    const chunks = await readAll(conversation.reply());
+    await readAll(conversation.reply());
     const end = await watcher.next((event) => event.type === 'end');
 
-    // 核心给的原文是 SDK 的重试错误
-    expect(chunks.find((chunk) => chunk.type === 'error')).toMatchObject({
-      errorText: 'Failed after 3 attempts. Last error: AI_APICallError: HTTP 503',
-    });
     expect(outline(watcher.live())).toEqual(['start', 'retry', 'retry', 'end']);
-    expect(end).toMatchObject({ outcome: 'failed', error: '请求失败（503）', statusCode: 503 });
+    expect(end).toMatchObject({ outcome: 'failed', error: '模型服务出错（503）', statusCode: 503 });
   });
 
   it('中止：end 为 aborted；还开着的思考与工具调用先各自收尾；现场里去掉', async () => {

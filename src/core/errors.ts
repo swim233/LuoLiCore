@@ -44,14 +44,21 @@ export function errorStatus(error: unknown): number | undefined {
 
 // 服务端可能在错误响应里回显请求（含对话正文），所以 JSON 响应体只留错误字段
 function summarizeResponseBody(body: string | undefined): unknown {
+  return bodyError(body) ?? body?.slice(0, 500);
+}
+
+/** JSON 响应体里的错误字段；没有响应体、不是 JSON 对象时为 undefined */
+export function bodyError(
+  body: string | undefined,
+): { message: unknown; code?: unknown; type?: unknown } | undefined {
   if (body === undefined) return undefined;
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
   } catch {
-    return body.slice(0, 500);
+    return undefined;
   }
-  if (typeof parsed !== 'object' || parsed === null) return body.slice(0, 500);
+  if (typeof parsed !== 'object' || parsed === null) return undefined;
   const record = parsed as Record<string, unknown>;
   if (typeof record.error === 'string') return { message: record.error };
   const source = (

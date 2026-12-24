@@ -335,7 +335,7 @@ describe('抹掉值', () => {
   /** 服务端在出错里回显收到的附加请求头的值（不回显名称） */
   const echoing = (old: string) => (call: EndpointCall) =>
     httpError(
-      401,
+      400,
       JSON.stringify({
         error: {
           message: `rejected ${call.headers.get('x-demo-team')} ${call.headers.get('x-demo-region')}, earlier ${old}`,

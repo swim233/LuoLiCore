@@ -1114,7 +1114,7 @@ describe('拒收图片后的恢复', () => {
     const chunks = await readAll(conversation.reply());
 
     expect(model.doStreamCalls).toHaveLength(2);
-    expect(chunks).toContainEqual({ type: 'error', errorText: 'HTTP 400' });
+    expect(chunks.at(-1)).toMatchObject({ type: 'error', statusCode: 400 });
     expect(logsOf(entries, 'reply.failed')).toHaveLength(1);
     expect(logsOf(entries, 'reply.image_fallback')).toHaveLength(0);
   });

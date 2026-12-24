@@ -117,6 +117,34 @@ export function httpError(
   });
 }
 
+/** 网关的内容过滤回的 400（真实的样子）：code 是空的，只有说明里写着 content_filter。SDK 自己认为不能重试 */
+export function contentFiltered(
+  responseHeaders: Record<string, string> = { 'retry-after-ms': '0' },
+): APICallError {
+  const message =
+    'CodeArts: 抱歉，我无法提供建议。(ModelArts.81011.403) (HTTP 400, content_filter)';
+  return new APICallError({
+    message,
+    url: 'http://mock.test/v1/chat/completions',
+    requestBodyValues: {},
+    statusCode: 400,
+    responseHeaders,
+    responseBody: JSON.stringify({ error: { message, type: 'invalid_request_error', code: null } }),
+  });
+}
+
+/** 余额不足，回的是 statusCode */
+export const outOfQuota = (statusCode: number): APICallError =>
+  httpError(statusCode, {
+    body: JSON.stringify({ error: { message: 'no quota left', code: 'insufficient_quota' } }),
+  });
+
+/** 开始返回以后在流里报的内容过滤 */
+export const filteredInStream: StreamPart = {
+  type: 'error',
+  error: { message: 'refused (HTTP 400, content_filter)', type: 'invalid_request_error' },
+};
+
 /** 401：key 不对，不重试 */
 export function unauthorized(): APICallError {
   return new APICallError({

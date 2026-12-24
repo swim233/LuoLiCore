@@ -4009,7 +4009,7 @@ describe('存储接口', () => {
 });
 
 describe('SQLite 存储', () => {
-  it('版本 11 的库：打开时升到版本 13，原有的记忆、留底都是普通的，别的数据不变；之后能合并出往事，每个会话至多一条往事（库里保证）', async () => {
+  it('版本 11 的库：打开时升到版本 14，原有的记忆、留底都是普通的，别的数据不变；之后能合并出往事，每个会话至多一条往事（库里保证）', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -4050,7 +4050,7 @@ describe('SQLite 存储', () => {
     expect(await migrated.lastScheduledMerge()).toBeUndefined();
     const db = new DatabaseSync(path);
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(13);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(14);
       // 原有的记忆、留底多了 digest（都是 0），都是会话自己的；别的照旧
       const [conversations, segments, memories, backups] = withOwnMemory(before);
       expect(dump(db)).toEqual([
@@ -4090,7 +4090,7 @@ describe('SQLite 存储', () => {
     }
   });
 
-  it('版本 10 的库：打开时升到版本 13，多了图片的描述、上传到 Files API 的图两张表，别的数据不变；重新打开读得到描述、文件 id 和消息上的贴纸', async () => {
+  it('版本 10 的库：打开时升到版本 14，多了图片的描述、上传到 Files API 的图两张表，别的数据不变；重新打开读得到描述、文件 id 和消息上的贴纸', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -4136,7 +4136,7 @@ describe('SQLite 存储', () => {
     migrated.close();
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(13);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(14);
       expect(dump(db)).toEqual(withOwnMemory(before));
     } finally {
       db.close();
@@ -4191,7 +4191,7 @@ describe('SQLite 存储', () => {
     expect(await store.reserve()).toBe(2);
   });
 
-  it('新库：WAL 模式、user_version 为 13、十四张表与索引按 ADR-0005、ADR-0019、图片的描述和上传到 Files API 的图、合并往事、ADR-0042 建好', async () => {
+  it('新库：WAL 模式、user_version 为 14、十四张表与索引按 ADR-0005、ADR-0019、图片的描述和上传到 Files API 的图、合并往事、ADR-0042 建好', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -4200,7 +4200,7 @@ describe('SQLite 存储', () => {
     const db = new DatabaseSync(path);
     try {
       expect(db.prepare('PRAGMA journal_mode').get()?.journal_mode).toBe('wal');
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(13);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(14);
       const objects = db
         .prepare(
           "SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name",
@@ -4433,7 +4433,7 @@ describe('SQLite 存储', () => {
     expect(after[1]!.sessionId).not.toBe(before[1]!.sessionId);
   });
 
-  it('版本 9 的库：打开时升到版本 13，已有的每一段都有了 session id（UUID v4，互不相同），别的数据不变；重新打开不再变', async () => {
+  it('版本 9 的库：打开时升到版本 14，已有的每一段都有了 session id（UUID v4，互不相同），别的数据不变；重新打开不再变', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -4469,7 +4469,7 @@ describe('SQLite 存储', () => {
     expect(new Set(segments.map((segment) => segment.sessionId)).size).toBe(4);
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(13);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(14);
       expect(dump(db)).toEqual(withSessionIds(before, 2));
     } finally {
       db.close();
@@ -4608,12 +4608,12 @@ describe('SQLite 存储', () => {
     expect(await store.calls()).toEqual([summary]);
   });
 
-  it('user_version 大于 13 时打开报错', async () => {
+  it('user_version 大于 14 时打开报错', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
     const db = new DatabaseSync(path);
-    db.exec('PRAGMA user_version = 14');
+    db.exec('PRAGMA user_version = 15');
     db.close();
 
     expect(() => openSqliteStorage(path)).toThrow('数据库版本比程序新');
@@ -4933,7 +4933,7 @@ describe('SQLite 存储', () => {
     expect((await storage.createTask(newTask(id))).id).toBe(3);
   });
 
-  it('版本 5 的库：打开时升到版本 13，段多了执行人两列和 session id，原有的段不变、执行人为空，任务多了编号两列，其余数据不变；之后能写手动压缩、清空的段', async () => {
+  it('版本 5 的库：打开时升到版本 14，段多了执行人两列和 session id，原有的段不变、执行人为空，任务多了编号两列，其余数据不变；之后能写手动压缩、清空的段', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -5008,7 +5008,7 @@ describe('SQLite 存储', () => {
 
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(13);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(14);
       expect(dump(db)).toEqual(
         withTaskRefs(
           withSegmentAuthors(before, tables.indexOf('segments')),
@@ -5018,7 +5018,7 @@ describe('SQLite 存储', () => {
     } finally {
       db.close();
     }
-    // 只读打开（导出脚本用）认得版本 13 的库
+    // 只读打开（导出脚本用）认得版本 14 的库
     expect(readConversations(path)).toEqual([
       { id: 'c1', platform: 'telegram', platformConversationId: '-100', title: '读书会' },
     ]);
@@ -5040,7 +5040,7 @@ describe('SQLite 存储', () => {
     });
   });
 
-  it('版本 4 的库：打开时升到版本 13，加任务表与段的执行人两列，已有的数据不变；任务表能用，重新打开后能读回', async () => {
+  it('版本 4 的库：打开时升到版本 14，加任务表与段的执行人两列，已有的数据不变；任务表能用，重新打开后能读回', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -5099,7 +5099,7 @@ describe('SQLite 存储', () => {
 
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(13);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(14);
       expect(dump(db)).toEqual(withSegmentAuthors(before, tables.indexOf('segments')));
       expect(
         db
@@ -5110,7 +5110,7 @@ describe('SQLite 存储', () => {
     } finally {
       db.close();
     }
-    // 只读打开（导出脚本用）认得版本 13 的库
+    // 只读打开（导出脚本用）认得版本 14 的库
     expect(readConversations(path)).toEqual([
       { id: 'c1', platform: 'telegram', platformConversationId: '-100', title: '读书会' },
     ]);
@@ -5144,7 +5144,7 @@ describe('SQLite 存储', () => {
     });
   });
 
-  it('版本 3 的库：打开时升到版本 13，旧的工具调用行没有调用 id，新写入的有；都能读回', async () => {
+  it('版本 3 的库：打开时升到版本 14，旧的工具调用行没有调用 id，新写入的有；都能读回', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -5172,7 +5172,7 @@ describe('SQLite 存储', () => {
 
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(13);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(14);
       expect(
         db
           .prepare('SELECT tool_call_id FROM tool_calls ORDER BY id')
@@ -5190,7 +5190,7 @@ describe('SQLite 存储', () => {
     expect(rows[0]!.toolCallId).toBeUndefined();
   });
 
-  it('版本 2 的库：打开时升到版本 13，旧的模型调用行两列为空，新写入的有值；能写工具调用', async () => {
+  it('版本 2 的库：打开时升到版本 14，旧的模型调用行两列为空，新写入的有值；能写工具调用', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -5224,7 +5224,7 @@ describe('SQLite 存储', () => {
 
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(13);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(14);
       const rows = db
         .prepare('SELECT * FROM model_calls ORDER BY id')
         .all()
@@ -5243,7 +5243,7 @@ describe('SQLite 存储', () => {
     expect(await (await reopened.openConversation('c1')).toolCalls()).toEqual([toolCallRow()]);
   });
 
-  it('版本 1 的库：打开时升到版本 13，原有的表与数据不变（段多了执行人两列，都为空），能写模型调用；重新打开后能读回', async () => {
+  it('版本 1 的库：打开时升到版本 14，原有的表与数据不变（段多了执行人两列，都为空），能写模型调用；重新打开后能读回', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -5300,7 +5300,7 @@ describe('SQLite 存储', () => {
 
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(13);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(14);
       expect(dump(db)).toEqual(withSegmentAuthors(before, 2));
       expect(
         db
@@ -5317,7 +5317,7 @@ describe('SQLite 存储', () => {
     expect(await (await reopened.openConversation('c1')).calls()).toEqual([call()]);
   });
 
-  it('版本 6 的库：打开时升到版本 13，已有的每个任务（进行中、已完成、已取消）都有了互不相同的编号，旧编号是 t 加 id；库里别的数据不变；之后新建的任务没有旧编号；重新打开不再变', async () => {
+  it('版本 6 的库：打开时升到版本 14，已有的每个任务（进行中、已完成、已取消）都有了互不相同的编号，旧编号是 t 加 id；库里别的数据不变；之后新建的任务没有旧编号；重新打开不再变', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -5337,7 +5337,7 @@ describe('SQLite 存储', () => {
 
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(13);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(14);
       expect(dumpVersion6Tables(db)).toEqual(
         withSessionIds(
           withTaskRefs(before, version6Tables.indexOf('tasks')),
@@ -5360,13 +5360,13 @@ describe('SQLite 存储', () => {
     expect(created.id).toBe(13);
     expect(created).not.toHaveProperty('oldRef');
     expect(migrated.map((task) => task.ref)).not.toContain(created.ref);
-    // 只读打开（导出脚本用）认得版本 13 的库
+    // 只读打开（导出脚本用）认得版本 14 的库
     expect(readConversations(path)).toEqual([
       { id: 'c1', platform: 'telegram', platformConversationId: '-100', title: '读书会' },
     ]);
   });
 
-  it('版本 7 的库：打开时升到版本 13，留底多了「谁动的」一列，以前的留底都是 assistant；记忆和别的数据不变；之后新记的留底照写', async () => {
+  it('版本 7 的库：打开时升到版本 14，留底多了「谁动的」一列，以前的留底都是 assistant；记忆和别的数据不变；之后新记的留底照写', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -5426,7 +5426,7 @@ describe('SQLite 存储', () => {
     });
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(13);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(14);
       expect(
         db
           .prepare('PRAGMA table_info(memory_backups)')
@@ -5438,7 +5438,7 @@ describe('SQLite 存储', () => {
     }
   });
 
-  it('版本 8 的库：打开时升到版本 13，任务多了插件名一列，已有的任务没有；之后插件建的任务照写', async () => {
+  it('版本 8 的库：打开时升到版本 14，任务多了插件名一列，已有的任务没有；之后插件建的任务照写', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
@@ -5462,7 +5462,7 @@ describe('SQLite 存储', () => {
     expect((await migrated.getTask(created.id))?.plugin).toBe('helper');
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(13);
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(14);
       expect(
         db
           .prepare('PRAGMA table_info(tasks)')

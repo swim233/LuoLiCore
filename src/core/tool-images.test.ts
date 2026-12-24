@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { APICallError, simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -26,12 +27,18 @@ import {
   toolCall,
   answer,
   httpError,
+  contentFiltered,
+  filteredInStream,
+  outOfQuota,
   hangUntilAbort,
   calls,
   type StreamPart,
   type CallOptions,
 } from './test-kit.js';
 import { createMemoryStore } from './storage/memory.js';
+
+// 照常等；要看等了多久、又不真等的用例用 skipWaits
+vi.mock('node:timers/promises', { spy: true });
 
 const alice = { id: 'u-alice', name: 'Alice' };
 const prompts = testPrompts('你是测试助手');
@@ -43,7 +50,15 @@ const opened: Conversation[] = [];
 afterEach(async () => {
   for (const conversation of opened.splice(0)) await conversation.close();
   vi.useRealTimers();
+  vi.mocked(sleep).mockReset();
 });
+
+/** 换占位以后的重试不真等（vitest 的假时钟管不到这种等待），返回依次要等多久（毫秒）。SDK 自己的重试不在里面 */
+function skipWaits(): number[] {
+  const waits: number[] = [];
+  vi.mocked(sleep).mockImplementation(async (ms) => void waits.push(ms!));
+  return waits;
+}
 
 // ---- 图片 ----
 
@@ -731,16 +746,20 @@ describe('拒收后换成占位重试', () => {
     });
   });
 
-  it('请求里没有工具图片时的拒收不触发这条重试', async () => {
-    const model = scriptedModel(calls(toolCall('dice', {})), rejected());
-    const { round, store, entries } = setup({ model, definitions: [dice] });
+  it.each<[string, ToolDefinition, () => Error]>([
+    ['请求里没有工具图片时的拒收', dice, rejected],
+    ['带着工具图片、余额不足回的 400', snapTool(), () => outOfQuota(400)],
+  ])('%s不触发这条重试，也不写标记', async (_name, definition, refused) => {
+    const model = scriptedModel(calls(toolCall(definition.name, {})), refused());
+    const { round, store, entries, lastReply } = setup({ model, definitions: [definition] });
 
-    const chunks = await round('掷个骰子');
+    const chunks = await round('用一下工具');
 
     expect(chunks.some((chunk) => chunk.type === 'error')).toBe(true);
     expect(model.doStreamCalls).toHaveLength(2);
     expect((await store.calls())[0]).toMatchObject({ outcome: 'failed', attempts: 2 });
     expect(logsOf(entries, 'reply.tool_image_fallback')).toEqual([]);
+    expect((await lastReply())?.metadata).not.toHaveProperty('unreadableFiles');
   });
 
   it('历史里的工具图片不算可疑：带着它们的请求被拒收时不换，按出错处理', async () => {
@@ -780,6 +799,97 @@ describe('拒收后换成占位重试', () => {
       [undefined, undefined],
     ]);
     expect(logsOf(entries, 'reply.end')[0]!.fields).toMatchObject({ requestRetries: 1 });
+  });
+
+  it('被内容过滤拒绝：先重试，次数用完了仍是它才换成占位；换了以后的重试次数重新算；成功了写标记', async () => {
+    const model = scriptedModel(
+      calls(toolCall('snap', {})),
+      ...Array.from({ length: 3 }, () => contentFiltered()),
+      contentFiltered({ 'retry-after': '7' }),
+      httpError(429),
+      answer('看不清'),
+    );
+    const waits = skipWaits();
+    const { round, entries, lastReply, fileStore } = setup({ model, definitions: [snapTool()] });
+
+    const chunks = await round('截个图');
+
+    expect(chunks.some((chunk) => chunk.type === 'error')).toBe(false);
+    expect(model.doStreamCalls.map(hasToolImage)).toEqual([
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+    ]);
+    // 换占位的那一次不提示；前后两轮各自从第 1 次数起
+    expect(
+      chunks.flatMap((chunk) => (chunk.type === 'data-retry' ? [chunk.data] : [])),
+    ).toMatchObject([
+      { attempt: 1, statusCode: 400 },
+      { attempt: 2, statusCode: 400 },
+      { attempt: 1, statusCode: 400 },
+      { attempt: 2, statusCode: 429 },
+    ]);
+    // 照服务端说的等
+    expect(waits).toEqual([7000, 0]);
+    expect(
+      logsOf(entries, 'model.attempt').map(({ fields }) => [fields.failure, fields.willRetry]),
+    ).toEqual([
+      [undefined, undefined],
+      ['content-filter', true],
+      ['content-filter', true],
+      ['content-filter', false],
+      ['content-filter', true],
+      ['rate-limit', true],
+      [undefined, undefined],
+    ]);
+    expect((await lastReply())?.metadata?.unreadableFiles).toEqual([
+      `luoli-file:${fileStore.names()[0]}`,
+    ]);
+  });
+
+  it.each<[string, Attempt[], number[]]>([
+    [
+      '换了占位仍是它，重试用完',
+      Array.from({ length: 3 }, () => contentFiltered({})),
+      // 服务端没说等多久：2 秒起，每次翻倍
+      [2000, 4000],
+    ],
+    [
+      '换了占位以后在流里报的',
+      Array.from({ length: 3 }, (): StreamPart[] => [filteredInStream]),
+      [],
+    ],
+  ])('被内容过滤拒绝，%s：失败，不写标记，以后照发原图', async (_name, refused, waited) => {
+    const model = scriptedModel(
+      calls(toolCall('snap', {})),
+      ...Array.from({ length: 3 }, () => contentFiltered()),
+      ...refused,
+      answer('一只猫'),
+    );
+    const waits = skipWaits();
+    const { round, entries, lastReply } = setup({ model, definitions: [snapTool()] });
+
+    const chunks = await round('截个图');
+
+    expect(chunks.find((chunk) => chunk.type === 'error')).toMatchObject({
+      errorText: '内容被模型服务拒绝',
+    });
+    expect(model.doStreamCalls).toHaveLength(7);
+    expect(waits).toEqual(waited);
+    expect(model.doStreamCalls.slice(4).map(hasToolImage)).toEqual([false, false, false]);
+    expect((await lastReply())?.metadata).toMatchObject({ failed: true });
+    expect((await lastReply())?.metadata).not.toHaveProperty('unreadableFiles');
+    expect(logsOf(entries, 'reply.failed')[0]!.fields).toMatchObject({
+      toolImageFallback: true,
+      failure: 'content-filter',
+    });
+
+    await round('再看看');
+    expect(hasToolImage(requestOf(model, 7))).toBe(true);
   });
 
   it('同一次回复里先因用户图片被拒、换占位后第 2 步又因工具图片被拒：两处都换成占位，各自记下标记', async () => {
@@ -870,6 +980,26 @@ describe('中途结束', () => {
       aborted: true,
       unreadableFiles: [`luoli-file:${fileStore.names()[0]}`],
     });
+  });
+
+  it('因内容过滤换占位以后，等着重试时被中止：马上停，不再请求', async () => {
+    const controller = new AbortController();
+    const model = scriptedModel(
+      calls(toolCall('snap', {})),
+      ...Array.from({ length: 3 }, () => contentFiltered()),
+      () => {
+        setTimeout(() => controller.abort(), 10);
+        return contentFiltered({ 'retry-after': '50' });
+      },
+    );
+    const { round, lastReply } = setup({ model, definitions: [snapTool()] });
+
+    await round('截个图', controller.signal);
+
+    expect((await lastReply())?.metadata).toMatchObject({ aborted: true });
+    // 流在中止时就结束了，看不出后面还在不在等。要等的 50 秒比用例的时限长：没有跟着停，这里会超时
+    await expect(vi.mocked(sleep).mock.results[0]?.value).rejects.toThrow('aborted');
+    expect(model.doStreamCalls).toHaveLength(5);
   });
 
   it('带图片的工具调用之后出错：写入的工具结果同样是地址', async () => {

@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import {
   APICallError,
   RetryError,
@@ -5,7 +6,9 @@ import {
   type TextStreamPart,
   type ToolSet,
 } from 'ai';
+import { retryDelay, type AttemptTracker } from './attempts.js';
 import type { ContextHistory } from './dismissed.js';
+import { failureOf, isContentFilter } from './failure.js';
 import { imageMediaTypeOf } from './files.js';
 import { unreadableImage, type Message } from './message.js';
 import type { FreshImageTag } from './tool-content.js';
@@ -18,10 +21,15 @@ type CallModel = Parameters<WrapStream>[0]['model'];
 // 模型服务拒收请求的状态码：图片损坏、格式或尺寸不被接受时常见这几种
 const rejectedStatus = new Set([400, 413, 422]);
 
-/** 请求被模型服务拒收（400、413、422）；先重试过、最后一次是这种的也算 */
+/**
+ * 请求被模型服务拒收（400、413、422）；先重试过、最后一次是这种的也算。内容过滤、余额不足也可能回这几种，不算：和图、
+ * 参数无关，过后再发可能就通过
+ */
 export function isRejectedRequest(error: unknown): boolean {
   if (RetryError.isInstance(error)) return isRejectedRequest(error.lastError);
-  return APICallError.isInstance(error) && rejectedStatus.has(error.statusCode ?? 0);
+  if (!APICallError.isInstance(error) || !rejectedStatus.has(error.statusCode ?? 0)) return false;
+  const { kind } = failureOf(error);
+  return kind !== 'content-filter' && kind !== 'balance';
 }
 
 /**
@@ -159,20 +167,44 @@ function isQuiet(part: Part): boolean {
  * 记进 unreadable，换成「[图片无法读取]」立即再请求一次，SDK 只看到这次的结果；这次回复余下的请求
  * 里，记下的图片都换成占位。重试的请求经过内层的中间件，照常计入请求次数。没有可疑图片、或重试
  * 仍失败时，错误照原样交给 SDK。
- * unreadable 是换掉的图片的地址（只在这一次回复交给模型的图片是它的标记，见 isTransientImageKey），回复写入
- * 历史时把地址记进 metadata，以后的请求也用占位
+ * 被内容过滤拒绝时多半和图无关：先照常由 SDK 重试，次数用完了仍是它才换。这时 SDK 不会再试，换了以后的重试由这里做，
+ * 次数重新算，等多久同 SDK。流里报的内容过滤不管。
+ * unreadable 是读不了的图片的地址（只在这一次回复交给模型的图片是它的标记，见 isTransientImageKey），回复写入
+ * 历史时把地址记进 metadata，以后的请求也用占位；因内容过滤换掉的，换了以后有请求正常走完才说明是图引起的，才在里面。
+ * replaced 是这次回复里换过没有
  */
-export function toolImageFallback(onFallback: (urls: string[], error: unknown) => void): {
+export function toolImageFallback({
+  tracker,
+  onFallback,
+}: {
+  /** 数着请求次数的内层中间件（见 trackAttempts） */
+  tracker: Pick<AttemptTracker, 'discountFailure' | 'retrying' | 'recount' | 'completed'>;
+  onFallback: (urls: string[], error: unknown) => void;
+}): {
   middleware: LanguageModelMiddleware;
   unreadable: () => string[];
+  replaced: () => boolean;
 } {
   const unreadable = new Set<string>();
   const accepted = new Set<string>();
+  // 因内容过滤换掉的图片，和换的时候正常走完的请求数
+  const filtered = new Map<string, number>();
   // 请求成功发出：其中没换掉的带标记图片都已被接受
   const request = async (model: CallModel, params: CallParams) => {
     const result = await model.doStream(withoutImages(params, unreadable));
     for (const url of freshImages(params)) if (!unreadable.has(url)) accepted.add(url);
     return result;
+  };
+  /** 请求到成功、出了不能重试的错或次数用完为止 */
+  const requestWithRetries = async (model: CallModel, params: CallParams) => {
+    for (let retry = 1; ; retry++) {
+      try {
+        return await request(model, params);
+      } catch (error) {
+        if (!tracker.retrying()) throw error;
+        await sleep(retryDelay(error, retry), undefined, { signal: params.abortSignal });
+      }
+    }
   };
   return {
     middleware: {
@@ -183,14 +215,24 @@ export function toolImageFallback(onFallback: (urls: string[], error: unknown) =
           const suspect = freshImages(params).filter(
             (url) => !unreadable.has(url) && !accepted.has(url),
           );
-          if (suspect.length === 0 || !isRejectedRequest(error)) throw error;
+          const byFilter = isContentFilter(error) && !tracker.retrying();
+          if (suspect.length === 0 || !(byFilter || isRejectedRequest(error))) throw error;
           for (const url of suspect) unreadable.add(url);
           onFallback(suspect, error);
+          if (byFilter) {
+            for (const url of suspect) filtered.set(url, tracker.completed());
+            tracker.recount();
+            return requestWithRetries(model, params);
+          }
+          // 被接住的这次失败 SDK 看不到，不算进请求失败，之后的重试序号与 SDK 一致
+          tracker.discountFailure();
           return request(model, params);
         }
       },
     },
-    unreadable: () => [...unreadable],
+    unreadable: () =>
+      [...unreadable].filter((url) => tracker.completed() > (filtered.get(url) ?? -1)),
+    replaced: () => unreadable.size > 0,
   };
 }
 

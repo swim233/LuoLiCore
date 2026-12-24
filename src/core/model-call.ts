@@ -115,14 +115,14 @@ export function startModelCall({
             ...(unsavedImages ? { unsavedImages } : {}),
           },
   });
-  // 本次回复工具结果里的图片被拒收时换成占位重试；套在 tracker 外层，重试的请求照常计数。
-  // 被接住的那次失败 SDK 看不到，tracker 也不算进请求失败，之后的重试序号与 SDK 一致
-  const imageFallback = toolImageFallback((urls, error) => {
-    tracker.discountFailure();
-    logger.warn(
-      { ...logFields, replaced: urls.length, urls, error: summarizeError(error) },
-      'reply.tool_image_fallback',
-    );
+  // 本次回复工具结果里的图片被拒收时换成占位重试；套在 tracker 外层，重试的请求照常计数
+  const imageFallback = toolImageFallback({
+    tracker,
+    onFallback: (urls, error) =>
+      logger.warn(
+        { ...logFields, replaced: urls.length, urls, error: summarizeError(error) },
+        'reply.tool_image_fallback',
+      ),
   });
   // 通过 Files API 发送图片（见 file-refs.ts）：排在两层拒收兜底和 tracker 之间，文件 id 失效的 400 在拒收兜底之前
   // 接住、用数据重发；重发的请求照常计数，被接住的那次失败不算（同拒收后的重发）
@@ -141,8 +141,10 @@ export function startModelCall({
   return {
     tracker,
     timeoutText,
-    /** 这次调用里被拒收、换成占位的工具图片的地址；回复写入历史时记进 metadata */
+    /** 这次调用里换成占位、确实读不了的工具图片的地址；回复写入历史时记进 metadata */
     unreadableToolImages: imageFallback.unreadable,
+    /** 这次调用里有没有把工具图片换成占位 */
+    toolImagesReplaced: imageFallback.replaced,
     /**
      * 发出请求。loop 是装了工具时的工具与多步设置；不给时与没有工具时一样，只有一步。headers 是这次调用附加的
      * 请求头（session id 换出来的，见 SessionHeaders），每一步、每次重试都带；不给时不附加

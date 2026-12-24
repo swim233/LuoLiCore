@@ -154,7 +154,7 @@ describe('抹密钥：新旧两把都抹', () => {
   /** 服务端在错误里回显收到的 key，还有一把以前的 */
   const echoing = (old: string) => (call: EndpointCall) =>
     httpError(
-      401,
+      400,
       JSON.stringify({ error: { message: `bad key ${call.authorization}, earlier ${old}` } }),
     );
 
