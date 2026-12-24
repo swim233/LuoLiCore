@@ -1,15 +1,6 @@
 import { isUtf8 } from 'node:buffer';
 import { createHash, randomUUID } from 'node:crypto';
-import {
-  mkdir,
-  open,
-  readFile,
-  rename,
-  rm,
-  stat,
-  writeFile,
-  type FileHandle,
-} from 'node:fs/promises';
+import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { missingImage, unreadableImage, type Message } from './message.js';
 
@@ -31,9 +22,9 @@ export type FileStore = {
   size(url: string): Promise<number | undefined>;
   /**
    * 按范围读（ADR-0024，取文件的接口用）：range 的 start、end 都含在内（同 HTTP 的 Range），不给时是整个文件。
-   * 边读边给，一次只读一小块，不把整个文件读进内存；对面不读了（取消）时关掉文件。文件不存在（或地址不是本
-   * 存储的格式）时返回 undefined；范围不在文件里（start 大于 end、end 不小于文件的大小、不是非负整数）时抛
-   * RangeError，先用 size 核对
+   * 边读边给，一次只读一小块，不把整个文件读进内存；没有人在读的时候不占着打开的文件，不读了、不取消都行。
+   * 文件不存在（或地址不是本存储的格式）时返回 undefined；范围不在文件里（start 大于 end、end 不小于文件的
+   * 大小、不是非负整数）时抛 RangeError，先用 size 核对。返回以后文件才没了的，流以错误结束
    */
   stream(url: string, range?: ByteRange): Promise<ReadableStream<Uint8Array> | undefined>;
 };
@@ -436,30 +427,14 @@ export function openFileStore(dir: string): FileStore {
     },
     async size(url) {
       const name = nameIn(url);
-      if (!name) return undefined;
-      try {
-        return (await stat(join(dir, name))).size;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-        throw error;
-      }
+      return name === undefined ? undefined : sizeOf(join(dir, name));
     },
     async stream(url, range) {
       const name = nameIn(url);
       if (!name) return undefined;
-      let handle: FileHandle;
-      try {
-        handle = await open(join(dir, name), 'r');
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-        throw error;
-      }
-      try {
-        return fileStream(handle, rangeIn(range, (await handle.stat()).size));
-      } catch (error) {
-        await handle.close();
-        throw error;
-      }
+      const path = join(dir, name);
+      const size = await sizeOf(path);
+      return size === undefined ? undefined : fileStream(path, rangeIn(range, size));
     },
   };
 }
@@ -478,37 +453,51 @@ function rangeIn(range: ByteRange | undefined, size: number): ByteRange {
   return range;
 }
 
-/** 从打开的文件里一块一块读出 range 那一段；读完、出错、被取消时关掉文件 */
-function fileStream(handle: FileHandle, { start, end }: ByteRange): ReadableStream<Uint8Array> {
+/**
+ * 一块一块读出 range 那一段。每读一块打开一次文件，读完就关：对方断开以后，这个流可能既没人读、也没人取消，
+ * 停在还没开始读的地方，或者读了几块的地方（@hono/node-server 两种都有）。文件要是开着，Node 26 回收它时会
+ * 抛错，整个进程退出。highWaterMark 为 0：有人要才读，不先读一块备着
+ */
+function fileStream(path: string, { start, end }: ByteRange): ReadableStream<Uint8Array> {
   let position = start;
-  let closed = false;
-  const close = async () => {
-    if (closed) return;
-    closed = true;
-    await handle.close();
-  };
-  return new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      try {
-        const length = Math.min(streamChunkBytes, end + 1 - position);
-        const buffer = new Uint8Array(length);
-        const { bytesRead } =
-          length > 0 ? await handle.read(buffer, 0, length, position) : { bytesRead: 0 };
-        position += bytesRead;
-        if (bytesRead > 0)
-          controller.enqueue(bytesRead === length ? buffer : buffer.subarray(0, bytesRead));
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        const chunk = await readChunk(
+          path,
+          position,
+          Math.min(streamChunkBytes, end + 1 - position),
+        );
+        position += chunk.length;
+        if (chunk.length > 0) controller.enqueue(chunk);
         // 读到了末尾（文件在读的期间变短时也停下）
-        if (position > end || bytesRead === 0) {
-          await close();
-          controller.close();
-        }
-      } catch (error) {
-        await close().catch(() => {});
-        throw error;
-      }
+        if (position > end || chunk.length === 0) controller.close();
+      },
     },
-    cancel: close,
-  });
+    { highWaterMark: 0 },
+  );
+}
+
+/** 打开文件，从 position 起读最多 length 字节，关上 */
+async function readChunk(path: string, position: number, length: number): Promise<Uint8Array> {
+  const handle = await open(path, 'r');
+  try {
+    const buffer = new Uint8Array(length);
+    const { bytesRead } = await handle.read(buffer, 0, length, position);
+    return bytesRead === length ? buffer : buffer.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
+
+/** 文件有多少字节；没有这个文件时为 undefined */
+async function sizeOf(path: string): Promise<number | undefined> {
+  try {
+    return (await stat(path)).size;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
 }
 
 async function exists(path: string): Promise<boolean> {

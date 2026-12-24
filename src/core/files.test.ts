@@ -1,3 +1,4 @@
+import { readdirSync, readlinkSync } from 'node:fs';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -234,6 +235,18 @@ async function collect(stream: ReadableStream<Uint8Array>) {
   return { data: new Uint8Array(Buffer.concat(chunks)), chunks };
 }
 
+/** 这个进程里开着的、在 dir 里的文件（Linux 的 /proc/self/fd） */
+function openFilesIn(dir: string): string[] {
+  return readdirSync('/proc/self/fd').flatMap((fd) => {
+    try {
+      const path = readlinkSync(`/proc/self/fd/${fd}`);
+      return path.startsWith(dir) ? [path] : [];
+    } catch {
+      return []; // 列出以后就关了的
+    }
+  });
+}
+
 describe('目录里的文件', () => {
   it('<哈希>.<扩展名>：同一张图只存一份，不留临时文件；目录在第一次保存时才创建', async () => {
     const dir = join(await tempDir(), 'files');
@@ -283,6 +296,43 @@ describe('目录里的文件', () => {
     await reader.cancel();
     const { data: again } = await collect((await store.stream(url, { start: 0, end: 3 }))!);
     expect(new TextDecoder().decode(again)).toBe('abab');
+  });
+
+  it('stream：没有人在读时不占着打开的文件：一次都没读、读了一块就放着不管、读了一块取消', async () => {
+    const dir = join(await tempDir(), 'files');
+    const store = openFileStore(dir);
+    const url = await store.save({
+      data: new TextEncoder().encode('ab'.repeat(300_000)),
+      mediaType: 'text/plain',
+    });
+
+    const untouched = (await store.stream(url))!;
+    // 等一轮：流要是一建好就先读一块，这时已经打开了
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(openFilesIn(dir)).toEqual([]);
+
+    const abandoned = (await store.stream(url))!.getReader();
+    expect((await abandoned.read()).value?.length).toBe(64 * 1024);
+    expect(openFilesIn(dir)).toEqual([]);
+
+    const cancelled = (await store.stream(url))!.getReader();
+    await cancelled.read();
+    await cancelled.cancel();
+    expect(openFilesIn(dir)).toEqual([]);
+
+    // 放着的那两个接着读还读得完
+    expect((await collect(untouched)).data.length).toBe(600_000);
+    expect((await abandoned.read()).value?.length).toBe(64 * 1024);
+  });
+
+  it('stream：返回以后、读之前文件没了，流以错误结束', async () => {
+    const dir = join(await tempDir(), 'files');
+    const store = openFileStore(dir);
+    const url = await store.save(red);
+    const stream = (await store.stream(url))!;
+    await rm(dir, { recursive: true });
+
+    await expect(collect(stream)).rejects.toThrow('ENOENT');
   });
 });
 

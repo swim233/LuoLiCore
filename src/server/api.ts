@@ -324,7 +324,7 @@ async function serveFile(c: Context, views: Views, name: string): Promise<Respon
     'Content-Length': String(range ? range.end - range.start + 1 : file.size),
     ...(range ? { 'Content-Range': `bytes ${range.start}-${range.end}/${file.size}` } : {}),
   };
-  // HEAD 也走这里（Hono 拿 GET 的响应去掉正文）：不打开文件，免得没人读的流占着它
+  // HEAD 也走这里（Hono 拿 GET 的响应去掉正文）：不要正文，不用去读文件
   if (c.req.method === 'HEAD') return c.body(null, status, headers);
   const body = await file.stream(range);
   if (!body) return missing();

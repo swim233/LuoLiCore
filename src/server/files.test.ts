@@ -1,9 +1,13 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   createMemoryFileStore,
   fileTypes,
   isStoredToolContent,
+  openFileStore,
   type FileSignature,
   type FileStore,
   type StoredToolContent,
@@ -191,6 +195,23 @@ describe('取文件：类型、内联还是下载、安全的响应头', () => {
     // 没编码的 ../ 在路由之前就被 URL 规范掉了，到不了文件接口，也读不到仓库里的文件
     const dotted = await request('/api/files/../../package.json');
     expect(await dotted.text()).not.toContain('luolicore');
+  });
+
+  it('存过、后来从目录里删掉的：404，带不带范围都是，不会先回 200 再断开', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'luoli-files-'));
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    const store = openFileStore(dir);
+    const url = await store.save({ data: png(4, 4, 1), mediaType: 'image/png' });
+    const { request } = await testService({ fileStore: store });
+    const name = url.slice('luoli-file:'.length);
+    expect((await request(`/api/files/${name}`)).status).toBe(200);
+
+    await rm(join(dir, name));
+    for (const init of [{}, { headers: { range: 'bytes=0-3' } }]) {
+      const response = await request(`/api/files/${name}`, init);
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ error: '没有这个文件' });
+    }
   });
 });
 
