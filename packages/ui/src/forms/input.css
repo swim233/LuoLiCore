@@ -57,6 +57,13 @@
     color: var(--ll-fg-dim);
     opacity: 1;
   }
+  /* 密钥框（PasswordInput 没传 autoComplete 的）藏着时：它是普通输入框，靠这里把字遮成圆点；占位的字不遮 */
+  .ll-input-el[data-masked] {
+    -webkit-text-security: disc;
+  }
+  .ll-input-el[data-masked]::placeholder {
+    -webkit-text-security: none;
+  }
   .ll-input-el:disabled {
     cursor: default;
   }

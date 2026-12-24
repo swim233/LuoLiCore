@@ -5,7 +5,7 @@ import { lit, stateDecl, strAttr } from './jsx';
 import { definePage, propsTable, typing } from './types';
 import type { Control, ValuesOf } from './types';
 
-/* 密码输入的页面定义：舞台里是一个密码框，示例的字是假的（demo-key-0000）；用户自己也能打字。
+/* 密码输入的页面定义：舞台里是一个密钥框，示例的字是假的（demo-key-0000）；用户自己也能打字。
    自动演示：指针挪到输入框上、显示成有焦点、一个字一个字打出来（圆点）、指针到眼睛钮上真的点一下显示出字、再点一下藏回去。
    眼睛钮真的点不动输入框的焦点（它按下时不抢焦点），所以可以真的点；显示还是藏着是组件自己的状态，不在「各项的值」里 */
 

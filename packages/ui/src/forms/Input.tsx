@@ -111,26 +111,59 @@ export function Input({
   );
 }
 
-/* 密码输入：Input 加右边的眼睛按钮（切换显示、隐藏）。按钮不抢输入框的焦点（鼠标点它时输入框保持聚焦，光标还在原处）；
-   键盘用户 Tab 到它、按空格或回车切换，aria-pressed 说现在是不是显示着。
-   默认关掉浏览器的自动填充和拼写检查（autoComplete="off"、spellCheck={false}），自己传了就用自己的。其余属性同 Input（type 由它管，不用传） */
+/* 浏览器认不认遮字的样式。画的时候才问：入口加载时不碰 DOM */
+const canMask = () => typeof CSS !== 'undefined' && CSS.supports('-webkit-text-security', 'disc');
+
+/* 先调用方自己的处理，blocked 时再挡掉默认动作 */
+function blockIf<E extends { preventDefault: () => void }>(blocked: boolean, own?: (e: E) => void) {
+  return (e: E) => {
+    own?.(e);
+    if (blocked) e.preventDefault();
+  };
+}
+
 export type PasswordInputProps = Omit<InputProps, 'type'> & {
   showLabel?: string;
   hideLabel?: string;
 };
+/* 密钥、密码输入：Input 加右边的眼睛按钮（切换显示、隐藏）。按钮不抢输入框的焦点（鼠标点它时输入框保持聚焦，光标还在原处）；
+   键盘用户 Tab 到它、按空格或回车切换，aria-pressed 说现在是不是显示着。
+   按传没传 autoComplete 分两种（type 由它管，不用传）：
+   - 没传的是密钥框（API key 之类）：type 一直是 text，藏着时靠样式把字遮成圆点（input.css 的 data-masked），autoComplete="off"。
+     不用密码框，是因为浏览器会把存着的登录密码自动填进密码框（写了 off 也照填）、点进去弹出存着的密码、提交后问要不要保存。
+     点眼睛也只换遮挡：type 变成过一次 password，Chrome 就一直当它是密码框。
+     浏览器不认这个样式时退回密码框（不然字是明着的），眼睛和真的密码框一样换 type。
+     遮着时和密码框一样挡掉复制、剪切、拖出，点开以后放行。
+     自动首字母大写、自动更正一并关掉：密码框本来没有这两样，普通输入框在屏幕键盘上会有；
+   - 传了的（current-password、new-password）是真的密码框，type 在 password 和 text 之间换：这两种要的就是浏览器记住、填上。
+   拼写检查默认关掉。其余属性同 Input。 */
 export function PasswordInput({
   showLabel = '显示密码',
   hideLabel = '隐藏密码',
   trailing,
+  autoComplete,
+  onCopy,
+  onCut,
+  onDragStart,
   ...rest
 }: PasswordInputProps) {
   const [shown, setShown] = useState(false);
+  const secret = autoComplete === undefined;
+  /* 这个框靠样式遮字；不然靠 type="password" */
+  const byStyle = secret && canMask();
+  const masked = byStyle && !shown;
   return (
     <Input
-      autoComplete="off"
       spellCheck={false}
+      autoCapitalize={secret ? 'off' : undefined}
+      autoCorrect={secret ? 'off' : undefined}
       {...rest}
-      type={shown ? 'text' : 'password'}
+      autoComplete={autoComplete ?? 'off'}
+      type={byStyle || shown ? 'text' : 'password'}
+      data-masked={masked ? '' : undefined}
+      onCopy={blockIf(masked, onCopy)}
+      onCut={blockIf(masked, onCut)}
+      onDragStart={blockIf(masked, onDragStart)}
       trailing={
         <>
           <button

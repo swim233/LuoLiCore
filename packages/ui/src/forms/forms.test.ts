@@ -1,6 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { autosize, charCount } from './autosize';
 import { resolveFormConfig } from './config';
+import { PasswordInput } from './Input';
+import type { PasswordInputProps } from './Input';
 import { blurAction } from './list-blur';
 import { cleanList, insertBlankAt, removeAt, updateAt } from './list-edit';
 import {
@@ -197,5 +201,41 @@ describe('表单配置', () => {
     const c = resolveFormConfig({ size: 'sm' }, { size: undefined, layout: 'row' });
     expect(c.size).toBe('sm');
     expect(c.layout).toBe('row');
+  });
+});
+
+describe('密钥框和密码框', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+  /* 只认遮字这一条样式的浏览器 */
+  const masking = {
+    supports: (prop: string, value: string) => prop === '-webkit-text-security' && value === 'disc',
+  };
+  /* 画出来的 <input> 上的属性 */
+  const attrs = (props: PasswordInputProps) => {
+    const html = renderToStaticMarkup(createElement(PasswordInput, props));
+    const tag = /<input[^>]*>/.exec(html)?.[0] ?? '';
+    return Object.fromEntries(
+      [...tag.matchAll(/ ([\w-]+)="([^"]*)"/g)].map((m) => [(m[1] ?? '').toLowerCase(), m[2]]),
+    );
+  };
+  it('没传 autoComplete 的不是密码框（浏览器不会把存着的登录密码填进来），字遮着', () => {
+    vi.stubGlobal('CSS', masking);
+    expect(attrs({})).toMatchObject({ type: 'text', autocomplete: 'off', 'data-masked': '' });
+  });
+  it('浏览器不认遮字的样式时退回密码框，字不会明着显示', () => {
+    for (const css of [undefined, { supports: () => false }]) {
+      vi.stubGlobal('CSS', css);
+      const got = attrs({});
+      expect(got).toMatchObject({ type: 'password', autocomplete: 'off' });
+      expect(got).not.toHaveProperty('data-masked');
+    }
+  });
+  it('传了的是真的密码框，autoComplete 原样带着', () => {
+    vi.stubGlobal('CSS', masking);
+    const got = attrs({ autoComplete: 'current-password' });
+    expect(got).toMatchObject({ type: 'password', autocomplete: 'current-password' });
+    expect(got).not.toHaveProperty('data-masked');
   });
 });
