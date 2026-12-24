@@ -117,19 +117,34 @@ export async function restoreWithToast(row: ChangedRow) {
   );
 }
 
-/** 没存进去时的两个钮：重试（retriable：有办法重试的）、放弃修改 */
-function RetryRevert({ name, retriable }: { name: string; retriable: boolean }) {
+/** 没存进去时的两个钮：重试（有办法重试的才给 onRetry）、放弃修改 */
+function Buttons({ onRetry, onRevert }: { onRetry?: () => void; onRevert: () => void }) {
   return (
     <>
-      {retriable && (
-        <Button variant="ghost" size="xs" onClick={() => retry(name)}>
+      {onRetry && (
+        <Button variant="ghost" size="xs" onClick={onRetry}>
           重试
         </Button>
       )}
-      <Button variant="ghost" size="xs" onClick={() => revert(name)}>
+      <Button variant="ghost" size="xs" onClick={onRevert}>
         放弃修改
       </Button>
     </>
+  );
+}
+
+/** 右栏里没存进去的红字后面的两个钮 */
+export function ErrButtons(props: { onRetry?: () => void; onRevert: () => void }) {
+  return (
+    <span className="st-err-acts">
+      <Buttons {...props} />
+    </span>
+  );
+}
+
+function RetryRevert({ name, retriable }: { name: string; retriable: boolean }) {
+  return (
+    <Buttons onRetry={retriable ? () => retry(name) : undefined} onRevert={() => revert(name)} />
   );
 }
 
@@ -191,7 +206,10 @@ function RowState({ name }: { name: string }) {
  * 出现、消失时下面和旁边的东西都不动。存好以后的提示在底部（SavedToasts）；没存进去的原因在这一行下面（ErrActions）
  */
 export function DetailSpin({ name, bare }: { name: string; bare?: boolean }) {
-  const busy = !!useSettings().busy[name];
+  return <Spin busy={!!useSettings().busy[name]} bare={bare} />;
+}
+
+export function Spin({ busy, bare }: { busy: boolean; bare?: boolean }) {
   return (
     <span
       className={bare ? 'st-spin-bare' : 'st-spin'}

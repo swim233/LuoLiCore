@@ -8,7 +8,13 @@ import type { ModelPurpose, ModelSource } from '../../../server/types';
 import { useLinkPhase } from '../../model/link';
 import { FLASH_MS } from '../../model/settings';
 import { openDetail } from '../../model/settings-nav';
-import { choosePurpose, moveSource, patchSource, useModelSources } from '../../model/sources';
+import {
+  choosePurpose,
+  moveSource,
+  patchSource,
+  useModelSources,
+  useSourceName,
+} from '../../model/sources';
 import type { Changed } from '../../model/sources';
 import { PURPOSES, choiceOf, choiceOptions, choiceValue, dragAt } from '../../model/sources-rules';
 import { changedToast } from './changed-toast';
@@ -56,6 +62,8 @@ function SourceRow({
 }) {
   const pick = usePick({ t: 'source', id: source.id });
   const { id, name } = source;
+  // 名称没存进去时列表上也看得到：右栏可能已经关了、换到别处了
+  const unsaved = !!useSourceName(id)?.problem;
   return (
     <div
       className="ms-src"
@@ -87,11 +95,16 @@ function SourceRow({
         selected={pick.picked}
         data-pick={pick.mark}
         state={
-          using ? (
-            <span className="st-mark">
-              <Dot tone="ok" />
-              使用中
-            </span>
+          unsaved || using ? (
+            <>
+              {unsaved && <StateMark kind="unsaved" />}
+              {using && (
+                <span className="st-mark">
+                  <Dot tone="ok" />
+                  使用中
+                </span>
+              )}
+            </>
           ) : null
         }
       >

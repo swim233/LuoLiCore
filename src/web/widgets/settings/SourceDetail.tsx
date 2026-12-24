@@ -24,9 +24,11 @@ import {
   addToForm,
   applySource,
   blurDraft,
+  commitName,
   dropDraft,
   dropDrafts,
   dropFromForm,
+  editName,
   focusDraft,
   formReady,
   patchModel,
@@ -35,32 +37,44 @@ import {
   removeModel,
   removeSource,
   resetAdd,
+  revertName,
   setAdd,
   setDraft,
   sources,
   submitAdd,
+  undoName,
   useAddForm,
   useModelSources,
   useSourceDraft,
+  useSourceName,
 } from '../../model/sources';
 import { FALLBACK_READY, draftedFields, isSourceDraft } from '../../model/sources-rules';
-import type { DraftName, SecretName } from '../../model/sources-rules';
+import type { FieldName, SecretName } from '../../model/sources-rules';
 import { changedToast } from './changed-toast';
 import { DSection, DetailShell } from './Detail';
 import { ModelAdder } from './ModelAdder';
 import { settingsHue } from './parts';
-import { ErrLine, INT_FORMAT, RowShell, STEP_SAVE_MS, setInputText, useLocalCopy } from './rows';
+import {
+  ErrButtons,
+  ErrLine,
+  INT_FORMAT,
+  RowShell,
+  STEP_SAVE_MS,
+  Spin,
+  setInputText,
+  useLocalCopy,
+} from './rows';
 
 /* 设置 → 模型 的右栏：一个来源（接口、模型、其他），或「新来源」表单。
-   接口一节的四项是草稿，点「保存」才一起生效；其余点了就存。数据和操作在 model/sources.ts。 */
+   接口一节的地址和两项密钥是草稿，点「保存」才一起生效；名称按回车或离开时存；其余点了就存。数据和操作在 model/sources.ts。 */
 
-const LABEL: Record<DraftName, string> = {
+const LABEL: Record<FieldName, string> = {
   name: '名称',
   baseURL: '接口地址',
   apiKey: 'API key',
   headers: '附加请求头',
 };
-const DESC: Record<DraftName, string | undefined> = {
+const DESC: Record<FieldName, string | undefined> = {
   name: undefined,
   baseURL: 'OpenAI 兼容接口的地址。',
   apiKey: '仅可替换，保存后不再显示。',
@@ -73,10 +87,117 @@ const refocus = (id: string) => window.setTimeout(() => document.getElementById(
 
 /* ---------- 接口 ---------- */
 
-/** 名称、接口地址：输入框里是草稿（没有草稿是存着的值） */
-function TextRow({ source, name }: { source: ModelSource; name: 'name' | 'baseURL' }) {
+/** 名称交去存；存下了在底部出提示，带「撤销」 */
+async function saveName(id: string, retry = false) {
+  const saved = await commitName(id, { retry });
+  if (!saved) return;
+  toast(`已保存：${LABEL.name}`, {
+    id: 'sources:name:' + id,
+    action: { label: '撤销', onClick: () => void undoName(id, saved.before) },
+  });
+}
+
+/** 松手以后这么久还没有 click（拖走了、划走了），就当点完了 */
+const NO_CLICK_MS = 300;
+
+/**
+ * 点别处让输入框失焦时，等那一下点完（click 过去）再做 fn。马上做的话，出来的红字会把下面的东西推开，点的那一下就落不到
+ * 原来的钮上。鼠标在按下时就失焦，触屏在松手以后才失焦，所以认 click 不认松手。没在点（键盘离开）时马上做
+ */
+function useAfterClick() {
+  const state = useRef<{ pressing: boolean; queued: (() => void)[] }>({
+    pressing: false,
+    queued: [],
+  });
+  useEffect(() => {
+    const press = state.current;
+    let timer = 0;
+    const release = () => {
+      press.pressing = false;
+      for (const fn of press.queued.splice(0)) fn();
+    };
+    const later = (ms: number) => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(release, ms);
+    };
+    const on = {
+      pointerdown: () => {
+        window.clearTimeout(timer);
+        press.pressing = true;
+      },
+      pointerup: () => later(NO_CLICK_MS),
+      pointercancel: () => later(0),
+      click: () => press.pressing && later(0),
+    };
+    for (const [type, fn] of Object.entries(on)) document.addEventListener(type, fn, true);
+    return () => {
+      window.clearTimeout(timer);
+      for (const [type, fn] of Object.entries(on)) document.removeEventListener(type, fn, true);
+    };
+  }, []);
+  return (fn: () => void) => {
+    if (state.current.pressing) state.current.queued.push(fn);
+    else fn();
+  };
+}
+
+/** 名称：按回车或离开时存；没存下的字和原因留着 */
+function NameRow({ source }: { source: ModelSource }) {
+  const n = useSourceName(source.id);
+  const down = useLinkPhase() === 'down';
+  const afterClick = useAfterClick();
+  const label = LABEL.name;
+  const problem = n?.problem;
+  // 输入框带着焦点被拿掉（切分组、关全屏）时不会有失焦事件：补上
+  useEffect(() => () => void saveName(source.id), [source.id]);
+  // 断线时输入框停用，可能不再有失焦事件：改过的当场记成没存进去
+  useEffect(() => {
+    if (down) void saveName(source.id);
+  }, [down, source.id]);
+  return (
+    <RowShell
+      wide
+      dataKey="name"
+      label={label}
+      state={<Spin busy={!!n?.busy} />}
+      error={
+        problem ? (
+          <>
+            {problemText(problem, label)}
+            <ErrButtons
+              onRetry={n.retry ? () => void saveName(source.id, true) : undefined}
+              onRevert={() => revertName(source.id)}
+            />
+          </>
+        ) : undefined
+      }
+    >
+      <Input
+        aria-label={label}
+        value={n?.text ?? source.name}
+        disabled={down}
+        invalid={!!problem}
+        spellCheck={false}
+        onValueChange={(t) => editName(source.id, t)}
+        onBlur={() => afterClick(() => void saveName(source.id))}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === 'Enter') e.currentTarget.blur();
+          else if (e.key === 'Escape' && (n?.dirty || n?.problem)) {
+            e.stopPropagation();
+            revertName(source.id);
+          }
+        }}
+      />
+    </RowShell>
+  );
+}
+
+/** 接口地址：输入框里是草稿（没有草稿是存着的值） */
+function URLRow({ source }: { source: ModelSource }) {
   const d = useSourceDraft(source.id);
   const disabled = useLinkPhase() === 'down' || d.applying;
+  const name = 'baseURL';
   const label = LABEL[name];
   const text = d.drafts[name] ?? source[name];
   const problem = d.errors[name];
@@ -85,7 +206,7 @@ function TextRow({ source, name }: { source: ModelSource; name: 'name' | 'baseUR
     () => () => {
       if (sources.get().by[source.id]?.focused === name) blurDraft(source.id, name);
     },
-    [source.id, name],
+    [source.id],
   );
   return (
     <RowShell
@@ -98,10 +219,10 @@ function TextRow({ source, name }: { source: ModelSource; name: 'name' | 'baseUR
     >
       <Input
         aria-label={label}
-        inputClassName={name === 'baseURL' ? 'st-mono' : undefined}
+        inputClassName="st-mono"
         value={text}
         disabled={disabled}
-        placeholder={name === 'baseURL' ? URL_PLACEHOLDER : undefined}
+        placeholder={URL_PLACEHOLDER}
         invalid={!!problem}
         spellCheck={false}
         onValueChange={(t) => setDraft(source.id, name, t)}
@@ -263,15 +384,19 @@ function ProbeNote({ id, drafted }: { id: string; drafted: boolean }) {
 }
 
 /** 把焦点放到某一项的输入框（自己先查不过时，带用户去改） */
-const focusField = (name: DraftName) =>
+const focusField = (name: FieldName) =>
   document
     .querySelector<HTMLElement>(
       `.set-dbody [data-key="${name}"] .ll-setrow-ctl :is(input, textarea)`,
     )
     ?.focus();
 
-/** 保存一个来源的接口（「保存」钮、Ctrl+S）：成功后底部的提示，密钥替换、清除另有一句 */
-export async function saveSource(id: string) {
+/**
+ * 保存一个来源的接口（「保存」钮、Ctrl+S）：成功后底部的提示，密钥替换、清除另有一句。名称改过时一起存，各成各的。
+ * retryName：没存进去的名称也再送一次（Ctrl+S）
+ */
+export async function saveSource(id: string, { retryName = false } = {}) {
+  void saveName(id, retryName);
   const out = await applySource(id);
   if (!out) return;
   if (!out.ok) {
@@ -290,8 +415,8 @@ function Endpoint({ source }: { source: ModelSource }) {
   return (
     <DSection title="接口">
       <div className="set-rows">
-        <TextRow source={source} name="name" />
-        <TextRow source={source} name="baseURL" />
+        <NameRow source={source} />
+        <URLRow source={source} />
         <SecretRow source={source} name="apiKey" />
         <SecretRow source={source} name="headers" />
       </div>
@@ -625,7 +750,7 @@ export function NewSourceDetail() {
   const a = useAddForm();
   const down = useLinkPhase() === 'down';
   const disabled = down || a.submitting;
-  const error = (name: DraftName) => {
+  const error = (name: FieldName) => {
     const problem = a.errors[name];
     return problem ? problemText(problem, LABEL[name]) : undefined;
   };

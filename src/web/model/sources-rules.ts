@@ -146,16 +146,18 @@ export function dragAt(
 
 /* ---------- 草稿 ---------- */
 
-/** 右栏「接口」一节里点「保存」才生效的四项，照界面上的次序（也是请求体里的字段名） */
-export const DRAFT_FIELDS = ['name', 'baseURL', 'apiKey', 'headers'] as const;
+/** 右栏「接口」一节里点「保存」才生效的三项，照界面上的次序（也是请求体里的字段名） */
+export const DRAFT_FIELDS = ['baseURL', 'apiKey', 'headers'] as const;
 export type DraftName = (typeof DRAFT_FIELDS)[number];
+/** 「接口」一节的全部四项。存着的来源的名称不是草稿（离开输入框就存），「新来源」表单里四项一起送 */
+export type FieldName = 'name' | DraftName;
+export const FIELDS: readonly FieldName[] = ['name', ...DRAFT_FIELDS];
 export type SecretName = 'apiKey' | 'headers';
-export const isSecretName = (name: DraftName): name is SecretName =>
+export const isSecretName = (name: FieldName): name is SecretName =>
   name === 'apiKey' || name === 'headers';
 
-/** 改过、还没保存的。名称、地址是输入框里的字；两项密钥是粘贴的新值，null 是「保存后清除」。键在不一定算草稿 */
+/** 改过、还没保存的。地址是输入框里的字；两项密钥是粘贴的新值，null 是「保存后清除」。键在不一定算草稿 */
 export type SourceDrafts = {
-  name?: string;
   baseURL?: string;
   apiKey?: string | null;
   headers?: string | null;
@@ -197,7 +199,7 @@ export function pruneSourceDrafts(
 
 /** 送之前自己先查的：名称须填、不和别的来源重复（不分大小写）；地址须填、是合法的 http 或 https 地址 */
 export function checkField(
-  name: DraftName,
+  name: FieldName,
   v: string,
   otherNames: readonly string[],
 ): Problem | null {
@@ -217,7 +219,7 @@ export function checkField(
 
 /** 核心服务不收时这一项的原因；原因里没有这一项的是 undefined */
 export function fieldRejection(
-  name: DraftName,
+  name: FieldName,
   problems: readonly SettingProblemItem[] | undefined,
 ): Problem | undefined {
   const hit = problems?.find((p) => p.name === name);

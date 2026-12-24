@@ -11,7 +11,9 @@ import {
   applySource,
   blurDraft,
   choosePurpose,
+  commitName,
   dropList,
+  editName,
   fetchModels,
   focusDraft,
   formReady,
@@ -23,11 +25,13 @@ import {
   removeSource,
   resetAdd,
   resetSources,
+  revertName,
   setAdd,
   setDraft,
   shownSources,
   sources,
   submitAdd,
+  undoName,
 } from './sources';
 import { bindApi } from './sync';
 import { fakeApi, modelSource, resetSettings, tick } from './test-kit';
@@ -195,19 +199,23 @@ describe('点了就存', () => {
 
 describe('草稿', () => {
   it('每个来源各一份；来源被别处删了，草稿跟着丢', () => {
-    setDraft('main', 'name', '改名');
+    setDraft('main', 'baseURL', 'https://new.test/v1');
+    editName('main', '打到一半');
     setDraft('backup', 'apiKey', 'k');
     expect(draftCount('model')).toBe(2);
     applySettingsEvent({ items: [], modelSources: { ...TWO, sources: [TWO.sources[0]] } });
     expect(Object.keys(sources.get().by)).toEqual(['main']);
+    expect(Object.keys(sources.get().names)).toEqual(['main']);
     expect(draftCount('model')).toBe(1);
+    applySettingsEvent({ items: [], modelSources: { ...TWO, sources: [TWO.sources[1]] } });
+    expect(sources.get().names).toEqual({});
   });
 
-  it('失焦时查这一项；清空了、和别的来源重名写在下面', () => {
-    focusDraft('main', 'name');
-    setDraft('main', 'name', 'Backup');
-    blurDraft('main', 'name');
-    expect(sources.get().by['main'].errors.name).toEqual({ code: 'name-taken' });
+  it('失焦时查这一项；清空了、不是网址的写在下面', () => {
+    focusDraft('main', 'baseURL');
+    setDraft('main', 'baseURL', 'x');
+    blurDraft('main', 'baseURL');
+    expect(sources.get().by['main'].errors.baseURL).toEqual({ code: 'url-bad' });
   });
 
   it('保存以后分别说密钥、请求头是替换还是清除', async () => {
@@ -220,12 +228,178 @@ describe('草稿', () => {
   });
 
   it('测试连接不送名称和当前的模型；自己先查不过的不发，返回是哪一项', async () => {
-    setDraft('main', 'name', '改名');
+    editName('main', '改名');
     void probeSource('main');
     await tick();
     expect(last('test').args).toEqual([{ source: 'main' }]);
     setDraft('main', 'baseURL', '');
     expect(await probeSource('main')).toBe('baseURL');
+  });
+});
+
+describe('名称', () => {
+  const entry = () => sources.get().names['main'];
+  const rename = (text: string) => {
+    editName('main', text);
+    return commitName('main');
+  };
+  const arrive = (name: string) =>
+    answer(sourceCalls.length - 1, {
+      modelSources: { ...stored(), sources: [{ ...stored().sources[0], name }, TWO.sources[1]] },
+    });
+
+  it('只送名称，别的草稿和测试结果不动；不算草稿；回来以后能撤销', async () => {
+    setDraft('main', 'baseURL', 'https://new.test/v1');
+    void probeSource('main');
+    await tick();
+    sourceCalls[0].ok({ ok: true, model: 'demo-chat', durationMs: 100 });
+    await tick();
+    const done = rename('  狐狸  ');
+    expect(draftCount('model')).toBe(1);
+    await tick();
+    expect(sourceCalls[1].args).toEqual(['main', { name: '狐狸' }]);
+    arrive('狐狸');
+    expect(await done).toEqual({ before: 'main' });
+    expect(entry()).toBeUndefined();
+    expect(sources.get().by['main']).toMatchObject({
+      drafts: { baseURL: 'https://new.test/v1' },
+      probe: { phase: 'ok' },
+    });
+    void undoName('main', 'main');
+    await tick();
+    expect(sourceCalls[2].args).toEqual(['main', { name: 'main' }]);
+  });
+
+  it('整理后和存着的一样不送；离开两次只送一次', async () => {
+    await rename(' main ');
+    expect(entry()).toBeUndefined();
+    void rename('狐狸');
+    void commitName('main');
+    await tick();
+    expect(sourceCalls).toHaveLength(1);
+  });
+
+  it.each([
+    ['  ', 'required'],
+    ['BACKUP', 'name-taken'],
+  ])('不合规的不送，字和原因留着、只能放弃：%j', async (text, code) => {
+    await rename(text);
+    expect(entry()).toMatchObject({ text, problem: { code }, retry: false });
+    expect(sourceCalls).toHaveLength(0);
+    revertName('main');
+    expect(entry()).toBeUndefined();
+  });
+
+  it.each([
+    [new ApiError('与核心服务的连接中断', 0), { code: 'failed' }],
+    [
+      new ApiError('有项不合规', 400, [{ name: 'name', code: 'too-long', text: '太长了' }]),
+      { code: 'rejected', detail: '太长了' },
+    ],
+  ])('没存进去：字和原因留着，能重试（%o）', async (error, want) => {
+    const done = rename('狐狸');
+    await tick();
+    sourceCalls[0].fail(error);
+    expect(await done).toBeUndefined();
+    expect(entry()).toMatchObject({ text: '狐狸', problem: want, retry: true });
+    // 没再改过就离开：不自己重送
+    await commitName('main');
+    expect(sourceCalls).toHaveLength(1);
+    void commitName('main', { retry: true });
+    await tick();
+    expect(sourceCalls[1].args).toEqual(['main', { name: '狐狸' }]);
+  });
+
+  it('连不上时不送，记成没存进去', async () => {
+    link.set({ phase: 'down' });
+    await rename('狐狸');
+    expect(entry()).toMatchObject({ text: '狐狸', problem: { code: 'failed' }, retry: true });
+    expect(sourceCalls).toHaveLength(0);
+  });
+
+  it('正在存时又改了：等回来再送最后的那个，一次一个', async () => {
+    const first = rename('甲');
+    await tick();
+    void rename('乙');
+    void rename('丙');
+    await tick();
+    expect(sourceCalls).toHaveLength(1);
+    arrive('甲');
+    await tick();
+    expect(sourceCalls.map((c) => c.args[1])).toEqual([{ name: '甲' }, { name: '丙' }]);
+    arrive('丙');
+    expect(await first).toEqual({ before: '甲' });
+  });
+
+  it('正在存时放弃修改：只丢还没交去存的字，排队的照样存', async () => {
+    void rename('甲');
+    await tick();
+    editName('main', '打到一半');
+    revertName('main');
+    expect(entry()).toMatchObject({ text: '甲', busy: true, dirty: false });
+    void rename('乙');
+    editName('main', '丙');
+    revertName('main');
+    expect(entry()).toMatchObject({ text: '乙', busy: true, queued: '乙' });
+    expect(sourceCalls).toHaveLength(1);
+    arrive('甲');
+    await tick();
+    expect(sourceCalls[1].args[1]).toEqual({ name: '乙' });
+  });
+
+  it('回来时正在打字：排队的照样送，打下的字不动', async () => {
+    void rename('甲');
+    await tick();
+    void rename('乙');
+    editName('main', '丙');
+    arrive('甲');
+    await tick();
+    expect(sourceCalls[1].args[1]).toEqual({ name: '乙' });
+    expect(entry()).toMatchObject({ text: '丙', dirty: true, busy: true });
+  });
+
+  it('排队的那个送不出去（清空了）：撤销还是先存下的那次，原因写出来', async () => {
+    const done = rename('甲');
+    await tick();
+    void rename(' ');
+    arrive('甲');
+    expect(await done).toEqual({ before: 'main' });
+    expect(entry()).toMatchObject({ problem: { code: 'required' } });
+  });
+
+  it('没存进去的再交一次（Ctrl+S）：重名的只再写原因，别处让出名称后就送出去', async () => {
+    await rename('backup');
+    await commitName('main', { retry: true });
+    expect(entry()).toMatchObject({ problem: { code: 'name-taken' } });
+    expect(sourceCalls).toHaveLength(0);
+    applySettingsEvent({
+      items: [],
+      modelSources: { ...TWO, sources: [TWO.sources[0], { ...TWO.sources[1], name: '别的' }] },
+    });
+    void commitName('main', { retry: true });
+    await tick();
+    expect(sourceCalls[0].args[1]).toEqual({ name: 'backup' });
+  });
+
+  it('别处把名称改成和没存下的字一样：这份字和原因清掉', async () => {
+    const done = rename('狐狸');
+    await tick();
+    sourceCalls[0].fail(new ApiError('与核心服务的连接中断', 0));
+    await done;
+    applySettingsEvent({
+      items: [],
+      modelSources: { ...TWO, sources: [{ ...TWO.sources[0], name: '狐狸' }, TWO.sources[1]] },
+    });
+    expect(entry()).toBeUndefined();
+  });
+
+  it('回来时正在打字：不盖掉打下的字', async () => {
+    const done = rename('甲');
+    await tick();
+    editName('main', '甲乙');
+    arrive('甲');
+    await done;
+    expect(entry()).toMatchObject({ text: '甲乙', dirty: true, busy: false });
   });
 });
 
@@ -291,7 +465,7 @@ describe('获取模型列表', () => {
   it('用没保存的地址和密钥去取；取到了展开', async () => {
     setDraft('main', 'baseURL', 'https://other.test/v1');
     setDraft('main', 'apiKey', null);
-    setDraft('main', 'name', '改名');
+    editName('main', '改名');
     const done = fetchModels('main');
     await tick();
     expect(sourceCalls[0].args).toEqual([

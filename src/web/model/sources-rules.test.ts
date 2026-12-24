@@ -103,14 +103,15 @@ describe('调先后', () => {
 
 describe('草稿', () => {
   const source = modelSource('main');
-  it('和存着的一样、只开了密钥的输入框不算；清除算；次序是名称、地址、API key、附加请求头', () => {
-    const drafts = { headers: null, apiKey: '  ', name: ' main ', baseURL: 'https://b.test' };
+  it('和存着的一样、只开了密钥的输入框不算；清除算；次序是地址、API key、附加请求头', () => {
+    const drafts = { headers: null, apiKey: '  ', baseURL: 'https://b.test' };
     expect(draftedFields(drafts, source)).toEqual(['baseURL', 'headers']);
   });
 
   it('送出去的值：文字去掉首尾空白，清除送空字符串，附加请求头照原样', () => {
-    expect(draftValues({ name: ' 新名 ', apiKey: null, headers: '\nX-A: 1 ' }, source)).toEqual({
-      name: '新名',
+    const drafts = { baseURL: ' https://b.test ', apiKey: null, headers: '\nX-A: 1 ' };
+    expect(draftValues(drafts, source)).toEqual({
+      baseURL: 'https://b.test',
       apiKey: '',
       headers: '\nX-A: 1 ',
     });

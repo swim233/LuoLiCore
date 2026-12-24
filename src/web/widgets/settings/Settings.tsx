@@ -327,7 +327,7 @@ function SettingsFull() {
       if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's') return;
       e.preventDefault();
       const { group: gid, sel: now } = cur.current;
-      if (gid === 'model' && now?.t === 'source') void saveSource(now.id);
+      if (gid === 'model' && now?.t === 'source') void saveSource(now.id, { retryName: true });
       else if (gid === 'prompts' && now?.t === 'prompt') void savePrompt(now.id);
       else if (gid === 'tools' && now?.t === 'tool' && now.id === HISTORY_GROUP) {
         void applyHistoryDrafts();

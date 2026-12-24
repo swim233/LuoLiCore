@@ -11,7 +11,7 @@ import type {
   SettingsTestRequest,
   SourceModel,
 } from '../../server/types';
-import { ApiError } from './api';
+import { ApiError, settingProblems } from './api';
 import type { ModelSourcesApi } from './api';
 import { draftValue, rejectionOf } from './draft-rules';
 import { isDown } from './link';
@@ -19,6 +19,7 @@ import { loadSettings, setModelSources, settings, sourcesSeq } from './settings'
 import type { Problem } from './settings-rules';
 import {
   DRAFT_FIELDS,
+  FIELDS,
   applyOp,
   checkField,
   draftValues,
@@ -33,6 +34,7 @@ import {
 } from './sources-rules';
 import type {
   DraftName,
+  FieldName,
   ModelPatch,
   SecretName,
   SourceDrafts,
@@ -44,7 +46,8 @@ import { boundApi } from './sync';
 
 /* 模型来源的状态和操作。核心服务给的样子在 settings.ts（modelSources）；这里是面板自己的几样：
    - 点了就存的改动：发出去以前先照改了的显示，没存进去就弹回去（返回原因，界面写在提示条里）；请求排着一个个发；
-   - 每个来源「接口」一节的草稿、测试连接、保存；
+   - 每个来源的名称：离开输入框就存，没存进去的字和原因留着；
+   - 每个来源「接口」一节其余三项的草稿、测试连接、保存；
    - 「新来源」表单（点「放弃」才清掉）；
    - 获取模型列表：一次只有一处，关掉右栏、换了来源、改了地址或 key，回来的结果作废。 */
 
@@ -74,7 +77,7 @@ export interface AddState {
   apiKey: string;
   headers: string;
   models: SourceModel[];
-  errors: Partial<Record<DraftName, Problem>>;
+  errors: Partial<Record<FieldName, Problem>>;
   /** 不挂在某一行的失败 */
   foot: string | null;
   submitting: boolean;
@@ -86,10 +89,27 @@ export type Adder =
   | { phase: 'open'; owner: string; list: ListedModel[] }
   | { phase: 'fail'; owner: string; error: string };
 
+/** 一个来源的名称里还没存下的字。和存着的一样、也没在存时没有这一份 */
+export interface NameState {
+  text: string;
+  /** 改过、还没交去存的 */
+  dirty: boolean;
+  /** 正在存 sent */
+  busy: boolean;
+  sent?: string;
+  /** 正在存时又交来的：这一次回来再存 */
+  queued?: string;
+  /** 没存的原因 */
+  problem?: Problem;
+  /** 能不能原样再送一次 */
+  retry?: boolean;
+}
+
 interface SourcesState {
   /** 还没等到回复的改动，照发出的次序 */
   ops: { n: number; op: SourceOp }[];
   by: Record<string, DraftState>;
+  names: Record<string, NameState>;
   add: AddState;
   adder: Adder;
 }
@@ -116,6 +136,7 @@ const emptyAdd = (): AddState => ({
 export const sources = createStore<SourcesState>({
   ops: [],
   by: {},
+  names: {},
   add: emptyAdd(),
   adder: { phase: 'idle' },
 });
@@ -123,7 +144,7 @@ export const sources = createStore<SourcesState>({
 /** 整份清空（测试用） */
 export function resetSources() {
   chain = Promise.resolve();
-  sources.set({ ops: [], by: {}, add: emptyAdd(), adder: { phase: 'idle' } });
+  sources.set({ ops: [], by: {}, names: {}, add: emptyAdd(), adder: { phase: 'idle' } });
 }
 
 const shown = (server: ModelSourcesState | undefined, ops: SourcesState['ops']) =>
@@ -139,6 +160,8 @@ export function useModelSources(): ModelSourcesState | undefined {
 }
 
 export const useSourceDraft = (id: string) => useStore(sources, (s) => s.by[id] ?? EMPTY_DRAFT);
+export const useSourceName = (id: string) =>
+  useStore(sources, (s): NameState | undefined => s.names[id]);
 export const useAddForm = () => useStore(sources, (s) => s.add);
 export const useAdder = () => useStore(sources, (s) => s.adder);
 
@@ -360,7 +383,7 @@ function touched(id: string, name: DraftName, drafts: SourceDrafts) {
     footError: null,
     probe: resetProbe(id),
   });
-  if (name !== 'name') dropBusyList(id);
+  dropBusyList(id);
 }
 
 /** 输入框里改了一项。密钥的 null 是「保存后清除」，字符串是粘贴的新值（空字符串是输入框开着、还没粘贴） */
@@ -401,7 +424,108 @@ export function blurDraft(id: string, name: DraftName) {
   prune();
 }
 
-/** 别处删掉的来源的草稿不留；和存着的一样了的键去掉 */
+/* ---------- 名称 ---------- */
+
+const setName = (id: string, next: NameState | undefined) =>
+  sources.set((s) => ({ names: next ? { ...s.names, [id]: next } : without(s.names, id) }));
+
+/** 名称框里打字 */
+export function editName(id: string, text: string) {
+  const cur = sources.get().names[id];
+  setName(id, { ...cur, busy: !!cur?.busy, text, dirty: true, problem: undefined });
+}
+
+/** 放弃没存下的字，回到存着的名称。正在存时放弃的只是还没交去存的字：回到交了的最后一个，它照样存 */
+export function revertName(id: string) {
+  const cur = sources.get().names[id];
+  if (!cur) return;
+  setName(id, cur.busy ? { ...cur, text: cur.queued ?? cur.sent!, dirty: false } : undefined);
+}
+
+/** 这一次存下了：before 是撤销时改回的名称 */
+export type NameSaved = { before: string } | undefined;
+
+/**
+ * 交去存：整理后和存着的一样就什么都不做；自己查不过、连不上时不送，原因留着；正在存时记下来，这一次回来再存。
+ * retry：没存进去的，没改过也再送一次（「重试」、Ctrl+S）
+ */
+export async function commitName(id: string, { retry = false } = {}): Promise<NameSaved> {
+  const cur = sources.get().names[id];
+  const source = stored(id);
+  if (!cur || !source || !(cur.dirty || (retry && cur.problem))) return undefined;
+  const name = cur.text.trim();
+  if (cur.busy) {
+    setName(id, { ...cur, dirty: false, queued: name === cur.sent ? undefined : name });
+    return undefined;
+  }
+  if (name === source.name) {
+    setName(id, undefined);
+    return undefined;
+  }
+  const problem = nameProblem(id, name);
+  if (problem) {
+    setName(id, { ...cur, dirty: false, problem, retry: problem.code === 'failed' });
+    return undefined;
+  }
+  setName(id, { text: cur.text, busy: false, dirty: false });
+  return sendName(id, name);
+}
+
+/** 交了的名称送之前查不过的原因：空、重名，或者连不上 */
+const nameProblem = (id: string, name: string): Problem | null =>
+  checkField('name', name, otherNames(id)) ?? (isDown() ? { code: 'failed' } : null);
+
+/** 送一次。名称框里的字（可能又在打别的了）不动 */
+async function sendName(id: string, name: string): Promise<NameSaved> {
+  const before = stored(id)!.name;
+  setName(id, { ...sources.get().names[id]!, sent: name, queued: undefined, busy: true });
+  let failed: Problem | undefined;
+  try {
+    await run((api) => api.patch(id, { name }));
+  } catch (e) {
+    failed =
+      e instanceof ApiError && e.status === 400
+        ? (fieldRejection('name', settingProblems(e)) ?? { code: 'rejected', detail: e.message })
+        : { code: 'failed' };
+  }
+  const now = sources.get().names[id];
+  const source = stored(id);
+  if (!now || !source) return undefined;
+  const saved = failed ? undefined : { before };
+  const idle = { text: now.text, busy: false, dirty: now.dirty };
+  // 排队的那个接着送，正在打别的字也送
+  const next = now.queued;
+  if (next !== undefined && next !== source.name) {
+    const problem = nameProblem(id, next);
+    if (!problem) {
+      setName(id, idle);
+      return sendName(id, next);
+    }
+    setName(
+      id,
+      now.dirty ? idle : { ...idle, text: next, problem, retry: problem.code === 'failed' },
+    );
+  } else if (now.dirty) {
+    setName(id, idle);
+  } else {
+    setName(
+      id,
+      failed && next === undefined
+        ? { ...idle, text: name, problem: failed, retry: true }
+        : undefined,
+    );
+  }
+  return saved;
+}
+
+/** 撤销改名：和改一次一样存，没存进去时原因写在名称下面 */
+export async function undoName(id: string, before: string) {
+  if (!stored(id)) return;
+  editName(id, before);
+  await commitName(id);
+}
+
+/** 别处删掉的来源的草稿、名称里的字不留；和存着的一样了的键去掉 */
 function prune() {
   const state = settings.get().modelSources;
   if (!state) return;
@@ -419,6 +543,10 @@ function prune() {
     next[id] = drafts === draft.drafts ? draft : { ...draft, drafts };
   }
   if (changed) sources.set({ by: next });
+  for (const [id, n] of Object.entries(sources.get().names)) {
+    const source = state.sources.find((s) => s.id === id);
+    if (!source || (!n.dirty && !n.busy && n.text.trim() === source.name)) setName(id, undefined);
+  }
 }
 settings.subscribe(prune);
 
@@ -462,9 +590,8 @@ export async function probeSource(id: string): Promise<DraftName | undefined> {
     return bad.name;
   }
   const names = draftedFields(d.drafts, source);
-  // 名称和连接无关，不送；没改过的当前模型也不送（用它存着的）
+  // 没改过的当前模型不送（用它存着的）
   const values = draftValues(d.drafts, source);
-  delete values.name;
   const body: SettingsTestRequest = { source: id, ...values };
   const gen = nextProbe(id);
   const current = () => probeGen.get(id) === gen;
@@ -530,7 +657,7 @@ export async function applySource(id: string): Promise<ApplyOutcome | undefined>
 
 /* ---------- 新来源 ---------- */
 
-export function setAdd(name: DraftName, v: string) {
+export function setAdd(name: FieldName, v: string) {
   sources.set((s) => ({
     add: { ...s.add, [name]: v, errors: without(s.add.errors, name), foot: null },
   }));
@@ -597,7 +724,7 @@ export async function submitAdd(): Promise<string | undefined> {
   } catch (e) {
     const r = rejectionOf(e, (problems) => {
       const rows: AddState['errors'] = {};
-      for (const name of DRAFT_FIELDS) {
+      for (const name of FIELDS) {
         const p = fieldRejection(name, problems);
         if (p) rows[name] = p;
       }
@@ -647,7 +774,6 @@ function endpointBody(owner: string) {
   const source = stored(owner);
   if (!source) return undefined;
   const values = draftValues(draftOf(owner).drafts, source);
-  delete values.name;
   return { source: owner, ...values };
 }
 
