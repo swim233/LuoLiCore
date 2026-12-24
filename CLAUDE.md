@@ -27,6 +27,7 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
   - `telegram.md`：Telegram 前端。
   - `web.md`：网页面板。
   - `ui-lib.md`：组件库和它的展示页，Markdown 解析。
+  - `amap.md`：高德地图。
   - `cli.md`：CLI。
 
 ## 现状

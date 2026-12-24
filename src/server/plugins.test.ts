@@ -44,6 +44,16 @@ const workerToolNames = ['run_worker', 'stop_worker'];
 /** 最后是位置的两个工具 */
 const locationToolNames = ['get_user_location', 'set_location_interval'];
 
+/** 仓库里的插件没有 key 时没装上的工具，和各自提示的一行 */
+const skippedTools = [
+  { tool: 'search_places', missing: ['AMAP_KEY'] },
+  { tool: 'plan_route', missing: ['AMAP_KEY'] },
+  { tool: 'web_search', missing: ['EXA_API_KEY'] },
+];
+const skippedLines = skippedTools.map(
+  ({ tool, missing }) => `工具 ${tool} 未安装：缺少凭据 ${missing.join('、')}`,
+);
+
 /** 现生成一对 Ed25519 密钥：私钥的 PEM、写着它的临时文件、公钥 */
 function ed25519(): { pem: string; file: string; publicKey: KeyObject } {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
@@ -79,7 +89,7 @@ async function run(tools: readonly InstalledTool[], name: string, input: Record<
 }
 
 describe('装配插件与工具（照工具箱的拼法：工具目录加工具箱，不经插件的宿主）', () => {
-  it('插件清单（没配和风天气、没有 Exa 的 key）：工具是 fetch 加任务的四个；和风天气、在线搜索不装，各提示一行（缺的是凭据的名字）', () => {
+  it('插件清单（没配和风天气，没有高德、Exa 的 key）：工具是 fetch 加任务的四个；和风天气、高德地图、在线搜索不装，各提示一行（缺的是凭据的名字）', () => {
     const { names, entries, lines } = assembleTools(plugins);
 
     expect(names).toEqual([
@@ -101,16 +111,12 @@ describe('装配插件与工具（照工具箱的拼法：工具目录加工具�
     ];
     expect(lines).toEqual([
       `服务 qweather 未安装：缺少凭据 ${missing.join('、')}`,
-      '工具 web_search 未安装：缺少凭据 EXA_API_KEY',
+      ...skippedLines,
     ]);
     expect(entries).toEqual([
       { level: 'warn', msg: 'services.skipped', fields: { service: 'qweather', missing } },
       { level: 'info', msg: 'services.installed', fields: { services: [] } },
-      {
-        level: 'warn',
-        msg: 'tools.skipped',
-        fields: { tool: 'web_search', missing: ['EXA_API_KEY'] },
-      },
+      ...skippedTools.map((fields) => ({ level: 'warn', msg: 'tools.skipped', fields })),
       {
         level: 'info',
         msg: 'tools.installed',
@@ -148,10 +154,10 @@ describe('装配插件与工具（照工具箱的拼法：工具目录加工具�
       ...locationToolNames,
     ];
     expect(names).toEqual(all);
-    expect(lines).toEqual(['工具 web_search 未安装：缺少凭据 EXA_API_KEY']);
+    expect(lines).toEqual(skippedLines);
     expect(entries.map(({ msg, fields }) => [msg, fields])).toEqual([
       ['services.installed', { services: ['qweather'] }],
-      ['tools.skipped', { tool: 'web_search', missing: ['EXA_API_KEY'] }],
+      ...skippedTools.map((fields) => ['tools.skipped', fields]),
       ['tools.installed', { tools: all }],
     ]);
   });
@@ -866,11 +872,18 @@ describe('和风天气经服务层调用（本地 HTTP 服务代替和风天气�
 });
 
 describe('工具的组（ADR-0023）', () => {
-  // ADR-0030：插件照插件名排，在线搜索（exa）在抓取网页（fetch）前面
-  it('仓库里的插件：在线搜索、抓取网页（插件声明的名称、简介）在前，然后是外部服务、任务、监听、记忆；组里照发给模型的次序', () => {
+  // ADR-0030：插件照插件名排，高德地图（amap）、在线搜索（exa）、抓取网页（fetch）
+  it('仓库里的插件：高德地图、在线搜索、抓取网页（插件声明的名称、简介）在前，然后是外部服务、任务、监听、记忆；组里照发给模型的次序', () => {
     const { catalog } = assembleTools(plugins);
 
     expect(catalog!.groups).toEqual([
+      {
+        id: 'amap',
+        title: '高德地图',
+        desc: '经高德地图查找地点、查询路线。',
+        plugin: 'amap',
+        tools: ['search_places', 'plan_route'],
+      },
       {
         id: 'exa',
         title: '在线搜索',

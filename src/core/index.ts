@@ -156,6 +156,7 @@ export { openSqliteStorage, readConversations } from './storage/sqlite.js';
 export { transaction } from './storage/transaction.js';
 export {
   defineTool,
+  descriptionIn,
   installTools,
   ToolDefinitionError,
   ToolError,

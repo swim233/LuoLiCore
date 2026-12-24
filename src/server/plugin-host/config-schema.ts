@@ -11,7 +11,7 @@ import type { PluginValue } from '../settings/settings.js';
 const metaKeys = {
   /** 每一项：给人看的名称（必填） */
   title: 'title',
-  /** 整数设置项、开关：一句说明；整个对象上是插件的简介 */
+  /** 每一项：一句说明；整个对象上是插件的简介 */
   description: 'description',
   /** 凭据：是密钥（只写不读） */
   secret: 'secret',
@@ -87,6 +87,7 @@ export function declarationOf(config: unknown): ConfigDeclaration {
       credentials.push({
         name,
         title: title ?? name,
+        ...(desc ? { desc } : {}),
         ...(item[metaKeys.secret] === true ? { secret: true } : {}),
         ...(item[metaKeys.multiline] === true ? { multiline: true } : {}),
         ...(typeof item[metaKeys.fileEnv] === 'string'

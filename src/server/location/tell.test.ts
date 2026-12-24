@@ -75,20 +75,22 @@ const web: Place = { platform: 'web' };
 const ownerChat: Place = { platform: 'telegram', platformConversationId: owner };
 const group: Place = { platform: 'telegram', platformConversationId: '-1001' };
 
-/** 假的城市查询：给出一处，记下收到的查询参数；gate 给了时等它 */
+/** 假的城市查询：给出收到请求时的 control.place，记下收到的查询参数；那时 gate 给了的等它 */
 async function cityService(
   place: object = { country: '中国', adm1: '某省', adm2: '某市', name: '某区' },
 ) {
   const asked: string[] = [];
-  const control: { gate?: Promise<void>; status: number; answered: number } = {
+  const control: { place: object; gate?: Promise<void>; status: number; answered: number } = {
+    place,
     status: 200,
     answered: 0,
   };
   const server = await serve(async (request, response) => {
     asked.push(decodeURIComponent(request.url!));
+    const answer = control.place;
     await control.gate;
     response.writeHead(control.status, { 'content-type': 'application/json' });
-    response.end(JSON.stringify({ code: '200', location: [place] }));
+    response.end(JSON.stringify({ code: '200', location: [answer] }));
     control.answered++;
   });
   const service = fakeService({
@@ -606,6 +608,92 @@ describe('查询位置', () => {
   });
 });
 
+describe('附近的道路', () => {
+  type Ask = NonNullable<Parameters<typeof setupService>[0]['address']>;
+  const line = '\n附近的道路：';
+
+  it('写在城市后面；拿到的是准确的坐标；压成一行、截短；每次查询都现问，末尾那一块不问', async () => {
+    const { service: weather } = await cityService();
+    const asked: unknown[] = [];
+    const { round, model, store } = await setup({
+      services: [weather],
+      address: async ({ latitude, longitude }) => {
+        asked.push({ latitude, longitude });
+        return { road: `某某\n${'路'.repeat(1000)}` };
+      },
+      main: [query(), query(), say('好')],
+    });
+    await round();
+    const road = `某某 ${'路'.repeat(56)}…`;
+    expect(resultsIn(model.doStreamCalls[1])[0]).toContain(
+      `\n城市：某省 某市 某区${line}${road}\n坐标：`,
+    );
+    expect(asked).toEqual([spot, spot]);
+    expect(JSON.stringify(await store.list())).not.toContain('某某');
+    expect(blockOf(await round())).not.toContain('某某');
+    expect(asked).toHaveLength(2);
+  });
+
+  it('误差超过 200 米时不问；等的时候又来了新的点，旧点的道路不写', async () => {
+    let asked = 0;
+    let answer: Ask = async () => ({ road: '旧路' });
+    const { round, speak, report, model } = await setup({
+      points: [point(-1 * minute, { accuracy: 201 })],
+      address: (...args) => (asked++, answer(...args)),
+      main: [query(), say('好'), query(), say('好'), query(), say('好')],
+    });
+    await round();
+    expect(asked).toBe(0);
+    await report(point(-50 * second, { accuracy: 200 }));
+    await round();
+    expect(resultsIn(model.doStreamCalls[3]).at(-1)).toContain(`${line}旧路\n`);
+
+    const { promise, open } = gate();
+    answer = async () => (await promise, { road: '旧路' });
+    const reply = readAll(await speak());
+    await waitUntil(() => asked === 2);
+    await report(point(-40 * second, { latitude: 30 }));
+    open();
+    await reply;
+    const last = String(resultsIn(model.doStreamCalls[5]).at(-1));
+    expect(last).toContain('纬度 30.0000');
+    expect(last).not.toContain(line);
+  });
+
+  it('和城市名一起最多等 2 秒，到时中止，别的照写；回复被中止时也中止', async () => {
+    const { service: weather, control } = await cityService();
+    control.gate = new Promise(() => {});
+    const signals: AbortSignal[] = [];
+    const { speak, clock, model } = await setup({
+      services: [weather],
+      address: (_at, signal) => {
+        signals.push(signal);
+        return new Promise((resolve) =>
+          signal.addEventListener('abort', () => resolve(undefined), { once: true }),
+        );
+      },
+      main: [query(), say('好'), query()],
+    });
+    const reply = readAll(await speak());
+    await waitUntil(() => signals.length === 1);
+    clock.advance(2 * second - 1);
+    await sleep(20);
+    expect(signals[0]!.aborted).toBe(false);
+    clock.advance(1);
+    await reply;
+    const text = resultsIn(model.doStreamCalls[1])[0];
+    expect(text).toContain('坐标：');
+    expect(text).not.toContain(line);
+
+    const controller = new AbortController();
+    const stopped = readAll(await speak(undefined, { abortSignal: controller.signal }));
+    await waitUntil(() => signals.length === 2);
+    controller.abort();
+    await stopped;
+    expect(signals[1]!.aborted).toBe(true);
+  });
+});
+
 describe('城市名', () => {
   it('收到新的点时就在后台问，只发两位小数的坐标；同一处不重复问，换了地方只留新的', async () => {
     const { service: weather, asked } = await cityService();
@@ -691,6 +779,40 @@ describe('城市名', () => {
     await waitUntil(() => control.answered === failed + 1);
     await sleep(20);
     expect(blockOf(await round())).toContain('某市');
+  });
+
+  it('换了地方以后，旧地方的名字晚到也不盖掉新的', async () => {
+    const { service: weather, asked, control } = await cityService();
+    const { promise, open } = gate();
+    control.gate = promise;
+    const { report, cityKnown, round } = await setup({ services: [weather] });
+    await waitUntil(() => asked.length === 1);
+    delete control.gate;
+    control.place = { country: '中国', adm1: '新省', adm2: '某市', name: '新区' };
+    await report(point(-7 * minute, { latitude: 30 }));
+    await cityKnown();
+    open();
+    await waitUntil(() => control.answered === 2);
+    await sleep(20);
+    expect(blockOf(await round())).toContain('，新省 某市 新区。');
+  });
+
+  it('太长的名字截短，全是空白的当作没有', async () => {
+    const { service: weather, control } = await cityService({
+      country: '中国',
+      adm1: '某省',
+      adm2: '某市',
+      name: '长'.repeat(100_000),
+    });
+    const { report, cityKnown, round } = await setup({ services: [weather] });
+    await cityKnown();
+    expect(blockOf(await round())).toContain(`，某省 某市 ${'长'.repeat(53)}…。`);
+
+    control.place = { country: '中国', adm1: ' ', adm2: '\n', name: '\t ' };
+    await report(point(-7 * minute, { latitude: 30 }));
+    await waitUntil(() => control.answered === 2);
+    await sleep(20);
+    expect(blockOf(await round())).toBeUndefined();
   });
 
   it('那里没有名字时记下，不再问；没有安装和风天气、关着时不问；清空点以后忘掉', async () => {

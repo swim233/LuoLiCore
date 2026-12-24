@@ -53,6 +53,7 @@ export function pluginSettingDefinitions(
         name: credential.name,
         group: 'tools' as const,
         title: credential.title,
+        ...(credential.desc ? { desc: credential.desc } : {}),
         owner: {
           plugin: plugin.name,
           ...(service ? { service: service.name } : {}),

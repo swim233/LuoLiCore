@@ -68,19 +68,25 @@ export const nowhereText = '用户的手机最近 24 小时内未上报位置，
 export const missedText =
   '此次未能从用户的手机取得即时位置，以上为用户的手机最近一次上报的位置，用户可能已离开该处。';
 
-/** 查询的结果。间隔没有改过时不写；missed 是这一次没有从手机取到新的 */
+/** 查询的结果。road 是附近的道路，不知道时没有；间隔没有改过时不写；missed 是这一次没有从手机取到新的 */
 export function locationText({
   point,
   place,
   city,
+  road,
   now,
   interval,
   missed,
-}: Whereabouts & { interval: LocationResponse['interval']; missed: boolean }): string {
+}: Whereabouts & {
+  road: string | undefined;
+  interval: LocationResponse['interval'];
+  missed: boolean;
+}): string {
   return [
     `上报时间：${reportedAt(point, now)}`,
     ...(place ? [`地点：${oneLine(place.name)}（用户标记的地点）`] : []),
     ...(city ? [`城市：${oneLine(city)}`] : []),
+    ...(road ? [`附近的道路：${road}`] : []),
     `坐标：纬度 ${point.latitude.toFixed(4)}，经度 ${point.longitude.toFixed(4)}，误差约 ${Math.round(point.accuracy)} 米`,
     ...(interval.until === undefined
       ? []

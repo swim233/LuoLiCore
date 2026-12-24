@@ -8,7 +8,7 @@ import type {
   LocationPoint,
   LocationResponse,
 } from '../types.js';
-import { createCityNames, type CitySource } from './city.js';
+import { createCityNames, tidyName, type CitySource } from './city.js';
 import type { ChangedInterval, LocationDb } from './location-db.js';
 import { createPhone } from './phone.js';
 import {
@@ -36,10 +36,21 @@ const pruneIntervalMs = 24 * 3_600_000;
 const staleMs = 24 * 3_600_000;
 /** 最近一个点在这么久以内时不向手机现取 */
 const freshMs = 2 * 60_000;
-/** 她查位置时，城市名最多等多久 */
-const cityMs = 2_000;
+/** 她查位置时，城市名和附近的道路最多等多久 */
+const namesMs = 2_000;
+/** 误差超过多少米就不查附近的道路：那时给出路名反而误导 */
+const maxRoadAccuracy = 200;
 /** 取得的时间最多比现在晚多少：手机和这里的钟差一点不算错 */
 const aheadMs = 5 * 60_000;
+
+/**
+ * 查坐标附近的道路，来自插件（见 plugin-host/extensions.ts 的 address）。没有插件能查、查不到、出错时是 undefined，signal
+ * 中止时马上是 undefined。不抛错
+ */
+export type AddressSource = (
+  at: Pick<LocationPoint, 'latitude' | 'longitude'>,
+  signal: AbortSignal,
+) => Promise<{ readonly road?: string } | undefined>;
 
 /** 增、改地点的结果 */
 export type PlaceResult =
@@ -77,8 +88,8 @@ export type LocationService = {
   /** 估算上下文时用的那一块：同 tail，不去问城市名 */
   estimate(conversation: ConversationPlace, tools: readonly string[]): string | undefined;
   /**
-   * 她用工具查：最近的点不是刚有的就向手机现取一次（最多 3 秒），再等城市名（最多 2 秒）。24 小时内没有点时返回 undefined。
-   * 已经不是用户自己的会话时抛 ToolError
+   * 她用工具查：最近的点不是刚有的就向手机现取一次（最多 3 秒），再等城市名和附近的道路（一起最多 2 秒）。24 小时内没有
+   * 点时返回 undefined。已经不是用户自己的会话时抛 ToolError
    */
   locate(
     conversationId: string | undefined,
@@ -99,6 +110,7 @@ export function createLocationService({
   notify,
   askPhone,
   city: citySource,
+  address,
   owner,
   storage,
   logger,
@@ -111,6 +123,8 @@ export function createLocationService({
   askPhone: (id: string) => boolean;
   /** 城市名从哪里查 */
   city: CitySource;
+  /** 附近的道路从哪里查 */
+  address: AddressSource;
   /** 此刻设置里的 owner */
   owner: () => string | undefined;
   /** 照会话 id 查它在哪里 */
@@ -170,6 +184,19 @@ export function createLocationService({
     const point = latestPoint();
     if (!point || now() - Date.parse(point.at) > staleMs) return undefined;
     return { point, place: placeAt(db.points(), db.places(), db.moves()), now: clock.now() };
+  }
+
+  /** 这个点附近的道路，最多等 namesMs。每次现查，不留着 */
+  async function roadNear(
+    point: Pick<LocationPoint, 'latitude' | 'longitude' | 'accuracy'>,
+    signal: AbortSignal,
+  ): Promise<string | undefined> {
+    if (point.accuracy > maxRoadAccuracy) return undefined;
+    const late = new AbortController();
+    const timer = clock.setTimeout(() => late.abort(), namesMs);
+    const found = await address(point, AbortSignal.any([signal, late.signal]));
+    clock.clearTimeout(timer);
+    return tidyName(found?.road ?? '') || undefined;
   }
 
   /** 请求末尾的那一块。look 为真时，城市名还不知道就在后台问 */
@@ -331,8 +358,10 @@ export function createLocationService({
       const got = fresh || (await phone.ask()) === true;
       signal.throwIfAborted();
       const point = whereabouts()?.point;
-      if (point) await cities.wait(point, cityMs);
-      // 等的时候可能又收到了新的点、改了地点：照此刻的写
+      const [road] = point
+        ? await Promise.all([roadNear(point, signal), cities.wait(point, namesMs)])
+        : [];
+      // 等的时候可能又收到了新的点、改了地点：照此刻的写，道路只在还是那个点时写
       const where = whereabouts();
       logger.info(
         {
@@ -347,6 +376,7 @@ export function createLocationService({
         where && {
           ...where,
           city: cities.known(where.point),
+          road: where.point.id === point?.id ? road : undefined,
           interval: intervalNow(),
           missed: !got,
         }

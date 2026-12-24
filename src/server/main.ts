@@ -647,6 +647,7 @@ const location =
     notify: () => events?.broadcast('location', {}),
     askPhone: (id) => events?.askLocation({ id }) ?? false,
     city: qweatherCity(services.layer),
+    address: (at, signal) => host.extensions.address(at, signal),
     owner: memoryOwner,
     storage,
     logger,

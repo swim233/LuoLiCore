@@ -12,7 +12,7 @@ import { repoPlugins } from './test-plugins.js';
 // 仓库里的插件经宿主安装以后整理成的声明（ADR-0030）
 const plugins = await repoPlugins();
 
-// 在线搜索和抓取网页的设置项（ADR-0023），用真的插件清单走一遍：不调用工具，不访问外网（请求器只放行本机）
+// 在线搜索、高德地图和抓取网页的设置项（ADR-0023），用真的插件清单走一遍：不调用工具，不访问外网（请求器只放行本机）
 
 afterEach(closeAll);
 
@@ -126,7 +126,7 @@ describe('在线搜索（真的 exa 插件）', () => {
     });
     expect(item('LUOLI_TOOL_WEB_SEARCH')).toMatchObject({ value: true, title: '在线搜索' });
     // ADR-0030：插件照插件名排
-    expect(body.toolGroups.slice(0, 2).map(({ id }) => id)).toEqual(['exa', 'fetch']);
+    expect(body.toolGroups.slice(0, 3).map(({ id }) => id)).toEqual(['amap', 'exa', 'fetch']);
     expect(body.tools.find((row) => row.name === 'web_search')).toEqual({
       name: 'web_search',
       title: '在线搜索',
@@ -228,5 +228,42 @@ describe('在线搜索（真的 exa 插件）', () => {
         ].join('\n'),
       },
     ]);
+  });
+});
+
+describe('高德地图（真的 amap 插件）', () => {
+  const amapKey = 'amap-key-0123456789abcdef';
+
+  it('填上 key 才有两个工具；关掉查找地点以后，查询路线的说明不再提它，设置里给的和发出去的相同；接口里没有 key', async () => {
+    const { chat, namesOf, patch, model, get } = await setup();
+    const id = await chat('一');
+    expect(namesOf(0)).not.toContain('plan_route');
+
+    await patch({ AMAP_KEY: amapKey });
+    await chat('二', id);
+    expect(namesOf(1).slice(0, 3)).toEqual(['search_places', 'plan_route', 'fetch']);
+    await patch({ LUOLI_TOOL_SEARCH_PLACES: false });
+    const without = await get();
+    await chat('三', id);
+    await patch({ LUOLI_TOOL_SEARCH_PLACES: null });
+    const restored = await get();
+
+    const sent = [1, 2].map((index) => {
+      const tool = model.doStreamCalls[index]!.tools!.find(({ name }) => name === 'plan_route');
+      return tool?.type === 'function' ? tool.description : undefined;
+    });
+    const mention = '；仅知道地点的名称时，先使用 search_places 查找该地点的坐标';
+    expect(sent[0]).toContain(mention);
+    expect(sent[1]).toBe(sent[0]!.replace(mention, ''));
+    const listed = ({ tools }: SettingsResponse) =>
+      tools.find(({ name }) => name === 'plan_route')!.description;
+    expect([listed(restored), listed(without)]).toEqual(sent);
+
+    expect(restored.items.find(({ name }) => name === 'AMAP_KEY')).toMatchObject({
+      kind: 'secret',
+      set: true,
+      desc: '在高德开放平台创建，服务平台须选择「Web 服务」，无需开启数字签名。',
+    });
+    expect(JSON.stringify([without, restored])).not.toContain(amapKey);
   });
 });

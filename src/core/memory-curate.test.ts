@@ -167,6 +167,8 @@ function memoryTools(storage: Storage, conversationId: string) {
   const remove = defineTool({
     name: 'delete_memory',
     description: '删除记忆',
+    // 说明随这一次有哪些工具变的：几种请求给的须是同一份
+    describe: (names) => (names.has('lookup') ? '删除记忆，先用 lookup 查' : '删除记忆'),
     input: z.object({ memories: z.array(z.string()) }),
     async execute({ memories }, ctx) {
       seen.push({ tool: 'delete_memory', ctx });
@@ -313,6 +315,8 @@ describe('整理的请求', () => {
     expect(curateRequest.at(-1)).toBe(`user: ${curateIdle}`);
     // 工具定义和回复的相同：全部（含不许执行的 lookup），次序不变
     expect(curate!.tools).toEqual(reply!.tools);
+    expect(summary!.tools).toEqual(reply!.tools);
+    expect(reply!.tools![3]).toMatchObject({ description: '删除记忆，先用 lookup 查' });
     expect(curate!.tools?.map((tool) => tool.name)).toEqual([
       'lookup',
       'add_memory',

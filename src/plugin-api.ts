@@ -170,7 +170,7 @@ export function defineService(definition: ServiceDefinition): ServiceDefinition 
 export type PluginConfigMeta = {
   /** 给人看的名称（必填） */
   title: string;
-  /** 一句说明（整数设置项、开关） */
+  /** 一句说明 */
   description?: string;
   /** 凭据：是密钥（只写不读，接口里只给有没有设置） */
   secret?: boolean;
@@ -519,7 +519,21 @@ export type BeforeReplyResult = {
   readonly tail?: string;
 };
 
-/** ctx.hooks：回复前的钩子 */
+/** 要查地名的坐标（WGS-84，和手机给的一样） */
+export type AddressQuery = {
+  readonly latitude: number;
+  readonly longitude: number;
+  /** 不等了：到时、这次回复被中止 */
+  readonly signal: AbortSignal;
+};
+
+/** 坐标查到的地方，查不到的项不给 */
+export type AddressResult = {
+  /** 附近的道路，只要路名 */
+  readonly road?: string;
+};
+
+/** ctx.hooks：回复前的钩子、坐标查地名 */
 export interface HookRegistry {
   /**
    * 每次回复（不含摘要、整理记忆）读完历史、发第一步之前问一次。各插件同时问，每个最多等 5 秒；抛错、到时的
@@ -529,6 +543,14 @@ export interface HookRegistry {
     handler: (
       context: BeforeReplyContext,
     ) => BeforeReplyResult | void | Promise<BeforeReplyResult | void>,
+  ): () => void;
+  /**
+   * 给核心服务查坐标在什么地方：她查询用户的位置时问，最多等 2 秒。几个插件都登记时只问第一个（照插件的次序）。
+   * 这个插件有工具、又都被用户关着时不问。抛错、到时的当作没有查到；日志只记错误的 name 和 kind（是字符串时），不记
+   * 原文，里面可能有坐标。返回撤销的函数（卸载时自动撤销）
+   */
+  address(
+    handler: (query: AddressQuery) => AddressResult | void | Promise<AddressResult | void>,
   ): () => void;
 }
 

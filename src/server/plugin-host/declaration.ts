@@ -73,6 +73,8 @@ export type PluginCredential = {
   readonly name: string;
   /** 给人看的名称，如「主机名」「私钥」 */
   readonly title: string;
+  /** 一句说明，如在哪里创建 */
+  readonly desc?: string;
   /** 是密钥：只写不读（接口里只给有没有设置）。没标的在接口里给值 */
   readonly secret?: boolean;
   /** 值可以有换行（如私钥的 PEM）：最多 16000 个字符 */

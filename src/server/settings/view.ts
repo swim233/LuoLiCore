@@ -1,4 +1,10 @@
-import type { InstalledTool, Logger, Storage, ToolDefinition } from '../../core/index.js';
+import {
+  descriptionIn,
+  type InstalledTool,
+  type Logger,
+  type Storage,
+  type ToolDefinition,
+} from '../../core/index.js';
 import type { ServiceDefinition } from '../../plugin-api.js';
 import type { PluginDeclaration } from '../plugin-host/declaration.js';
 import type { PluginStatuses } from '../plugin-host/declaration.js';
@@ -157,6 +163,8 @@ export type ToolDescriptions = Pick<
  * 能分派 worker 时这一份是 worker 的，她自己的照发请求的那一套换（reply 的 arrange，见 worker/arrange.ts）：她也有的
  * 用她的，两份不一样、worker 也有的另给 worker 的。工具自己的开关关着时照样给，是开了以后的样子（run_worker 除外，它关着
  * 时没有换，是不讲交付文件的那一份）；分派 worker 的那一份要看别的工具开没开，所以最后再照真的会发出去的那几个换一次
+ *
+ * 说明随别的工具变的（ToolDefinition 的 describe）照没有关掉的全部工具写：没装上的也算有，是装上以后的样子
  */
 export function toolDescriptions({
   reply: { tools, disabledTools, arrange },
@@ -170,11 +178,19 @@ export function toolDescriptions({
   catalog: readonly InstalledTool[];
   shared?: readonly ToolDefinition[];
 }): ReadonlyMap<string, ToolDescriptions> {
-  const describe = (lists: ReadonlyArray<readonly InstalledTool[]>) =>
-    new Map(
-      lists.flat().map(({ definition }) => [definition.name, definition.description] as const),
-    );
   const lists = [catalog, installed, tools];
+  const names = new Set(
+    lists
+      .flat()
+      .map(({ definition }) => definition.name)
+      .filter((name) => !disabledTools.includes(name)),
+  );
+  const describe = (given: ReadonlyArray<readonly InstalledTool[]>) =>
+    new Map(
+      given
+        .flat()
+        .map(({ definition }) => [definition.name, descriptionIn(names, definition)] as const),
+    );
   const plain = describe(lists);
   const offered = tools.filter(({ definition }) => !disabledTools.includes(definition.name));
   const dispatching = offered.some(({ definition }) => definition.name === workerToolName);

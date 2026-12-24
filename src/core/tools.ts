@@ -124,10 +124,18 @@ export type ToolDefinition = {
   readonly history?: ToolHistory;
   /** 给人看的显示名，见 defineTool。核心只把它带在定义上，不发给模型 */
   readonly title?: string;
+  /** 说明随这一次还有哪些工具变时才有，见 defineTool */
+  readonly describe?: ToolDescribe;
   /** 给界面看的一句话摘要，见 defineTool。核心只把它带在定义上，不调用 */
   readonly summary?: ToolSummary;
   readonly execute: (input: unknown, ctx: ToolContext) => unknown;
 };
+
+/**
+ * 照这一次请求里有哪些工具写说明（tools 是它们的名字，含自己），用来不提这一次没有的工具。要快、同样的工具给同样的字：
+ * 每次请求都算，说明变了前缀缓存就不命中
+ */
+export type ToolDescribe = (tools: ReadonlySet<string>) => string;
 
 /**
  * 给界面看的一句话摘要：拿到参数与结果（还没有结果、出错时 output 为 undefined；带图片的结果
@@ -155,6 +163,8 @@ export function defineTool<SCHEMA extends z.ZodType, OUTPUT, ENV extends string 
   name: string;
   /** 给模型看的说明：做什么、什么时候用 */
   description: string;
+  /** 说明里提到别的工具时写（可选）：发给模型的用它给的，代替 description，见 ToolDescribe。出错时用 description */
+  describe?: ToolDescribe;
   /**
    * 给人看的显示名（可选），如「抓取网页」：面板显示工具调用时用它代替工具名（ADR-0019）。只给人看，
    * 不进发给模型的工具定义，不影响历史的呈现；核心只把它带在定义上，由洛璃服务用（同 summary）。
@@ -254,7 +264,7 @@ export function installTools(
   const counts = new Map<string, number>();
   for (const { name } of definitions) counts.set(name, (counts.get(name) ?? 0) + 1);
   for (const definition of definitions) {
-    const { name, timeoutMs, history, summary, title } = definition;
+    const { name, timeoutMs, history, summary, title, describe } = definition;
     if (!toolName.test(name)) report(name, '名字只能用小写字母、数字和下划线，以字母开头');
     if (counts.get(name)! > 1) report(name, '重名');
     if (
@@ -268,6 +278,9 @@ export function installTools(
     }
     if (summary !== undefined && typeof summary !== 'function') {
       report(name, 'summary 只能是函数');
+    }
+    if (describe !== undefined && typeof describe !== 'function') {
+      report(name, 'describe 只能是函数');
     }
     if (title !== undefined && typeof title !== 'string') {
       report(name, 'title 只能是字符串');
@@ -329,6 +342,19 @@ function modelErrorText(error: unknown): string {
   }
 }
 
+/** 这个工具在有 tools 这些工具的请求里的说明（见 ToolDescribe） */
+export function descriptionIn(
+  tools: ReadonlySet<string>,
+  { description, describe }: ToolDefinition,
+): string {
+  if (!describe) return description;
+  try {
+    return describe(tools);
+  } catch {
+    return description;
+  }
+}
+
 /**
  * 装上的工具换成 streamText 的工具集。按清单顺序：发给模型的工具定义每次都一样，利于前缀缓存。
  * 发给模型的只有名字、说明、参数结构；显示名（title）、界面摘要只给人看，不在里面。
@@ -347,11 +373,12 @@ export function toToolSet(
   transient?: TransientImages,
 ): ToolSet {
   const toModelOutput = toolModelOutput(files, transient);
+  const names = new Set(tools.map(({ definition }) => definition.name));
   return Object.fromEntries(
     tools.map((installed) => [
       installed.definition.name,
       {
-        description: installed.definition.description,
+        description: descriptionIn(names, installed.definition),
         inputSchema: installed.definition.input,
         execute: (input: unknown, options: ToolExecutionOptions<unknown>) =>
           run(installed, input, options),

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Logger } from '../../core/index.js';
+import { clip } from '../clip.js';
 import { ServiceError, type ServiceLayer } from '../services/layer.js';
 import type { Clock } from '../tasks/service.js';
 import type { StoredPoint } from './location-db.js';
@@ -16,6 +17,11 @@ export type CitySource = (at: {
 }) => Promise<string | null> | undefined;
 
 type Point = Pick<StoredPoint, 'id' | 'latitude' | 'longitude'>;
+
+/** 外来的地名最多多少个字：来源给了一大段时不能整段进请求。最长的省、市、区不到三十个字 */
+const maxNameChars = 60;
+/** 外来的地名压成一行、截短 */
+export const tidyName = (name: string) => clip(name.replace(/\s+/g, ' ').trim(), maxNameChars);
 
 /** 用户的手机最近一个点的城市名。只在内存里留这一个，不攒、不进库：和风天气的条款不许存 */
 export type CityNames = {
@@ -52,7 +58,8 @@ export function createCityNames(source: CitySource, logger: Logger, clock: Clock
     last = mine;
     mine.asking = asked
       .then(
-        (name) => void (mine.name = name),
+        // 全是空白的当作那里没有名字
+        (name) => void (mine.name = tidyName(name ?? '') || null),
         // 只记错误的种类：原文里可能有坐标
         (error: unknown) =>
           logger.warn(

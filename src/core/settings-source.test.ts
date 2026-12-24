@@ -13,6 +13,7 @@ import {
   type MessageChunk,
   type ToolDefinition,
 } from './index.js';
+import { toolSpecs } from './context-size.js';
 import { testPrompts } from './test-prompts.js';
 import { createMemoryStore } from './storage/memory.js';
 import {
@@ -429,6 +430,40 @@ describe('这次回复不给的工具（disabledTools）', () => {
     expect(model.doStreamCalls[2]!.tools).toBeUndefined();
     expect(model.doStreamCalls[2]!.toolChoice).toEqual({ type: 'auto' });
     expect(model.doStreamCalls[3]!.tools).toEqual(all);
+  });
+
+  it('说明照这一次有哪些工具写的（describe）：去掉了它提到的工具，下一次就换一种说法，估算上下文用的也是；写说明时抛错的用 description', async () => {
+    const model = answering();
+    const alpha = defineTool({
+      name: 'alpha',
+      description: '原来的说明',
+      describe: (tools) => {
+        if (tools.has('gamma')) throw new Error('写不出');
+        return tools.has('beta') ? '先用 beta' : '没有 beta';
+      },
+      input: z.object({}),
+      execute: () => 'ok',
+    });
+    const definitions = [alpha, noop('beta'), noop('gamma')];
+    const { change, round } = setup({
+      settings: settingsWith(model, { disabledTools: ['gamma'] }),
+      definitions,
+    });
+
+    await round('一');
+    change({ disabledTools: ['beta', 'gamma'] });
+    await round('二');
+    change({ disabledTools: [] });
+    await round('三');
+
+    const sent = model.doStreamCalls.map(({ tools }) =>
+      tools!.map((tool) => (tool.type === 'function' ? tool.description : undefined)),
+    );
+    expect(sent).toEqual([['先用 beta', 'beta'], ['没有 beta'], ['原来的说明', 'beta', 'gamma']]);
+    const { tools } = installTools(definitions, {});
+    const estimated = async (count: number) =>
+      (await toolSpecs(tools.slice(0, count))).map(({ description }) => description);
+    expect([await estimated(2), await estimated(1), await estimated(3)]).toEqual(sent);
   });
 
   it('回复进行中改了，这一次后面的步仍有；下一次才去掉', async () => {

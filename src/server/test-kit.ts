@@ -70,7 +70,7 @@ import { createGists, type Gists } from './gists/service.js';
 import { createLive } from './live.js';
 import { openLocationDb, type LocationDb } from './location/location-db.js';
 import { qweatherCity } from './location/city.js';
-import { createLocationService } from './location/service.js';
+import { createLocationService, type AddressSource } from './location/service.js';
 import { locationToolNames, type LocationToolDeps } from './location/tool.js';
 import { observeStorage } from './observed-storage.js';
 import { createPromptStore } from './prompts.js';
@@ -321,6 +321,7 @@ export async function testService({
   workersDb = openWorkersDb(':memory:'),
   workerFilesDir = '/dev/null/worker-files',
   locationDb = openLocationDb(':memory:'),
+  address = async () => undefined,
 }: {
   storage?: Storage;
   fileStore?: FileStore;
@@ -366,6 +367,8 @@ export async function testService({
   workerFilesDir?: string;
   /** 位置（ADR-0041）的 location.db，默认在内存里；返回的 location 是那一层，测试里调 location.start() */
   locationDb?: LocationDb;
+  /** 查坐标附近的道路（服务里来自插件），默认查不到 */
+  address?: AddressSource;
   /** 任务服务、worker、位置那几层的时钟（测试里用假的） */
   clock?: Clock;
   /** 监听（ADR-0014）：服务层与 feeds.db */
@@ -677,6 +680,7 @@ export async function testService({
     notify: () => events.broadcast('location', {}),
     askPhone: (id) => events.askLocation({ id }),
     city: monitors ? qweatherCity(monitors.layer) : () => undefined,
+    address,
     owner: () => settings?.current.values().LUOLI_TELEGRAM_OWNER,
     storage,
     logger,

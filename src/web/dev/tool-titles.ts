@@ -2,6 +2,8 @@
    经接口和实时事件给面板；面板不认识工具，这一份只给模拟的服务用，照那边抄。 */
 
 const MOCK_TOOL_TITLES: Readonly<Record<string, string>> = {
+  search_places: '查找地点',
+  plan_route: '查询路线',
   fetch: '抓取网页',
   web_search: '在线搜索',
   read_docs: '读取文档',

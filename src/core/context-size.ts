@@ -1,7 +1,7 @@
 import { asSchema, isToolUIPart } from 'ai';
 import type { Message } from './message.js';
 import { isStoredToolContent, toolContentText, toolContentTransientText } from './tool-content.js';
-import type { InstalledTool, ToolDefinition } from './tools.js';
+import { descriptionIn, type InstalledTool, type ToolDefinition } from './tools.js';
 
 /*
  * 手动压缩、清空时估算上下文变成多大（核心算数，前端只管画）：之前的大小是服务端报的输入 token，
@@ -111,25 +111,26 @@ export function estimateTokens({
   return Math.round((beforeTokens * afterChars) / beforeChars);
 }
 
-// 工具定义不变，参数的 JSON Schema 每个工具只算一次
-const specs = new WeakMap<ToolDefinition, Promise<ToolSpec>>();
+// 工具定义不变，参数的 JSON Schema 每个工具只算一次；说明可能随这一次有哪些工具变，不存
+const schemas = new WeakMap<ToolDefinition, Promise<ToolSpec['inputSchema']>>();
 
 /** 装上的工具发给模型的定义（名字、说明、参数的 JSON Schema），次序不变 */
 export function toolSpecs(tools: readonly InstalledTool[]): Promise<ToolSpec[]> {
+  const names = new Set(tools.map(({ definition }) => definition.name));
   return Promise.all(
-    tools.map(({ definition }) => {
-      let spec = specs.get(definition);
-      if (!spec) {
-        spec = (async () => ({
-          name: definition.name,
-          description: definition.description,
-          inputSchema: await asSchema(definition.input).jsonSchema,
-        }))();
+    tools.map(async ({ definition }) => {
+      let schema = schemas.get(definition);
+      if (!schema) {
+        schema = (async () => asSchema(definition.input).jsonSchema)();
         // 算错了不留着：下次再算一次
-        spec.catch(() => specs.delete(definition));
-        specs.set(definition, spec);
+        schema.catch(() => schemas.delete(definition));
+        schemas.set(definition, schema);
       }
-      return spec;
+      return {
+        name: definition.name,
+        description: descriptionIn(names, definition),
+        inputSchema: await schema,
+      };
     }),
   );
 }

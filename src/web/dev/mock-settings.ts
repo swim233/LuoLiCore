@@ -26,7 +26,7 @@ import { devUi } from './demo-state';
 /* 模拟的设置（开发模式）：形状和洛璃服务的 GET、PATCH /api/settings 一致（28 项、值和来历、恢复以后是什么、白名单的名称），
    校验照服务的几条主要规则（必填、范围、唤醒词至少一个、id 是数字、等待合并不能大于最长等待），够演示就行。
    值、地址、id、名称都是假的。保存的结果（成功、被拒、失败）由演示面板里的开关定（devUi）。
-   ADR-0023：28 项后面接插件的项（抓取网页、在线搜索、和风天气的凭据和设置项，服务自动有的三项）和每个工具的开关，
+   ADR-0023：28 项后面接插件的项（高德地图、抓取网页、在线搜索、和风天气的凭据和设置项，服务自动有的三项）和每个工具的开关，
    工具、工具的组、服务的情况（装没装上、缺什么、用量）都由这些项现算，规矩照真的接口（凭据不齐是未安装、组的开关是各工具的开关合成的）。
    三处测试连接的结果由演示面板里「测试连接的结果」定。更细的模拟（各种出错）以后再补。 */
 
@@ -67,6 +67,8 @@ interface ToolSpec {
   creds?: string[];
   needsService?: true;
   testable?: true;
+  /** 每天的上限：用量条的名称，和上限是哪一项设置 */
+  quota?: { title: string; setting: string };
   description: string;
   workerDescription?: string;
   calls: { total: number; failed: number };
@@ -74,6 +76,28 @@ interface ToolSpec {
 
 /** 全部可能出现的工具，照发给模型的次序（插件的、服务的两个、任务的四个、监听的两个、记忆的三个）。说明是模拟的字，不是真的提示词 */
 const CATALOG: ToolSpec[] = [
+  {
+    name: 'search_places',
+    title: '查找地点',
+    plugin: 'amap',
+    creds: ['AMAP_KEY'],
+    testable: true,
+    quota: { title: '今日查找地点', setting: 'AMAP_MAX_PLACES_PER_DAY' },
+    // 高德地图两个工具的说明照 plugins/amap/texts.ts 抄
+    description:
+      '此工具用于在高德地图中查找地点，如餐馆、店铺、车站、景点。查找某个坐标附近的地点时，填写 latitude 和 longitude；查找某个城市中的地点时，填写 city。坐标须来自用户的消息或工具的结果，不要自行估计。此工具仅能查找中国境内的地点。查询结果仅在此次回复中可见，之后的回复需要时重新查询。',
+    calls: { total: 6, failed: 0 },
+  },
+  {
+    name: 'plan_route',
+    title: '查询路线',
+    plugin: 'amap',
+    creds: ['AMAP_KEY'],
+    quota: { title: '今日查询路线', setting: 'AMAP_MAX_ROUTES_PER_DAY' },
+    description:
+      '此工具用于在高德地图中查询从出发地到目的地的路线，查询结果包含路线的距离、预计用时和途经的主要路段。出发地和目的地均须填写坐标；仅知道地点的名称时，先使用 search_places 查找该地点的坐标。坐标须来自用户的消息或工具的结果，不要自行估计。此工具仅能查询中国境内的路线。查询结果仅在此次回复中可见，之后的回复需要时重新查询。',
+    calls: { total: 9, failed: 1 },
+  },
   {
     name: 'fetch',
     title: '抓取网页',
@@ -93,6 +117,7 @@ const CATALOG: ToolSpec[] = [
     plugin: 'exa',
     creds: ['EXA_API_KEY'],
     testable: true,
+    quota: { title: '今日搜索', setting: 'EXA_MAX_SEARCHES_PER_DAY' },
     description:
       '此工具用于在线搜索网页。需要新近的信息、需要查证，或有人要求查找资料时使用；已知网址时用 fetch 直接读取。\n结果为若干条网页，每条给出标题、网址、发布日期和与查询相关的原文摘录。摘录不足以回答时，用 fetch 读取对应的网址。\n查询使用哪种语言，结果多为哪种语言；需要英文资料时用英文填写 query。',
     calls: { total: 12, failed: 1 },
@@ -306,6 +331,7 @@ const CORE_GROUPS: Array<Omit<SettingsToolGroup, 'tools'> & { tools: string[] }>
 
 /** 插件：名称和简介（工具的组用） */
 const PLUGINS: Array<{ name: string; title: string; summary: string }> = [
+  { name: 'amap', title: '高德地图', summary: '经高德地图查找地点、查询路线。' },
   {
     name: 'fetch',
     title: '抓取网页',
@@ -535,7 +561,40 @@ const DEFS: Def[] = [
     kind: 'text',
     default: '（出了点问题，稍后再试）',
   },
-  // ---------- 插件的项（ADR-0023），照插件清单的先后：抓取网页、在线搜索、和风天气 ----------
+  // ---------- 插件的项（ADR-0023），照插件清单的先后：高德地图、抓取网页、在线搜索、和风天气 ----------
+  {
+    name: 'AMAP_KEY',
+    group: 'tools',
+    kind: 'secret',
+    title: 'API key',
+    desc: '在高德开放平台创建，服务平台须选择「Web 服务」，无需开启数字签名。',
+    owner: { plugin: 'amap', role: 'credential' },
+    initial: { value: 'set-0', source: 'file' },
+  },
+  {
+    name: 'AMAP_MAX_PLACES_PER_DAY',
+    group: 'tools',
+    kind: 'int',
+    default: 150,
+    min: 1,
+    max: 100000,
+    title: '每日查找地点上限',
+    desc: '到达后当天不再查找地点。',
+    unit: '次',
+    owner: { plugin: 'amap', role: 'setting' },
+  },
+  {
+    name: 'AMAP_MAX_ROUTES_PER_DAY',
+    group: 'tools',
+    kind: 'int',
+    default: 300,
+    min: 1,
+    max: 100000,
+    title: '每日查询路线上限',
+    desc: '到达后当天不再查询路线。',
+    unit: '次',
+    owner: { plugin: 'amap', role: 'setting' },
+  },
   {
     name: 'FETCH_RENDER',
     group: 'tools',
@@ -887,7 +946,6 @@ export class MockSettings {
     return CATALOG.filter((t) => !(none && t.needsService)).map((t): SettingsTool => {
       const missing = (t.creds ?? []).filter((name) => !this.credSet(name));
       const installed = missing.length === 0 && (!t.needsService || anyService);
-      const max = this.num('EXA_MAX_SEARCHES_PER_DAY');
       const calls = installed ? { ...t.calls } : { total: 0, failed: 0 };
       return {
         name: t.name,
@@ -901,12 +959,12 @@ export class MockSettings {
           : {}),
         testable: !!t.testable,
         callsToday: calls,
-        ...(t.name === 'web_search'
+        ...(t.quota
           ? {
               quota: {
-                title: '今日搜索',
+                title: t.quota.title,
                 today: installed ? t.calls.total : 0,
-                max,
+                max: this.num(t.quota.setting),
               },
             }
           : {}),

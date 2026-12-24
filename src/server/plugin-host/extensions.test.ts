@@ -11,6 +11,8 @@ import { z } from 'zod';
 import { defineTool, installTools, ToolError, type ToolDefinition } from '../../core/index.js';
 import { closeAll, type Handler } from '../../net/test-server.js';
 import type {
+  AddressQuery,
+  AddressResult,
   BeforeReplyContext,
   BeforeReplyResult,
   ConversationOpenEvent,
@@ -26,6 +28,7 @@ import { createTaskTools } from '../tasks/tools.js';
 import { startTelegramFrontend } from '../telegram.js';
 import { fakeClock, recordingLogger, testService } from '../test-kit.js';
 import type { CoreAccess } from './core-modules.js';
+import { toolSwitchDefinitions, toolSwitchName } from '../settings/plugin-settings.js';
 import { installedSettingName } from './host.js';
 import { trialPlugins, type PluginTrial } from './trial.js';
 
@@ -470,6 +473,127 @@ describe('回复前的钩子', () => {
     await uninstalling;
     expect(finished).toBe(true);
     await replied;
+  });
+});
+
+describe('坐标查地名', () => {
+  const at = { latitude: 12.3, longitude: 45.6 };
+  const live = () => new AbortController().signal;
+  type Answer = (query: AddressQuery) => AddressResult | void | Promise<AddressResult | void>;
+  const knowing = (answer: Answer, lateMs = 0): PluginSpec => ({
+    apply: async (ctx) => {
+      await sleep(lateMs);
+      ctx.hooks.address(answer);
+    },
+  });
+
+  it('只问照插件的次序的第一个；它卸载以后问下一个，都没有、开始退出以后不问', async () => {
+    const seen: AddressQuery[] = [];
+    const s = await setup({
+      plugins: {
+        beta: knowing(() => ({ road: '二号路' })),
+        alpha: knowing((query) => {
+          seen.push(query);
+          return { road: '一号路', extra: '别的' } as AddressResult;
+          // 登记得晚也排在前面
+        }, 50),
+      },
+    });
+    expect(await s.extensions.address(at, live())).toEqual({ road: '一号路' });
+    expect(seen).toEqual([{ ...at, signal: expect.any(AbortSignal) as unknown }]);
+    await s.uninstall('alpha');
+    expect(await s.extensions.address(at, live())).toEqual({ road: '二号路' });
+    s.extensions.close();
+    expect(await s.extensions.address(at, live())).toBeUndefined();
+    await s.uninstall('beta');
+    expect(await s.extensions.address(at, live())).toBeUndefined();
+    expect(seen).toHaveLength(1);
+  });
+
+  it('登记它的插件的工具都关着时不问，问下一个；还有一个开着就问；拨了马上生效', async () => {
+    let asked = 0;
+    const s = await setup({
+      plugins: {
+        alpha: {
+          apply: (ctx) => {
+            ctx.tools.register(tool('one'));
+            ctx.tools.register(tool('two'));
+            ctx.hooks.address(() => (asked++, { road: '一号路' }));
+          },
+        },
+        // 自己没有工具的照问；别的插件的工具开着没有用
+        beta: knowing(() => ({ road: '二号路' })),
+        gamma: { apply: (ctx) => void ctx.tools.register(tool('three')) },
+      },
+    });
+    const names = ['one', 'two', 'three'];
+    await s.trial.settings.define([
+      ...s.trial.host.settingDefinitions(),
+      ...toolSwitchDefinitions(names.map((name) => ({ name, title: name }))),
+    ]);
+    const turn = (name: string, on: boolean) =>
+      s.trial.settings.update({ [toolSwitchName(name)]: on });
+    const road = async () => (await s.extensions.address(at, live()))?.road;
+
+    await turn('one', false);
+    expect(await road()).toBe('一号路');
+    await turn('two', false);
+    expect(await road()).toBe('二号路');
+    expect(asked).toBe(1);
+    await turn('one', true);
+    expect(await road()).toBe('一号路');
+  });
+
+  it('没查到、给的不是要求的样子、抛错时没有；日志只记错误的种类，不记原文', async () => {
+    let answer: Answer = () => undefined;
+    const s = await setup({ plugins: { alpha: knowing((query) => answer(query)) } });
+    const given = [undefined, null, '一号路', {}, { road: 1 }, { road: ' ' }];
+    for (const value of given) {
+      answer = () => value as AddressResult;
+      expect(await s.extensions.address(at, live())).toBeUndefined();
+    }
+    answer = () => {
+      throw Object.assign(new Error('12.3,45.6 查不了'), { name: 'MapError', kind: 'spent' });
+    };
+    expect(await s.extensions.address(at, live())).toBeUndefined();
+    answer = () => Promise.reject(new TypeError('12.3,45.6'));
+    expect(await s.extensions.address(at, live())).toBeUndefined();
+    answer = () => ({
+      get road(): string {
+        throw new RangeError('12.3,45.6');
+      },
+    });
+    expect(await s.extensions.address(at, live())).toBeUndefined();
+    const logged = s.entries.filter(({ msg }) => msg === 'plugins.address_failed');
+    expect(logged.map(({ fields }) => fields)).toEqual([
+      { plugin: 'alpha', error: 'MapError', kind: 'spent' },
+      { plugin: 'alpha', error: 'TypeError' },
+      { plugin: 'alpha', error: 'RangeError' },
+    ]);
+  });
+
+  it('中止时马上没有，不等插件，之后它抛的错不记；卸载等它做完，这期间不再问', async () => {
+    let fail!: (error: Error) => void;
+    let count = 0;
+    const s = await setup({
+      plugins: {
+        alpha: knowing(() => (count++, new Promise((_resolve, reject) => (fail = reject)))),
+      },
+      drainMs: 2000,
+    });
+    const controller = new AbortController();
+    const asked = s.extensions.address(at, controller.signal);
+    controller.abort();
+    expect(await asked).toBeUndefined();
+    let uninstalled = false;
+    const uninstalling = s.uninstall('alpha').then(() => (uninstalled = true));
+    await sleep(50);
+    expect(uninstalled).toBe(false);
+    expect(await s.extensions.address(at, live())).toBeUndefined();
+    expect(count).toBe(1);
+    fail(new Error('晚了'));
+    await uninstalling;
+    expect(s.entries.map(({ msg }) => msg)).not.toContain('plugins.address_failed');
   });
 });
 

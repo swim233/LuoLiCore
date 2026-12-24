@@ -16,7 +16,7 @@ import { monitorDocClash } from '../monitors/docs.js';
 import { createToolQuota } from '../plugin-tools.js';
 import { checkPlugins } from '../plugins.js';
 import type { PluginSettingDefinition } from '../settings/definitions.js';
-import { pluginSettingDefinitions } from '../settings/plugin-settings.js';
+import { pluginSettingDefinitions, toolEnabledFrom } from '../settings/plugin-settings.js';
 import type { Settings, SettingsApplier, UpdateProblem } from '../settings/settings.js';
 import { createCommandTable, findAfterSettling, type PluginCommands } from './commands.js';
 import {
@@ -670,6 +670,11 @@ export function createPluginHost({
     pluginOf: (install) => install.plugin,
     active: alive,
     ready: (install) => alive(install) && install.ready,
+    enabled: (install) => {
+      const own = tools.filter((record) => record.install === install && record.live);
+      const isOn = toolEnabledFrom(settings());
+      return own.length === 0 || own.some((record) => isOn(record.definition.name));
+    },
     order: () => names(),
     ...(core ? { core } : {}),
     ...(timing.hookMs !== undefined ? { hookMs: timing.hookMs } : {}),

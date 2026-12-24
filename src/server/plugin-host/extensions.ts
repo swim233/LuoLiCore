@@ -8,6 +8,8 @@ import {
   type Task,
 } from '../../core/index.js';
 import type {
+  AddressQuery,
+  AddressResult,
   BeforeReplyContext,
   BeforeReplyResult,
   ConversationOpenEvent,
@@ -23,8 +25,8 @@ import type { ReplyListener, SessionPlugins } from '../sessions.js';
 import { creatorOf } from '../tasks/service.js';
 import { conversationInfo, type CoreAccess } from './core-modules.js';
 
-// 另外三个扩展点（ADR-0030）：回复前的钩子（ctx.hooks.beforeReply）、事件（ctx.on('luoli/…')）、定时器（ctx.timer）。
-// 宿主建它，会话管理、任务服务在发生这些事时调它。插件的回调都经 run：记着正在跑的（卸载、重新安装时宿主先等它们
+// 另外几个扩展点（ADR-0030）：回复前的钩子（ctx.hooks.beforeReply）、坐标查地名（ctx.hooks.address）、事件
+// （ctx.on('luoli/…')）、定时器（ctx.timer）。宿主建它，会话管理、任务服务在发生这些事时调它。插件的回调都经 run：记着正在跑的（卸载、重新安装时宿主先等它们
 // 做完，见 busy），抛错只记日志，带插件名。事件不等插件；回复前的钩子每个最多等 5 秒
 
 /**
@@ -89,6 +91,14 @@ export type HostExtensions = SessionPlugins & {
   /** 任务、监听的事件写进会话以后（任务服务调） */
   eventWritten(task: Task, event: ConversationEvent): void;
   /**
+   * 问插件坐标在什么地方（插件经 ctx.hooks.address 登记的）。没有插件登记、登记的插件的工具都关着、没查到、出错时是
+   * undefined；signal 中止时马上是 undefined，不等插件。不抛错
+   */
+  address(
+    at: Omit<AddressQuery, 'signal'>,
+    signal: AbortSignal,
+  ): Promise<AddressResult | undefined>;
+  /**
    * 核心服务开始退出：回复前的钩子不再问，没到的定时器不再触发，正在 sleep 的以中止结束（插件在最后卸载时才撤掉，
    * 这之间不再有这几样）
    */
@@ -105,6 +115,7 @@ export type PluginExtensions<O> = HostExtensions & {
  * 订阅记在这里，带着是哪一次安装，卸载时由 cordis 的 effect 撤掉）。
  * - ownerOf：调用方的 ctx 属于哪一次安装（不是插件时抛错）；pluginOf：安装的插件名；
  * - active：还装着（卸载一开始就不算）：不再问钩子、不再送事件、不再触发定时器；ready：apply 做完过，钩子只问它们；
+ * - enabled：它的工具还有没有开着的（自己没有工具的也算有）：都关着的不拿坐标去问；
  * - order：插件的次序（几个插件的块照它排）；
  * - core：存储（会话的概况、平台）；不给时会话的概况取不到，钩子不问、事件里平台为空
  */
@@ -114,6 +125,7 @@ export function createExtensions<O extends object>({
   pluginOf,
   active,
   ready,
+  enabled,
   order,
   core,
   hookMs = beforeReplyMs,
@@ -124,6 +136,7 @@ export function createExtensions<O extends object>({
   pluginOf: (owner: O) => string;
   active: (owner: O) => boolean;
   ready: (owner: O) => boolean;
+  enabled: (owner: O) => boolean;
   order: () => readonly string[];
   core?: Promise<CoreAccess>;
   /** 回复前的钩子每个最多等多久（测试里换短的） */
@@ -132,6 +145,7 @@ export function createExtensions<O extends object>({
 }): PluginExtensions<O> {
   const running = new Map<O, Running>();
   const hooks: Array<{ owner: O; handler: Parameters<HookRegistry['beforeReply']>[0] }> = [];
+  const addresses: Array<{ owner: O; handler: Parameters<HookRegistry['address']>[0] }> = [];
   const listeners: Array<{ owner: O; name: EventName; callback: (event: unknown) => unknown }> = [];
   /** 正在 sleep 的：退出时以中止结束 */
   const sleeping = new Set<() => void>();
@@ -223,23 +237,42 @@ export function createExtensions<O extends object>({
     };
   }
 
-  // ─── 回复前的钩子 ───
+  // ─── 回复前的钩子、坐标查地名 ───
+
+  /** 记下一个插件登记的函数，卸载时撤掉 */
+  function register<H>(
+    caller: Context,
+    list: Array<{ owner: O; handler: H }>,
+    handler: H,
+    name: string,
+  ): () => void {
+    if (typeof handler !== 'function') throw new TypeError('handler 须为函数');
+    const entry = { owner: ownerOf(caller), handler };
+    return caller.effect(() => {
+      list.push(entry);
+      return () => {
+        const index = list.indexOf(entry);
+        if (index >= 0) list.splice(index, 1);
+      };
+    }, name);
+  }
+
+  /** 正在运行的插件登记的，照插件的次序；同一个插件照登记的先后（sort 是稳定的） */
+  function inOrder<T extends { owner: O }>(list: readonly T[]): T[] {
+    const rank = new Map(order().map((name, index) => [name, index]));
+    const of = ({ owner }: T) => rank.get(pluginOf(owner)) ?? Infinity;
+    return list.filter(({ owner }) => ready(owner)).sort((a, b) => of(a) - of(b));
+  }
 
   class HooksService extends Service implements HookRegistry {
     constructor(ctx: Context) {
       super(ctx, 'hooks');
     }
     beforeReply(handler: Parameters<HookRegistry['beforeReply']>[0]): () => void {
-      const caller = this.ctx;
-      if (typeof handler !== 'function') throw new TypeError('handler 须为函数');
-      const entry = { owner: ownerOf(caller), handler };
-      return caller.effect(() => {
-        hooks.push(entry);
-        return () => {
-          const index = hooks.indexOf(entry);
-          if (index >= 0) hooks.splice(index, 1);
-        };
-      }, 'hooks.beforeReply');
+      return register(this.ctx, hooks, handler, 'hooks.beforeReply');
+    }
+    address(handler: Parameters<HookRegistry['address']>[0]): () => void {
+      return register(this.ctx, addresses, handler, 'hooks.address');
     }
   }
 
@@ -305,17 +338,11 @@ export function createExtensions<O extends object>({
     abortSignal,
   }: Parameters<HostExtensions['beforeReply']>[0]): Promise<ReplyPreparation> {
     if (closing) return {};
-    const asking = hooks.filter((entry) => ready(entry.owner));
+    const asking = inOrder(hooks);
     if (asking.length === 0) return {};
     const found = await core;
     const conversation = found && (await conversationInfo(found, conversationId));
     if (!conversation) return {};
-    // 照插件的次序；同一个插件照注册的先后（sort 是稳定的）
-    const rank = new Map(order().map((name, index) => [name, index]));
-    asking.sort(
-      (a, b) =>
-        (rank.get(pluginOf(a.owner)) ?? Infinity) - (rank.get(pluginOf(b.owner)) ?? Infinity),
-    );
     const context = frozen({ conversation, cause, tools: [...tools] });
     const fields = { conversationId };
     const answers = await Promise.all(
@@ -333,6 +360,43 @@ export function createExtensions<O extends object>({
       ...(removeTools.length > 0 ? { removeTools } : {}),
       ...(tail.length > 0 ? { tail } : {}),
     };
+  }
+
+  async function address(
+    at: Omit<AddressQuery, 'signal'>,
+    signal: AbortSignal,
+  ): Promise<AddressResult | undefined> {
+    const entry = inOrder(addresses).find(({ owner }) => enabled(owner));
+    if (closing || !entry || signal.aborted) return undefined;
+    const aborted = Promise.withResolvers<undefined>();
+    const stop = () => aborted.resolve(undefined);
+    signal.addEventListener('abort', stop, { once: true });
+    const asked = run(entry.owner, async () => {
+      const query = Object.freeze({ latitude: at.latitude, longitude: at.longitude, signal });
+      // 读 road 也算插件的代码：给的对象可能一读就抛错
+      const road: unknown = ((await entry.handler(query)) as AddressResult | null | undefined)
+        ?.road;
+      return typeof road === 'string' && road.trim() !== '' ? { road } : undefined;
+    });
+    // 不等了以后的出错不管（照样不能成为未处理的 Promise）
+    asked.catch(() => {});
+    try {
+      return await Promise.race([asked, aborted.promise]);
+    } catch (error) {
+      // 原文里可能有坐标，只记错误的种类
+      const { name, kind } = Object(error) as { name?: unknown; kind?: unknown };
+      logger.warn(
+        {
+          plugin: pluginOf(entry.owner),
+          error: String(name),
+          ...(typeof kind === 'string' ? { kind } : {}),
+        },
+        'plugins.address_failed',
+      );
+      return undefined;
+    } finally {
+      signal.removeEventListener('abort', stop);
+    }
   }
 
   // ─── 回复结束 ───
@@ -521,6 +585,7 @@ export function createExtensions<O extends object>({
       for (const abort of [...sleeping]) abort();
     },
     beforeReply,
+    address,
     replyListener,
     messageAdded(conversationId, message) {
       if (!hasListeners(pluginEvents.message)) return;

@@ -21,6 +21,7 @@ import type { ServiceDefinition } from '../../plugin-api.js';
 import { createHistoryIndex, type HistoryIndex } from '../history/indexer.js';
 import { openSearchDb } from '../history/search-db.js';
 import type { LocationDb } from '../location/location-db.js';
+import type { AddressSource } from '../location/service.js';
 import { declarePlugin } from '../plugin-host/declaration.js';
 import { formatShort } from '../tasks/schedule.js';
 import {
@@ -165,6 +166,7 @@ export async function setup({
   platform = 'web',
   conversationId,
   locationDb,
+  address,
 }: {
   model: MockLanguageModelV4;
   tools?: ToolDefinition[];
@@ -182,6 +184,7 @@ export async function setup({
   platform?: string;
   conversationId?: string;
   locationDb?: LocationDb;
+  address?: AddressSource;
 }) {
   const dir = mkdtempSync(join(tmpdir(), 'luoli-worker-'));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -214,6 +217,7 @@ export async function setup({
     ...(workersDb ? { workersDb } : {}),
     ...(webDbPath ? { webDbPath } : {}),
     ...(locationDb ? { locationDb } : {}),
+    ...(address ? { address } : {}),
   });
   cleanups.push(() => service.gists?.close());
   cleanups.push(() => service.sessions!.close(0, 300));

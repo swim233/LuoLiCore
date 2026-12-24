@@ -364,6 +364,7 @@ function ToolSecretRow({ item, probeFor }: { item: SettingItem; probeFor: string
       dataKey={name}
       wide
       label={label}
+      desc={item.desc}
       foot={fileNote(item)}
       state={set ? <Tag>已设置</Tag> : <Tag>未设置</Tag>}
       error={c.errors[name]}
