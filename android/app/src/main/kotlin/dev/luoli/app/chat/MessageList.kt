@@ -85,29 +85,30 @@ fun MessageList(
     val items = thread?.messages.orEmpty()
     val outgoing = chat.outgoing.toList()
     val empty = items.isEmpty() && outgoing.isEmpty()
-    if (!chat.entered || chat.id != null && empty && thread?.error == null && thread?.loading != false) return Waiting()
-    if (chat.id != null && empty) return Hollow(thread?.error)
+    val middle = Modifier.middle(statusBar + 68.dp, control, keyboard)
+    if (!chat.entered || chat.id != null && empty && thread?.error == null && thread?.loading != false) return Waiting(middle)
+    if (chat.id != null && empty) return Hollow(thread?.error, chat::refresh, middle)
     // 新对话的空页：发出第一句时往上飘走。
     val fresh = remember { empty }
     val gone = remember { Animatable(0f) }
     LaunchedEffect(empty) { if (!empty) gone.animateTo(1f, tween(260, easing = EaseIn)) }
     if (fresh && gone.value < 1f) Hollow(
-        null,
+        null, {},
         Modifier.graphicsLayer {
             alpha = 1f - gone.value
             translationY = -40.dp.toPx() * gone.value
             scaleX = 1f - .1f * gone.value
             scaleY = scaleX
-        },
+        }.then(middle),
     )
     if (empty) return
-    if (chat.scroll == null && !chat.reached && outgoing.isEmpty()) return Waiting()
+    if (chat.scroll == null && !chat.reached && outgoing.isEmpty()) return Waiting(middle)
 
     val rows = remember(items, live, outgoing, chat.readSeq) { chatRows(chat.kind, items, live, outgoing, chat.readSeq, clock.now(), zone) }
     val density = LocalDensity.current
     val scroll = chat.scroll ?: with(density) {
         // 第 0 项是顶上给键盘让的空，所以都多一。分隔线停在标题栏下面一点，上面留半条旧的，看得出接着哪里。
-        val cut = rows.indexOf(ChatRow.Cut)
+        val cut = rows.indexOfFirst { it is ChatRow.Cut }
         val state = if (cut >= 0 && !chat.stick) LazyListState(cut + 1, -28.dp.roundToPx()) else LazyListState(rows.size, FAR)
         state.also { chat.scroll = it }
     }
@@ -160,12 +161,13 @@ fun MessageList(
                 when (row) {
                     is ChatRow.Day -> DayRow(row.text)
                     is ChatRow.Note -> NoteRow(row.text)
-                    ChatRow.Cut -> CutRow()
+                    is ChatRow.Cut -> CutRow()
                     is ChatRow.Said -> SaidRow(row, group, chat, zone, onOpen)
                     is ChatRow.Hers -> HersRow(row, group, chat, zone, onRetry = chat::retry, onOpen)
                 }
             }
         }
+        chat.late?.let { late -> item("tail") { Box(Modifier.padding(top = 12.dp)) { TailRow(late.failed, chat::refresh) } } }
     }
     val unread = unreadAfter(rows, chat.kind, chat.seen)
     val far by remember(scroll, height) { derivedStateOf { scroll.distanceToEnd() > with(density) { height.toPx() } / 3 } }
@@ -191,6 +193,7 @@ fun MessageList(
 /**
  * 取到更早的一批以后，眼前的消息留在原地。列表自己认最上面露着的那一项，两种时候认不对：露着的是顶上那个空、或者日期挪到了
  * 更早的消息前面；露着的是原来最早的那条，它并进了前面同一个人的话里，名字没了，自己矮了一截。这时改认它下面的一条。
+ * 露着的正好是「以下是新消息」，而它挪到了别处，也一样。
  */
 @Composable
 private fun KeepPlace(scroll: LazyListState, rows: List<ChatRow>) {
@@ -198,13 +201,15 @@ private fun KeepPlace(scroll: LazyListState, rows: List<ChatRow>) {
     val before = remember(scroll) { mutableStateOf(oldest) }
     SideEffect {
         val was = before.value
-        if (was == oldest) return@SideEffect
+        val shown = scroll.layoutInfo.visibleItemsInfo
+        val lead = shown.firstOrNull { it.index == scroll.firstVisibleItemIndex }?.key as String?
+        val moved = lead != null && lead.startsWith("cut:") && rows.none { it.key == lead }
+        if (was == oldest && !moved) return@SideEffect
         before.value = oldest
         val places = rows.withIndex().associate { (i, row) -> row.key to i + 1 }
-        val shown = scroll.layoutInfo.visibleItemsInfo
         val top = shown.firstOrNull()?.key
-        if (top != was && top in places) return@SideEffect
-        val here = shown.filter { it.key in places }
+        if (!moved && top != was && top in places) return@SideEffect
+        val here = shown.filter { it.key in places && (!moved || it.index > scroll.firstVisibleItemIndex) }
         val held = here.firstOrNull { it.key != was } ?: here.firstOrNull() ?: return@SideEffect
         scroll.requestScrollToItem(places.getValue(held.key as String), -held.offset)
     }
@@ -223,7 +228,7 @@ private fun Rest(chat: ChatState, scroll: LazyListState, morph: Morph, seqs: () 
             if (chat.stick || !chat.watched || chat.owed || !morph.resting || !morph.opening || scroll.isScrollInProgress) return@snapshotFlow false
             // 画着的是最新的：手上换了一批、还在往前取的时候，画着的是旧的，底下也是旧的底下。没有序号的是还在进行的回复、刚发出的，本来就在最后。
             val last = scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.let { seqs()[it.key] } ?: return@snapshotFlow false
-            scroll.distanceToEnd() <= room && (last == 0 || last >= (chat.thread?.messages?.lastOrNull()?.seq ?: 0))
+            scroll.distanceToEnd() <= room && (last == 0 || last >= (chat.thread?.messages?.lastSeq() ?: 0))
         }.collectLatest { still ->
             if (!still) return@collectLatest
             delay(250)
@@ -281,6 +286,7 @@ private val ChatRow.seq
     get() = when (this) {
         is ChatRow.Said -> seq
         is ChatRow.Hers -> seq
+        is ChatRow.Note -> seq
         else -> null
     }
 
@@ -310,25 +316,41 @@ private fun JumpDown(on: Boolean, unread: Int, modifier: Modifier, onClick: () -
     }
 }
 
+/**
+ * 停在标题栏（下缘 [top]）和输入框（占着底下 [bottom]）之间剩下那块地方的正中。
+ * 外面整块已经被键盘推上去了，这里放回来一半。太矮放不下时贴着标题栏，不压到它下面
+ */
+private fun Modifier.middle(top: Dp, bottom: Dp, keyboard: () -> Float) = layout { measurable, constraints ->
+    val content = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+    val spare = constraints.maxHeight - top.roundToPx() - bottom.roundToPx() - content.height
+    layout(constraints.maxWidth, constraints.maxHeight) {
+        content.placeWithLayer((constraints.maxWidth - content.width) / 2, top.roundToPx()) {
+            val pushed = keyboard()
+            translationY = pushed + ((spare - pushed) / 2).coerceAtLeast(0f)
+        }
+    }
+}
+
 /** 还没取到时：很快就到的不闪一下字 */
 @Composable
-private fun Waiting() {
+private fun Waiting(modifier: Modifier) {
     var late by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         delay(400)
         late = true
     }
-    if (late) Box(Modifier.fillMaxSize(), Alignment.Center) { Line("加载中…", Type.small, Ink.third) }
+    if (late) Box(modifier) { Line("加载中…", Type.small, Ink.third) }
 }
 
 /** 一句话都没有时 */
 @Composable
-private fun Hollow(error: String?, modifier: Modifier = Modifier) {
+private fun Hollow(error: String?, onRetry: () -> Unit, modifier: Modifier) {
     Column(
-        modifier.fillMaxSize().padding(bottom = 40.dp).semantics { contentDescription = "尚无消息" },
-        Arrangement.spacedBy(14.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
+        modifier.semantics { contentDescription = "尚无消息" },
+        Arrangement.spacedBy(14.dp), Alignment.CenterHorizontally,
     ) {
         if (error == null) Glyph(Icons.moon, 52.dp, Color(0xFF8F99D8))
         Line(if (error != null) "消息读取失败：$error" else "尚无消息", Type.second, if (error == null) Ink.third else Ink.warn)
+        if (error != null) RetryButton(onRetry)
     }
 }

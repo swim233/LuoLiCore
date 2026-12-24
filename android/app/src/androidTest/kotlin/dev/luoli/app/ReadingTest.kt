@@ -1,6 +1,8 @@
 package dev.luoli.app
 
+import android.view.WindowInsets
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -8,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import kotlin.math.abs
@@ -111,6 +114,47 @@ class ReadingTest : OnFakes() {
         ui.onNodeWithText("新来的第 5 条").assertIsDisplayed()
         assertEquals(0, unread("market"))
     }
+
+    @Test fun 最后一条是灰字_看到它就标到它() {
+        readAll("market")
+        val seq = repo.note("market", "提醒触发 · 收摊")
+        calm()
+        ui.onNodeWithText("提醒触发 · 收摊").assertIsDisplayed()
+        assertEquals(seq, repo.conversations.value!!.first { it.id == "market" }.readSeq)
+    }
+
+    @Test fun 新消息的线在标题栏下缘时去了后台_来了新的_回来眼前的不动() {
+        readAll("market")
+        leave()
+        repo.arrive("market", 30)
+        ui.waitForIdle()
+        open("market")
+        calm()
+        // 线压在标题栏的下边上：列表这时拿它当最上面的一项
+        val edge = ui.activity.window.decorView.rootWindowInsets.getInsets(WindowInsets.Type.statusBars()).top + dp(72f)
+        val far = texts("以下是新消息").first().positionInRoot.y - edge + dp(4f)
+        ui.onNodeWithTag("messages").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, far) }
+        calm()
+        assertEquals("线压在下缘上", edge - dp(4f), texts("以下是新消息").first().positionInRoot.y, dp(2f))
+        val before = texts("新来的第 5 条").first().positionInRoot.y
+        away { repo.arrive("market", 30) }
+        assertEquals(before, texts("新来的第 5 条").first().positionInRoot.y, dp(1f))
+    }
+
+    @Test fun 读屏软件往上翻了_来了新的不拉回底下() {
+        readAll("market")
+        ui.onNodeWithTag("messages").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -dp(300f)) }
+        calm()
+        val at = arrivedOr("所以摊位费是交现金还是转账")
+        repo.arrive("market", 3)
+        calm()
+        assertEquals(at, arrivedOr("所以摊位费是交现金还是转账"))
+        assertEquals(3, unread("market"))
+        assertTrue(jump)
+    }
+
+    /** 这一句在屏幕哪里；不在屏幕上时为空 */
+    private fun arrivedOr(text: String) = texts(text).firstOrNull()?.positionInRoot?.y
 
     @Test fun 开着大图时来的不算已读_也不追底() {
         open("cat")

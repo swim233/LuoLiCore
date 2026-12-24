@@ -1,5 +1,9 @@
 package dev.luoli.app
 
+import android.os.SystemClock
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
@@ -11,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -25,29 +30,36 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import coil3.ImageLoader
 import dev.luoli.app.chat.ChatHead
 import dev.luoli.app.chat.ChatState
 import dev.luoli.app.chat.ChatWindow
 import dev.luoli.app.chat.Chats
 import dev.luoli.app.chat.Opened
 import dev.luoli.app.chat.Viewer
+import dev.luoli.app.core.LocalImages
+import dev.luoli.app.core.Pictures
+import dev.luoli.app.core.MAX_PICTURES
 import dev.luoli.app.list.LIST_TOP
 import dev.luoli.app.list.ListScreen
 import dev.luoli.app.list.ListState
 import dev.luoli.app.list.Mood
 import dev.luoli.app.list.RowContent
 import dev.luoli.app.list.RowStyle
-import dev.luoli.app.list.WARN_HEIGHT
 import dev.luoli.app.list.shownConversations
+import dev.luoli.app.login.Flight
+import dev.luoli.app.login.LoginGate
 import dev.luoli.app.morph.Geometry
 import dev.luoli.app.morph.Morph
 import dev.luoli.app.morph.MorphBack
 import dev.luoli.app.morph.RowBox
+import dev.luoli.app.settings.SettingsScreen
 import dev.luoli.app.ui.Ink
 import dev.luoli.app.ui.LocalClock
 import dev.luoli.app.ui.LuoliTheme
@@ -57,46 +69,62 @@ import dev.luoli.data.Conversation
 import dev.luoli.data.Kind
 import dev.luoli.data.Link
 import dev.luoli.data.LiveReply
-import dev.luoli.data.LocalImage
 import dev.luoli.data.LuoliRepository
 import dev.luoli.data.Phase
 import java.time.ZoneId
 import kotlin.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** 界面要的外面的东西 */
 class AppDeps(
-    val repo: LuoliRepository,
-    /** 置顶的会话：只在这台手机上记着，核心服务不知道 */
-    val pinned: Set<String>,
+    /** 没有配置核心服务的地址时为空 */
+    val repo: LuoliRepository?,
+    val pictures: Pictures,
+    /** 连的是哪个地址，只用来显示 */
+    val address: String,
+    /** 置顶的会话：只在这台手机上记着，核心服务不知道。app 里还没有地方改 */
+    val pinned: Set<String> = emptySet(),
     val clock: Clock = Clock.System,
-    val pickImage: suspend () -> LocalImage? = { null },
-)
+    /** 开机到现在过了多久，睡着的时候也算。改手机的时间不影响它 */
+    val uptime: () -> Duration = { SystemClock.elapsedRealtime().milliseconds },
+) {
+    val images: ImageLoader get() = pictures.loader
+}
 
 /** 开发版从外面拨的几样，见 dev/DevSwitches.kt */
-data class Stage(val open: String? = null, val hold: Float? = null, val warning: String? = null, val statusBar: Int? = null)
+data class Stage(val open: String? = null, val hold: Float? = null, val statusBar: Int? = null)
 
 @Composable
-fun LuoliApp(deps: AppDeps, stage: Stage = Stage(), onSettings: () -> Unit = {}) = LuoliTheme {
-    CompositionLocalProvider(LocalClock provides deps.clock) {
+fun LuoliApp(deps: AppDeps, stage: Stage = Stage()) = LuoliTheme {
+    CompositionLocalProvider(LocalClock provides deps.clock, LocalImages provides deps.images) {
         BoxWithConstraints(Modifier.fillMaxSize().background(Ink.page)) {
-            Screens(deps, stage, maxWidth.value, maxHeight.value, onSettings)
+            val flight = remember { Flight() }
+            val repo = deps.repo ?: return@BoxWithConstraints LoginGate(null, null, deps.uptime, flight, maxHeight)
+            val link by repo.link.collectAsState()
+            val out = link as? Link.SignedOut
+            // 读出存着的登录只要一眨眼，先只画底。退出登录就整个离开：写了一半的字、待发的图、开着的会话跟着没了。
+            if (out == null && link != Link.Starting) Screens(deps, repo, link, stage, flight, maxWidth.value, maxHeight.value)
+            // 登录成功以后登录页还留一会儿，等月牙和名字飞到标题栏
+            if (out != null || flight.on) LoginGate(repo, out, deps.uptime, flight, maxHeight)
+            SideEffect { if (out != null) flight.ready() }
+            LaunchedEffect(out == null) { if (out == null && flight.on) flight.go() }
         }
     }
 }
 
 @Composable
-private fun Screens(deps: AppDeps, stage: Stage, width: Float, height: Float, onSettings: () -> Unit) {
+private fun Screens(deps: AppDeps, repo: LuoliRepository, link: Link, stage: Stage, flight: Flight, width: Float, height: Float) {
     val density = LocalDensity.current
     val focus = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     val zone = remember { ZoneId.systemDefault() }
     val style = RowStyle.Lines
 
-    val all by deps.repo.conversations.collectAsState()
-    val live by deps.repo.live.collectAsState()
-    val link by deps.repo.link.collectAsState()
+    val all by repo.conversations.collectAsState()
+    val live by repo.live.collectAsState()
     val list = remember { ListState() }
     val rows = all?.let { conversations ->
         val shown = shownConversations(conversations, deps.pinned, list.kind, list.query.text.toString())
@@ -111,7 +139,7 @@ private fun Screens(deps: AppDeps, stage: Stage, width: Float, height: Float, on
     val keyboard = remember(ime, density, bars) { { (ime.getBottom(density) - bars).coerceAtLeast(0).toFloat() } }
 
     // ---- 正开着的对话 ----
-    val chats = rememberSaveable(saver = remember { Chats.saver(deps.repo, scope, deps.clock) }) { Chats(deps.repo, scope, deps.clock) }
+    val chats = rememberSaveable(saver = remember { Chats.saver(repo, scope, deps.clock) }) { Chats(repo, scope, deps.clock) }
     val chat = chats.open
     fun rowOf(state: ChatState?) = state?.id?.let { id -> all?.firstOrNull { it.id == id } }
     val conversation = rowOf(chat)
@@ -136,8 +164,8 @@ private fun Screens(deps: AppDeps, stage: Stage, width: Float, height: Float, on
     val anchor by rememberUpdatedState {
         val at = rows?.indexOfFirst { it.conversation.id == chats.open?.id } ?: -1
         if (at < 0) dockBox(width, height - bottomGap.value - 4f) else {
-            val scroll = bringIntoView(list, style, at, stage.warning != null, height, bottomGap.value, density)
-            rowBox(style, width, statusBar.value + LIST_TOP.value + contentTop(style, at, stage.warning != null) - scroll)
+            val scroll = bringIntoView(list, style, at, height, bottomGap.value, density)
+            rowBox(style, width, statusBar.value + LIST_TOP.value + at * style.pitch.value - scroll)
         }
     }
     val closed by rememberUpdatedState {
@@ -191,15 +219,22 @@ private fun Screens(deps: AppDeps, stage: Stage, width: Float, height: Float, on
         stage.hold?.let(morph::hold)
     }
 
+    // 系统的选图界面，不要存储权限。选的途中 app 可能被系统收走，回来时交给那时开着的会话。
+    val album = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_PICTURES)) { chosen ->
+        chats.open?.attach(chosen.map { uri -> suspend { deps.pictures.pick(uri) } })
+    }
+    var settings by remember { mutableStateOf(false) }
+    val slide = remember { Morph(scope, start = dockBox(width, height), opened = false, anchor = { dockBox(width, height) }, onLeave = {}, onClosed = { settings = false }) }
+
     ListScreen(
-        list, rows, mood(link, live, all), stage.warning, style, away = chat?.id, statusBar, bottomGap, keyboard,
-        onOpen = open, onNew = { enter(chats.of(null, Kind.WEB, null), null) }, onSettings = onSettings, onWarning = {},
+        list, rows, mood(link, live, all), style, away = chat?.id, statusBar, bottomGap, keyboard,
+        onOpen = open, onNew = { enter(chats.of(null, Kind.WEB, null), null) }, onSettings = { settings = true; slide.prepare() }, flight,
         Modifier.graphicsLayer {
-            if (chats.open == null) return@graphicsLayer
-            alpha = Geometry.listAlpha(morph.p)
-            scaleX = Geometry.listScale(morph.p)
+            val p = if (settings) slide.p else if (chats.open != null) morph.p else return@graphicsLayer
+            alpha = Geometry.listAlpha(p)
+            scaleX = Geometry.listScale(p)
             scaleY = scaleX
-        },
+        }.then(if (settings) Modifier.clearAndSetSemantics {} else Modifier), // 被设置盖着，读屏软件也不念
     )
     chat?.let { shown ->
         key(shown) {
@@ -207,13 +242,16 @@ private fun Screens(deps: AppDeps, stage: Stage, width: Float, height: Float, on
             ChatWindow(
                 shown, head, rows?.firstOrNull { it.conversation.id == shown.id }, live[shown.id], morph, style,
                 width.dp, height.dp, statusBar, bottomGap, keyboard,
-                onPicture = { from -> scope.launch { deps.pickImage()?.let { shown.send(listOf(it), from) } } }, onOpen = { cover { picture = it } },
+                onPicture = { album.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, onOpen = { cover { picture = it } },
                 holding = stage.hold != null,
             )
         }
     }
     MorphBack(morph, enabled = chat != null && morph.opening && picture == null)
     picture?.let { opened -> Viewer(opened, with(density) { width.dp.toPx() }, with(density) { height.dp.toPx() }) { cover { picture = null } } }
+
+    if (settings) SettingsScreen(deps.address, BuildConfig.VERSION_NAME, statusBar, slide, onLogout = { scope.launch { repo.logout() } })
+    MorphBack(slide, enabled = settings && slide.opening)
 }
 
 /** 标题后面那一句。连不上时先说连不上 */
@@ -221,7 +259,7 @@ private fun mood(link: Link, live: Map<String, LiveReply>, all: List<Conversatio
     when (link) {
         is Link.Offline -> return Mood("连接中断", alert = true)
         Link.Connecting -> return Mood("连接中")
-        Link.Online, Link.SignedOut -> {}
+        Link.Online, Link.Starting, is Link.SignedOut -> {}
     }
     val (id, reply) = live.entries.firstOrNull { it.value.phase != Phase.FAILED } ?: return Mood("空闲")
     val title = all?.firstOrNull { it.id == id }?.title
@@ -230,19 +268,12 @@ private fun mood(link: Link, live: Map<String, LiveReply>, all: List<Conversatio
 
 // ---- 一行在屏幕哪里 ----
 
-private fun contentTop(style: RowStyle, index: Int, warning: Boolean) =
-    index * style.pitch.value + if (warning) WARN_HEIGHT.value + style.gap.value else 0f
-
 /** 列表滚了多远（dp）。那一行被标题栏或搜索框盖住时，先滚出来 */
-private fun bringIntoView(list: ListState, style: RowStyle, index: Int, warning: Boolean, height: Float, bottomGap: Float, density: Density): Float {
+private fun bringIntoView(list: ListState, style: RowStyle, index: Int, height: Float, bottomGap: Float, density: Density): Float {
     val state = list.scroll
-    fun scrolled(): Float {
-        val first = state.firstVisibleItemIndex
-        val before = if (first == 0) 0f else contentTop(style, if (warning) first - 1 else first, warning)
-        return before + state.firstVisibleItemScrollOffset / density.density
-    }
+    fun scrolled() = state.firstVisibleItemIndex * style.pitch.value + state.firstVisibleItemScrollOffset / density.density
     val now = scrolled()
-    val y = contentTop(style, index, warning) - now
+    val y = index * style.pitch.value - now
     val room = height - state.layoutInfo.beforeContentPadding / density.density - bottomGap - 72f - style.height.value
     val delta = if (y < 0f) y else if (y > room) y - room else return now
     state.dispatchRawDelta(delta * density.density)

@@ -51,6 +51,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.luoli.app.login.Flight
+import dev.luoli.app.login.landing
 import dev.luoli.app.ui.Glyph
 import dev.luoli.app.ui.HER
 import dev.luoli.app.ui.HerMark
@@ -61,7 +63,6 @@ import dev.luoli.app.ui.Line
 import dev.luoli.app.ui.Springs
 import dev.luoli.app.ui.Type
 import dev.luoli.app.ui.control
-import dev.luoli.app.ui.face
 import dev.luoli.app.ui.kindName
 import dev.luoli.app.ui.reach
 import dev.luoli.app.ui.tap
@@ -80,7 +81,6 @@ data class Mood(val text: String, val busy: Boolean = false, val alert: Boolean 
 
 /** 列表上边、下边被标题栏和搜索框盖住的 */
 val LIST_TOP = 104.dp
-val WARN_HEIGHT = 60.dp
 
 @Composable
 fun ListScreen(
@@ -88,8 +88,6 @@ fun ListScreen(
     /** 还没取到时为空 */
     rows: List<RowContent>?,
     mood: Mood,
-    /** 位置上报中断时的那一句 */
-    warning: String?,
     style: RowStyle,
     /** 正长成对话的那一行，在这里不画 */
     away: String?,
@@ -100,33 +98,33 @@ fun ListScreen(
     onOpen: (String) -> Unit,
     onNew: () -> Unit,
     onSettings: () -> Unit,
-    onWarning: () -> Unit,
+    /** 登录成功时，标题里的月牙和名字是从登录页飞过来的 */
+    flight: Flight,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier.fillMaxSize().background(Ink.page)) {
-        Rows(state, rows, warning, style, away, statusBar, bottomGap, onOpen, onWarning)
+        Rows(state, rows, style, away, statusBar, bottomGap, onOpen)
         if (rows != null && rows.isEmpty()) {
             val searching = state.kind != null || state.query.text.isNotBlank()
             Line(if (searching) "未找到会话" else "尚无会话", Type.second, Ink.third, Modifier.align(Alignment.TopCenter).padding(top = statusBar + LIST_TOP + 80.dp))
         }
-        Header(state, mood, statusBar, onSettings)
+        Header(state, mood, statusBar, onSettings, flight)
         Dock(state, bottomGap, keyboard, onNew, Modifier.align(Alignment.BottomCenter))
     }
 }
 
 @Composable
 private fun Rows(
-    state: ListState, rows: List<RowContent>?, warning: String?, style: RowStyle, away: String?,
-    statusBar: Dp, bottomGap: Dp, onOpen: (String) -> Unit, onWarning: () -> Unit,
+    state: ListState, rows: List<RowContent>?, style: RowStyle, away: String?,
+    statusBar: Dp, bottomGap: Dp, onOpen: (String) -> Unit,
 ) {
     if (rows == null) return Skeleton(style, statusBar)
     // 停在最上面时一直停在最上面：别的会话挪到第一行，不把它藏到屏幕外面去。
     val first = rows.firstOrNull()?.conversation?.id
-    val shown = remember { mutableStateOf(first to (warning != null)) }
+    val shown = remember { mutableStateOf(first) }
     SideEffect {
-        val now = first to (warning != null)
-        if (shown.value != now && state.scroll.firstVisibleItemIndex == 0 && state.scroll.firstVisibleItemScrollOffset == 0) state.scroll.requestScrollToItem(0)
-        shown.value = now
+        if (shown.value != first && state.scroll.firstVisibleItemIndex == 0 && state.scroll.firstVisibleItemScrollOffset == 0) state.scroll.requestScrollToItem(0)
+        shown.value = first
     }
     // 换分类、搜索以后新露出来的行往上浮一下；滚动时进来的不浮。
     val ids = remember(rows) { rows.mapTo(HashSet()) { it.conversation.id } }
@@ -140,9 +138,6 @@ private fun Rows(
         contentPadding = PaddingValues(top = statusBar + LIST_TOP, bottom = bottomGap + 84.dp),
         verticalArrangement = Arrangement.spacedBy(style.gap),
     ) {
-        if (warning != null) item("warning") {
-            Warning(warning, onWarning, Modifier.animateItem(placementSpec = Springs.slide))
-        }
         items(rows, key = { it.conversation.id }) { row ->
             val id = row.conversation.id
             val rise = remember { Animatable(if (id in known) 0f else 14f) }
@@ -179,32 +174,14 @@ private fun Skeleton(style: RowStyle, statusBar: Dp) {
 }
 
 @Composable
-private fun Warning(text: String, onClick: () -> Unit, modifier: Modifier) {
-    Box(modifier.fillMaxWidth().height(WARN_HEIGHT).padding(horizontal = 12.dp)) {
-        Row(
-            Modifier.fillMaxWidth().height(48.dp)
-                .face(WARN_BACK, 16.dp, lit = Ink.warn.copy(alpha = .18f), rim = Ink.warn.copy(alpha = .18f))
-                .tap(pressed = Ink.warn.copy(alpha = .1f), radius = 16.dp, onClick = onClick).padding(horizontal = 14.dp),
-            Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
-        ) {
-            Glyph(Icons.place, 20.dp, Ink.warn)
-            Line(text, Type.second, Ink.warn, Modifier.weight(1f))
-            Glyph(Icons.chevron, 20.dp, Ink.warn)
-        }
-    }
-}
-
-private val WARN_BACK = Color(0xFF1F1C1A)
-
-@Composable
-private fun Header(state: ListState, mood: Mood, statusBar: Dp, onSettings: () -> Unit) {
+private fun Header(state: ListState, mood: Mood, statusBar: Dp, onSettings: () -> Unit, flight: Flight) {
     Box(Modifier.fillMaxWidth().height(statusBar + 118.dp).background(Brush.verticalGradient(0f to Ink.top, .86f to Ink.top, 1f to Color.Transparent))) {
         Row(
             Modifier.padding(start = 20.dp, top = statusBar, end = 10.dp).fillMaxWidth().height(56.dp),
             Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(22.dp)) { HerMark(mood.busy, 22.dp) }
-            Text(HER, color = Ink.text, style = Type.page)
+            Box(Modifier.size(22.dp).landing(flight, flight.mark)) { HerMark(mood.busy, 22.dp) }
+            Text(HER, Modifier.landing(flight, flight.name), color = Ink.text, style = Type.page)
             val color = if (mood.alert) Ink.warn else if (mood.busy) Ink.accentText else Ink.third
             Line(mood.text, Type.second.copy(fontSize = Type.second.fontSize * .93f), color, Modifier.weight(1f).padding(top = 3.dp).testTag("mood"))
             IconButton(Icons.settings, "设置", onClick = onSettings)

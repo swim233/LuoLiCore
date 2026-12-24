@@ -1,5 +1,7 @@
 package dev.luoli.data
 
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.FilterOutputStream
 import java.net.InetAddress
 import java.net.Socket
@@ -77,6 +79,7 @@ class FakeCore : Dispatcher(), AutoCloseable {
     fun gate() = Gate().also { gates += it }
 
     @Volatile var token = "token-1"
+    @Volatile var passwordSet = true
     private val rows = LinkedHashMap<String, JsonObject>()
     private val messages = HashMap<String, MutableList<JsonObject>>()
     private val segments = HashMap<String, List<JsonObject>>()
@@ -203,6 +206,7 @@ class FakeCore : Dispatcher(), AutoCloseable {
         val call = "${request.method} $path"
         calls += call to request
         override(call, request)?.let { return it }
+        if (call == "GET /api/auth") return answer(obj("loggedIn" to false, "passwordSet" to passwordSet, "passkeyAvailable" to false, "passkeyAdded" to false))
         if (call == "POST /api/auth/login") {
             val right = request.json().text("password") == PASSWORD
             return if (right) MockResponse.Builder().code(204).addHeader("Set-Cookie", cookie(token)).build()
@@ -342,6 +346,16 @@ class WatchedSockets : SocketFactory() {
     override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int) = throw UnsupportedOperationException()
 }
 
+/** 开过的连接都记着 */
+class CountedSockets : SocketFactory() {
+    val all = CopyOnWriteArrayList<Socket>()
+    override fun createSocket(): Socket = Socket().also { all += it }
+    override fun createSocket(host: String?, port: Int) = throw UnsupportedOperationException()
+    override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int) = throw UnsupportedOperationException()
+    override fun createSocket(host: InetAddress?, port: Int) = throw UnsupportedOperationException()
+    override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int) = throw UnsupportedOperationException()
+}
+
 fun stage(signedIn: Boolean = true, run: suspend Stage.() -> Unit) {
     val stage = Stage(signedIn)
     stage.core.web.start()
@@ -352,6 +366,13 @@ fun stage(signedIn: Boolean = true, run: suspend Stage.() -> Unit) {
         stage.core.close()
     }
 }
+
+/** 手机上的一张图，内容就是这几个字 */
+fun picture(text: String, mediaType: String = "image/webp") =
+    LocalImage(File.createTempFile("luoli", null).apply { deleteOnExit(); writeText(text) }, mediaType)
+
+/** 取一张图，拿到整个内容 */
+suspend fun LuoliRepository.image(url: String): Result<ByteArray> = ByteArrayOutputStream().let { into -> image(url, into).map { into.toByteArray() } }
 
 /** 等到成立为止 */
 suspend fun <T> Flow<T>.until(check: (T) -> Boolean): T = withTimeout(5.seconds) { first(check) }

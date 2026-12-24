@@ -14,10 +14,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.geometry.Offset
+import dev.luoli.app.core.MAX_PICTURES
+import dev.luoli.app.core.Picked
 import dev.luoli.data.Conversation
 import dev.luoli.data.Kind
+import dev.luoli.data.Latest
 import dev.luoli.data.Link
-import dev.luoli.data.LocalImage
 import dev.luoli.data.LuoliRepository
 import dev.luoli.data.Phase
 import dev.luoli.data.Thread
@@ -25,12 +27,24 @@ import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+
+private const val TOO_MANY = "一条消息最多 $MAX_PICTURES 张图片"
+
+/** 最底下的一行。[failed] 为空是还在等 */
+data class Late(val failed: String?)
+
+/** 待发的一张图。还没读好时 [image] 为空 */
+class Pending(val key: Int) {
+    var image by mutableStateOf<Picked.Ready?>(null)
+}
 
 /**
  * 一个会话在界面上记着的东西：写了一半的字、滚到哪、展开了哪些、刚发出的几句。
@@ -52,6 +66,8 @@ class ChatState(
     var kept by mutableStateOf<Thread?>(null)
         private set
     val draft = TextFieldState(written)
+    /** 待发的图，跟着下一句一起发 */
+    val pictures = mutableStateListOf<Pending>()
     val outgoing = mutableStateListOf<Outgoing>()
     /** 新对话的第一句还没被收下时不能再发，否则会另建一个会话 */
     var creating by mutableStateOf(false)
@@ -83,6 +99,17 @@ class ChatState(
     /** 看得见：app 在前台，没有开着大图。看不见时来的不算看过，也不追 */
     var watched by mutableStateOf(true)
         private set
+    private var link by mutableStateOf(repo.link.value)
+    /** 最新的一批等久了还没到、或者取不到：画在最底下的一行 */
+    var late by mutableStateOf<Late?>(null)
+        private set
+    private val lateNow: Late?
+        get() = when (val latest = thread?.latest) {
+            is Latest.Failed -> Late(latest.message)
+            Latest.Loading -> Late(null)
+            else -> Late("无法连接核心服务").takeIf { link is Link.Offline }
+        }
+
     /** 会话列表里的这一行 */
     private var listed by mutableStateOf<Conversation?>(null)
     /** 列表上说有没看过的，手上却一条也没有：最新的一批还没取到。这时手上的最后一条不是真的最底下 */
@@ -101,7 +128,10 @@ class ChatState(
     private var catching: Job? = null
 
     private var leftAt: Instant? = null
+    /** 是新对话，还没建成就关掉了 */
+    private var gone = false
     private var sent = 0
+    private var marks = 0
 
     /** 打开时停在哪：离开以后没有新的就还在原处；有未读的停在「以下是新消息」，否则在最底下 */
     fun enter(conversation: Conversation?, watched: Boolean) {
@@ -128,8 +158,14 @@ class ChatState(
     fun leave(conversation: Conversation?) {
         leftAt = conversation?.lastAt
         catching?.cancel()
+        late = null
         // 已经收下的以后照历史画。留着的话，历史换过、找不到它时会当成还没发出去。
         outgoing.removeAll { it.seq != null }
+        // 新对话关掉就回不来了
+        if (id == null) {
+            gone = true
+            pictures.toList().forEach(::remove)
+        }
     }
 
     suspend fun follow() = coroutineScope {
@@ -137,10 +173,19 @@ class ChatState(
         launch { repo.conversations.collect { relist(it) } }
         launch {
             repo.link.collect {
+                // 每断一次都重新算：断开以前自己回到了底下，说的不是这次漏掉的也要跟着走。
+                if (link == Link.Online && it != Link.Online) chosen = false
+                link = it
                 if (it == Link.Online || !watched || behind) return@collect
                 behind = true
-                chosen = false
                 catchUp()
+            }
+        }
+        // 平常一眨眼就取到、一两秒就重新连上，不写。
+        launch {
+            snapshotFlow { lateNow }.collectLatest {
+                if (it != null && late == null) delay(1500)
+                late = it
             }
         }
         repo.thread(id).collect(::receive)
@@ -152,7 +197,7 @@ class ChatState(
 
     private fun receive(next: Thread) {
         val now = thread
-        val last = now?.messages?.lastOrNull()?.seq
+        val last = now?.messages?.takeIf { it.isNotEmpty() }?.lastSeq()
         val first = next.messages.firstOrNull()?.seq
         val due = promised && readSeq.let { it != null && next.has(it) }
         if (due) {
@@ -161,7 +206,7 @@ class ChatState(
         }
         if (last != null && first != null && scroll != null) {
             val replaced = first > last // 漏掉的超过一批，手上的全部换成了最新的一批
-            if (behind && next.messages.last().seq > last) {
+            if (behind && next.messages.lastSeq() > last) {
                 if (!chosen) stick = false
                 readSeq = seen
                 if (watched) behind = false
@@ -284,6 +329,9 @@ class ChatState(
         if (now.hasMore && !now.loading) scope.launch { repo.loadOlder(id) }
     }
 
+    /** 再取一次最新的一批 */
+    fun refresh() = id?.let(repo::refresh)
+
     /** 看到了这一条 */
     fun saw(seq: Int) {
         val id = id ?: return
@@ -292,13 +340,57 @@ class ChatState(
         scope.launch { repo.markRead(id, seq) }
     }
 
+    /** 添上选来的图，一张一张读（大的要转、要缩）。不能发的说明原因，别的照样留着 */
+    fun attach(chosen: List<suspend () -> Picked>) {
+        val room = MAX_PICTURES - pictures.size
+        val places = chosen.take(room).map { Pending(marks++) }
+        pictures += places
+        val refused = LinkedHashSet<String>()
+        if (chosen.size > room) refused += TOO_MANY
+        notice = refused.firstOrNull()
+        scope.launch {
+            for ((place, read) in places.zip(chosen)) {
+                if (place !in pictures) continue // 还没读就移除了
+                when (val picked = read()) {
+                    is Picked.Ready -> if (place in pictures) place.image = picked else discard(listOf(picked)) // 读的时候移除了
+                    is Picked.Refused -> {
+                        pictures -= place
+                        refused += picked.why
+                    }
+                }
+            }
+            if (refused.isNotEmpty()) notice = refused.joinToString("；")
+        }
+    }
+
+    fun remove(place: Pending) {
+        pictures -= place
+        discard(listOfNotNull(place.image))
+    }
+
+    /** 不再用了的，临时文件删掉。没有登录了的那些由 Pictures 清 */
+    private fun discard(images: List<Picked.Ready>) {
+        scope.launch(Dispatchers.IO) { images.forEach { it.image.file.delete() } }
+    }
+
+    /** 有能发的，而且图都读好了 */
+    val ready get() = (draft.text.isNotBlank() || pictures.isNotEmpty()) && pictures.all { it.image != null }
+
     /** [from] 是输入框里的字在屏幕哪里 */
-    fun send(images: List<LocalImage>, from: Offset) {
+    fun send(from: Offset) {
         val text = draft.text.toString().trim()
-        if (creating || text.isEmpty() && images.isEmpty()) return
+        if (creating || !ready) return
+        // 没发成的放回来以后可能超过
+        if (pictures.size > MAX_PICTURES) {
+            notice = TOO_MANY
+            return
+        }
+        val held = pictures.toList()
+        val images = held.mapNotNull { it.image }
         val running = id?.let { repo.live.value[it] }?.takeIf { it.phase != Phase.FAILED }?.startedAt
-        val one = Outgoing("sent:${sent++}", text, images, clock.now(), after = thread?.messages?.lastOrNull()?.seq ?: 0, behind = running)
+        val one = Outgoing("sent:${sent++}", text, images, clock.now(), after = thread?.messages?.lastSeq() ?: 0, behind = running)
         draft.clearText()
+        pictures.clear()
         notice = null
         flights[one.key] = from
         outgoing += one
@@ -306,15 +398,17 @@ class ChatState(
         behind = false // 接下来到的是自己这一句，跟着它走
         creating = id == null
         scope.launch {
-            repo.send(id, text, images)
+            repo.send(id, text, images.map { it.image })
                 .onSuccess { result ->
                     val at = outgoing.indexOfFirst { it.key == one.key }
                     if (at >= 0) outgoing[at] = outgoing[at].copy(seq = result.seq)
                     id = result.conversationId
+                    discard(images)
                 }
                 .onFailure { cause ->
                     // 没发成的放回输入框，排在后来写的前面。
                     outgoing.removeAll { it.key == one.key }
+                    if (gone && id == null) discard(images) else pictures.addAll(0, held)
                     draft.edit {
                         if (text.isNotEmpty()) insert(0, if (length > 0) "$text\n" else text)
                         placeCursorAtEnd()

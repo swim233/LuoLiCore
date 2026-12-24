@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -77,7 +78,11 @@ fun RowRest(row: RowContent, style: RowStyle, modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val color = if (busy) Ink.accentText else if (new) Ink.second else Ink.third
-            Line(if (busy) phaseText(row.live) else previewText(c.preview, c.kind), Type.second, color, Modifier.weight(1f, fill = false))
+            Line(
+                if (busy) phaseText(row.live) else previewText(c.preview, c.kind), Type.second, color,
+                // 字号大时不裁，同 NameLine
+                Modifier.weight(1f, fill = false).wrapContentHeight(unbounded = true),
+            )
             if (busy) Dots(color, Modifier.padding(start = 5.dp))
         }
         val corner = Modifier.align(Alignment.TopEnd).padding(end = style.end)

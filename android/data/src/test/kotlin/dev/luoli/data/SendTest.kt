@@ -1,11 +1,17 @@
 package dev.luoli.data
 
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.RandomAccessFile
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import mockwebserver3.MockResponse
 import mockwebserver3.SocketEffect
 import org.junit.Assert.assertEquals
@@ -15,7 +21,7 @@ import org.junit.Test
 
 /** 发一句：图片、202、没收到 202 */
 class SendTest {
-    private val photo = LocalImage("photo".toByteArray(), "image/jpeg")
+    private val photo = picture("photo", "image/jpeg")
     private val chat = "POST /api/chat"
 
     /** 收下了，但回应丢在路上 */
@@ -28,7 +34,7 @@ class SendTest {
         core.conversation("c")
         online()
         val thread = scope.async { repo.thread("c").collect { } }
-        val sent = repo.send("c", "看 ", listOf(photo, LocalImage("cat".toByteArray(), "image/webp"))).getOrThrow()
+        val sent = repo.send("c", "看 ", listOf(photo, picture("cat"))).getOrThrow()
         assertEquals(Sent("c", 1), sent)
         assertEquals(
             obj("conversationId" to "c", "text" to "看 ", "files" to listOf("luoli-file:photo.jpg", "luoli-file:cat.jpg"), "detached" to true),
@@ -41,13 +47,54 @@ class SendTest {
     }
 
     @Test
+    fun `图一张一张传`() = stage {
+        core.conversation("c")
+        online()
+        val gate = core.gate()
+        core.override = { call, _ -> if (call == "POST /api/files") null.also { gate.pass() } else null }
+        val album = scope.async { repo.send("c", "", List(3) { picture("$it") }) }
+        eventually { gate.waiting }
+        delay(100)
+        assertEquals(1, core.count("POST /api/files"))
+        gate.open()
+        assertTrue(album.await().isSuccess)
+        assertEquals(listOf("luoli-file:0.jpg", "luoli-file:1.jpg", "luoli-file:2.jpg"), core.last(chat).json().getValue("files").jsonArray.map { it.jsonPrimitive.content })
+    }
+
+    @Test
+    fun `图不整张读进内存：传的时候读一点发一点，取的时候来一段写一段`() = stage {
+        core.conversation("c")
+        online()
+        // 比用例能用的内存还大。空的，不占硬盘
+        val huge = File.createTempFile("luoli", null).apply { deleteOnExit() }
+        RandomAccessFile(huge, "rw").use { it.setLength(Runtime.getRuntime().maxMemory() + 1) }
+        core.web.bodyLimit = 1000
+        core.override = { call, _ ->
+            when {
+                call == "POST /api/files" -> FakeCore.answer(obj("url" to "luoli-file:huge.jpg"))
+                call.startsWith("GET /api/files") -> MockResponse.Builder().body("图".repeat(50_000)).throttleBody(30_000, 300, TimeUnit.MILLISECONDS).build()
+                else -> null
+            }
+        }
+        assertTrue(repo.send("c", "", listOf(LocalImage(huge, "image/jpeg"))).isSuccess)
+        huge.delete()
+
+        val into = ByteArrayOutputStream()
+        val got = scope.async { repo.image(core.url + "api/files/a.jpg", into) }
+        eventually { into.size() > 0 }
+        assertTrue("才到了 ${into.size()}", got.isActive && into.size() < 150_000)
+        assertTrue(got.await().isSuccess)
+        assertEquals(150_000, into.size())
+    }
+
+    @Test
     fun `有一张没传上去就都不发`() = stage {
         core.conversation("c")
         online()
         core.override = { call, request ->
             if (call == "POST /api/files" && request.body!!.utf8() == "bad") FakeCore.answer(obj("error" to "内容和类型不符"), 400) else null
         }
-        val result = repo.send("c", "看", listOf(photo, LocalImage("bad".toByteArray(), "image/png")))
+        val result = repo.send("c", "看", listOf(photo, picture("bad", "image/png")))
         assertEquals(LuoliException.Reason.REFUSED to "内容和类型不符", result.reason() to result.exceptionOrNull()!!.message)
         assertEquals(0, core.count(chat))
     }

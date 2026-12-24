@@ -3,8 +3,6 @@ package dev.luoli.data
 import dev.luoli.data.LuoliException.Reason
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -62,12 +60,12 @@ internal class Outbox(
 
     suspend fun send(conversationId: String?, text: String, images: List<LocalImage>): Sent =
         lines.computeIfAbsent(conversationId.orEmpty()) { Mutex() }.withLock {
-            // 先传图片：有一张没传上去就都不发
-            val files = coroutineScope { images.map { async { server.upload(it) } }.awaitAll() }
+            // 先传图片，一张一张来：有一张没传上去就都不发
+            val files = images.map { server.upload(it) }
             val draft = Draft(conversationId, text, files)
             val mark = desk.mark(conversationId) ?: askMark(conversationId)
             val sent = try {
-                val accepted = server.chat(draft.body())
+                val accepted = server.chat(draft.body(), doubtful = true)
                 val id = accepted.text("conversationId") ?: conversationId ?: throw LuoliException(Reason.FAILED, badReply)
                 if (conversationId == null) desk.place(id, accepted.text("title"), text)
                 Sent(id, accepted.number("seq")?.toInt())
@@ -84,7 +82,7 @@ internal class Outbox(
     suspend fun retry(conversationId: String) {
         val yes = JsonPrimitive(true)
         val body = JsonObject(mapOf("conversationId" to JsonPrimitive(conversationId), "retry" to yes, "detached" to yes))
-        server.chat(body)
+        server.chat(body, doubtful = false)
     }
 
     private suspend fun askMark(id: String?): Mark {

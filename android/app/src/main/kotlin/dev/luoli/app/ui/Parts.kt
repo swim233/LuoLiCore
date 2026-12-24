@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -61,6 +62,8 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import dev.luoli.app.core.CoreImage
+import dev.luoli.app.core.LocalImages
 import dev.luoli.data.Kind
 import kotlin.math.PI
 import kotlin.math.cos
@@ -166,7 +169,8 @@ fun KindTag(kind: Kind, modifier: Modifier = Modifier) {
 fun NameLine(name: String, kind: Kind, style: TextStyle, color: ColorProducer, modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         BasicText(
-            name, Modifier.weight(1f, fill = false), style = style, color = color,
+            // 系统字号大时比留的地方高：居中溢出一点，不裁掉字母的下缘
+            name, Modifier.weight(1f, fill = false).wrapContentHeight(unbounded = true), style = style, color = color,
             maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
         )
         KindTag(kind, Modifier.padding(start = 6.dp))
@@ -187,7 +191,7 @@ fun Avatar(name: String, url: String?, size: Dp, modifier: Modifier = Modifier, 
         if (moon) Glyph(Icons.moonFace, size, Ink.moon)
         else {
             Text(initial(name), color = Color(0xFFD5D8E6), style = style, maxLines = 1)
-            if (url != null) AsyncImage(url, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            if (url != null) AsyncImage(CoreImage(url), contentDescription = null, LocalImages.current, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         }
     }
 }

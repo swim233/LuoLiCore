@@ -1,5 +1,7 @@
 package dev.luoli.data
 
+import java.io.File
+import java.io.OutputStream
 import kotlin.time.Duration
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
@@ -16,20 +18,42 @@ interface LuoliRepository {
 
     suspend fun login(password: String): LoginResult
     suspend fun logout()
+    /** 核心服务设过登录密码没有。连不上、说不准时为空 */
+    suspend fun passwordSet(): Boolean?
 
     /** 打开一个会话：先给手上有的，再取最新的一批；之后的新消息、编辑都会推新的一份。不再收集时停 */
     fun thread(conversationId: String): Flow<Thread>
     suspend fun loadOlder(conversationId: String): Result<Unit>
+    /** 马上再取一次最新的一批，断着时先重连。[Thread.latest] 说取没取到 */
+    fun refresh(conversationId: String)
     suspend fun markRead(conversationId: String, seq: Int)
 
     /** 发一句。conversationId 为 null 时新建。返回以后消息已经在历史里，回复从 live 看 */
     suspend fun send(conversationId: String?, text: String, images: List<LocalImage>): Result<Sent>
     suspend fun retry(conversationId: String): Result<Unit>
     suspend fun abort(conversationId: String): Result<Unit>
+
+    /** 取头像、图片，来一段往 [into] 里写一段，不整张放在内存里。它们要带着登录才取得到，所以经这里取，不把地址直接交出去 */
+    suspend fun image(url: String, into: OutputStream): Result<Unit>
+}
+
+/** 真的连着核心服务的。什么时候连、什么时候断由 app 定，界面用不着 */
+interface ConnectedRepository : LuoliRepository {
+    /** 开始收实时事件（到前台时调）。已经连着时不变；断着、正等着重连时马上再连一次 */
+    fun connect()
+
+    /** 不收实时事件了（到后台时调）。手上的数据都留着 */
+    fun disconnect()
+
+    /** 换了网络（Wi-Fi 换流量）：旧的连接还像活着，其实不通了，马上重新连 */
+    fun reconnect()
 }
 
 sealed interface Link {
-    data object SignedOut : Link
+    /** 还没读出存着的登录，不知道该画登录页还是会话列表 */
+    data object Starting : Link
+    /** [expired]：本来登录着，被核心服务退出了 */
+    data class SignedOut(val expired: Boolean = false) : Link
     data object Connecting : Link
     data object Online : Link
     /** since：从什么时候断的 */
@@ -38,9 +62,12 @@ sealed interface Link {
 
 sealed interface LoginResult {
     data object Ok : LoginResult
-    data class Rejected(val message: String, val retryAfter: Duration?) : LoginResult
+    data class Rejected(val why: Refusal, val message: String, val retryAfter: Duration?) : LoginResult
     data class Unreachable(val message: String) : LoginResult
 }
+
+/** 密码错、同一个来源错太多次、密码登录整个停了、还没设过密码 */
+enum class Refusal { WRONG, LOCKED, PAUSED, UNSET, OTHER }
 
 enum class Kind { GROUP, PRIVATE, WEB, CLI, OTHER }
 
@@ -59,7 +86,18 @@ data class Conversation(
 
 data class Preview(val author: String?, val fromHer: Boolean, val text: String)
 
-data class Thread(val messages: List<ThreadItem>, val hasMore: Boolean, val loading: Boolean, val error: String?)
+/** loading、error 说的是第一次取、往前取；[latest] 是最新的一批到手没有 */
+data class Thread(
+    val messages: List<ThreadItem>, val hasMore: Boolean, val loading: Boolean, val error: String?,
+    val latest: Latest = Latest.Ready,
+)
+
+/** 不是 [Ready] 时，手上的最后一条后面可能还有。没取到会自己再试，这期间一直是 [Failed]，不来回变 */
+sealed interface Latest {
+    data object Ready : Latest
+    data object Loading : Latest
+    data class Failed(val message: String) : Latest
+}
 
 sealed interface ThreadItem {
     val id: String
@@ -83,8 +121,8 @@ sealed interface ThreadItem {
         val sent: List<SentFiles> = emptyList(),
     ) : ThreadItem
 
-    /** 任务到点、监听触发这类一行灰字；段的分隔线 */
-    data class Note(override val id: String, override val seq: Int, override val at: Instant, val text: String) : ThreadItem
+    /** 任务到点、监听触发这类一行灰字。[divider] 是段的分隔线，它不是一条消息，seq 是这一段从哪条开始，那一条可能还没有 */
+    data class Note(override val id: String, override val seq: Int, override val at: Instant, val text: String, val divider: Boolean = false) : ThreadItem
 }
 
 enum class Ending { DONE, ABORTED, FAILED }
@@ -120,6 +158,6 @@ data class LiveReply(
 enum class Phase { WAITING, THINKING, TOOL, REPLYING, RETRY, FAILED }
 
 data class RemoteImage(val url: String, val width: Int?, val height: Int?)
-/** 已经转成核心服务收的格式 */
-data class LocalImage(val bytes: ByteArray, val mediaType: String)
+/** 手机上的一张图，已经转成核心服务收的格式。发的时候才读，发完以前 [file] 不能动 */
+data class LocalImage(val file: File, val mediaType: String)
 data class Sent(val conversationId: String, val seq: Int?)

@@ -1,6 +1,7 @@
 package dev.luoli.app.chat
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -38,6 +39,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -56,6 +58,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import dev.luoli.app.core.CoreImage
+import dev.luoli.app.core.LocalImages
+import dev.luoli.app.core.SHOT
 import dev.luoli.app.markdown.MarkdownView
 import dev.luoli.app.ui.Avatar
 import dev.luoli.app.ui.Glyph
@@ -82,8 +87,8 @@ import kotlin.time.Duration
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** 点开一张图：画什么、现在在屏幕哪里 */
-class Opened(val picture: Picture, val from: Rect, val hide: (Boolean) -> Unit)
+/** 点开一张图：画什么、小图此刻在屏幕哪里（转过屏就挪了，不在了时为空） */
+class Opened(val picture: Picture, val from: () -> Rect?, val hide: (Boolean) -> Unit)
 
 @Composable
 fun DayRow(text: String) = Center(text, Ink.third)
@@ -94,6 +99,18 @@ fun NoteRow(text: String) = Center(text, Ink.third)
 @Composable
 private fun Center(text: String, color: Color) = Box(Modifier.fillMaxWidth().padding(horizontal = 32.dp), Alignment.Center) {
     Text(text, color = color, style = Type.small, textAlign = TextAlign.Center)
+}
+
+/** 最底下的一行：最新的一批还没取到。[failed] 是取不到的原因，点一下再取 */
+@Composable
+fun TailRow(failed: String?, onRetry: () -> Unit) = Row(
+    Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 20.dp), Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
+) {
+    if (failed == null) return@Row Line("加载中…", Type.small, Ink.third)
+    Line("最新的消息读取失败：$failed", Type.small, Ink.warn, Modifier.weight(1f, fill = false))
+    Box(Modifier.height(32.dp).face(Ink.control, 16.dp).tap("重试", pressed = Ink.selected, radius = 16.dp, floating = true, onClick = onRetry).padding(horizontal = 14.dp), Alignment.Center) {
+        Line("重试", Type.small, Ink.text)
+    }
 }
 
 @Composable
@@ -202,7 +219,7 @@ private fun Shot(picture: Picture, onOpen: (Opened) -> Unit, modifier: Modifier 
     val at = remember { arrayOfNulls<LayoutCoordinates>(1) }
     var hidden by remember { mutableIntStateOf(0) }
     Box(
-        modifier.size(232.dp, 174.dp).onGloballyPositioned { at[0] = it }
+        modifier.size(SHOT).onGloballyPositioned { at[0] = it }
             .graphicsLayer { alpha = if (hidden > 0) 0f else 1f }
             .clip(RoundedCornerShape(16.dp)).background(Ink.raised)
             .drawWithContent {
@@ -214,21 +231,14 @@ private fun Shot(picture: Picture, onOpen: (Opened) -> Unit, modifier: Modifier 
                 )
             }
             .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Image) {
-                at[0]?.takeIf { it.isAttached }?.let { onOpen(Opened(picture, it.boundsInRoot()) { hide -> hidden = if (hide) 1 else 0 }) }
+                onOpen(Opened(picture, { at[0]?.takeIf { it.isAttached }?.boundsInRoot()?.takeIf { !it.isEmpty } }) { hide -> hidden = if (hide) 1 else 0 })
             }.semantics { contentDescription = "查看大图" },
-    ) { PictureView(picture, Modifier.fillMaxSize()) }
-}
-
-@Composable
-fun PictureView(picture: Picture, modifier: Modifier, onRatio: (Float) -> Unit = {}) {
-    val model: Any = when (picture) {
-        is Picture.Remote -> picture.image.url
-        is Picture.Local -> picture.image.bytes
+    ) {
+        when (picture) {
+            is Picture.Remote -> AsyncImage(CoreImage(picture.image.url), contentDescription = null, LocalImages.current, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            is Picture.Local -> Image(remember(picture.image) { picture.image.small.asImageBitmap() }, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        }
     }
-    AsyncImage(
-        model, contentDescription = null, modifier, contentScale = ContentScale.Crop,
-        onSuccess = { it.result.image.let { image -> if (image.height > 0) onRatio(image.width.toFloat() / image.height) } },
-    )
 }
 
 /** 刚发出的那句从输入框飞到自己的位置。只飞一次，滚走再滚回来不再飞 */
@@ -389,11 +399,15 @@ private fun Ended(row: ChatRow.Hers, onRetry: () -> Unit) {
     if (row.ending == Ending.ABORTED) return Text("已中止", Modifier.padding(top = 6.dp), color = Ink.third, style = Type.small)
     Column(Modifier.padding(top = 6.dp), Arrangement.spacedBy(8.dp)) {
         Text(listOfNotNull("回复出错中断", row.error).joinToString("："), color = Ink.warn, style = Type.small)
-        if (row.canRetry) Box(Modifier.height(36.dp).face(Ink.control, 18.dp).tap("重试", pressed = Ink.selected, radius = 18.dp, onClick = onRetry).padding(horizontal = 16.dp), Alignment.Center) {
-            Line("重试", Type.second, Ink.text)
-        }
+        if (row.canRetry) RetryButton(onRetry)
     }
 }
+
+@Composable
+fun RetryButton(onClick: () -> Unit) =
+    Box(Modifier.height(36.dp).face(Ink.control, 18.dp).tap("重试", pressed = Ink.selected, radius = 18.dp, onClick = onClick).padding(horizontal = 16.dp), Alignment.Center) {
+        Line("重试", Type.second, Ink.text)
+    }
 
 /**
  * 一行头、点开的一块、下面的正文。点开时一次排好，正文从原来的地方滑下去，点开的那块同时淡进来：

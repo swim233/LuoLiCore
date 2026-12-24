@@ -1,11 +1,22 @@
 package dev.luoli.app
 
+import android.view.WindowInsets
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onAllNodesWithText
@@ -16,6 +27,9 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.test.espresso.Espresso
 import dev.luoli.data.Conversation
@@ -91,6 +105,50 @@ class ScreensTest : OnFakes() {
         assertTrue(ui.onAllNodesWithText("明天的天气和船票").fetchSemanticsNodes().isNotEmpty())
         leave()
         row("new-1").assertIsDisplayed()
+    }
+
+    @Test fun 系统字号大时_列表里的字不被裁掉一截() {
+        ui.setContent { CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 1.3f)) { LuoliApp(deps()) } }
+        ui.waitForIdle()
+        for (text in listOf("周末骑行", "那就定八点")) {
+            val node = ui.onNode(hasAnyAncestor(hasTestTag("row:ride")) and hasText(text, substring = true), useUnmergedTree = true).fetchSemanticsNode()
+            val laid = ArrayList<TextLayoutResult>().also { node.config[SemanticsActions.GetTextLayoutResult].action!!(it) }.single()
+            assertTrue(text, !laid.didOverflowHeight)
+        }
+    }
+
+    @Test fun 空的新对话_月牙停在标题栏和输入框的正中_键盘升起来也是() {
+        show()
+        ui.onNodeWithContentDescription("新对话").performClick()
+        ui.waitForIdle()
+        val status = ui.activity.window.decorView.rootWindowInsets.getInsets(WindowInsets.Type.statusBars()).top
+        fun centered(whenever: String) {
+            val text = ui.onNodeWithText("尚无消息").fetchSemanticsNode().boundsInRoot
+            val from = status + dp(68f)
+            val to = top("draft") - dp(4f)
+            val top = text.top - dp(66f) // 月牙 52，和字隔 14
+            assertTrue("$whenever：$top 在标题栏 $from 下面", top > from)
+            assertEquals(whenever, (from + to) / 2, (top + text.bottom) / 2, dp(2f))
+            assertTrue("$whenever：下面不碰输入框", text.bottom < to)
+        }
+        val low = top("draft")
+        centered("键盘没有升起来")
+        type("在")
+        assertTrue("键盘升起来了，否则试不出东西", top("draft") < low - dp(100f))
+        centered("键盘升起来")
+    }
+
+    @Test fun 空的新对话_剩下的地方太矮时_月牙也不压到标题栏下面() {
+        // 分屏时就这么矮
+        ui.setContent { Box(Modifier.fillMaxSize(), Alignment.BottomCenter) { Box(Modifier.height(520.dp)) { LuoliApp(deps()) } } }
+        ui.waitForIdle()
+        ui.onNodeWithContentDescription("新对话").performClick()
+        type("在")
+        val status = ui.activity.window.decorView.rootWindowInsets.getInsets(WindowInsets.Type.statusBars()).top
+        val from = top("chat") + status + dp(68f)
+        assertTrue("放不下，否则试不出东西", top("draft") - dp(4f) - from < dp(80f))
+        val moon = ui.onNodeWithText("尚无消息").fetchSemanticsNode().positionInRoot.y - dp(66f)
+        assertEquals("月牙贴着标题栏", from, moon, dp(2f))
     }
 
     @Test fun 出错写明原因_重试接着回() {
@@ -210,12 +268,15 @@ class ScreensTest : OnFakes() {
         open("retry")
         write("在哪里改等待的时间")
         ui.waitUntil(20_000) { repo.live.value["retry"]?.text.orEmpty().length in 1..60 }
+        // 电脑忙的时候滑一下要好几秒，先让她说得很慢，滑完再放快
+        repo.pace = 20.0
         val place = { texts("在哪里改等待的时间").first().positionInRoot.y }
         val bottom = place()
         ui.onNodeWithTag("messages").performTouchInput { swipe(center, Offset(center.x, center.y + dp(100f)), 200) }
         ui.waitForIdle()
         val held = place()
         assertTrue("还在说", repo.live.value.containsKey("retry"))
+        repo.pace = 1.0
         answered("retry")
         ui.waitForIdle()
         assertTrue("往下拉开了一截，没有又追回去：$bottom → ${place()}", place() > bottom + dp(30f))

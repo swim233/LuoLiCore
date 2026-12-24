@@ -4,6 +4,7 @@ import dev.luoli.app.chat.ChatRow
 import dev.luoli.app.chat.Outgoing
 import dev.luoli.app.chat.chatRows
 import dev.luoli.app.chat.gapBefore
+import dev.luoli.app.chat.lastSeq
 import dev.luoli.app.chat.unreadAfter
 import dev.luoli.app.ui.clockTime
 import dev.luoli.data.Ending
@@ -33,7 +34,7 @@ class ChatRowsTest {
             rows.map { r ->
                 when (r) {
                     is ChatRow.Day -> "日"
-                    ChatRow.Cut -> "新"
+                    is ChatRow.Cut -> "新"
                     is ChatRow.Hers -> "她"
                     is ChatRow.Said -> r.author + if (r.joined) "+" else ""
                     is ChatRow.Note -> "注"
@@ -44,11 +45,17 @@ class ChatRowsTest {
     }
 
     @Test fun `新消息的线画在第一条未读前面，自己说的和她在群里说的不算未读`() {
-        fun cutAt(kind: Kind, items: List<ThreadItem>, readSeq: Int?) = rows(items, readSeq, kind).let { it.getOrNull(it.indexOf(ChatRow.Cut) + 1)?.takeIf { _ -> ChatRow.Cut in it }?.key }
+        fun cutAt(kind: Kind, items: List<ThreadItem>, readSeq: Int?) = rows(items, readSeq, kind).dropWhile { it !is ChatRow.Cut }.getOrNull(1)?.key
         assertEquals("m3", cutAt(Kind.GROUP, listOf(said(1, "a"), her(2), said(3, "a")), 1))
         assertEquals("reply:m3", cutAt(Kind.WEB, listOf(mine(1), mine(2), her(3)), 1))
         assertEquals(null, cutAt(Kind.GROUP, listOf(said(1, "a")), 1))
         assertEquals(null, cutAt(Kind.GROUP, listOf(said(1, "a")), null))
+    }
+
+    @Test fun `灰字报自己的序号；段的分隔线不报，它的序号可能是还没有的那一条`() {
+        val items = listOf(said(1, "a"), ThreadItem.Note("n2", 2, now, "提醒"), ThreadItem.Note("segment:3", 3, now, "清空", divider = true))
+        assertEquals(listOf(2, null), rows(items).filterIsInstance<ChatRow.Note>().map { it.seq })
+        assertEquals(2, items.lastSeq())
     }
 
     @Test fun `刚发出的那句进了历史还是同一行`() {

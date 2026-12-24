@@ -18,7 +18,10 @@ internal data class History(
     /** 正在取最新的一批，这是期间来的；没在取时为 null */
     val arrived: List<Message>? = null,
     val loadingOlder: Boolean = false,
+    /** 往前取没取到的原因 */
     val error: String? = null,
+    /** 最新的一批没取到的原因。再试的时候留着，取到了、人点了再取才清掉 */
+    val missed: String? = null,
 ) {
     val lastSeq get() = messages.lastOrNull()?.seq ?: 0
     fun has(id: String) = messages.any { it.id == id }
@@ -28,8 +31,8 @@ internal data class History(
 
     fun fetching() = copy(arrived = arrived ?: emptyList(), error = null)
 
-    /** 不取了（没取到、不看了）。[error] 只在一条都没有时才说 */
-    fun stopped(error: String? = null) = copy(arrived = null, error = error.takeIf { !loaded })
+    /** 不取了（没取到、不看了） */
+    fun stopped(missed: String? = null) = copy(arrived = null, missed = missed)
 
     /** 来了一条新的，或者有一条被编辑了 */
     fun receive(message: Message): History {
@@ -49,7 +52,7 @@ internal data class History(
         return copy(
             messages = arrived.orEmpty().fold(older + page) { all, message -> all.with(message, more) },
             segments = segments ?: this.segments,
-            hasMore = more, loaded = true, behind = false, arrived = null, error = null,
+            hasMore = more, loaded = true, behind = false, arrived = null, error = null, missed = null,
         )
     }
 
@@ -65,7 +68,7 @@ internal data class History(
         val lines = segments.filter { it.startSeq >= from }.sortedBy { it.startSeq }.mapNotNull { segment ->
             segmentLine(segment)?.let { text ->
                 val at = time(segment.createdAt) ?: Instant.DISTANT_PAST
-                ThreadItem.Note("segment:${segment.startSeq}", segment.startSeq, at, text)
+                ThreadItem.Note("segment:${segment.startSeq}", segment.startSeq, at, text, divider = true)
             }
         }
         val items = messages.map { it.show(mine, avatar) }
@@ -73,8 +76,9 @@ internal data class History(
             // 分隔线画在同一个序号的消息前面：排序是稳定的，它先放
             messages = if (lines.isEmpty()) items else (lines + items).sortedBy { it.seq },
             hasMore = hasMore,
-            loading = !loaded && error == null || loadingOlder,
-            error = error,
+            loading = !loaded && missed == null || loadingOlder,
+            error = if (loaded) error else missed,
+            latest = if (!behind) Latest.Ready else if (missed != null) Latest.Failed(missed) else Latest.Loading,
         )
     }
 }

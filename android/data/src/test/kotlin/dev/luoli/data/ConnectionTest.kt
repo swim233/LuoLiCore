@@ -34,10 +34,17 @@ class ConnectionTest {
 
     @Test
     fun `没有登录时不连；登录以后带着 cookie 连，回应里有新的就换掉`() = stage(signedIn = false) {
+        assertEquals(Link.Starting, repo.link.value)
         repo.connect()
-        repo.link.until { it == Link.SignedOut }
-        assertEquals(LoginResult.Rejected("密码错误", null), repo.login("wrong"))
-        assertEquals(Link.SignedOut, repo.link.value)
+        assertEquals(Link.SignedOut(expired = false), repo.link.until { it != Link.Starting })
+        assertEquals(true, repo.passwordSet())
+        core.passwordSet = false
+        assertEquals(false, repo.passwordSet())
+        core.override = { _, _ -> MockResponse.Builder().code(502).build() }
+        assertEquals("代理后面没有人，说不准", null, repo.passwordSet())
+        core.override = { _, _ -> null }
+        assertEquals(LoginResult.Rejected(Refusal.WRONG, "密码错误", null), repo.login("wrong"))
+        assertEquals(Link.SignedOut(expired = false), repo.link.value)
         assertEquals(0, core.count("GET /api/events"))
 
         assertEquals(LoginResult.Ok, repo.login(FakeCore.PASSWORD))
@@ -61,7 +68,11 @@ class ConnectionTest {
         core.override = { _, _ ->
             FakeCore.answer(obj("error" to "尝试次数过多，请稍后再试", "code" to "locked"), 429).newBuilder().addHeader("Retry-After", "840").build()
         }
-        assertEquals(LoginResult.Rejected("尝试次数过多，请稍后再试", 840.seconds), repo.login("x"))
+        assertEquals(LoginResult.Rejected(Refusal.LOCKED, "尝试次数过多，请稍后再试", 840.seconds), repo.login("x"))
+        core.override = { _, _ -> FakeCore.answer(obj("error" to "密码登录已暂停，请使用通行密钥或稍后再试", "code" to "paused"), 429) }
+        assertEquals(LoginResult.Rejected(Refusal.PAUSED, "密码登录已暂停，请稍后再试", null), repo.login("x"))
+        core.override = { _, _ -> FakeCore.answer(obj("error" to "尚未设置密码，请在服务器上运行 pnpm passwd", "code" to "no-password"), 409) }
+        assertEquals(LoginResult.Rejected(Refusal.UNSET, "尚未设置密码，请在服务器上运行 pnpm passwd", null), repo.login("x"))
         core.override = { _, _ -> MockResponse.Builder().code(502).body("Bad Gateway").build() }
         assertEquals(LoginResult.Unreachable("无法连接核心服务"), repo.login("x"))
         core.web.close()
@@ -79,7 +90,7 @@ class ConnectionTest {
 
         core.token = "换掉了"
         assertTrue(repo.abort("c").exceptionOrNull().let { it is LuoliException && it.reason == LuoliException.Reason.SIGNED_OUT })
-        repo.link.until { it == Link.SignedOut }
+        assertEquals(Link.SignedOut(expired = true), repo.link.until { it is Link.SignedOut })
         assertNull(repo.conversations.value)
         eventually { seen.last().messages.isEmpty() }
         eventually { cookies.value == null }
@@ -98,7 +109,7 @@ class ConnectionTest {
         online()
         core.token = "换掉了"
         core.drop()
-        repo.link.until { it == Link.SignedOut }
+        repo.link.until { it is Link.SignedOut }
         delay(100)
         assertEquals(2, core.count("GET /api/events"))
         assertNull(cookies.value)
@@ -112,7 +123,7 @@ class ConnectionTest {
         val stored = CompletableDeferred<Unit>()
         cookies.before = { stored.await() }
         val leaving = scope.launch { repo.logout() }
-        repo.link.until { it == Link.SignedOut }
+        assertEquals(Link.SignedOut(expired = false), repo.link.until { it is Link.SignedOut })
         // 点退出的那个界面这时就关了：剩下的照样做完
         leaving.cancel()
         stored.complete(Unit)
@@ -120,6 +131,17 @@ class ConnectionTest {
         assertNull(repo.conversations.value)
         assertNull(cookies.value)
         assertEquals("__Host-luoli_login=token-1", core.last("POST /api/auth/logout").headers["Cookie"])
+    }
+
+    @Test
+    fun `退出时正在取的图也停掉，不等它们`() = stage {
+        online()
+        val gate = core.gate()
+        core.override = { call, _ -> if (call.startsWith("GET /api/files")) null.also { gate.pass() } else null }
+        val images = (1..8).map { scope.async { repo.image(core.url + "api/files/$it.jpg") } }
+        eventually { gate.waiting }
+        repo.logout()
+        withTimeout(2.seconds) { assertTrue(images.all { it.await().isFailure }) }
     }
 
     @Test
@@ -179,7 +201,7 @@ class ConnectionTest {
             }
             repo.thread("c").until { it.messages.isNotEmpty() }
             repo.markRead("c", 1)
-            assertTrue(repo.send("c", "你好", listOf(LocalImage("cat".toByteArray(), "image/webp"))).isSuccess)
+            assertTrue(repo.send("c", "你好", listOf(picture("cat"))).isSuccess)
             repo.abort("c").getOrThrow()
             assertTrue(repo.image(core.url + "api/files/a.jpg").isSuccess)
             repo.logout()
@@ -213,6 +235,81 @@ class ConnectionTest {
     }
 
     @Test
+    fun `前台自己断线重连时也换一条新的连接；旧的等上面的活完了就关，不留着`() = stage {
+        core.web.protocols = listOf(Protocol.H2_PRIOR_KNOWLEDGE)
+        val sockets = CountedSockets()
+        tune = {
+            protocols(listOf(Protocol.H2_PRIOR_KNOWLEDGE))
+            socketFactory(sockets)
+        }
+        online()
+        val gate = core.gate()
+        core.override = { call, _ -> if (call.endsWith("/abort")) null.also { gate.pass() } else null }
+        val stuck = scope.async { repo.abort("c") }
+        eventually { gate.waiting }
+        val old = core.calls.map { it.second.connectionIndex }.toSet()
+        val before = sockets.all.filter { !it.isClosed }
+        core.drop()
+        eventually { core.count("GET /api/events") == 2 }
+        repo.link.until { it == Link.Online }
+        assertTrue(core.last("GET /api/events").connectionIndex !in old)
+        assertTrue(before.any { !it.isClosed })
+        gate.open()
+        stuck.await().getOrThrow()
+        eventually("旧的连接关掉") { before.all { it.isClosed } }
+    }
+
+    @Test
+    fun `换了网络：没回应的那句马上去查历史，正在传的图接着传`() = stage {
+        core.conversation("c")
+        core.conversation("d")
+        online()
+        // 收下了，回应一直没回来
+        val stuck = core.gate()
+        val slow = core.gate()
+        core.override = { call, request ->
+            when (call) {
+                "POST /api/chat" -> core.chat(request.json()).also { if (request.json().text("conversationId") == "c") stuck.pass() }
+                "POST /api/files" -> null.also { slow.pass() }
+                else -> null
+            }
+        }
+        val said = scope.async { repo.send("c", "到哪了", emptyList()) }
+        val album = scope.async { repo.send("d", "看", listOf(picture("cat"))) }
+        eventually { stuck.waiting && slow.waiting }
+        repo.reconnect()
+        withTimeout(2.seconds) { assertEquals(Sent("c", 1), said.await().getOrThrow()) }
+        assertTrue(album.isActive)
+        slow.open()
+        assertEquals(Sent("d", 1), album.await().getOrThrow())
+        assertEquals(2, core.count("POST /api/chat"))
+    }
+
+    @Test
+    fun `连上时先换新的会话列表，再说连上了；在后台时换网络不连`() = stage {
+        core.conversation("a")
+        online()
+        core.conversation("b")
+        // 不换线程地收：改的那一刻就看得到另一个是什么
+        val seen = CopyOnWriteArrayList<Pair<Int, Boolean>>()
+        val watching = listOf(
+            scope.launch(Dispatchers.Unconfined) { repo.link.collect { seen += repo.conversations.value!!.size to (it == Link.Online) } },
+            scope.launch(Dispatchers.Unconfined) { repo.conversations.collect { seen += it!!.size to (repo.link.value == Link.Online) } },
+        )
+        seen.clear()
+        repo.reconnect()
+        eventually { seen.lastOrNull() == (2 to true) }
+        // 界面照这个次序认哪些是没看过的：没有哪一刻是连上了、列表却还是旧的
+        assertEquals(listOf(1 to false, 2 to false, 2 to true), seen.toList())
+        watching.forEach { it.cancel() }
+
+        repo.disconnect()
+        repo.reconnect()
+        delay(100)
+        assertEquals(2, core.count("GET /api/events"))
+    }
+
+    @Test
     fun `图片下得慢、传得慢时，中止、发消息、重新连都不用等`() = stage {
         core.conversation("c")
         core.conversation("d")
@@ -220,8 +317,8 @@ class ConnectionTest {
         val gate = core.gate()
         core.override = { call, _ -> if ("/api/files" in call) null.also { gate.pass() } else null }
         val images = (1..8).map { scope.async { repo.image(core.url + "api/files/$it.jpg") } }
-        val album = scope.async { repo.send("d", "", List(8) { LocalImage("$it".toByteArray(), "image/webp") }) }
-        eventually { core.calls.count { it.first.startsWith("GET /api/files/") } == 5 && core.count("POST /api/files") == 8 }
+        val album = scope.async { repo.send("d", "", List(8) { picture("$it") }) }
+        eventually { core.calls.count { it.first.startsWith("GET /api/files/") } == 5 && core.count("POST /api/files") == 1 }
         withTimeout(2.seconds) {
             repo.abort("c").getOrThrow()
             assertTrue(repo.send("c", "你好", emptyList()).isSuccess)
@@ -396,6 +493,39 @@ class ConnectionTest {
     }
 
     @Test
+    fun `最新的一批取到没有：没取到时写原因，自己再试时不来回变；点了再取马上取，断着时先重连`() = stage {
+        core.conversation("c")
+        core.write("c", "一", push = false)
+        online()
+        val seen = CopyOnWriteArrayList<Latest>()
+        val watching = scope.launch { repo.thread("c").collect { if (seen.lastOrNull() != it.latest) seen += it.latest } }
+        eventually { seen.toList() == listOf(Latest.Loading, Latest.Ready) }
+
+        core.override = { call, _ -> if (call.endsWith("/messages")) FakeCore.answer(obj("error" to "读不出来"), 500) else null }
+        core.drop()
+        val tried = core.count("GET /api/conversations/c/messages")
+        eventually { core.count("GET /api/conversations/c/messages") >= tried + 3 }
+        assertEquals(listOf(Latest.Loading, Latest.Failed("读不出来")), seen.drop(2))
+
+        // 下一次自己再试还早，点了不用等它
+        pause = { delay(60.seconds) }
+        delay(100)
+        core.override = { _, _ -> null }
+        repo.refresh("c")
+        eventually { seen.last() == Latest.Ready }
+        assertEquals(listOf(Latest.Loading, Latest.Ready), seen.drop(4))
+
+        core.drop()
+        repo.link.until { it is Link.Offline }
+        core.write("c", "二", push = false)
+        repo.refresh("c")
+        repo.link.until { it == Link.Online }
+        eventually { seen.last() == Latest.Ready }
+        assertEquals(listOf("一", "二"), repo.thread("c").first().texts())
+        watching.cancel()
+    }
+
+    @Test
     fun `再打开时先给手上有的；没在看的不取`() = stage {
         core.conversation("c")
         core.write("c", "一", push = false)
@@ -406,10 +536,16 @@ class ConnectionTest {
         delay(50)
         assertEquals(listOf("一", "二"), repo.thread("c").first().texts())
         val fetched = core.count("GET /api/conversations/c/messages")
+        repeat(pageSize + 20) { core.write("c", "断开时来的 $it", push = false) }
         core.drop()
         eventually { core.count("GET /api/events") == 2 }
         repo.link.until { it == Link.Online }
+        // 连上以后又来一条：再打开时照断开时手上的最后一条补，不照这一条，不然中间缺一截
+        core.write("c", "连上以后来的")
+        eventually { repo.conversations.value!!.single().preview?.text == "连上以后来的" }
         assertEquals(fetched, core.count("GET /api/conversations/c/messages"))
+        val seqs = repo.thread("c").until { it.texts().last() == "连上以后来的" }.messages.map { it.seq }
+        assertEquals((24..pageSize + 23).toList(), seqs)
     }
 
     @Test
@@ -445,7 +581,7 @@ class ConnectionTest {
     }
 
     @Test
-    fun `标已读：手上马上清掉；没送到的，连上以后补`() = stage {
+    fun `标已读：手上马上清掉；没送到的隔一会儿再送，断过再连上也补`() = stage {
         core.conversation("g", "group")
         repeat(3) { core.write("g", "第 ${it + 1} 条", push = false) }
         core.row("g", "unread" to 3, push = false)
@@ -462,11 +598,14 @@ class ConnectionTest {
         eventually { rows.last().preview?.text == "第 4 条" }
         assertEquals(setOf(0), rows.map { it.unread }.toSet())
         watching.cancel()
-        // 重新连上以后还是送不到：不挡着连接，隔一会儿再送
+        // 一直连着，没送到的也自己再送
+        eventually { core.count("POST /api/conversations/g/read") > 4 }
+        // 重新连上以后还是送不到：不挡着连接
         core.drop()
+        val before = core.count("POST /api/conversations/g/read")
         repo.link.until { it is Link.Offline }
         repo.link.until { it == Link.Online }
-        eventually { core.count("POST /api/conversations/g/read") > 4 }
+        eventually { core.count("POST /api/conversations/g/read") > before + 1 }
         assertEquals(Link.Online to 0, repo.link.value to repo.conversations.value!!.single().unread)
         core.override = { _, _ -> null }
         eventually { core.rowOf("g").int("readSeq") == 4 }

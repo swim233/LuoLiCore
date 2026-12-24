@@ -1,6 +1,7 @@
 package dev.luoli.data
 
 import dev.luoli.data.LuoliException.Reason
+import java.io.OutputStream
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -76,13 +77,14 @@ class HttpLuoliRepository internal constructor(
     private val scope: CoroutineScope,
     private val timing: Timing,
     tune: OkHttpClient.Builder.() -> Unit = {},
-) : LuoliRepository {
-    /** [baseUrl] 须和核心服务的 LUOLI_PUBLIC_URL 相同，否则一律 403 */
-    constructor(baseUrl: String, cookies: CookieStore, scope: CoroutineScope) : this(baseUrl, cookies, scope, Timing())
+) : ConnectedRepository {
+    /** [baseUrl] 须和核心服务的 LUOLI_PUBLIC_URL 相同，否则一律 403。给了 [rootCertificate] 就只信它签的，见 [trustOnly] */
+    constructor(baseUrl: String, cookies: CookieStore, scope: CoroutineScope, rootCertificate: ByteArray?) :
+        this(baseUrl, cookies, scope, Timing(), { rootCertificate?.let { trustOnly(it) } })
 
     private val server = Server(baseUrl, cookies, timing.silence, tune, ::signedOut)
 
-    private val _link = MutableStateFlow<Link>(Link.Connecting)
+    private val _link = MutableStateFlow<Link>(Link.Starting)
     private val _conversations = MutableStateFlow<List<Conversation>?>(null)
     private val _live = MutableStateFlow<Map<String, LiveReply>>(emptyMap())
     override val link: StateFlow<Link> = _link.asStateFlow()
@@ -125,12 +127,17 @@ class HttpLuoliRepository internal constructor(
     // ---- 这些自己管并发 ----
 
     private val kick = Channel<Unit>(Channel.CONFLATED)
-    /** 核心服务还没答应的已读位置；没送到的，连上以后补 */
+    /** 核心服务还没答应的已读位置 */
     private val unsentReads = ConcurrentHashMap<String, Int>()
+    /** 有一次没送到 */
+    private val readLost = Channel<Unit>(Channel.CONFLATED)
 
     private val ready = scope.launch {
         server.loadCookie()
-        if (server.cookie == null) synchronized(lock) { _link.value = Link.SignedOut }
+        synchronized(lock) {
+            _link.value = if (server.cookie == null) Link.SignedOut() else Link.Connecting
+            if (server.cookie != null && wanted) start()
+        }
     }
 
     // ---- 推出去 ----
@@ -177,7 +184,15 @@ class HttpLuoliRepository internal constructor(
             val refusal = Server.refusal(answer)
             if (refusal.reason != Reason.REFUSED) return LoginResult.Unreachable(refusal.message!!)
             val wait = answer.headers["Retry-After"]?.trim()?.toLongOrNull()?.seconds
-            return LoginResult.Rejected(refusal.message!!, wait)
+            val why = when ((parse(answer.bytes.decodeToString()) as? JsonObject)?.text("code")) {
+                "wrong-password" -> Refusal.WRONG
+                "locked" -> Refusal.LOCKED
+                "paused" -> Refusal.PAUSED
+                "no-password" -> Refusal.UNSET
+                else -> Refusal.OTHER
+            }
+            // 核心服务的那一句叫人改用通行密钥，app 里没有
+            return LoginResult.Rejected(why, if (why == Refusal.PAUSED) "密码登录已暂停，请稍后再试" else refusal.message!!, wait)
         }
         if (server.cookie == null) return LoginResult.Unreachable(badReply)
         synchronized(lock) {
@@ -192,10 +207,12 @@ class HttpLuoliRepository internal constructor(
         inScope { server.logout() }
     }
 
+    override suspend fun passwordSet(): Boolean? = orNull { server.passwordSet() }
+
     /** 没有登录了（退出、失效）：停掉实时事件，手上的数据都清掉 */
-    private fun signedOut() {
+    private fun signedOut(expired: Boolean) {
         synchronized(lock) {
-            _link.value = Link.SignedOut
+            _link.value = Link.SignedOut(expired)
             current = null
             rows = emptyMap()
             listed = false
@@ -219,26 +236,30 @@ class HttpLuoliRepository internal constructor(
 
     // ---- 实时事件的连接 ----
 
-    /** 开始收实时事件（到前台时调）。已经连着时不变；断着、正等着重连时马上再连一次 */
-    fun connect(): Unit = synchronized(lock) {
+    override fun connect(): Unit = synchronized(lock) {
         wanted = true
         if (connection?.isActive == true) {
             kick.trySend(Unit)
-        } else if (_link.value != Link.SignedOut) {
+        } else if (_link.value !is Link.SignedOut && _link.value != Link.Starting) {
             server.renewConnections()
             start()
         }
     }
 
-    /** 不收实时事件了（到后台时调）。手上的数据都留着 */
-    fun disconnect(): Unit = synchronized(lock) {
+    override fun disconnect(): Unit = synchronized(lock) {
         wanted = false
         connection?.cancel()
         connection = null
         current = null
-        if (_link.value == Link.SignedOut) return
+        if (_link.value is Link.SignedOut || _link.value == Link.Starting) return
         if (_link.value == Link.Online) lostAt = Clock.System.now()
         _link.value = Link.Connecting
+    }
+
+    override fun reconnect(): Unit = synchronized(lock) {
+        if (!wanted) return
+        disconnect()
+        connect()
     }
 
     private fun start() {
@@ -256,7 +277,7 @@ class HttpLuoliRepository internal constructor(
         while (true) {
             if (follow(server.cookie ?: return)) failures = 0
             synchronized(lock) {
-                if (_link.value == Link.SignedOut) return
+                if (_link.value is Link.SignedOut) return
                 if (_link.value == Link.Online) lostAt = Clock.System.now()
                 _link.value = Link.Offline(lostAt ?: Clock.System.now())
             }
@@ -319,7 +340,7 @@ class HttpLuoliRepository internal constructor(
                 return@launch
             }
             synchronized(lock) {
-                if (_link.value == Link.SignedOut) return@launch
+                if (_link.value is Link.SignedOut) return@launch
                 avatars = all
                 rooms.forEach(::show)
             }
@@ -385,7 +406,10 @@ class HttpLuoliRepository internal constructor(
                 Talk.rebuild(talks[id], replies[id], now, keep = room?.open == true) { room?.history?.has(it) == true },
             )
         }
-        rooms.forEach { (id, room) -> if (room.open) fetch(id, room) }
+        rooms.forEach { (id, room) ->
+            if (room.open) fetch(id, room)
+            show(id, room)
+        }
         publish()
     }
 
@@ -508,15 +532,18 @@ class HttpLuoliRepository internal constructor(
             moved += conversationId
             publish(list = true)
         }
-        inScope { sendRead(conversationId, seq) }
+        inScope { if (orNull { sendRead(conversationId, seq) } == null) readLost.trySend(Unit) }
     }
 
-    /** 连上以后补送没送到的；送不出去就隔一会儿再试，不挡着别的 */
+    /** 连着的时候补送没送到的：断开期间攒下的，和连着却没送到的。送不出去就隔一会儿再试，不挡着别的 */
     private suspend fun resendReads() {
-        var failures = 0
-        while (unsentReads.isNotEmpty()) {
-            val missed = unsentReads.count { (id, seq) -> orNull { sendRead(id, seq) } == null }
-            if (missed > 0) timing.pause(retryDelay(failures++))
+        while (true) {
+            var failures = 0
+            while (unsentReads.isNotEmpty()) {
+                val missed = unsentReads.count { (id, seq) -> orNull { sendRead(id, seq) } == null }
+                if (missed > 0) timing.pause(retryDelay(failures++))
+            }
+            readLost.receive()
         }
     }
 
@@ -565,7 +592,7 @@ class HttpLuoliRepository internal constructor(
     /** 取最新的一批；正在取的换掉 */
     private fun fetch(id: String, room: Room) {
         room.fetch?.cancel()
-        room.history = room.history.fetching()
+        room.history = room.history.copy(missed = null).fetching()
         val turn = ++room.turn
         room.fetch = scope.launch { fetchLatest(id, room, turn) }
     }
@@ -627,6 +654,17 @@ class HttpLuoliRepository internal constructor(
                 publish(room = id)
             }
         }
+    }
+
+    override fun refresh(conversationId: String): Unit = synchronized(lock) {
+        val room = rooms[conversationId]?.takeIf { it.open } ?: return
+        if (_link.value != Link.Online) {
+            // 断着：手上的是不是最新的说不准，当成没取到。连上以后本来就会再取一次
+            room.history = room.history.reconnected()
+            if (wanted) connect()
+        }
+        fetch(conversationId, room)
+        publish(room = conversationId)
     }
 
     override suspend fun loadOlder(conversationId: String): Result<Unit> = result {
@@ -707,8 +745,7 @@ class HttpLuoliRepository internal constructor(
 
     override suspend fun abort(conversationId: String): Result<Unit> = inScope { server.abort(conversationId) }
 
-    /** 头像、图片的内容。它们要带着登录才取得到，所以经这里取，不把 cookie 交出去 */
-    suspend fun image(url: String): Result<ByteArray> = result { server.file(url) }
+    override suspend fun image(url: String, into: OutputStream): Result<Unit> = result { server.file(url, into) }
 
     // ---- 小工具 ----
 

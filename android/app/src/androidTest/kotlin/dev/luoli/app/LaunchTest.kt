@@ -4,12 +4,14 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.view.WindowInsets
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import dev.luoli.app.core.App
 import dev.luoli.app.fake.FakeRepository
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -78,6 +80,33 @@ class LaunchTest {
         back()
         ui.onNodeWithText("全部").performClick()
         ui.waitForIdle()
+    }
+
+    @Test fun 看着大图转屏_关掉时缩回小图现在的位置() {
+        ui.waitForIdle()
+        ui.onNodeWithTag("row:cat").performClick()
+        ui.waitForIdle()
+        ui.onNodeWithContentDescription("查看大图").performClick()
+        ui.waitForIdle()
+        ui.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        ui.waitUntil(10_000) { ui.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+        Thread.sleep(800)
+        ui.waitForIdle()
+        val small = ui.onAllNodes(hasContentDescription("查看大图")).fetchSemanticsNodes().firstOrNull()?.boundsInRoot
+        ui.mainClock.autoAdvance = false
+        ui.onNodeWithTag("viewer").performClick()
+        var last = bounds("whole")
+        repeat(120) {
+            ui.mainClock.advanceTimeByFrame()
+            if (ui.onAllNodes(hasTestTag("whole"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()) last = bounds("whole")
+        }
+        ui.mainClock.autoAdvance = true
+        ui.waitForIdle()
+        assertTrue(ui.onAllNodes(hasTestTag("viewer")).fetchSemanticsNodes().isEmpty())
+        checkNotNull(small) { "小图还在屏幕上，否则试不出东西" }
+        assertEquals(small.center.x, last.center.x, dp(2f))
+        assertEquals(small.center.y, last.center.y, dp(2f))
+        back()
     }
 
     @Test fun 开着对话转屏_标题重新摆好() {

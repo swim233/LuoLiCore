@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import dev.luoli.data.Link
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.runBlocking
@@ -48,6 +49,7 @@ class CatchUpTest : OnFakes() {
         wait(3.seconds)
         ui.onNodeWithText(old).assertIsDisplayed()
         assertTrue("还没取到，不出钮", !jump)
+        ui.onNodeWithText("加载中…").assertIsDisplayed()
     }
 
     /** 停在线上，露出来的才算看过 */
@@ -103,6 +105,54 @@ class CatchUpTest : OnFakes() {
         wait(6.seconds)
         calm()
         stopsAtLine()
+    }
+
+    @Test fun 取不到_底下写原因_点了再取_取到了停在线上() {
+        readAll("market")
+        leave()
+        repo.broken = "读取超时"
+        repo.arrive("market", 30)
+        ui.waitForIdle()
+        open("market")
+        wait(4.seconds)
+        ui.onNodeWithText("最新的消息读取失败：读取超时").assertIsDisplayed()
+        ui.onNodeWithText(last).assertIsDisplayed()
+        repo.broken = null
+        ui.onNodeWithContentDescription("重试").performClick()
+        calm()
+        stopsAtLine()
+        assertTrue(texts("最新的消息读取失败", substring = true).isEmpty())
+    }
+
+    @Test fun 看着时断线_底下写连不上_一两秒就连上的不写() {
+        readAll("market")
+        repo.connect(false)
+        repo.link.value = Link.Offline(kotlin.time.Clock.System.now())
+        wait(1.seconds)
+        assertTrue(texts("无法连接核心服务", substring = true).isEmpty())
+        wait(1.seconds)
+        ui.onNodeWithText("最新的消息读取失败：无法连接核心服务").assertIsDisplayed()
+        repo.connect(true)
+        calm()
+        assertTrue(texts("无法连接核心服务", substring = true).isEmpty())
+        repo.arrive("market", 1)
+        calm()
+        assertEquals("没有漏掉的，照旧追到底", 0, unread("market"))
+    }
+
+    @Test fun 取的途中自己滚回底下_又断过一次_不再跟着() {
+        openSlowly(60.seconds)
+        drag(150f)
+        drag(-300f)
+        wait(2.seconds)
+        repo.slow = 5.seconds
+        repo.connect(false)
+        ui.waitForIdle()
+        repo.connect(true)
+        wait(6.seconds)
+        calm()
+        assertTrue("剩 ${unread("market")}", unread("market") >= 20)
+        assertTrue(jump)
     }
 
     @Test fun 取的途中自己往上翻了_不挪走() {

@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 换了网络时马上重新连 -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
     <application
-        android:name=".App"
+        android:name=".core.App"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/no_backup"
         android:icon="@drawable/ic_launcher"

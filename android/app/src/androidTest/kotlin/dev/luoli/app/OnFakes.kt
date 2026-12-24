@@ -1,5 +1,6 @@
 package dev.luoli.app
 
+import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
@@ -13,10 +14,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.Lifecycle
+import dev.luoli.app.core.Pictures
 import dev.luoli.app.fake.FakeClock
 import dev.luoli.app.fake.FakeRepository
 import dev.luoli.data.LuoliRepository
 import dev.luoli.data.Phase
+import kotlin.time.Duration.Companion.hours
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -31,6 +34,9 @@ abstract class OnFakes {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     lateinit var repo: FakeRepository
     private val clock = FakeClock()
+    lateinit var pictures: Pictures
+    /** 开机到现在过了多久 */
+    var up = 1.hours
 
     @Before fun prepare() {
         // 和真的 app 一样：键盘不推整个窗口。
@@ -48,8 +54,8 @@ abstract class OnFakes {
 
     @After fun stop() = scope.cancel()
 
-    fun deps(from: LuoliRepository = repo) = AppDeps(from, setOf("pocket"), clock)
-    fun show(from: LuoliRepository = repo) {
+    fun deps(from: LuoliRepository? = repo) = AppDeps(from, Pictures(ui.activity, from).also { pictures = it }, "core.example", setOf("pocket"), clock) { up }
+    fun show(from: LuoliRepository? = repo) {
         ui.setContent { LuoliApp(deps(from)) }
         ui.waitForIdle()
     }
@@ -74,7 +80,8 @@ abstract class OnFakes {
 
     fun type(text: String) {
         ui.onNodeWithTag("draft").performTextInput(text)
-        // 键盘是系统在动，Compose 不等它：等输入框停稳了再点，否则发送钮从手指底下移走，点击不算。
+        // 键盘是系统在动，Compose 不等它：等它出来、输入框停稳了再点，否则发送钮从手指底下移走，点击不算。
+        ui.waitUntil(10_000) { ui.activity.window.decorView.rootWindowInsets.isVisible(WindowInsets.Type.ime()) }
         var last = -1f
         var still = 0
         ui.waitUntil(10_000) {

@@ -2,6 +2,8 @@ package dev.luoli.data
 
 import dev.luoli.data.LuoliException.Reason
 import java.io.IOException
+import java.io.OutputStream
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -32,6 +34,7 @@ import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.Response
 import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
@@ -42,7 +45,7 @@ internal const val unreachable = "无法连接核心服务"
 private const val notSignedIn = "登录已失效，请重新登录"
 internal const val badReply = "无法读取核心服务的响应"
 
-/** 一次回应。body 只在要原始字节时用 */
+/** 一次回应。内容写到别处去了的，[bytes] 是空的 */
 internal class Answer(val status: Int, val bytes: ByteArray, val headers: Headers)
 
 /**
@@ -54,8 +57,8 @@ internal class Server(
     private val silence: Duration,
     /** 用例借它换掉 OkHttp 的零件 */
     tune: OkHttpClient.Builder.() -> Unit = {},
-    /** 没有登录了（失效、退出），cookie 已经去掉 */
-    private val onSignedOut: () -> Unit,
+    /** 没有登录了，cookie 已经去掉。true 是失效，false 是自己退出 */
+    private val onSignedOut: (expired: Boolean) -> Unit,
 ) {
     val base: HttpUrl = baseUrl.toHttpUrl()
 
@@ -80,12 +83,22 @@ internal class Server(
         // 心跳是注释行，okhttp-sse 不往外报；它也是字节，所以直接限制多久没读到东西
         val events = EventSources.createFactory(main.newBuilder().readTimeout(silence.toJavaDuration()).build())
 
-        /** 关掉空着的。关 HTTPS 的连接要先往网上写一句，安卓不许在主线程上做，所以交给 OkHttp 自己的线程 */
-        fun close() = main.dispatcher.executorService.execute {
-            main.connectionPool.evictAll()
-            images.connectionPool.evictAll()
+        /**
+         * 不再用了：空着的马上关，还有活的等它们完了就关，不照平常再留五分钟。[stale] 是不等了的。
+         * 关 HTTPS 的连接要先往网上写一句，安卓不许在主线程上做，所以交给 OkHttp 自己的线程
+         */
+        fun close(stale: List<Call>) = main.dispatcher.executorService.execute {
+            stale.forEach(Call::cancel)
+            listOf(main, images).forEach { client ->
+                client.dispatcher.idleCallback = Runnable { client.connectionPool.evictAll() }
+                client.connectionPool.evictAll()
+            }
         }
     }
+
+    /** 还没收到回应的「发消息」、正在取的图 */
+    private val chats = ConcurrentHashMap.newKeySet<Call>()
+    private val pictures = ConcurrentHashMap.newKeySet<Call>()
 
     @Volatile
     private var lines = Lines()
@@ -117,7 +130,14 @@ internal class Server(
     }
 
     /** 带着 [sentWith] 的请求被回了 401 */
-    suspend fun expire(sentWith: String) = replaceCookie(sentWith, null, onSignedOut)
+    suspend fun expire(sentWith: String) = replaceCookie(sentWith, null) { left(expired = true) }
+
+    private fun left(expired: Boolean) {
+        // 在等的图不要了：取回来也不该再留着
+        val waiting = pictures.toList()
+        lines.main.dispatcher.executorService.execute { waiting.forEach(Call::cancel) }
+        onSignedOut(expired)
+    }
 
     private suspend fun <T> attempt(run: suspend () -> T): T? =
         try {
@@ -153,26 +173,26 @@ internal class Server(
         post(url("api/chat", id, "abort"), JsonObject(emptyMap()))
     }
 
-    /** 只有 202 算收下 */
-    suspend fun chat(body: JsonObject): JsonObject {
-        val reply = send(jsonRequest(url("api/chat"), body))
+    /** 只有 202 算收下。[doubtful]：没收到回应时会去查历史，所以换连接时不必等它超时 */
+    suspend fun chat(body: JsonObject, doubtful: Boolean): JsonObject {
+        val reply = send(jsonRequest(url("api/chat"), body), among = chats.takeIf { doubtful })
         if (reply.status != 202) throw refusal(reply)
         return reply.json() as? JsonObject ?: throw LuoliException(Reason.FAILED, badReply)
     }
 
     suspend fun upload(image: LocalImage): String {
         val type = image.mediaType.toMediaTypeOrNull() ?: throw LuoliException(Reason.REFUSED, "不支持此图片格式")
-        val request = Request.Builder().url(url("api/files")).post(Bytes(image.bytes, type, once = false))
+        val request = Request.Builder().url(url("api/files")).post(image.file.asRequestBody(type))
         val body = checked(send(request)).json() as? JsonObject
         return body?.text("url") ?: throw LuoliException(Reason.FAILED, badReply)
     }
 
-    suspend fun file(address: String): ByteArray {
+    suspend fun file(address: String, into: OutputStream) {
         val target = base.resolve(address)
         if (target == null || target.scheme != base.scheme || target.host != base.host || target.port != base.port) {
             throw LuoliException(Reason.REFUSED, "图片不在核心服务上")
         }
-        return checked(send(Request.Builder().url(target), lines.images)).bytes
+        checked(send(Request.Builder().url(target), lines.images, pictures, into))
     }
 
     /** 登录：密码错、被锁都不算出错，看回应的状态码 */
@@ -181,10 +201,14 @@ internal class Server(
         return exchange(jsonRequest(url("api/auth/login"), body), cookie)
     }
 
+    /** 不登录也能问 */
+    suspend fun passwordSet(): Boolean? =
+        (checked(exchange(Request.Builder().url(url("api/auth")), cookie)).json() as? JsonObject)?.get("passwordSet").let { (it as? JsonPrimitive)?.booleanOrNull }
+
     /** 先在手机上退出，再告诉核心服务；告诉不成也算退出了 */
     suspend fun logout() {
         val sentWith = cookie ?: return
-        expire(sentWith)
+        replaceCookie(sentWith, null) { left(expired = false) }
         attempt { lines.main.newCall(jsonRequest(url("api/auth/logout"), JsonObject(emptyMap())).signed(sentWith).build()).await() }
     }
 
@@ -199,13 +223,14 @@ internal class Server(
 
     /**
      * 之后的请求都走新的连接。换了网络、睡了一觉以后，旧的多半没反应了，自己却不知道；上面还有别的请求时关不掉，
-     * 新的请求又会接着走它，一直等到超时。所以整套换掉，旧的上面还没完的由它自己完
+     * 新的请求又会接着走它，一直等到超时。所以整套换掉，旧的上面还没完的由它自己完；只有「发消息」不等：
+     * 它有没有送到，查一下历史就知道，等到超时要半分钟，后面的几句都得排着
      */
     @Synchronized
     fun renewConnections() {
         val old = lines
         lines = Lines()
-        old.close()
+        old.close(stale = chats.toList())
     }
 
     // ---- 收发 ----
@@ -221,7 +246,7 @@ internal class Server(
     }
 
     private fun jsonRequest(url: HttpUrl, body: JsonObject) =
-        Request.Builder().url(url).post(Bytes(body.toString().toByteArray(), jsonType, once = true))
+        Request.Builder().url(url).post(Once(body.toString().toByteArray(), jsonType))
 
     private suspend fun get(vararg path: String, query: List<Pair<String, Any>> = emptyList()): JsonElement =
         checked(send(Request.Builder().url(url(*path, query = query)))).json()
@@ -229,9 +254,11 @@ internal class Server(
     private suspend fun post(url: HttpUrl, body: JsonObject): JsonElement = checked(send(jsonRequest(url, body))).json()
 
     /** 要登录的请求 */
-    private suspend fun send(request: Request.Builder, client: OkHttpClient = lines.main): Answer {
+    private suspend fun send(
+        request: Request.Builder, client: OkHttpClient = lines.main, among: MutableSet<Call>? = null, into: OutputStream? = null,
+    ): Answer {
         val sentWith = cookie ?: throw LuoliException(Reason.SIGNED_OUT, notSignedIn)
-        val reply = exchange(request, sentWith, client)
+        val reply = exchange(request, sentWith, client, among, into)
         if (reply.status == 401) {
             expire(sentWith)
             throw LuoliException(Reason.SIGNED_OUT, notSignedIn, 401)
@@ -239,8 +266,17 @@ internal class Server(
         return reply
     }
 
-    private suspend fun exchange(request: Request.Builder, sentWith: String?, client: OkHttpClient = lines.main): Answer {
-        val reply = client.newCall(request.signed(sentWith).build()).await()
+    private suspend fun exchange(
+        request: Request.Builder, sentWith: String?, client: OkHttpClient = lines.main, among: MutableSet<Call>? = null,
+        into: OutputStream? = null,
+    ): Answer {
+        val call = client.newCall(request.signed(sentWith).build())
+        among?.add(call)
+        val reply = try {
+            call.await(into)
+        } finally {
+            among?.remove(call)
+        }
         if (reply.status != 401) takeCookie(sentWith, reply.headers)
         return reply
     }
@@ -281,25 +317,27 @@ internal class Server(
     }
 }
 
-/**
- * 请求体。[once]：不许 OkHttp 断线时自己再发一遍。它默认会，而发消息、输密码多发一遍都是错的
- */
-private class Bytes(private val bytes: ByteArray, private val type: MediaType, private val once: Boolean) : RequestBody() {
+/** 只发一遍的请求体：OkHttp 断线时默认会自己再发一遍，而发消息、输密码多发一遍都是错的 */
+private class Once(private val bytes: ByteArray, private val type: MediaType) : RequestBody() {
     override fun contentType() = type
     override fun contentLength() = bytes.size.toLong()
-    override fun isOneShot() = once
+    override fun isOneShot() = true
     override fun writeTo(sink: BufferedSink) {
         sink.write(bytes)
     }
 }
 
-/** 发出去，读完整个回应 */
-private suspend fun Call.await(): Answer = suspendCancellableCoroutine { waiting: CancellableContinuation<Answer> ->
+/** 发出去，读完整个回应。给了 [into] 时，成功的内容写到那里去，不放在内存里；中途不等了的，可能还会再写进去一点 */
+private suspend fun Call.await(into: OutputStream? = null): Answer = suspendCancellableCoroutine { waiting: CancellableContinuation<Answer> ->
     waiting.invokeOnCancellation { cancel() }
     enqueue(object : Callback {
         override fun onResponse(call: Call, response: Response) {
             val reply = try {
-                response.use { Answer(it.code, it.body.bytes(), it.headers) }
+                response.use {
+                    if (into == null || !it.isSuccessful) return@use Answer(it.code, it.body.bytes(), it.headers)
+                    it.body.byteStream().copyTo(into)
+                    Answer(it.code, ByteArray(0), it.headers)
+                }
             } catch (_: IOException) {
                 return onFailure(call, IOException())
             }

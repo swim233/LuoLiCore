@@ -77,7 +77,7 @@ fun ChatWindow(
     statusBar: Dp,
     bottomGap: Dp,
     keyboard: () -> Float,
-    onPicture: (Offset) -> Unit,
+    onPicture: () -> Unit,
     onOpen: (Opened) -> Unit,
     /** 开发版停在半路截图：不往前走 */
     holding: Boolean = false,
@@ -109,7 +109,7 @@ fun ChatWindow(
         ) { MessageList(chat, live, statusBar, control.coerceAtLeast(0.dp), height, morph, keyboard, onOpen) }
         Header(head, chat, live, g, morph, statusBar)
         Footer(
-            chat, running = live != null && live.phase != Phase.FAILED, bottomGap, onPicture, onSend = { chat.send(emptyList(), it - Offset(10f, 0f) * density.density) },
+            chat, running = live != null && live.phase != Phase.FAILED, bottomGap, onPicture, onSend = { chat.send(it - Offset(10f, 0f) * density.density) },
             Modifier.align(Alignment.BottomCenter).onSizeChanged { footer = it.height }.graphicsLayer {
                 translationY = kept(g.footerY(morph.p)) - keyboard()
                 alpha = g.footerAlpha(morph.p)
@@ -159,11 +159,10 @@ private fun Header(head: ChatHead, chat: ChatState, live: LiveReply?, g: Geometr
         )
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = g.headerAlpha(morph.p) }.padding(horizontal = 6.dp)) {
             IconButton(Icons.back, "返回", Modifier.padding(top = statusBar + 6.dp), onClick = morph::close)
-            IconButton(Icons.more, "更多", Modifier.align(Alignment.TopEnd).padding(top = statusBar + 6.dp)) {}
             val busy = live != null && live.phase != Phase.FAILED
             val last = chat.thread?.messages?.lastOrNull { it is ThreadItem.Her }
             val text = if (busy) phaseText(live) else if (last != null) "上次回复 ${clockTime(last.at, zone)}" else "空闲"
-            Line(text, Type.small.copy(lineHeight = Type.tag.lineHeight), if (busy) Ink.accentText else Ink.third, Modifier.padding(start = 96.dp, top = statusBar + 31.dp, end = 54.dp).testTag("state"))
+            Line(text, Type.small.copy(lineHeight = Type.tag.lineHeight), if (busy) Ink.accentText else Ink.third, Modifier.padding(start = 96.dp, top = statusBar + 31.dp, end = 20.dp).testTag("state"))
         }
     }
     // 名字换了（新对话取好了标题）时淡出再淡入，头像里的字跟着一起换。
