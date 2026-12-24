@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { ToolError, type Logger, type Storage } from '../../core/index.js';
 import { isOwnConversation, type ConversationPlace } from '../memories/shared.js';
+import { createReplyRecords } from '../reply-records.js';
+import type { ReplyListener } from '../sessions.js';
 import { maxWaitMs, systemClock, type Clock } from '../tasks/service.js';
 import type {
   LocationPlace,
@@ -9,20 +11,30 @@ import type {
   LocationResponse,
 } from '../types.js';
 import { createCityNames, tidyName, type CitySource } from './city.js';
+import { daysBetween, parseDay } from './days.js';
+import {
+  historyErrors,
+  historyToolName,
+  maxDays,
+  maxQueries,
+  type historyText,
+} from './history-texts.js';
+import { createLocationHistory } from './history.js';
 import type { ChangedInterval, LocationDb } from './location-db.js';
+import { createSpotNames, maxRoadAccuracy, type AddressSource, type Spot } from './names.js';
 import { createPhone } from './phone.js';
 import {
   defaultMinutes,
   intervalRefusedText,
+  intervalToolName,
   locateRefusedText,
   locateToolName,
   locationBlock,
   type locationText,
 } from './texts.js';
-import { placeAt } from './where.js';
 
-// 位置（ADR-0041）：收下手机上报的点，管标记的地点和上报的间隔；在用户自己的会话里告诉她用户在哪。收下以后什么都不触发：
-// 不写事件、不请求模型。坐标、地点的名字、城市名、Wi-Fi 的名字不进日志和报错，日志只记条数、等了多久、取没取到
+// 位置（ADR-0041）：收下手机上报的点，管标记的地点和上报的间隔；在用户自己的会话里告诉她用户在哪、到过哪里。收下以后什么
+// 都不触发：不写事件、不请求模型。坐标、地点的名字、城市名、Wi-Fi 的名字不进日志和报错，日志只记条数、等了多久、取没取到
 
 /** 改间隔时最少、最多多少分钟 */
 export const intervalMinutes = { min: 5, max: 720 };
@@ -38,19 +50,8 @@ const staleMs = 24 * 3_600_000;
 const freshMs = 2 * 60_000;
 /** 她查位置时，城市名和附近的道路最多等多久 */
 const namesMs = 2_000;
-/** 误差超过多少米就不查附近的道路：那时给出路名反而误导 */
-const maxRoadAccuracy = 200;
 /** 取得的时间最多比现在晚多少：手机和这里的钟差一点不算错 */
 const aheadMs = 5 * 60_000;
-
-/**
- * 查坐标附近的道路，来自插件（见 plugin-host/extensions.ts 的 address）。没有插件能查、查不到、出错时是 undefined，signal
- * 中止时马上是 undefined。不抛错
- */
-export type AddressSource = (
-  at: Pick<LocationPoint, 'latitude' | 'longitude'>,
-  signal: AbortSignal,
-) => Promise<{ readonly road?: string } | undefined>;
 
 /** 增、改地点的结果 */
 export type PlaceResult =
@@ -64,11 +65,11 @@ export type LocationService = {
   /** 现在的间隔、标记的地点、最近一个点 */
   read(): LocationResponse;
   /**
-   * 收下一批点。id 见过的、30 天以前取得的不记，也算收下，免得手机一直重发。有一个比现在晚 5 分钟以上就整批不收，返回
-   * false
+   * 收下一批点。id 见过的、30 天以前取得的、清空那时和更早取得的不记，也算收下，免得手机一直重发。有一个比现在晚 5 分钟
+   * 以上就整批不收，返回 false
    */
   receive(points: readonly LocationPoint[]): boolean;
-  /** 清空上报过的点，地点和间隔不动 */
+  /** 清空上报过的点和全部历史，地点和间隔不动 */
   clearPoints(): void;
   addPlace(input: Omit<LocationPlace, 'id'>): PlaceResult;
   updatePlace(place: LocationPlace): PlaceResult;
@@ -78,8 +79,11 @@ export type LocationService = {
   changeInterval(change: { minutes: number; until: Date; by: ChangedInterval['by'] }): boolean;
   /** 恢复默认的间隔 */
   resetInterval(): void;
-  /** 这个会话此刻给不给她位置的两个工具：是用户自己的会话，30 天内有过上报。不抛错；不知道是哪个会话时不给 */
-  available(conversation: ConversationPlace | undefined): boolean;
+  /**
+   * 这个会话此刻不给她位置的哪几个工具。不是用户自己的会话、不知道是哪个会话时都不给；30 天内没有上报过时只可能给查询历史
+   * 位置的，也没有历史时都不给。不抛错
+   */
+  withheld(conversation: ConversationPlace | undefined): readonly string[];
   /**
    * 请求末尾告诉她用户在哪的那一块：最近一次上报的，不向手机现取，不等任何东西，城市名还不知道时在后台问，下次就有。
    * 不是用户自己的会话、没有点、最近的点太久了、不知道是什么地方时没有。tools 是这一次有的工具。不抛错
@@ -95,6 +99,17 @@ export type LocationService = {
     conversationId: string | undefined,
     signal: AbortSignal,
   ): Promise<Parameters<typeof locationText>[0] | undefined>;
+  /**
+   * 她用工具查到过哪里：各天有哪几段，没有标记的地方现查叫什么（最多 10 秒）。已经不是用户自己的会话、日期不对、这次回复
+   * 查够了时抛 ToolError
+   */
+  recall(
+    where: { conversationId: string | undefined; replyId: string },
+    query: { from: string; to?: string; coordinates: boolean },
+    signal: AbortSignal,
+  ): Promise<Parameters<typeof historyText>[0]>;
+  /** 旁听回复：结束时丢掉那次回复里查到的地名 */
+  replyListener: ReplyListener;
   /**
    * 她用工具改间隔：填的是默认的间隔时恢复，返回 undefined；否则改这么多小时，返回恢复的时间。已经不是用户自己的会话时抛
    * ToolError
@@ -123,7 +138,7 @@ export function createLocationService({
   askPhone: (id: string) => boolean;
   /** 城市名从哪里查 */
   city: CitySource;
-  /** 附近的道路从哪里查 */
+  /** 附近的道路、历史位置里各处的地名从哪里查 */
   address: AddressSource;
   /** 此刻设置里的 owner */
   owner: () => string | undefined;
@@ -138,6 +153,10 @@ export function createLocationService({
   const phone = createPhone(askPhone, clock);
   const cities = createCityNames(citySource, logger, clock);
   const now = () => clock.now().getTime();
+  const history = createLocationHistory(db, () => clock.now());
+  const spotNames = createSpotNames({ address, city: citySource, logger, clock });
+  /** 各次回复里查了几次历史、查到过哪几处的地名 */
+  const recalls = createReplyRecords(() => ({ count: 0, spots: [] as Spot[] }));
 
   const logFailure = (error: unknown, failed: string) =>
     logger.error(
@@ -173,17 +192,17 @@ export function createLocationService({
     return changed && Date.parse(changed.until) > now() ? changed : { minutes: defaultMinutes };
   }
 
-  /** 最近一个点 */
-  function latestPoint() {
-    const [point] = db.points();
-    return point;
+  /** 30 天内有过上报 */
+  function reported(): boolean {
+    const point = db.latestPoint();
+    return point !== undefined && now() - Date.parse(point.at) <= keepMs;
   }
 
   /** 最近一个点，和那时在哪个标记的地点里；没有点、太久了时没有 */
   function whereabouts() {
-    const point = latestPoint();
+    const point = db.latestPoint();
     if (!point || now() - Date.parse(point.at) > staleMs) return undefined;
-    return { point, place: placeAt(db.points(), db.places(), db.moves()), now: clock.now() };
+    return { point, place: history.place(), now: clock.now() };
   }
 
   /** 这个点附近的道路，最多等 namesMs。每次现查，不留着 */
@@ -233,7 +252,7 @@ export function createLocationService({
 
   function prune(): void {
     guarded(() => {
-      const count = db.deletePoints(new Date(now() - keepMs).toISOString());
+      const count = history.settle(new Date(now() - keepMs));
       if (count > 0) logger.info({ count }, 'location.pruned');
     }, 'location.prune_failed');
     erase();
@@ -276,16 +295,15 @@ export function createLocationService({
       phone.stop();
     },
     read() {
-      const places = db.places();
-      const point = latestPoint();
+      const point = db.latestPoint();
       return {
         interval: intervalNow(),
-        places,
+        places: db.places(),
         last: point
           ? {
               at: point.at,
               accuracy: point.accuracy,
-              placeId: placeAt(db.points(), places, db.moves())?.id ?? null,
+              placeId: history.place()?.id ?? null,
             }
           : null,
       };
@@ -296,11 +314,14 @@ export function createLocationService({
         logger.warn({ received }, 'location.points_rejected');
         return false;
       }
+      // 已经算到这里：更早的点收了也不看
+      const settled = db.settled()?.at ?? '';
       const stored = db.addPoints(
         points
           .filter((point) => Date.parse(point.at) >= now() - keepMs)
           // 带时差的换成 UTC：库里照文字比先后
-          .map((point) => ({ ...point, at: new Date(point.at).toISOString() })),
+          .map((point) => ({ ...point, at: new Date(point.at).toISOString() }))
+          .filter(({ at }) => at > settled),
       );
       logger.info({ received, stored }, 'location.points');
       phone.received(points);
@@ -312,7 +333,7 @@ export function createLocationService({
       return true;
     },
     clearPoints() {
-      const count = db.deletePoints();
+      const count = history.clear();
       cities.forget();
       erase();
       logger.info({ count }, 'location.points_cleared');
@@ -341,19 +362,21 @@ export function createLocationService({
     },
     changeInterval,
     resetInterval,
-    available: (conversation) =>
-      conversation !== undefined &&
-      mayKnow(conversation) &&
-      guarded(() => {
-        const point = latestPoint();
-        return point !== undefined && now() - Date.parse(point.at) <= keepMs;
-      }, 'location.tell_failed') === true,
+    withheld(conversation) {
+      const own = conversation !== undefined && mayKnow(conversation);
+      const recent = own && guarded(reported, 'location.tell_failed') === true;
+      const past = recent || (own && guarded(() => db.hasStays(), 'location.tell_failed') === true);
+      return [
+        ...(recent ? [] : [locateToolName, intervalToolName]),
+        ...(past ? [] : [historyToolName]),
+      ];
+    },
     tail: (conversation, tools) => block(conversation, tools, true),
     estimate: (conversation, tools) => block(conversation, tools, false),
     async locate(conversationId, signal) {
       await mustBeOwn(conversationId, locateRefusedText);
       const started = now();
-      const before = latestPoint();
+      const before = db.latestPoint();
       const fresh = before !== undefined && started - Date.parse(before.at) <= freshMs;
       const got = fresh || (await phone.ask()) === true;
       signal.throwIfAborted();
@@ -382,6 +405,62 @@ export function createLocationService({
         }
       );
     },
+    async recall(
+      { conversationId, replyId },
+      { from: first, to: last = first, coordinates },
+      signal,
+    ) {
+      await mustBeOwn(conversationId, historyErrors.refused);
+      const [from, to] = [parseDay(first), parseDay(last)];
+      const refuse = (text: string) => new ToolError(text);
+      if (!from || !to) throw refuse(historyErrors.badDate);
+      if (from > to) throw refuse(historyErrors.reversed);
+      if (to > clock.now()) throw refuse(historyErrors.future);
+      const count = daysBetween(from, to);
+      if (count > maxDays.plain) throw refuse(historyErrors.tooLong);
+      if (coordinates && count > maxDays.coordinates) {
+        throw refuse(historyErrors.tooLongWithCoordinates);
+      }
+      const record = recalls.of(conversationId!, replyId);
+      if (record.count >= maxQueries) throw refuse(historyErrors.tooMany);
+      record.count++;
+
+      const started = now();
+      const days = history.days(from, to);
+      const stays = days.flatMap(({ parts }) => parts.filter((part) => part.type === 'stay'));
+      const marked = new Map(db.places().map(({ id, name }) => [id, name]));
+      const elsewhere = stays.filter(({ placeId }) => placeId === undefined);
+      const spots = await spotNames.look(
+        elsewhere.map((stay) => ({ ...stay, ms: Date.parse(stay.end) - Date.parse(stay.start) })),
+        signal,
+        record.spots,
+      );
+      signal.throwIfAborted();
+      logger.info(
+        {
+          conversationId,
+          days: count,
+          stays: stays.length,
+          spots: new Set(spots).size,
+          named: new Set(spots.filter(({ name }) => name !== undefined)).size,
+          waitedMs: now() - started,
+        },
+        'location.history_queried',
+      );
+      const spotOf = new Map(elsewhere.map((stay, at) => [stay, spots[at]!]));
+      return {
+        days: days.map(({ date, parts }) => ({
+          date,
+          parts: parts.map((part) => {
+            if (part.type === 'none') return part;
+            const spot = spotOf.get(part);
+            return { ...part, place: spot ? { spot } : { marked: marked.get(part.placeId!)! } };
+          }),
+        })),
+        coordinates,
+      };
+    },
+    replyListener: ({ conversationId }) => ({ end: () => recalls.forget(conversationId) }),
     async adjustInterval(conversationId, { minutes, hours }) {
       await mustBeOwn(conversationId, intervalRefusedText);
       if (minutes === defaultMinutes) {

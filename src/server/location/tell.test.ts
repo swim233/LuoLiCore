@@ -1,20 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ReplyOptions, Trigger } from '../../core/index.js';
-import { serve } from '../../net/test-server.js';
-import { fakeService } from '../services/test-services.js';
 import { formatLocal } from '../tasks/schedule.js';
-import {
-  fakeClock,
-  finish,
-  gate,
-  openPanel,
-  readAll,
-  scriptUsage,
-  sleep,
-  testStorage,
-  waitUntil,
-} from '../test-kit.js';
-import type { LiveTask, LocationPlace, LocationPoint, LocationResponse } from '../types.js';
+import { finish, gate, openPanel, readAll, scriptUsage, sleep, waitUntil } from '../test-kit.js';
+import type { LiveTask, LocationResponse } from '../types.js';
 import {
   call,
   cleanUp,
@@ -24,11 +11,32 @@ import {
   outputsOf,
   promptText,
   say,
-  scripted,
-  setup as setupService,
+  type setup as setupService,
 } from '../worker/test-workers.js';
 import { workerHas } from '../worker/service.js';
 import { openLocationDb } from './location-db.js';
+import {
+  adjust,
+  at,
+  author,
+  both,
+  cityService,
+  group,
+  hour,
+  locate,
+  minute,
+  owner,
+  ownerChat,
+  point,
+  resultsIn,
+  second,
+  setup,
+  spot,
+  tailOf,
+  web,
+  type Place,
+  type Request,
+} from './test-location.js';
 import {
   intervalChangedText,
   intervalRefusedText,
@@ -40,154 +48,18 @@ import {
 } from './texts.js';
 
 // 告诉她用户在哪（ADR-0041）：请求末尾那一块、查询位置和调整间隔的工具、向手机现取、城市名。经真的服务装配（testService，接法同
-// main.ts）、mock 模型、假时钟，和风天气是本地的假服务。坐标、地名都是编的。审定的句子不在这里照抄，只看填进去的内容
+// main.ts）、mock 模型（见 test-location.ts）。审定的句子不在这里照抄，只看填进去的内容
 
 afterEach(cleanUp);
 
-const t0 = '2026-12-01T02:00:00.000Z';
-const second = 1000;
-const minute = 60 * second;
-const hour = 60 * minute;
-const at = (ms: number) => new Date(Date.parse(t0) + ms).toISOString();
 const local = (ms: number) => formatLocal(new Date(at(ms)));
 
-const owner = '1001';
-const author = { id: owner, name: 'Alice' };
-const trigger: Trigger = { author, messageId: 'm1' };
-const locate = 'get_user_location';
-const adjust = 'set_location_interval';
-const both = [locate, adjust];
-const spot = { latitude: 12.345678, longitude: 34.567891 };
-
-let ids = 0;
-const point = (ms: number, more: Partial<LocationPoint> = {}) =>
-  ({
-    id: `p${++ids}`,
-    at: at(ms),
-    ...spot,
-    accuracy: 30.4,
-    reason: 'scheduled',
-    ...more,
-  }) as LocationPoint;
-
-type Place = { platform: string; platformConversationId?: string };
-const web: Place = { platform: 'web' };
-const ownerChat: Place = { platform: 'telegram', platformConversationId: owner };
-const group: Place = { platform: 'telegram', platformConversationId: '-1001' };
-
-/** 假的城市查询：给出收到请求时的 control.place，记下收到的查询参数；那时 gate 给了的等它 */
-async function cityService(
-  place: object = { country: '中国', adm1: '某省', adm2: '某市', name: '某区' },
-) {
-  const asked: string[] = [];
-  const control: { place: object; gate?: Promise<void>; status: number; answered: number } = {
-    place,
-    status: 200,
-    answered: 0,
-  };
-  const server = await serve(async (request, response) => {
-    asked.push(decodeURIComponent(request.url!));
-    const answer = control.place;
-    await control.gate;
-    response.writeHead(control.status, { 'content-type': 'application/json' });
-    response.end(JSON.stringify({ code: '200', location: [answer] }));
-    control.answered++;
-  });
-  const service = fakeService({
-    name: 'qweather',
-    title: '和风天气',
-    baseUrl: server.origin,
-    endpoints: [
-      { id: 'city_lookup', title: '城市查询', path: '/city', query: ['location', 'lang'] },
-    ],
-  });
-  return { service, asked, control };
-}
-
-async function setup({
-  place = web,
-  main = [],
-  points = [point(-8 * minute)],
-  env = {},
-  ...options
-}: {
-  place?: Place;
-  main?: Parameters<typeof scripted>[0]['main'];
-  points?: LocationPoint[];
-  env?: Record<string, string>;
-} & Partial<Parameters<typeof setupService>[0]> = {}) {
-  const storage = testStorage();
-  const conversationId = await storage.createConversation(place);
-  const model = options.model ?? scripted({ main });
-  const clock = fakeClock(t0);
-  const s = await setupService({
-    tools: [],
-    ...options,
-    model,
-    storage,
-    conversationId,
-    clock,
-    env: { LUOLI_TELEGRAM_OWNER: owner, LUOLI_WORKER: 'off', ...env },
-  });
-  const { service } = s;
-  onCleanup(() => service.location.stop());
-  const api = async (method: string, path: string, body: object = {}) => {
-    const response = await service.request(`/api/location${path}`, {
-      method,
-      ...(method === 'GET'
-        ? {}
-        : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
-    });
-    expect(response.status).toBeLessThan(300);
-    return response.status === 204 ? undefined : ((await response.json()) as unknown);
-  };
-  const report = (...list: LocationPoint[]) => api('POST', '/points', { points: list });
-  const mark = async (name: string, more: object = {}) =>
-    (await api('POST', '/places', { name, ...spot, ...more })) as LocationPlace;
-  if (points.length > 0) await report(...points);
-  /** 连上一部能报位置的手机，返回它收到的现取的编号，照先后 */
-  const phone = async () => {
-    const panel = await openPanel(() => service.request('/api/events?location=1'), onCleanup);
-    return () => panel.of<{ id: string }>('location-request').map(({ id }) => id);
-  };
-  /** 在一个会话里说一句，返回回复的流 */
-  const speak = async (id = s.id, replyOptions: ReplyOptions & { tasks?: LiveTask[] } = {}) => {
-    const conversation = await service.sessions!.open(id);
-    await conversation.append({ author, text: '在吗', createdAt: clock.now().toISOString() });
-    return conversation.reply({ triggers: [trigger], ...replyOptions });
-  };
-  /** 说一句、等回复完，返回这次的第一个请求 */
-  const round = async (id?: string, replyOptions?: Parameters<typeof speak>[1]) => {
-    const before = model.doStreamCalls.length;
-    await readAll(await speak(id, replyOptions));
-    return model.doStreamCalls[before]!;
-  };
-  /** 城市名问到了 */
-  const cityKnown = () =>
-    waitUntil(() => service.location.estimate(place, both)?.includes('某市') === true);
-  const queried = () =>
-    service.entries.filter(({ msg }) => msg === 'location.queried').map(({ fields }) => fields);
-  return { ...s, clock, model, api, report, mark, phone, speak, round, cityKnown, queried };
-}
-
-type Request = { prompt: unknown };
 /** 一次请求里位置那一块；没有时为 undefined */
 const blockOf = (request: Request | undefined) => {
   const texts = tailOf(request).filter((text) => text.startsWith('<location>'));
   expect(texts.length).toBeLessThan(2);
   return texts[0];
 };
-/** 一次请求里每条 user 消息的文字 */
-const tailOf = (request: Request | undefined) =>
-  (request?.prompt as Array<{ role: string; content: unknown }>)
-    .filter(({ role }) => role === 'user')
-    .map(({ content }) => (content as Array<{ text?: string }>).map(({ text }) => text).join(''));
-
-/** 一次请求里各次工具调用的结果，照模型看到的 */
-const resultsIn = (request: Request | undefined) =>
-  (request?.prompt as Array<{ role: string; content: Array<{ output: { value: unknown } }> }>)
-    .filter(({ role }) => role === 'tool')
-    .flatMap(({ content }) => content.map(({ output }) => output.value));
 /** 这次请求带了位置的哪几个工具 */
 const toolsIn = (request: Parameters<typeof namesOf>[0]) =>
   namesOf(request).filter((name) => both.includes(name));
@@ -302,7 +174,7 @@ describe('请求末尾的那一块', () => {
       4,
       '</location>',
     ]);
-    expect(blockOf(first)).not.toMatch(/12\.3|34\.5|30 米/);
+    expect(blockOf(first)).not.toMatch(/78\.3|134\.5|30 米/);
     expect(second!.prompt.slice(0, first!.prompt.length)).toEqual(first!.prompt);
     expect(JSON.stringify(first!.prompt[0])).not.toContain('location');
     expect(JSON.stringify(await store.list())).not.toContain('<location>');
@@ -461,7 +333,7 @@ describe('查询位置', () => {
       `上报时间：${local(-10 * second)}（刚刚）`,
       '地点：公司（用户标记的地点）',
       '城市：某省 某市 某区',
-      '坐标：纬度 12.3457，经度 34.5679，误差约 30 米',
+      '坐标：纬度 78.3457，经度 134.5679，误差约 30 米',
       `手机上报位置的间隔：10 分钟，至 ${local(4 * hour)} 恢复为 60 分钟`,
     ].join('\n');
     expect(resultsIn(model.doStreamCalls.at(-1))).toEqual([text, text]);
@@ -491,7 +363,7 @@ describe('查询位置', () => {
     expect(resultsIn(model.doStreamCalls[1])).toEqual([
       [
         `上报时间：${local(-8 * minute)}（8 分钟前）`,
-        '坐标：纬度 12.3457，经度 34.5679，误差约 30 米',
+        '坐标：纬度 78.3457，经度 134.5679，误差约 30 米',
         missedText,
       ].join('\n'),
     ]);
@@ -561,7 +433,7 @@ describe('查询位置', () => {
     const panel = await openPanel(service.request, onCleanup);
     const stream = await readAll(await speak());
     expect(resultsIn(model.doStreamCalls[1])[0]).toContain('秘密基地');
-    const secrets = ['秘密基地', '某市', '12.34', '34.56'];
+    const secrets = ['秘密基地', '某市', '78.34', '134.56'];
     const clean = (value: unknown, except: readonly string[] = []) => {
       const text = JSON.stringify(value);
       for (const secret of secrets.filter((one) => !except.includes(one))) {
@@ -699,10 +571,10 @@ describe('城市名', () => {
     const { service: weather, asked } = await cityService();
     const { report, cityKnown, round } = await setup({ services: [weather] });
     await cityKnown();
-    for (const [index, latitude] of [12.3512, 12.3549, 12.3551, 12.3499].entries()) {
+    for (const [index, latitude] of [78.3512, 78.3549, 78.3551, 78.3499].entries()) {
       const count = asked.length;
       await report(point(-7 * minute + index * second, { latitude }));
-      if (latitude > 12.355 || latitude < 12.35) await waitUntil(() => asked.length === count + 1);
+      if (latitude > 78.355 || latitude < 78.35) await waitUntil(() => asked.length === count + 1);
       await cityKnown();
       expect(blockOf(await round())).toContain('某市');
     }
@@ -710,9 +582,9 @@ describe('城市名', () => {
     await report(point(-hour, { latitude: 50 }));
     await sleep(30);
     expect(asked).toEqual([
-      '/city?location=34.57,12.35&lang=zh',
-      '/city?location=34.57,12.36&lang=zh',
-      '/city?location=34.57,12.35&lang=zh',
+      '/city?location=134.57,78.35&lang=zh',
+      '/city?location=134.57,78.36&lang=zh',
+      '/city?location=134.57,78.35&lang=zh',
     ]);
   });
 
@@ -838,14 +710,14 @@ describe('城市名', () => {
     await round();
     await cityKnown();
     await api('DELETE', '/points');
-    await report(point(-5 * minute, { latitude: 20 }));
+    await report(point(second, { latitude: 20 }));
     await cityKnown();
     expect(asked).toHaveLength(3);
   });
 });
 
 describe('调整上报间隔', () => {
-  it('她调了就改，结果写明到几点，app 上看得到是她改的；时长默认 3 小时；填 60 恢复；每次都告诉手机', async () => {
+  it('她调了就改，结果写明到几点，记下是她改的；时长默认 3 小时；填 60 恢复；每次都告诉手机', async () => {
     const { round, store, service, api } = await setup({
       main: [
         call([adjust, { minutes: 10, hours: 4 }]),
@@ -898,7 +770,7 @@ describe('隐私、出错', () => {
     await cityKnown();
     await round();
     control.status = 500;
-    await report(point(-minute, { latitude: 20.123456 }));
+    await report(point(-minute, { latitude: 70.123456 }));
     await round();
     const failed = () => service.entries.some(({ msg }) => msg === 'location.city_failed');
     await waitUntil(failed);
@@ -909,7 +781,7 @@ describe('隐私、出错', () => {
     const logs = JSON.stringify(service.entries);
     expect(logs).toContain('location.queried');
     expect(logs).toContain('location.tell_failed');
-    for (const secret of ['秘密基地', '某市', '某区', '12.3', '34.5', '20.1']) {
+    for (const secret of ['秘密基地', '某市', '某区', '78.3', '134.5', '70.1']) {
       expect(logs).not.toContain(secret);
     }
   });

@@ -21,7 +21,7 @@ import type { ServiceDefinition } from '../../plugin-api.js';
 import { createHistoryIndex, type HistoryIndex } from '../history/indexer.js';
 import { openSearchDb } from '../history/search-db.js';
 import type { LocationDb } from '../location/location-db.js';
-import type { AddressSource } from '../location/service.js';
+import type { AddressSource } from '../location/names.js';
 import { declarePlugin } from '../plugin-host/declaration.js';
 import { formatShort } from '../tasks/schedule.js';
 import {

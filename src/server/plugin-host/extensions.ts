@@ -50,6 +50,9 @@ const beforeReplyMs = 5_000;
 /** 请求末尾插件的那一块最多多少个字（按码点数） */
 const maxTailChars = 4000;
 
+/** 坐标查地名收哪几项 */
+const addressFields: ReadonlyArray<keyof AddressResult> = ['province', 'city', 'district', 'road'];
+
 /** 定时器的毫秒数最大能写多少（Node 的 setTimeout 的上限） */
 const maxTimerMs = 2_147_483_647;
 
@@ -373,10 +376,12 @@ export function createExtensions<O extends object>({
     signal.addEventListener('abort', stop, { once: true });
     const asked = run(entry.owner, async () => {
       const query = Object.freeze({ latitude: at.latitude, longitude: at.longitude, signal });
-      // 读 road 也算插件的代码：给的对象可能一读就抛错
-      const road: unknown = ((await entry.handler(query)) as AddressResult | null | undefined)
-        ?.road;
-      return typeof road === 'string' && road.trim() !== '' ? { road } : undefined;
+      // 读各项也算插件的代码：给的对象可能一读就抛错
+      const given = (await entry.handler(query)) as Record<string, unknown> | null | undefined;
+      const known = addressFields
+        .map((field) => [field, given?.[field]] as const)
+        .filter(([, value]) => typeof value === 'string' && value.trim() !== '');
+      return known.length === 0 ? undefined : (Object.fromEntries(known) as AddressResult);
     });
     // 不等了以后的出错不管（照样不能成为未处理的 Promise）
     asked.catch(() => {});

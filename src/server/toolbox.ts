@@ -79,7 +79,7 @@ import { createRunWorkerTool, createStopWorkerTool, type WorkerTools } from './w
 // refresh 照当时的设置重新算：服务层换成此刻安装着的服务，工具清单换成新的一份（回复、摘要开始时经设置来源取）。
 // 一个服务此刻算安装：开关开着，必需的凭据都齐，检查通过。工具的次序：插件的工具（凭据齐了的）、读文档与调服务
 // 两个工具（至少一个服务安装着时）、任务的四个工具（这时带上监听的部分）、试跑监听与查动态两个工具（同读文档）、
-// 记忆的三个工具、检索和读取历史消息、发送文件的两个工具（ADR-0024）、查看原图、分派 worker、查询位置和调整上报间隔。工具的开关（LUOLI_TOOL_*）
+// 记忆的三个工具、检索和读取历史消息、发送文件的两个工具（ADR-0024）、查看原图、分派 worker、位置的三个工具。工具的开关（LUOLI_TOOL_*）
 // 关着的不发给模型（经核心的 disabledTools）；「测试监听」关着时，任务工具里监听的部分一并去掉。能分派 worker 时，
 // 她自己的那一份另由 arrange 换过（见 worker/arrange.ts），worker 用的是没换过的；用合并后的那份记忆的会话（ADR-0042），
 // 记忆的三个工具也在 arrange 里换成另一套说明
@@ -128,7 +128,7 @@ export type ToolCatalog = {
   /**
    * 这一刻的工具定义（工具箱用）：插件的工具在前；给了 serving（至少一个服务安装着）时接上服务的工具、任务
    * 工具、试跑监听、查动态，monitors 为 false 时（「测试监听」关着）任务工具不带监听的部分、没有试跑监听；最后是
-   * 记忆的三个工具、检索和读取历史消息、发送文件的两个工具、查看原图、分派 worker（说明里列着 serving 的服务）、查询位置和调整上报间隔
+   * 记忆的三个工具、检索和读取历史消息、发送文件的两个工具、查看原图、分派 worker（说明里列着 serving 的服务）、位置的三个工具
    */
   definitions(serving: ServingLayer | undefined, monitors?: boolean): ToolDefinition[];
   /**
@@ -210,7 +210,7 @@ const coreGroups: ReadonlyArray<Omit<SettingsToolGroup, 'tools'> & { tools: read
   {
     id: 'location',
     title: '位置',
-    desc: '查询用户的位置，调整手机上报位置的间隔。',
+    desc: '查询用户的位置和历史位置，调整手机上报位置的间隔。',
     tools: locationToolNames,
   },
 ];

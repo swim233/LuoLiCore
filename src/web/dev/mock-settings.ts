@@ -270,6 +270,13 @@ const CATALOG: ToolSpec[] = [
       '此工具用于调整用户的手机上报位置的时间间隔。手机默认每 60 分钟上报一次；用户进出标记的地点、使用 get_user_location 查询时，手机会另行上报，无需为此调整间隔。仅在完成用户的要求需要手机更频繁或更少地上报位置时使用。间隔越短，手机耗电越多。超过 hours 指定的时长后，间隔自动恢复为 60 分钟。',
     calls: { total: 1, failed: 0 },
   },
+  {
+    name: 'get_location_history',
+    title: '查询历史位置',
+    description:
+      '此工具用于查询用户过去到过哪些地方，按日期列出用户在各处的起止时间。用户询问自己过去的行踪（如「上周三我在哪」「我平时几点出门」），或回答用户的问题需要知道用户过去到过哪里时使用。需要用户即时的位置时，使用 get_user_location。用户的问题与用户过去的行踪无关时，不要使用此工具。查询结果仅在此次回复中可见，之后的回复需要时重新查询。不要仅依据查询结果新增记忆。',
+    calls: { total: 2, failed: 0 },
+  },
 ];
 
 /** 核心服务自己的几组（字照服务的 coreGroups） */
@@ -324,8 +331,8 @@ const CORE_GROUPS: Array<Omit<SettingsToolGroup, 'tools'> & { tools: string[] }>
   {
     id: 'location',
     title: '位置',
-    desc: '查询用户的位置，调整手机上报位置的间隔。',
-    tools: ['get_user_location', 'set_location_interval'],
+    desc: '查询用户的位置和历史位置，调整手机上报位置的间隔。',
+    tools: ['get_user_location', 'set_location_interval', 'get_location_history'],
   },
 ];
 

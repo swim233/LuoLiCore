@@ -20,14 +20,14 @@ import { createMemoryStore } from '../core/storage/memory.js';
 // 仓库里的插件经宿主安装以后整理成的声明（ADR-0030）
 const plugins = await repoPlugins();
 
-// 工具的显示名（ADR-0019）：二十一个工具的显示名和摘要的样子是用户审过的表，照工具箱的拼法装出全部工具来对；
+// 工具的显示名（ADR-0019）：二十二个工具的显示名和摘要的样子是用户审过的表，照工具箱的拼法装出全部工具来对；
 // 显示名只给人看，发给模型的工具定义里没有它
 
 afterEach(closeAll);
 
 /**
- * 装配全部二十一个工具（assembleTools）：仓库里的插件（fetch；和风天气缺凭据不装）加一个装上了的假服务（名称、
- * 接口的名称照和风天气写），服务层、任务、试跑监听、查动态、记忆、发送文件、查看原图、分派 worker、查询位置、调整上报间隔都有
+ * 装配全部二十二个工具（assembleTools）：仓库里的插件（fetch；和风天气缺凭据不装）加一个装上了的假服务（名称、
+ * 接口的名称照和风天气写），服务层、任务、试跑监听、查动态、记忆、发送文件、查看原图、分派 worker、位置的三个都有
  */
 function assembleAll(): InstalledTool[] {
   const weather = declarePlugin({
@@ -47,7 +47,7 @@ function assembleAll(): InstalledTool[] {
   return [...assembled.tools!];
 }
 
-describe('二十一个工具的显示名', () => {
+describe('二十二个工具的显示名', () => {
   it('和用户审过的表逐字相同，照发给模型的次序', () => {
     const tools = assembleAll();
     const summarize = toolSummaries(tools);
@@ -75,6 +75,7 @@ describe('二十一个工具的显示名', () => {
         ['stop_worker', '中止 worker'],
         ['get_user_location', '查询位置'],
         ['set_location_interval', '调整上报间隔'],
+        ['get_location_history', '查询历史位置'],
       ],
     );
   });
@@ -178,6 +179,11 @@ describe('二十一个工具的显示名', () => {
     expect(summarize('set_location_interval', { minutes: 60 }, intervalResetText)).toBe(
       '恢复为 60 分钟',
     );
+    // 查询历史位置：查的是哪几天
+    const days = (from: string, to?: string) => summarize('get_location_history', { from, to });
+    expect(days('2026-12-21', '2026-12-24')).toBe('12-21 至 12-24');
+    expect([days('2026-12-21'), days('2026-12-21', '2026-12-21')]).toEqual(['12-21', '12-21']);
+    expect(days('上周三')).toBeUndefined();
   });
 
   it('还没有结果、出错时的摘要：去掉动词和编号；和显示名说同一句话的没有摘要', () => {
@@ -238,13 +244,13 @@ describe('二十一个工具的显示名', () => {
 });
 
 describe('显示名不进发给模型的工具定义', () => {
-  it('二十一个工具发给模型的定义只有名字、说明、参数结构；去掉全部显示名以后发出去的逐字相同', async () => {
+  it('二十二个工具发给模型的定义只有名字、说明、参数结构；去掉全部显示名以后发出去的逐字相同', async () => {
     const tools = assembleAll();
     const untitled = installTools(
       tools.map(({ definition }) => ({ ...definition, title: undefined })),
       {},
     ).tools;
-    expect(untitled.map((tool) => tool.definition.title)).toEqual(Array(21).fill(undefined));
+    expect(untitled.map((tool) => tool.definition.title)).toEqual(Array(22).fill(undefined));
 
     const sent = async (installed: readonly InstalledTool[]) => {
       const model = new MockLanguageModelV4({

@@ -8,6 +8,8 @@
  */
 export type ReplyRecords<T> = {
   of(conversationId: string, replyId: string): T;
+  /** 这个会话的都丢掉 */
+  forget(conversationId: string): void;
 };
 
 export function createReplyRecords<T>(
@@ -27,5 +29,6 @@ export function createReplyRecords<T>(
       }
       return record;
     },
+    forget: (conversationId) => void conversations.delete(conversationId),
   };
 }

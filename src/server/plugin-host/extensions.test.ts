@@ -494,12 +494,13 @@ describe('坐标查地名', () => {
         beta: knowing(() => ({ road: '二号路' })),
         alpha: knowing((query) => {
           seen.push(query);
-          return { road: '一号路', extra: '别的' } as AddressResult;
+          return { city: '甲市', district: ' ', road: '一号路', extra: '别的' } as AddressResult;
           // 登记得晚也排在前面
         }, 50),
       },
     });
-    expect(await s.extensions.address(at, live())).toEqual({ road: '一号路' });
+    // 只留认得的几项，空白的当作没有
+    expect(await s.extensions.address(at, live())).toEqual({ city: '甲市', road: '一号路' });
     expect(seen).toEqual([{ ...at, signal: expect.any(AbortSignal) as unknown }]);
     await s.uninstall('alpha');
     expect(await s.extensions.address(at, live())).toEqual({ road: '二号路' });

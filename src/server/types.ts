@@ -1995,11 +1995,11 @@ export type GroupCard = {
 // 给安卓 app 用，都要登录。坐标一律是 WGS-84（手机给的就是），接高德时再换算。
 // - GET    /api/location               LocationResponse
 // - POST   /api/location/points        LocationPointsRequest → LocationPointsResponse
-// - DELETE /api/location/points        清空上报过的点，地点和间隔不动，204
+// - DELETE /api/location/points        清空上报过的点和全部历史，地点和间隔不动，204
 // - DELETE /api/location/interval      恢复默认的间隔，204
 // - POST   /api/location/places        LocationPlaceRequest → LocationPlace
 // - PUT    /api/location/places/:id    LocationPlaceRequest → LocationPlace，整个换掉
-// - DELETE /api/location/places/:id    记着它的点留着，只是不再指向它，204
+// - DELETE /api/location/places/:id    记着它的点、历史留着，只是不再指向它，204
 // 增、改、删地点不成时是 LocationPlaceErrorResponse，别的出错是 ErrorResponse；正在退出时写的几个回 503
 
 /** 为什么上报：scheduled 到时间了，enter 进入、leave 离开标记的地点，requested 现取 */

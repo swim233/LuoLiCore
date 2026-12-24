@@ -41,8 +41,8 @@ const fileToolNames = ['send_file', 'send_text_file'];
 /** 接着是查看原图、分派 worker（开关默认关着，发给模型的里没有） */
 const imageToolNames = ['get_original_image'];
 const workerToolNames = ['run_worker', 'stop_worker'];
-/** 最后是位置的两个工具 */
-const locationToolNames = ['get_user_location', 'set_location_interval'];
+/** 最后是位置的三个工具 */
+const locationToolNames = ['get_user_location', 'set_location_interval', 'get_location_history'];
 
 /** 仓库里的插件没有 key 时没装上的工具，和各自提示的一行 */
 const skippedTools = [
@@ -953,8 +953,8 @@ describe('工具的组（ADR-0023）', () => {
       {
         id: 'location',
         title: '位置',
-        desc: '查询用户的位置，调整手机上报位置的间隔。',
-        tools: ['get_user_location', 'set_location_interval'],
+        desc: '查询用户的位置和历史位置，调整手机上报位置的间隔。',
+        tools: locationToolNames,
       },
     ]);
   });
@@ -981,7 +981,7 @@ describe('工具的组（ADR-0023）', () => {
       ['files', '发送文件', ['send_file', 'send_text_file']],
       ['captions', '图像描述生成', ['get_original_image']],
       ['worker', 'worker', ['run_worker', 'stop_worker']],
-      ['location', '位置', ['get_user_location', 'set_location_interval']],
+      ['location', '位置', locationToolNames],
     ]);
     expect(catalog!.entries.slice(0, 2)).toEqual([
       { name: 'lookup', title: '查一查', plugin: 'a' },

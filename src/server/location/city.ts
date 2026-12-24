@@ -4,6 +4,7 @@ import { clip } from '../clip.js';
 import { ServiceError, type ServiceLayer } from '../services/layer.js';
 import type { Clock } from '../tasks/service.js';
 import type { StoredPoint } from './location-db.js';
+import type { Coordinates } from './where.js';
 
 // 坐标换成城市名（ADR-0041）。来源现在只有和风天气；换来源时只改 qweatherCity
 
@@ -15,6 +16,19 @@ export type CitySource = (at: {
   latitude: string;
   longitude: string;
 }) => Promise<string | null> | undefined;
+
+/** 只记错误的种类：原文里可能有坐标 */
+export const logCityFailure = (logger: Logger, error: unknown) =>
+  logger.warn(
+    { error: error instanceof ServiceError ? error.kind : (error as Error).name },
+    'location.city_failed',
+  );
+
+/** 发给来源的坐标：两位小数 */
+export const roughOf = ({ latitude, longitude }: Coordinates) => ({
+  latitude: latitude.toFixed(2),
+  longitude: longitude.toFixed(2),
+});
 
 type Point = Pick<StoredPoint, 'id' | 'latitude' | 'longitude'>;
 
@@ -39,10 +53,6 @@ type Asked = { key: string; pointId: string; name?: string | null; asking?: Prom
 
 export function createCityNames(source: CitySource, logger: Logger, clock: Clock): CityNames {
   let last: Asked | undefined;
-  const roughOf = ({ latitude, longitude }: Point) => ({
-    latitude: latitude.toFixed(2),
-    longitude: longitude.toFixed(2),
-  });
   const keyOf = (rough: ReturnType<typeof roughOf>) => `${rough.latitude},${rough.longitude}`;
 
   function look(point: Point): void {
@@ -60,12 +70,7 @@ export function createCityNames(source: CitySource, logger: Logger, clock: Clock
       .then(
         // 全是空白的当作那里没有名字
         (name) => void (mine.name = tidyName(name ?? '') || null),
-        // 只记错误的种类：原文里可能有坐标
-        (error: unknown) =>
-          logger.warn(
-            { error: error instanceof ServiceError ? error.kind : (error as Error).name },
-            'location.city_failed',
-          ),
+        (error: unknown) => logCityFailure(logger, error),
       )
       .finally(() => delete mine.asking);
   }
@@ -98,6 +103,12 @@ const found = z.object({
 
 /** 「北京市」和「北京」算同一个名字 */
 const bare = (name: string) => name.replace(/(市|特别行政区)$/, '');
+/** 从大到小的几级地名连成一个，中间留空格：没有的不写，同名的只写第一个 */
+export const joinNames = (parts: ReadonlyArray<string | undefined>) =>
+  parts
+    .filter((part) => part !== undefined && part !== '')
+    .filter((part, at, all) => !all.slice(0, at).some((one) => bare(one!) === bare(part!)))
+    .join(' ');
 
 /** 和风天气的城市查询。国内写「省 市 区」，国外写「国家 一级行政区 地点」，照和风给的写法，同名的只写第一个 */
 export function qweatherCity(layer: Pick<ServiceLayer, 'services' | 'call'>): CitySource {
@@ -116,11 +127,7 @@ export function qweatherCity(layer: Pick<ServiceLayer, 'services' | 'call'>): Ci
       }
       const { country, adm1, adm2, name } = found.parse(JSON.parse(body)).location[0]!;
       const parts = country === '中国' ? [adm1, adm2, name] : [country, adm1, name];
-      return parts
-        .filter(
-          (part, at) => part !== '' && !parts.slice(0, at).some((one) => bare(one) === bare(part)),
-        )
-        .join(' ');
+      return joinNames(parts);
     })();
   };
 }

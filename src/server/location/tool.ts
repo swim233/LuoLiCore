@@ -1,5 +1,14 @@
 import { z } from 'zod';
 import { defineTool, TextAndImages, type ToolDefinition } from '../../core/index.js';
+import { parseDay } from './days.js';
+import {
+  historyDescription,
+  historyParams,
+  historyQueriedText,
+  historyText,
+  historyToolName,
+  rangeText,
+} from './history-texts.js';
 import { intervalMinutes, type LocationService } from './service.js';
 import {
   defaultMinutes,
@@ -16,19 +25,25 @@ import {
   restoredAt,
 } from './texts.js';
 
-// 位置的两个工具（ADR-0041）：查询用户的位置，调整手机上报位置的间隔。什么时候给见 service.ts 的 available；字见 texts.ts
+// 位置的三个工具（ADR-0041）：查询用户的位置，调整手机上报位置的间隔，查询用户到过哪里。什么时候给见 service.ts 的 withheld；
+// 字见 texts.ts、history-texts.ts
 
 /** 查询位置的结果给界面的数据：只有是什么时候上报的，如「3 小时前上报」 */
 type LocatedUi = { type: 'luoli-location'; reported: string };
 
 /** 照发给模型的次序 */
-export const locationToolNames: readonly string[] = [locateToolName, intervalToolName];
+export const locationToolNames: readonly string[] = [
+  locateToolName,
+  intervalToolName,
+  historyToolName,
+];
 
 /** 调整以后持续多少小时 */
 const lasting = { min: 1, max: 24, default: 3 };
 
 /** 位置那一层，执行时才取。没有开网页服务时没有：工具照样在清单里，只是哪个会话都不给 */
-export type LocationToolDeps = () => Pick<LocationService, 'locate' | 'adjustInterval'> | undefined;
+export type LocationToolDeps = () =>
+  Pick<LocationService, 'locate' | 'adjustInterval' | 'recall'> | undefined;
 
 export function createLocationTools(location: LocationToolDeps): ToolDefinition[] {
   const service = () => {
@@ -89,6 +104,29 @@ export function createLocationTools(location: LocationToolDeps): ToolDefinition[
       async execute({ minutes, hours }, { conversation }) {
         const until = await service().adjustInterval(conversation.id, { minutes, hours });
         return until ? intervalChangedText(minutes, until) : intervalResetText;
+      },
+    }),
+    defineTool({
+      name: historyToolName,
+      title: '查询历史位置',
+      description: historyDescription(true),
+      describe: (tools) => historyDescription(tools.has(locateToolName)),
+      input: z.object({
+        from: z.string().describe(historyParams.from),
+        to: z.string().optional().describe(historyParams.to),
+        coordinates: z.boolean().default(false).describe(historyParams.coordinates),
+      }),
+      history: 'full',
+      summary: ({ input: { from, to = from } }) =>
+        [from, to].every((day) => parseDay(day)) ? rangeText(from.trim(), to.trim()) : undefined,
+      async execute(query, { conversation, replyId, abortSignal }) {
+        const found = await service().recall(
+          { conversationId: conversation.id, replyId },
+          query,
+          abortSignal,
+        );
+        // 同查询位置：只在这一次回复里给她看，不存
+        return new TextAndImages({ text: historyQueriedText, unsaved: historyText(found) });
       },
     }),
   ];

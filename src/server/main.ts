@@ -837,10 +837,10 @@ const memoryMerging = createMemoryMerging({
   enabled: () => settings.values().LUOLI_MEMORY,
 });
 const toolsForReply = (platform?: string) => toolkit.toolbox().forReply(platform);
-// 不管开关都不给的：search.db 打不开时检索、读取历史消息；位置的两个工具只在用户自己的会话里给
+// 不管开关都不给的：search.db 打不开时检索、读取历史消息；位置的几个工具只在用户自己的会话里给
 const unavailableTools: UnavailableTools = (conversation) => [
   ...(history ? [] : historyToolNames),
-  ...(location?.available(conversation) ? [] : locationToolNames),
+  ...(location?.withheld(conversation) ?? locationToolNames),
 ];
 const conversationSettings = conversationSource(
   settings,
@@ -914,6 +914,8 @@ sessions.onReply(workers.replyListener);
 settings.subscribe(() => void workers.settingsChanged());
 // 回复结束时通知插件
 sessions.onReply(host.extensions.replyListener);
+// 回复结束时丢掉她查历史位置时查到的地名
+if (location) sessions.onReply(location.replyListener);
 // 网页、CLI 会话的回复完成以后，在后台生成标题（titles.ts）
 const titles =
   webState && relay

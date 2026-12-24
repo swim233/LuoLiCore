@@ -70,8 +70,9 @@ import { createGists, type Gists } from './gists/service.js';
 import { createLive } from './live.js';
 import { openLocationDb, type LocationDb } from './location/location-db.js';
 import { qweatherCity } from './location/city.js';
-import { createLocationService, type AddressSource } from './location/service.js';
-import { locationToolNames, type LocationToolDeps } from './location/tool.js';
+import type { AddressSource } from './location/names.js';
+import { createLocationService } from './location/service.js';
+import type { LocationToolDeps } from './location/tool.js';
 import { observeStorage } from './observed-storage.js';
 import { createPromptStore } from './prompts.js';
 import { relayChanges } from './relay.js';
@@ -689,7 +690,7 @@ export async function testService({
   // 不管开关都不给的工具：照服务的接法
   const unavailable: UnavailableTools = (conversation) => [
     ...(historyDeps.index ? [] : historyToolNames),
-    ...(location.available(conversation) ? [] : locationToolNames),
+    ...location.withheld(conversation),
   ];
   const relay = relayChanges({ views, events, logger });
   const observed = observeStorage(storage, (change) => {
@@ -834,6 +835,7 @@ export async function testService({
     sessions.onReply(workers.replyListener);
     settings?.current.subscribe(() => void workers!.settingsChanged());
     if (extensions) sessions.onReply((reply) => extensions()?.replyListener(reply));
+    sessions.onReply(location.replyListener);
     chats = createChats({
       sessions,
       storage: observed,

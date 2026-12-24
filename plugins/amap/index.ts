@@ -19,7 +19,7 @@ import { maxPlans, noRoute, pathResult, routeInput, transitResult } from './rout
 import { createReplyCalls, type ReplyCalls } from './reply-calls.js';
 import * as texts from './texts.js';
 
-// 高德地图：找地方、查路线两个工具，另给核心服务查坐标附近的道路。规矩和原因见 docs/behavior/amap.md，给模型和面板的字
+// 高德地图：找地方、查路线两个工具，另给核心服务查坐标在什么地方。规矩和原因见 docs/behavior/amap.md，给模型和面板的字
 // 都在 texts.ts
 
 const keyName = 'AMAP_KEY';
@@ -43,7 +43,7 @@ export function createAmapParts(options: AmapClientOptions): {
   places: ToolDefinition;
   route: ToolDefinition;
   probe: ToolProbeRun;
-  road: (query: AddressQuery, key: string) => Promise<AddressResult | undefined>;
+  address: (query: AddressQuery, key: string) => Promise<AddressResult | undefined>;
 } {
   const client = createAmapClient(options);
   const calls = createReplyCalls(callsPerReply);
@@ -147,14 +147,16 @@ export function createAmapParts(options: AmapClientOptions): {
     }
   };
 
-  // 只要路名：最近的门牌可能差出几百米
-  const road = async ({ signal, ...point }: AddressQuery, key: string) => {
+  // 只到路名：最近的门牌可能差出几百米
+  const address = async ({ signal, ...point }: AddressQuery, key: string) => {
     if (!inChina(point)) return undefined;
-    const address = await addressAt(client, point, { key, signal });
-    return isAbroad(address) || address.street === undefined ? undefined : { road: address.street };
+    const found = await addressAt(client, point, { key, signal });
+    if (isAbroad(found)) return undefined;
+    const { province, city, district, street: road } = found;
+    return { province, city, district, road };
   };
 
-  return { places, route, probe, road };
+  return { places, route, probe, address };
 }
 
 /**
@@ -249,12 +251,12 @@ export type Config = z.output<typeof Config>;
 export const inject = ['tools', 'quotas', 'hooks', 'http'];
 
 export function apply(ctx: Context, config: Config): void {
-  const { places, route, probe, road } = createAmapParts({ requester: ctx.http.requester() });
+  const { places, route, probe, address } = createAmapParts({ requester: ctx.http.requester() });
   ctx.tools.register(places, { probe });
   ctx.tools.register(route);
   ctx.quotas.register(places.name, { setting: placesLimitName, title: texts.placesQuota });
   ctx.quotas.register(route.name, { setting: routesLimitName, title: texts.routesQuota });
-  // 她查询用户的位置时用。不占每日的次数，也不算进一次回复的次数：不是她用这两个工具查的
+  // 她查询用户的位置、历史位置时用。不占每日的次数，也不算进一次回复的次数：不是她用这两个工具查的
   const key = config[keyName];
-  if (key !== undefined) ctx.hooks.address((query) => road(query, key));
+  if (key !== undefined) ctx.hooks.address((query) => address(query, key));
 }

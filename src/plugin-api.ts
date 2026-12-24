@@ -529,6 +529,12 @@ export type AddressQuery = {
 
 /** 坐标查到的地方，查不到的项不给 */
 export type AddressResult = {
+  /** 省、直辖市 */
+  readonly province?: string;
+  /** 市。直辖市、省直辖的县没有这一级 */
+  readonly city?: string;
+  /** 区、县 */
+  readonly district?: string;
   /** 附近的道路，只要路名 */
   readonly road?: string;
 };
@@ -545,7 +551,8 @@ export interface HookRegistry {
     ) => BeforeReplyResult | void | Promise<BeforeReplyResult | void>,
   ): () => void;
   /**
-   * 给核心服务查坐标在什么地方：她查询用户的位置时问，最多等 2 秒。几个插件都登记时只问第一个（照插件的次序）。
+   * 给核心服务查坐标在什么地方：她查询用户的位置时问，最多等 2 秒；她查询历史位置时，各处没有标记的地方也问，一次最多
+   * 20 处，合计最多等 10 秒。几个插件都登记时只问第一个（照插件的次序）。
    * 这个插件有工具、又都被用户关着时不问。抛错、到时的当作没有查到；日志只记错误的 name 和 kind（是字符串时），不记
    * 原文，里面可能有坐标。返回撤销的函数（卸载时自动撤销）
    */

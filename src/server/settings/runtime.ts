@@ -63,7 +63,7 @@ export function replyToolsFrom(
 }
 
 /**
- * 不管开关、这一次都不给的工具：这次运行用不了的（search.db 打不开时检索、读取历史消息），这个会话没有的（位置的两个工具只在
+ * 不管开关、这一次都不给的工具：这次运行用不了的（search.db 打不开时检索、读取历史消息），这个会话没有的（位置的几个工具只在
  * 用户自己的会话里）。不知道是哪个会话时不给参数
  */
 export type UnavailableTools = (conversation?: ConversationPlace) => readonly string[];

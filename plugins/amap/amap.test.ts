@@ -78,7 +78,7 @@ async function fixture(replies: Record<string, Reply | Reply[]>, { paceMs = 0 } 
   const requester = createRequester({ isBlocked: onlyLoopback });
   onClose(() => requester.close());
   const options = { requester, origin: server.origin, requestMs: 300, retryMs: 20, paceMs };
-  const { places, route, probe, road } = createAmapParts(options);
+  const { places, route, probe, address } = createAmapParts(options);
   const logs: LogEntry[] = [];
   type Call = ReturnType<typeof caller>;
   /** 结果拆成当次给她看的（now）和以后留下的（later） */
@@ -93,8 +93,8 @@ async function fixture(replies: Record<string, Reply | Reply[]>, { paceMs = 0 } 
     requests,
     logs,
     client: createAmapClient(options),
-    road: ({ latitude, longitude }: Point = near) =>
-      road({ latitude, longitude, signal: new AbortController().signal }, key),
+    address: ({ latitude, longitude }: Point = near) =>
+      address({ latitude, longitude, signal: new AbortController().signal }, key),
     summaryOf: places.summary!,
     search: calling(caller(places, logs, { env })),
     plan: calling(caller(route, logs, { env })),
@@ -613,7 +613,7 @@ describe('公共交通', () => {
 });
 
 it('坐标明显在国外（不在国内那个矩形里）：不发请求，不占每天的和这次回复的次数', async () => {
-  const { search, plan, road, requests } = await fixture({ [around]: ok({ pois: [hotpot] }) });
+  const { search, plan, address, requests } = await fixture({ [around]: ok({ pois: [hotpot] }) });
   const quota = fakeQuota(100);
   const away = { latitude: 48.8584, longitude: 2.2945 };
   const from = { origin_latitude: away.latitude, origin_longitude: away.longitude };
@@ -624,7 +624,7 @@ it('坐标明显在国外（不在国内那个矩形里）：不发请求，不�
       expect(await toolError(plan({ ...trip, ...end, mode }, { quota }))).toBe(texts.abroad);
     }
   }
-  expect(await road(away)).toBeUndefined();
+  expect(await address(away)).toBeUndefined();
   expect(requests).toEqual([]);
   expect(quota.used()).toBe(0);
   expect((await search(near)).now).toContain('甲记火锅');
@@ -699,13 +699,13 @@ describe('查不成', () => {
 
   it('同一个接口一秒里最多请求两次，多的排队，各接口各排各的；排着队时中止马上停', async () => {
     // 这里的一秒长到等不完
-    const { search, road, requests } = await fixture(
+    const { search, address, requests } = await fixture(
       { [around]: ok({ pois: [hotpot] }), [regeoPath]: regeo({ country: '中国' }) },
       { paceMs: 60_000 },
     );
     const controller = new AbortController();
     const last = [search(near), search(near), search(near, { signal: controller.signal })].at(-1)!;
-    await road();
+    await address();
     while (requests.length < 3) await new Promise((resolve) => setTimeout(resolve, 1));
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(requests.map(({ path }) => path).sort()).toEqual([regeoPath, around, around]);
@@ -886,15 +886,22 @@ describe('坐标查地名', () => {
     shifted(location);
   });
 
-  it('给位置功能查附近的道路：只给路名；没有路名、在国外时没有', async () => {
+  it('给位置功能查地名：省、市、区和路名，没有门牌、街道；没有的项不给，在国外时没有', async () => {
     const at = (country: string, street: unknown) =>
-      regeo({ country, city: '甲市', streetNumber: { street, number: '12号' } });
-    const { road } = await fixture({
+      regeo({
+        country,
+        province: '丙省',
+        city: country === '中国' ? '甲市' : [],
+        district: [],
+        township: '丁街道',
+        streetNumber: { street, number: '12号' },
+      });
+    const { address } = await fixture({
       [regeoPath]: [at('中国', '一号路'), at('中国', []), at('Somewhere', 'Some Road')],
     });
-    expect([await road(), await road(), await road()]).toEqual([
-      { road: '一号路' },
-      undefined,
+    expect([await address(), await address(), await address()]).toEqual([
+      { province: '丙省', city: '甲市', road: '一号路' },
+      { province: '丙省', city: '甲市' },
       undefined,
     ]);
   });

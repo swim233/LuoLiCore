@@ -2,7 +2,7 @@ import { formatLocal } from '../tasks/schedule.js';
 import type { LocationPlace, LocationResponse } from '../types.js';
 import type { StoredPoint } from './location-db.js';
 
-// 位置给模型的字（ADR-0041）：请求末尾的 <location>、两个工具的说明和结果。都是用户审定的，原文在
+// 位置给模型的字（ADR-0041）：请求末尾的 <location>、查询位置和调整间隔两个工具的说明和结果（历史位置的在 history-texts.ts）。都是用户审定的，原文在
 // .handoff/android/a4-tell/texts.md
 
 export const locateToolName = 'get_user_location';
@@ -12,7 +12,7 @@ export const intervalToolName = 'set_location_interval';
 export const defaultMinutes = 60;
 
 /** 用户起的地点名、服务给的城市名都是外来的字：压成一行 */
-const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+export const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 /** 放进 <location> 里的，另把 <location、</location 开头的 < 转义（不分大小写），关不上这一块 */
 const inBlock = (text: string) => oneLine(text).replace(/<(?=\/?location)/gi, '&lt;');
 

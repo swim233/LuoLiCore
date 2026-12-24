@@ -1,9 +1,11 @@
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type SQLOutputValue } from 'node:sqlite';
 import { transaction } from '../../core/index.js';
 import type { LocationPlace, LocationPoint, LocationReason } from '../types.js';
+import type { Stay } from './stays.js';
+import type { Coordinates, Entered } from './where.js';
 
 // 位置自己的 SQLite 文件（默认数据库所在目录下的 location.db，LUOLI_LOCATION_DB，ADR-0041），不进核心的表：手机上报的点、
-// 标记的地点、改过的间隔。坐标是 WGS-84。坐标、地点的名字、Wi-Fi 的名字不进日志，也不进抛出的错误。
+// 标记的地点、改过的间隔、长期留着的停留。坐标是 WGS-84。坐标、地点的名字、Wi-Fi 的名字不进日志，也不进抛出的错误。
 // 第 i 项把版本 i 的库升到 i + 1
 const migrations = [
   `
@@ -34,10 +36,28 @@ CREATE TABLE changed_interval (  -- 改过的上报间隔，没改过时是空�
   changed_by TEXT NOT NULL      -- assistant 洛璃 | user 用户
 );
 `,
+  `
+CREATE TABLE stays (            -- 点到期以前算出来、长期留着的停留（见 stays.ts）
+  id          INTEGER PRIMARY KEY,
+  start_at    TEXT NOT NULL,    -- 起止（ISO，UTC）
+  start_exact INTEGER NOT NULL, -- 准的：1，推算的：0
+  end_at      TEXT NOT NULL,
+  end_exact   INTEGER NOT NULL,
+  place_id    TEXT,             -- 在哪个标记的地点里；不在时、地点已经删掉的为 NULL
+  latitude    REAL NOT NULL,
+  longitude   REAL NOT NULL,
+  accuracy    REAL NOT NULL     -- 精度（米）
+);
+CREATE INDEX stays_start ON stays(start_at);
+CREATE TABLE settled (          -- 停留算到了哪里，之后从这里接着算；还没有算过时是空的
+  one         INTEGER PRIMARY KEY CHECK (one = 1),
+  at          TEXT NOT NULL,    -- 这一刻和更早的点都算过了，不再看，也不再收（ISO，UTC）
+  entered     TEXT NOT NULL,    -- 那时进入了、还没有离开的地点（JSON 数组，见 where.ts 的 Entered）
+  latitude    REAL,             -- 最后一条停留的第一个点在哪里；还没有停留时为 NULL
+  longitude   REAL
+);
+`,
 ];
-
-/** 一个地点最近一次进出的记录，id 是报它的那个点的 */
-export type Move = { id: string; placeId: string; reason: 'enter' | 'leave' };
 
 /** 存着的一个点：地点删掉以后，进出的也没有 placeId */
 export type StoredPoint = Omit<LocationPoint, 'reason' | 'placeId'> & {
@@ -45,24 +65,38 @@ export type StoredPoint = Omit<LocationPoint, 'reason' | 'placeId'> & {
   placeId?: string;
 };
 
+/** 停留算到了哪里（见 stays.ts 的 StaysState）；at 和更早的点都算过了 */
+export type Settled = { at: string; entered: readonly Entered[]; anchor?: Coordinates };
+
 /** 改过的上报间隔 */
 export type ChangedInterval = { minutes: number; until: string; by: 'assistant' | 'user' };
 
 export type LocationDb = {
   /** 记一批点，返回新记了几个：id 见过的不再记；进出的地点已经没有了的照记，不指向它 */
   addPoints(points: readonly LocationPoint[]): number;
-  /** 全部的点，最近取得的在前，同一时刻取得的后记的在前。可以遍历几遍，用到哪里读到哪里 */
-  points(): Iterable<StoredPoint>;
-  /** 各个地点最近一次进出，先后同 points */
-  moves(): Move[];
+  /**
+   * 这一刻以后（不含）取得的点，不给时是全部。照取得的先后，同一时刻取得的照记下的先后。可以遍历几遍，用到哪里读到哪里
+   */
+  points(after?: string): Iterable<StoredPoint>;
+  /** 最近取得的那个点 */
+  latestPoint(): StoredPoint | undefined;
   /** 删掉全部的点，或只删这个时间以前取得的，返回几个 */
   deletePoints(before?: string): number;
+  /** 长期留着的停留，从早到晚 */
+  stays(): Stay[];
+  hasStays(): boolean;
+  /** 长期留着的停留换成这些：stays() 给的原样留着，不在里面的删掉，别的加进去 */
+  replaceStays(stays: readonly Stay[]): void;
+  settled(): Settled | undefined;
+  setSettled(settled: Settled): void;
+  /** 几步写库放在一个事务里：中途抛错时都不做。里面不能再调 addPoints、deletePlace */
+  atomically<T>(run: () => T): T;
   /** 标记的地点，按标记的先后 */
   places(): LocationPlace[];
   addPlace(place: LocationPlace): void;
   /** 没有这个地点时返回 false */
   updatePlace(place: LocationPlace): boolean;
-  /** 删掉一个地点，记着它的点留着、不再指向它。没有这个地点时返回 false */
+  /** 删掉一个地点，记着它的点、停留留着、不再指向它。没有这个地点时返回 false */
   deletePlace(id: string): boolean;
   /** 改过的间隔，过了时间的也照给 */
   interval(): ChangedInterval | undefined;
@@ -110,16 +144,23 @@ export function openLocationDb(path: string): LocationDb {
      VALUES (?, ?, ?, ?, ?, ?, (SELECT id FROM places WHERE id = ?))
      ON CONFLICT (id) DO NOTHING`,
   );
-  const points = db.prepare('SELECT * FROM points ORDER BY at DESC, rowid DESC');
-  const moves = db.prepare(
-    `SELECT id, place_id, reason FROM (
-       SELECT id, place_id, reason, at, rowid AS stored,
-         ROW_NUMBER() OVER (PARTITION BY place_id ORDER BY at DESC, rowid DESC) AS nth
-       FROM points WHERE place_id IS NOT NULL
-     ) WHERE nth = 1 ORDER BY at DESC, stored DESC`,
-  );
+  const pointsAfter = db.prepare('SELECT * FROM points WHERE at > ? ORDER BY at, rowid');
+  const latest = db.prepare('SELECT * FROM points ORDER BY at DESC, rowid DESC LIMIT 1');
   const deleteAll = db.prepare('DELETE FROM points');
   const deleteBefore = db.prepare('DELETE FROM points WHERE at < ?');
+  const allStays = db.prepare('SELECT * FROM stays ORDER BY start_at, id');
+  const anyStay = db.prepare('SELECT 1 FROM stays LIMIT 1');
+  const insertStay = db.prepare(
+    `INSERT INTO stays (start_at, start_exact, end_at, end_exact, place_id, latitude, longitude, accuracy)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  const removeStay = db.prepare('DELETE FROM stays WHERE id = ?');
+  const readSettled = db.prepare('SELECT * FROM settled');
+  const writeSettled = db.prepare(
+    `INSERT INTO settled (one, at, entered, latitude, longitude) VALUES (1, ?, ?, ?, ?)
+     ON CONFLICT (one) DO UPDATE SET at = excluded.at, entered = excluded.entered,
+       latitude = excluded.latitude, longitude = excluded.longitude`,
+  );
   const allPlaces = db.prepare('SELECT * FROM places ORDER BY rowid');
   const insertPlace = db.prepare(
     `INSERT INTO places (name, latitude, longitude, radius, wifi, resident, id)
@@ -130,7 +171,9 @@ export function openLocationDb(path: string): LocationDb {
      WHERE id = ?`,
   );
   const removePlace = db.prepare('DELETE FROM places WHERE id = ?');
-  const forgetPlace = db.prepare('UPDATE points SET place_id = NULL WHERE place_id = ?');
+  const forgetPlace = ['points', 'stays'].map((table) =>
+    db.prepare(`UPDATE ${table} SET place_id = NULL WHERE place_id = ?`),
+  );
   const readInterval = db.prepare('SELECT * FROM changed_interval');
   const writeInterval = db.prepare(
     `INSERT INTO changed_interval (one, minutes, until, changed_by) VALUES (1, ?, ?, ?)
@@ -138,6 +181,9 @@ export function openLocationDb(path: string): LocationDb {
      SET minutes = excluded.minutes, until = excluded.until, changed_by = excluded.changed_by`,
   );
   const clearInterval = db.prepare('DELETE FROM changed_interval');
+
+  /** stays() 给的各条在库里的 id */
+  const stayIds = new WeakMap<Stay, number>();
 
   const values = (place: LocationPlace) =>
     [
@@ -168,29 +214,64 @@ export function openLocationDb(path: string): LocationDb {
         }
         return added;
       }),
-    points: () => ({
+    points: (after = '') => ({
       *[Symbol.iterator]() {
-        for (const row of points.iterate()) {
-          yield {
-            id: String(row.id),
-            at: String(row.at),
-            latitude: Number(row.latitude),
-            longitude: Number(row.longitude),
-            accuracy: Number(row.accuracy),
-            reason: String(row.reason) as LocationReason,
-            ...(row.place_id === null ? {} : { placeId: String(row.place_id) }),
-          };
-        }
+        for (const row of pointsAfter.iterate(after)) yield pointOf(row);
       },
     }),
-    moves: () =>
-      moves.all().map((row) => ({
-        id: String(row.id),
-        placeId: String(row.place_id),
-        reason: String(row.reason) as Move['reason'],
-      })),
+    latestPoint() {
+      const row = latest.get();
+      return row && pointOf(row);
+    },
     deletePoints: (before) =>
       Number((before === undefined ? deleteAll.run() : deleteBefore.run(before)).changes),
+    stays: () =>
+      allStays.all().map((row) => {
+        const stay: Stay = {
+          start: String(row.start_at),
+          startExact: Number(row.start_exact) === 1,
+          end: String(row.end_at),
+          endExact: Number(row.end_exact) === 1,
+          ...(row.place_id === null ? {} : { placeId: String(row.place_id) }),
+          latitude: Number(row.latitude),
+          longitude: Number(row.longitude),
+          accuracy: Number(row.accuracy),
+        };
+        stayIds.set(stay, Number(row.id));
+        return stay;
+      }),
+    hasStays: () => anyStay.get() !== undefined,
+    replaceStays(stays) {
+      const kept = new Set(stays.map((stay) => stayIds.get(stay)));
+      for (const { id } of allStays.all()) if (!kept.has(Number(id))) removeStay.run(id!);
+      for (const stay of stays) {
+        if (stayIds.has(stay)) continue;
+        const { start, startExact, end, endExact, placeId = null } = stay;
+        const { latitude, longitude, accuracy } = stay;
+        const times = [start, startExact ? 1 : 0, end, endExact ? 1 : 0] as const;
+        insertStay.run(...times, placeId, latitude, longitude, accuracy);
+      }
+    },
+    settled() {
+      const row = readSettled.get();
+      if (!row) return undefined;
+      const { latitude, longitude } = row;
+      return {
+        at: String(row.at),
+        entered: JSON.parse(String(row.entered)) as Entered[],
+        ...(latitude === null || longitude === null
+          ? {}
+          : { anchor: { latitude: Number(latitude), longitude: Number(longitude) } }),
+      };
+    },
+    setSettled: ({ at, entered, anchor }) =>
+      void writeSettled.run(
+        at,
+        JSON.stringify(entered),
+        anchor?.latitude ?? null,
+        anchor?.longitude ?? null,
+      ),
+    atomically: (run) => transaction(db, 'BEGIN', run),
     places: () =>
       allPlaces.all().map((row) => ({
         id: String(row.id),
@@ -205,7 +286,7 @@ export function openLocationDb(path: string): LocationDb {
     updatePlace: (place) => Number(updatePlace.run(...values(place)).changes) > 0,
     deletePlace: (id) =>
       transaction(db, 'BEGIN', () => {
-        forgetPlace.run(id);
+        for (const forget of forgetPlace) forget.run(id);
         return Number(removePlace.run(id).changes) > 0;
       }),
     interval() {
@@ -232,6 +313,18 @@ export function openLocationDb(path: string): LocationDb {
     close() {
       if (db.isOpen) db.close();
     },
+  };
+}
+
+function pointOf(row: Record<string, SQLOutputValue>): StoredPoint {
+  return {
+    id: String(row.id),
+    at: String(row.at),
+    latitude: Number(row.latitude),
+    longitude: Number(row.longitude),
+    accuracy: Number(row.accuracy),
+    reason: String(row.reason) as LocationReason,
+    ...(row.place_id === null ? {} : { placeId: String(row.place_id) }),
   };
 }
 

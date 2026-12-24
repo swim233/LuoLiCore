@@ -5,8 +5,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { answer, fakeClock, readSse, scripted, testService, waitUntil } from '../test-kit.js';
 import type { LocationPlace, LocationPoint, LocationResponse } from '../types.js';
+import { createLocationHistory } from './history.js';
 import { openLocationDb, type LocationDb } from './location-db.js';
-import { placeAt } from './where.js';
 
 // 位置的接口、间隔、清理（ADR-0041）：经真的服务装配（testService，接法同 main.ts）、假时钟。坐标、地名、Wi-Fi 都是编的
 
@@ -29,8 +29,8 @@ function tempPath(): string {
   return join(dir, 'location.db');
 }
 
-/** 编的一处，往北 meters 米 */
-const spot = (meters = 0) => ({ latitude: 12.345678 + meters / 111_195, longitude: 34.567891 });
+/** 编的一处，往北 meters 米。整数部分大于 59，查有没有漏出去时不会撞上时间戳里的秒数 */
+const spot = (meters = 0) => ({ latitude: 78.345678 + meters / 111_195, longitude: 134.567891 });
 
 let ids = 0;
 function point(
@@ -192,6 +192,31 @@ describe('上报', () => {
       last: null,
     });
   });
+
+  it('清空以后，那时和更早取得的点晚到了、重发了都不再收，照样算收下；手机的钟快几分钟时也不回来；之后的照收', async () => {
+    const { service, clock, report, read, call } = await setup();
+    const last = async () => (await read()).last?.at;
+    const early = point(-hour);
+    const ahead = point(3 * minute);
+    await report(early, ahead);
+    await call('DELETE', '/points');
+    // 再清空一次，也不放宽
+    clock.advance(minute);
+    await call('DELETE', '/points');
+    const again = await report(early, ahead, point(-minute), point(2 * minute));
+    expect([again.status, again.body]).toEqual([200, { received: 4 }]);
+    expect(await last()).toBeUndefined();
+    await report(point(4 * minute));
+    expect(await last()).toBe(at(4 * minute));
+    // 钟不快时，算到清空的那一刻
+    clock.advance(hour);
+    await call('DELETE', '/points');
+    await report(point(hour));
+    expect(await last()).toBeUndefined();
+    await report(point(hour + 2 * minute));
+    expect(await last()).toBe(at(hour + 2 * minute));
+    expect(service.entries.filter(({ msg }) => msg === 'location.points_cleared')).toHaveLength(3);
+  });
 });
 
 describe('现在在哪个标记的地点里', () => {
@@ -233,7 +258,7 @@ describe('现在在哪个标记的地点里', () => {
       db.addPlace({ id, name: id, ...spot(meters), radius: 150, wifi: [], resident: false });
     }
     for (const batch of batches) db.addPoints([batch].flat());
-    const place = placeAt(db.points(), db.places(), db.moves())?.name;
+    const place = createLocationHistory(db, () => new Date(t0)).place()?.name;
     db.close();
     return place;
   };
@@ -360,7 +385,7 @@ describe('标记的地点', () => {
     const { call, report, mark } = await setup({ locationDb });
     const home = await mark('家');
     await report(point(-hour, { reason: 'enter', placeId: home.id }));
-    const latest = () => [...locationDb.points()][0];
+    const latest = () => locationDb.latestPoint();
     expect(latest()?.placeId).toBe(home.id);
 
     await call('DELETE', `/places/${home.id}`);
@@ -370,7 +395,7 @@ describe('标记的地点', () => {
     const late = await report(point(-minute, { reason: 'leave', placeId: home.id }));
     expect(late.body).toEqual({ received: 1 });
     expect(latest()).toMatchObject({ at: at(-minute), reason: 'leave' });
-    expect(locationDb.moves()).toEqual([]);
+    expect([...locationDb.points()].map(({ placeId }) => placeId)).toEqual([undefined, undefined]);
   });
 });
 
@@ -473,9 +498,9 @@ describe('隐私、退出、库', () => {
       await call('POST', '/places', place),
       await call('POST', '/places', { ...place, name: '秘密基地'.repeat(9), radius: 5 }),
       await call('PUT', '/places/none', { ...place, name: '秘密基地二' }),
-      await call('POST', '/places', { ...place, latitude: '12.345678', wifi: 'secret-wifi' }),
+      await call('POST', '/places', { ...place, latitude: '78.345678', wifi: 'secret-wifi' }),
       await report(point(hour, { reason: 'enter', placeId: home.id })),
-      await report(point(0, { at: '秘密基地', latitude: 912.345678 })),
+      await report(point(0, { at: '秘密基地', latitude: 978.345678 })),
     ];
     expect(replies.map((reply) => reply.status)).toEqual([409, 400, 404, 400, 400, 400]);
     await report(point(-29 * day), point(0, { reason: 'leave', placeId: home.id }));
@@ -492,7 +517,7 @@ describe('隐私、退出、库', () => {
 
     const written = JSON.stringify([service.entries, replies.map((reply) => reply.text)]);
     expect(written).toContain('location.prune_failed');
-    for (const word of ['秘密', 'secret', '12.345', '34.567']) expect(written).not.toContain(word);
+    for (const word of ['秘密', 'secret', '78.345', '134.567']) expect(written).not.toContain(word);
   });
 
   it('在文件里抹掉那一步没做成（如磁盘满）：删、改照样成了，照常推事件，只记日志；下一次再抹', async () => {
@@ -566,7 +591,7 @@ describe('隐私、退出、库', () => {
     expect(inFiles('second-name')).toBe(false);
 
     // 另一个连接占着读（像备份那样）
-    await report(point(2 * day, { id: 'last-point' }));
+    await report(point(2 * day + 1000, { id: 'last-point' }));
     const reader = new DatabaseSync(path, { readOnly: true });
     cleanups.push(() => reader.isOpen && reader.close());
     reader.exec('BEGIN');
