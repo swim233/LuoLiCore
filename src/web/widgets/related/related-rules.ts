@@ -1,4 +1,4 @@
-/* 右栏（RelatedCol）里不碰界面的几条规矩：任务的排法、「最近一次回复」取哪个时间。 */
+/* 右栏（RelatedCol）里不碰界面的几条规矩：任务的排法、「最近一次回复」取哪个时间、记忆页露出修改框时滚多少。 */
 
 /** 任务的次序：定时的在前、监听的在后；各自保持传进来的次序（传进来的已经按下次触发排过） */
 export function scheduledFirst<T extends { monitor?: unknown }>(tasks: readonly T[]): T[] {
@@ -32,4 +32,28 @@ export function lastReplyAt(e: ReplyEvidence): number | null {
   if (e.statusConv === e.convId && e.statusAt > 0) times.push(e.statusAt);
   const valid = times.filter((t) => !Number.isNaN(t));
   return valid.length ? Math.max(...valid) : null;
+}
+
+/** 纵向的一段：getBoundingClientRect 的上下边 */
+interface Span {
+  top: number;
+  bottom: number;
+}
+
+/**
+ * 让 el 露出来，列表要滚多少（px，正的往下，0 是不用滚）。view 是列表的可视区，pad 是它的上下内边距（露出来指落在内边距以里）。
+ * onlyInView：el 整个在可视区外面时不滚——人已经翻去别处看了，别处的改动不该把列表拉回来
+ */
+export function revealBy(
+  el: Span,
+  view: Span,
+  pad: { top: number; bottom: number },
+  onlyInView = false,
+): number {
+  if (onlyInView && (el.bottom <= view.top || el.top >= view.bottom)) return 0;
+  const top = view.top + pad.top;
+  const bottom = view.bottom - pad.bottom;
+  if (el.bottom > bottom) return el.bottom - bottom + 8;
+  if (el.top < top) return el.top - top - 8;
+  return 0;
 }

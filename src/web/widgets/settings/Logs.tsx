@@ -42,7 +42,7 @@ import {
 } from '../../model/logs';
 import { useBusRev } from '../../model/rev';
 import { pickDetail, useSel } from '../../model/settings-nav';
-import type { LogLine } from '../../../server/types';
+import type { LogLine, LogsSearchMax } from '../../../server/types';
 import { convNameOf } from '../../model/conv-kind';
 
 /* 「日志」分组的主栏：栏头里是标题和筛选，下面是日志列表（库的长列表，从栏头下面滚过去），最新的在最下面。
@@ -51,6 +51,8 @@ import { convNameOf } from '../../model/conv-kind';
 
 const POLL_MS = 2000;
 const SEARCH_WAIT_MS = 300;
+/* 搜索框最多输入几个字：和接口收的上限是同一个数（超过的接口回 400，整页读取失败） */
+const SEARCH_MAX: LogsSearchMax = 200;
 
 const parsed = new WeakMap<LogLine, LogEntry>();
 const entryOf = (l: LogLine) => {
@@ -93,6 +95,7 @@ function SearchBox({ value }: { value: string }) {
       spellCheck={false}
       autoComplete="off"
       clearable
+      maxLength={SEARCH_MAX}
       value={text}
       onValueChange={setText}
       onCompositionStart={() => setComposing(true)}

@@ -183,6 +183,10 @@
   line-height: 1.4;
   color: var(--ll-danger);
 }
+/* 已在别处更新的提醒：单独一行，排在字数和按钮下面（出现时按钮不动） */
+.rl-edit-main > .rl-err {
+  margin-top: var(--ll-space-6);
+}
 .rl-cnt {
   font-size: var(--ll-text-xs);
   color: var(--ll-fg-dim);

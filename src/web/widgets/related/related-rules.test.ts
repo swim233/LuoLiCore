@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { lastReplyAt, scheduledFirst } from './related-rules';
+import { lastReplyAt, scheduledFirst, revealBy } from './related-rules';
 
 const iso = (h: number) => new Date(2026, 11, 8, h).toISOString();
 const ms = (h: number) => new Date(2026, 11, 8, h).getTime();
@@ -41,5 +41,28 @@ describe('最近一次回复', () => {
     expect(lastReplyAt({ ...base, loaded, statusConv: 'c1', statusAt: ms(12) })).toBe(ms(12));
     // 状态里的是别的会话的：不用
     expect(lastReplyAt({ ...base, loaded, statusConv: 'c2', statusAt: ms(12) })).toBe(ms(8));
+  });
+});
+
+describe('记忆页把修改框露出来', () => {
+  /* 列表的可视区是 100 到 500，下内边距 8 */
+  const by = (top: number, bottom: number, onlyInView?: boolean) =>
+    revealBy({ top, bottom }, { top: 100, bottom: 500 }, { top: 0, bottom: 8 }, onlyInView);
+
+  it('露在外面多少滚多少（另留 8），整个看得见不滚', () => {
+    expect(by(200, 300)).toBe(0);
+    expect(by(450, 550)).toBe(66);
+    expect(by(60, 160)).toBe(-48);
+  });
+
+  it('别处引起的：整个在可视区外面的不滚，还看得见一部分的照样露出来', () => {
+    expect(by(-500, -300, true)).toBe(0);
+    expect(by(-50, 100, true)).toBe(0);
+    expect(by(500, 640, true)).toBe(0);
+    expect(by(900, 1100, true)).toBe(0);
+    expect(by(60, 160, true)).toBe(-48);
+    expect(by(450, 550, true)).toBe(66);
+    // 本人打开、打字的：不在眼前也滚过去
+    expect(by(-500, -300)).toBe(-608);
   });
 });

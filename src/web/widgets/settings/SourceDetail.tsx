@@ -881,7 +881,7 @@ export function NewSourceDetail() {
           </Button>
           <Button
             variant="primary"
-            disabled={!formReady(a) || disabled}
+            aria-disabled={!formReady(a) || disabled || undefined}
             onClick={() => void submit()}
           >
             添加来源

@@ -2,7 +2,7 @@ import { zValidator } from '@hono/zod-validator';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { invalid } from '../api.js';
-import type { LogsQuery, LogsResponse } from '../types.js';
+import type { LogsQuery, LogsResponse, LogsSearchMax } from '../types.js';
 import { readLogs, type LogSource } from './read.js';
 
 /** 读日志的接口（挂在 /api 下，要登录）：GET /logs，参数和返回见 types.ts 的 LogsQuery、LogsResponse */
@@ -13,6 +13,7 @@ export function logRoutes(source: LogSource) {
     .regex(/^\d{1,15}$/, '须为不小于 0 的整数')
     .transform(Number);
   const id = z.string().min(1).max(200);
+  const searchMax: LogsSearchMax = 200;
   const query = z
     .object({
       before: position.optional(),
@@ -24,7 +25,7 @@ export function logRoutes(source: LogSource) {
       level: z.enum(['warn', 'error']).optional(),
       conversationId: id.optional(),
       replyId: id.optional(),
-      q: z.string().max(200).optional(),
+      q: z.string().max(searchMax).optional(),
       routine: z
         .enum(['true', 'false'])
         .transform((value) => value === 'true')

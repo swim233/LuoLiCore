@@ -30,6 +30,7 @@ import {
   MERGE_LABEL,
   MERGING_LABEL,
   OFF_NOTICE,
+  OUTDATED_NOTICE,
   backupNote,
   backupTitle,
   backupsLabel,
@@ -41,6 +42,7 @@ import {
   clearTitle,
   countText,
   currentOf,
+  editorOf,
   fullText,
   groupUpdatedText,
   labelOf,
@@ -61,6 +63,7 @@ import { pickTab } from './related-state';
 import { useAssistantName } from '../../model/who';
 import { GHOST_MS, addGhost, dropGhost, placeGhosts, pruneGhosts } from './ghost-rules';
 import type { Ghost } from './ghost-rules';
+import { revealBy } from './related-rules';
 import {
   clearRestoreErrors,
   emptyMemories,
@@ -74,7 +77,7 @@ import {
    - 一条（库的 Row）：编号、内容、小字（谁写的、什么时候、改过的写谁什么时候更新）；右边「修改」「删除」两个淡淡的图标钮一直在；
    - 往事（合并成的较早事件的概要，每个会话至多一条）排在列表最上面，样子同别的条，编号的位置写「往事」，修改、删除、撤销都一样，字数上限另算；「清空」连它一起清；
    - 修改：这一行变成多行输入框，回车保存、Shift+回车换行、Esc 放弃（只放弃这次修改）；字数自己数（整理以后的码点数），超过上限不能保存、不截断输入；
-     失焦不保存也不放弃；同时只改一条，换到别的条时这一条的草稿留着；
+     失焦不保存也不放弃；同时只改一条，换到别的条时这一条改过字的草稿留着；改过字而那一条在别处变了，框下面提醒，「保存」照常能点；
    - 删除：马上删（提示条带「撤销」）；这一行变成同样高的一行淡淡的「已删除 #编号」，留到鼠标移开它或过了 4 秒（ghost-rules.ts），连着删几条手不用挪；
    - 开关关着（设置里的 LUOLI_MEMORY）时顶上一条提示，记忆照常能看、能改；连不上核心服务时按钮不能点，已有的内容留着（连接的状态顶栏说过了，这里不再写）；
    - 「合并往事」：点了发请求，核心服务马上回「已开始」，之后按钮写「合并中…」（以核心服务说的「正在合并」为准，含定时的合并；按会话记着，关掉再开还在），
@@ -85,18 +88,19 @@ type View = 'memories' | 'backups';
 
 const LIST = '.rl-scroll';
 
-/** 让一个元素整个落在列表的可见范围里（列表是这一页里的滚动区；不用 scrollIntoView，那会把外面的容器也带着滚）。下一帧再量，返回取消的函数 */
-function reveal(el: HTMLElement | null): () => void {
+/** 让一个元素整个落在列表的可见范围里（列表是这一页里的滚动区；不用 scrollIntoView，那会把外面的容器也带着滚）。下一帧再量，返回取消的函数。
+    onlyInView：它整个在可见范围外面时不滚 */
+function reveal(el: HTMLElement | null, onlyInView = false): () => void {
   const id = requestAnimationFrame(() => {
     const sc = el?.closest<HTMLElement>(LIST);
     if (!el || !sc) return;
-    const r = el.getBoundingClientRect();
-    const c = sc.getBoundingClientRect();
     const cs = getComputedStyle(sc);
-    const top = c.top + (parseFloat(cs.paddingTop) || 0);
-    const bot = c.bottom - (parseFloat(cs.paddingBottom) || 0);
-    if (r.bottom > bot) sc.scrollTop += r.bottom - bot + 8;
-    else if (r.top < top) sc.scrollTop -= top - r.top + 8;
+    const pad = {
+      top: parseFloat(cs.paddingTop) || 0,
+      bottom: parseFloat(cs.paddingBottom) || 0,
+    };
+    const by = revealBy(el.getBoundingClientRect(), sc.getBoundingClientRect(), pad, onlyInView);
+    if (by) sc.scrollTop += by;
   });
   return () => cancelAnimationFrame(id);
 }
@@ -127,13 +131,15 @@ function RowEditor({ convId, m, down }: { convId: string; m: Memory; down: boole
   );
   const failure = useMemory((s) => s.errors[opKey(convId, 'update', m.ref)]);
   const busy = useMemory((s) => !!s.busy[opKey(convId, 'update', m.ref)]);
-  const text = draft ?? m.content;
+  const { text, outdated } = editorOf(draft, m);
   const live = checkMemory(text, maxChars);
   const bad = live ? checkText(live, maxChars) : null;
   const over = live?.code === 'too-long';
-  /* 修改框开了、长高了：它整个要看得见 */
+  /* 修改框开了、打字长高了：它整个要看得见。框里的字换了、提醒出没了也可能是别处的改动引起的：人翻去别处看、
+     修改框整个不在眼前时，不把列表拉回来（焦点这时还在框里，不能照焦点判断）。本人打字的那一次在 onChange 里露出来 */
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => reveal(box.current), [text]);
+  useEffect(() => reveal(box.current), []);
+  useEffect(() => reveal(box.current, true), [text, outdated]);
   /* 修改框一关，焦点不能掉到页面上：放回这一行的「修改」按钮（保存要等接口，回来时修改框已经没了，所以列表先量好） */
   const quit = () => {
     const list = box.current?.closest<HTMLElement>(LIST) ?? null;
@@ -168,7 +174,11 @@ function RowEditor({ convId, m, down }: { convId: string; m: Memory; down: boole
           invalid={!!problem}
           readOnly={busy || down}
           aria-label={`修改 ${labelOf(m)}`}
-          onChange={(e) => setEditDraft(convId, m.ref, e.target.value)}
+          onChange={(e) => {
+            setEditDraft(convId, m.ref, e.target.value);
+            // 下一帧才量，那时框已经照新的字长好了
+            reveal(box.current);
+          }}
           onFocus={(e) => {
             const t = e.currentTarget;
             t.setSelectionRange(t.value.length, t.value.length);
@@ -204,6 +214,11 @@ function RowEditor({ convId, m, down }: { convId: string; m: Memory; down: boole
             保存
           </Button>
         </div>
+        {outdated && (
+          <div className="rl-err" role="alert">
+            {OUTDATED_NOTICE}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -74,6 +74,8 @@ export function useSharing<R>(selector: (s: SharingState) => R): R {
 /** 状态可能变了几次：先算期间变过的结果不用，重算 */
 let gen = 0;
 let fetching: { again: boolean } | undefined;
+/** 确认框关过几次（离开「合并」一节也算）：在路上的那次先算，这之后回来的作废 */
+let closes = 0;
 
 export async function refreshSharing(): Promise<void> {
   if (fetching) {
@@ -113,6 +115,7 @@ export function resyncSharing() {
 }
 
 export function closeSharingDialog() {
+  closes++;
   sharing.set({ dialog: null });
 }
 
@@ -158,7 +161,12 @@ settings.subscribe(() => {
 
 /** 一次读写：出错时用提示条写原因（核心服务给的那句话），关框，重新取状态 */
 async function run(work: () => Promise<void>): Promise<void> {
-  if (sharing.get().busy || isDown()) return;
+  if (sharing.get().busy) return;
+  // 连不上核心服务：不发。确认框这时已经关了，不说一声会以为做完了
+  if (isDown()) {
+    toast('核心服务未响应', { tone: 'danger' });
+    return;
+  }
   sharing.set({ busy: true });
   try {
     await work();
@@ -174,9 +182,12 @@ async function run(work: () => Promise<void>): Promise<void> {
 /** 点「合并」：先算一遍，打开确认框 */
 export function openJoin(): Promise<void> {
   return run(async () => {
+    const asked = closes;
     for (;;) {
       const at = gen;
       const [preview, status] = await Promise.all([api.preview(), api.state()]);
+      // 回来以前离开了那一栏：不打开框
+      if (asked !== closes) return;
       if (at !== gen) continue;
       sharing.set({
         load: 'ready',

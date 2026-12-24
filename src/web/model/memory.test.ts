@@ -31,7 +31,7 @@ import {
   updateMemory,
   watchMemories,
 } from './memory';
-import { DEFAULT_LIMITS } from './memory-rules';
+import { DEFAULT_LIMITS, editorOf } from './memory-rules';
 import { bindApi } from './sync';
 import { tick } from './test-kit';
 import type { Conversation } from './types';
@@ -228,7 +228,7 @@ describe('取列表', () => {
     take('memories').ok(listOf([mem('a2', '乙')]));
     await tick();
     expect(memory.get().editing.c1).toBeUndefined();
-    expect(memory.get().editDrafts.c1).toEqual({ a2: '乙改' });
+    expect(memory.get().editDrafts.c1).toEqual({ a2: { text: '乙改', base: '乙' } });
   });
 });
 
@@ -360,7 +360,7 @@ describe('修改', () => {
     await p;
     expect(memory.get().errors[opKey('c1', 'update', 'a1')]).toBe('此记忆已不存在');
     expect(memory.get().editing.c1).toBe('a1');
-    expect(memory.get().editDrafts.c1).toEqual({ a1: '丙' });
+    expect(memory.get().editDrafts.c1).toEqual({ a1: { text: '丙', base: '甲' } });
   });
 
   it('同时只改一条：点别的条的「修改」，上一条的草稿留着，再点回来接着用', async () => {
@@ -369,9 +369,12 @@ describe('修改', () => {
     setEditDraft('c1', 'a1', '甲改了一半');
     startEdit('c1', 'a2', '乙');
     expect(memory.get().editing.c1).toBe('a2');
-    expect(memory.get().editDrafts.c1).toEqual({ a1: '甲改了一半', a2: '乙' });
+    expect(memory.get().editDrafts.c1).toEqual({
+      a1: { text: '甲改了一半', base: '甲' },
+      a2: { text: '乙', base: '乙' },
+    });
     startEdit('c1', 'a1', '甲');
-    expect(memory.get().editDrafts.c1!.a1).toBe('甲改了一半');
+    expect(memory.get().editDrafts.c1!.a1!.text).toBe('甲改了一半');
   });
 
   it('放弃：草稿丢掉；只是停下（失焦、换成别的条）草稿留着', async () => {
@@ -380,7 +383,7 @@ describe('修改', () => {
     setEditDraft('c1', 'a1', '改');
     stopEdit('c1', 'a1', false);
     expect(memory.get().editing.c1).toBeUndefined();
-    expect(memory.get().editDrafts.c1).toEqual({ a1: '改' });
+    expect(memory.get().editDrafts.c1).toEqual({ a1: { text: '改', base: '甲' } });
     stopEdit('c1', 'a1', true);
     expect(memory.get().editDrafts.c1).toEqual({});
   });
@@ -1044,5 +1047,133 @@ describe('合并后的那份', () => {
       reason: 'declined',
     });
     expect(memory.get().merging).toEqual({});
+  });
+});
+
+describe('修改的草稿和别处的更新', () => {
+  /** 修改框里此刻的字，和要不要提醒「已在别处更新」 */
+  const box = (ref: string, id = 'c1') => {
+    const l = memory.get().lists[listKey(memory.get(), id)]!;
+    const m = [...l.memories, ...(l.digest ? [l.digest] : [])].find((x) => x.ref === ref)!;
+    return editorOf(memory.get().editDrafts[id]?.[ref], m);
+  };
+  /** 别处改了记忆：来一个事件，开着的列表重新取到这些 */
+  async function changed(memories: Memory[], digest?: Memory) {
+    applyMemoryEvent('c1', memories.length);
+    take('memories').ok(listOf(memories, [], digest));
+    await tick();
+  }
+
+  it('没改过字的草稿（只多了首尾空白也算没改）：切去改另一条时丢掉，再点「修改」是现在的内容', async () => {
+    await open([mem('a1', '甲'), mem('a2', '乙')]);
+    startEdit('c1', 'a1', '甲');
+    setEditDraft('c1', 'a1', ' 甲 ');
+    startEdit('c1', 'a2', '乙');
+    expect(memory.get().editDrafts.c1).not.toHaveProperty('a1');
+    await changed([mem('a1', '新'), mem('a2', '乙')]);
+    startEdit('c1', 'a1', '新');
+    expect(box('a1')).toEqual({ text: '新', outdated: false });
+  });
+
+  it('修改框开着时那一条在别处变了：没改过字的换成新的，保存等于放弃、不发请求', async () => {
+    await open([mem('a1', '甲')]);
+    startEdit('c1', 'a1', '甲');
+    await changed([mem('a1', '新')]);
+    expect(box('a1')).toEqual({ text: '新', outdated: false });
+    expect(await updateMemory('c1', 'a1', box('a1').text)).toEqual({ ok: true, value: null });
+    expect(calls).toEqual([]);
+  });
+
+  it('改过字的草稿照旧留着并提醒；改回和新内容一样的不提醒；放弃再修改看到新内容', async () => {
+    await open([mem('a1', '甲'), mem('a2', '乙')]);
+    startEdit('c1', 'a1', '甲');
+    setEditDraft('c1', 'a1', '甲改');
+    expect(box('a1')).toEqual({ text: '甲改', outdated: false });
+    await changed([mem('a1', '新'), mem('a2', '乙')]);
+    expect(box('a1')).toEqual({ text: '甲改', outdated: true });
+    // 切走再回来还在
+    startEdit('c1', 'a2', '乙');
+    startEdit('c1', 'a1', '新');
+    expect(box('a1')).toEqual({ text: '甲改', outdated: true });
+    setEditDraft('c1', 'a1', ' 新 ');
+    expect(box('a1')).toEqual({ text: ' 新 ', outdated: false });
+    // 改回改起时的内容：保存仍会盖掉新的，照样提醒
+    setEditDraft('c1', 'a1', '甲');
+    expect(box('a1')).toEqual({ text: '甲', outdated: true });
+    stopEdit('c1', 'a1', true);
+    startEdit('c1', 'a1', '新');
+    expect(box('a1')).toEqual({ text: '新', outdated: false });
+  });
+
+  it('自己这次保存引起的列表更新（事件比回应先到）不算别处更新', async () => {
+    await open([mem('a1', '甲')]);
+    startEdit('c1', 'a1', '甲');
+    setEditDraft('c1', 'a1', ' 丙 ');
+    const p = updateMemory('c1', 'a1', ' 丙 ');
+    await changed([mem('a1', '丙')]);
+    expect(box('a1')).toEqual({ text: ' 丙 ', outdated: false });
+    take('update').ok({ memory: mem('a1', '丙') });
+    await p;
+    expect(memory.get().editing.c1).toBeUndefined();
+  });
+
+  it('保存在路上时那一条在别处变了、保存又没成：草稿留着，原因和提醒都在', async () => {
+    await open([mem('a1', '甲')]);
+    startEdit('c1', 'a1', '甲');
+    setEditDraft('c1', 'a1', '丙');
+    const p = updateMemory('c1', 'a1', '丙');
+    await changed([mem('a1', '新')]);
+    take('update').fail(new ApiError('内部错误', 500));
+    await p;
+    expect(box('a1')).toEqual({ text: '丙', outdated: true });
+    expect(memory.get().errors[opKey('c1', 'update', 'a1')]).toBe('未保存：核心服务未响应');
+  });
+
+  it('往事一样', async () => {
+    await open([mem('a1', '甲')], [], past('旧'));
+    startEdit('c1', 'd1', '旧');
+    await changed([mem('a1', '甲')], past('新往事'));
+    expect(box('d1')).toEqual({ text: '新往事', outdated: false });
+    setEditDraft('c1', 'd1', '改过');
+    await changed([mem('a1', '甲')], past('更新的往事'));
+    expect(box('d1')).toEqual({ text: '改过', outdated: true });
+  });
+
+  it('重连以后、切到别的会话再回来：整个重取到的内容同样算', async () => {
+    const off = await open([mem('a1', '甲'), mem('a2', '乙')]);
+    startEdit('c1', 'a1', '甲');
+    resyncMemories();
+    take('memories').ok(listOf([mem('a1', '重连后'), mem('a2', '乙')]));
+    await tick();
+    expect(box('a1')).toEqual({ text: '重连后', outdated: false });
+    // 关着的时候变了：下次打开取到才换
+    off();
+    applyMemoryEvent('c1', 2);
+    watchMemories('c1');
+    take('memories').ok(listOf([mem('a1', '回来后'), mem('a2', '乙')]));
+    await tick();
+    expect(box('a1')).toEqual({ text: '回来后', outdated: false });
+  });
+
+  it('合并后的那份：几个会话的草稿各记各的，一个会话里存了，别的会话没改过的换新、改过的提醒', async () => {
+    for (const id of ['c1', 'c2']) db.upsert({ ...db.conv(id)!, sharedMemory: true });
+    bus.emit('data:reset', {});
+    const shared = (memories: Memory[]) => ({ ...listOf(memories), shared: true });
+    watchMemories('c1');
+    take('memories').ok(shared([mem('a1', '甲'), mem('a2', '乙')]));
+    await tick();
+    startEdit('c1', 'a1', '甲');
+    startEdit('c2', 'a1', '甲');
+    startEdit('c2', 'a2', '乙');
+    setEditDraft('c2', 'a2', '乙改');
+    startEdit('c2', 'a1', '甲');
+    const p = updateMemory('c1', 'a1', '丙');
+    take('update').ok({ memory: mem('a1', '丙') });
+    await p;
+    // 列表还没重新取回来，本地已经照结果改了：另一个会话的框跟着换
+    expect(box('a1', 'c2')).toEqual({ text: '丙', outdated: false });
+    take('memories').ok(shared([mem('a1', '丙'), mem('a2', '别处')]));
+    await tick();
+    expect(box('a2', 'c2')).toEqual({ text: '乙改', outdated: true });
   });
 });

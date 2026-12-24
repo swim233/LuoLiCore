@@ -18,8 +18,9 @@ import {
   maxCharsOf,
   problemText,
   sameContent,
+  untouched,
 } from './memory-rules';
-import type { MemoryLimits, MemoryOp } from './memory-rules';
+import type { EditDraft, MemoryLimits, MemoryOp } from './memory-rules';
 import { bus } from './bus';
 import { messageOf, without } from './store-util';
 import { applyMemoryCount, boundApi } from './sync';
@@ -35,7 +36,8 @@ import { db } from './db';
      合并往事的接口马上回「已开始」，结果由 merge_end 告知，列表靠 memory 事件刷新、不自己再取。提示条只给本页点的那一次出：回了「已开始」的会话记在 mine 里
      （换会话、关全屏再回来结果到了照样出；刷新页面就没了，之前点的那次结束时不出），结果到了发 bus 的 memory:merged，提示条在 widgets 里接；
      出错时接口给的是代号加一句话，换成面板自己的字（memory-rules.ts 的 problemText）；
-   - 草稿：新增框里打了一半的字、正在修改的那一条和它的草稿，按会话留在这个 store 里：弹出框关了再开还在，刷新就没了，不进浏览器的存储；
+   - 草稿：新增框里打了一半的字、正在修改的那一条和它的草稿，按会话留在这个 store 里：弹出框关了再开还在，刷新就没了，不进浏览器的存储。
+     修改的草稿连改起时的内容一起记：没改过字的切走时丢掉，列表里那一条变了跟着换成新的（settleDrafts）；改过字的留着，框下面提醒（memory-rules.ts 的 editorOf）；
    - 合并后的那份（ADR-0042）是几个会话共用的：列表、「正在合并」、「是我点的」存在同一个键（SHARED_KEY）下，换一个会话直接有，
      不重新读一遍才出来；忙、出错、草稿仍按会话。哪个会话用那一份记在 shared 里：会话行的 sharedMemory，以及列表接口回的 shared；
    - 这里不碰界面（提示条在 widgets/sessions/memory-actions.ts）。接口来自 boundApi()：正式构建连真的接口，开发模式是模拟的服务。 */
@@ -73,8 +75,8 @@ interface MemoryState {
   addDrafts: Record<string, string>;
   /** 正在修改哪一条（编号，不带 #），按会话 */
   editing: Record<string, string>;
-  /** 修改的草稿：会话 → 编号 → 全文。点别的条的「修改」时这一条的草稿留着 */
-  editDrafts: Record<string, Record<string, string>>;
+  /** 修改的草稿：会话 → 编号 → 草稿。点别的条的「修改」时这一条改过字的草稿留着 */
+  editDrafts: Record<string, Record<string, EditDraft>>;
 }
 
 const initialMemory = (): MemoryState => ({
@@ -169,6 +171,31 @@ function syncShared(convId: string) {
   void refresh(convId);
 }
 
+/** 这个会话手上的列表里这个编号的那一条（含往事） */
+function findMemory(s: MemoryState, convId: string, ref: string): Memory | undefined {
+  const list = s.lists[listKey(s, convId)];
+  return list?.digest?.ref === ref ? list.digest : list?.memories.find((m) => m.ref === ref);
+}
+
+/**
+ * 一份列表的内容变了以后整理用它的各会话的修改草稿：那一条不在了的去掉；没改过字的换成现在的内容（不然框里还是旧的，
+ * 按回车或点「保存」会把旧内容发回去盖掉新的）；改过字的照旧
+ */
+function settleDrafts(s: MemoryState, key: string): MemoryState['editDrafts'] {
+  return Object.fromEntries(
+    Object.entries(s.editDrafts).map(([id, drafts]) => {
+      if (listKey(s, id) !== key) return [id, drafts];
+      const settled = Object.entries(drafts).flatMap(([ref, draft]) => {
+        const content = findMemory(s, id, ref)?.content;
+        if (content === undefined) return [];
+        const follow = content !== draft.base && untouched(draft);
+        return [[ref, follow ? { text: content, base: content } : draft] as const];
+      });
+      return [id, Object.fromEntries(settled)];
+    }),
+  );
+}
+
 /** 取回来的列表放进去；正在修改的那一条（含往事）已经不在了（洛璃删了、合并了）时，修改和它的草稿一起去掉 */
 function applyList(convId: string, res: MemoriesResponse) {
   setShared(convId, !!res.shared);
@@ -200,15 +227,7 @@ function applyList(convId: string, res: MemoriesResponse) {
       if (listKey(s, id) === key && !refs.has(ref)) editing = without(editing, id);
     }
     if (editing !== s.editing) next.editing = editing;
-    let editDrafts = s.editDrafts;
-    for (const [id, drafts] of Object.entries(s.editDrafts)) {
-      if (listKey(s, id) !== key || !Object.keys(drafts).some((ref) => !refs.has(ref))) continue;
-      editDrafts = {
-        ...editDrafts,
-        [id]: Object.fromEntries(Object.entries(drafts).filter(([ref]) => refs.has(ref))),
-      };
-    }
-    if (editDrafts !== s.editDrafts) next.editDrafts = editDrafts;
+    next.editDrafts = settleDrafts({ ...s, ...next }, key);
     return next;
   });
 }
@@ -473,7 +492,10 @@ function landed(convId: string, change: (list: MemoryList) => Partial<MemoryList
   const key = keyOf(convId);
   bump(key);
   const cur = memory.get().lists[key];
-  if (cur && cur.load === 'ready') patchList(key, change(cur));
+  if (cur && cur.load === 'ready') {
+    patchList(key, change(cur));
+    memory.set((s) => ({ editDrafts: settleDrafts(s, key) }));
+  }
   void refresh(convId);
 }
 
@@ -523,9 +545,7 @@ export async function updateMemory(
   ref: string,
   text: string,
 ): Promise<OpResult<Memory | null> | undefined> {
-  const list = memory.get().lists[keyOf(convId)];
-  const current =
-    list?.digest?.ref === ref ? list.digest : list?.memories.find((m) => m.ref === ref);
+  const current = findMemory(memory.get(), convId, ref);
   if (!current) return undefined;
   if (sameContent(text, current)) {
     stopEdit(convId, ref, true);
@@ -678,15 +698,17 @@ export function setAddDraft(convId: string, text: string) {
   }));
 }
 
-/** 开始修改一条：同时只改一条，上一条的草稿留着；这一条以前留过草稿的接着用，没有就从现在的内容起 */
+/**
+ * 开始修改一条：同时只改一条，别的条改过字的草稿留着、没改过的丢掉；这一条有留着的草稿接着用，没有就从现在的内容起
+ */
 export function startEdit(convId: string, ref: string, content: string) {
   memory.set((s) => {
-    const drafts = s.editDrafts[convId] ?? {};
+    const kept = Object.entries(s.editDrafts[convId] ?? {}).filter(([, d]) => !untouched(d));
     return {
       editing: { ...s.editing, [convId]: ref },
       editDrafts: {
         ...s.editDrafts,
-        [convId]: ref in drafts ? drafts : { ...drafts, [ref]: content },
+        [convId]: { [ref]: { text: content, base: content }, ...Object.fromEntries(kept) },
       },
       errors: without(s.errors, opKey(convId, 'update', ref)),
     };
@@ -694,10 +716,14 @@ export function startEdit(convId: string, ref: string, content: string) {
 }
 
 export function setEditDraft(convId: string, ref: string, text: string) {
-  memory.set((s) => ({
-    editDrafts: { ...s.editDrafts, [convId]: { ...(s.editDrafts[convId] ?? {}), [ref]: text } },
-    errors: without(s.errors, opKey(convId, 'update', ref)),
-  }));
+  memory.set((s) => {
+    const drafts = s.editDrafts[convId] ?? {};
+    const base = drafts[ref]?.base ?? findMemory(s, convId, ref)?.content ?? '';
+    return {
+      editDrafts: { ...s.editDrafts, [convId]: { ...drafts, [ref]: { text, base } } },
+      errors: without(s.errors, opKey(convId, 'update', ref)),
+    };
+  });
 }
 
 /** 结束这一条的修改：discard 为真连草稿一起丢（放弃、保存成功），否则草稿留着 */

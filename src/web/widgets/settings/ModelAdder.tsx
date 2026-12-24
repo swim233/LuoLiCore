@@ -140,7 +140,8 @@ export function ModelAdder({
   const adder = useAdder();
   const st = adder.phase !== 'idle' && adder.owner === owner ? adder : null;
   const down = useLinkPhase() === 'down';
-  const [manual, setManual] = useState(false);
+  // 手动填写开着没有，和怎么开的：点开的把焦点放进框里；没取到时自己展开的不动焦点（人可能正在别的框里打字）
+  const [manual, setManual] = useState<false | 'click' | 'fail'>(false);
   const [text, setText] = useState('');
   const root = useRef<HTMLDivElement>(null);
   // 关掉右栏、换了来源：这里卸掉，还没回来的结果作废
@@ -155,7 +156,7 @@ export function ModelAdder({
   // 没取到时打开手动填写
   const failed = st?.phase === 'fail';
   useEffect(() => {
-    if (failed) setManual(true);
+    if (failed) setManual((m) => m || 'fail');
   }, [failed]);
   const busy = st?.phase === 'busy';
   const off = busy || !hasURL || down;
@@ -185,7 +186,11 @@ export function ModelAdder({
         >
           获取模型列表
         </Button>
-        <Button variant="ghost" aria-expanded={manual} onClick={() => setManual((v) => !v)}>
+        <Button
+          variant="ghost"
+          aria-expanded={!!manual}
+          onClick={() => setManual((m) => (m ? false : 'click'))}
+        >
           手动填写
         </Button>
         {busy && (
@@ -202,7 +207,7 @@ export function ModelAdder({
       {manual && (
         <div className="ms-addmodel">
           <Input
-            autoFocus
+            autoFocus={manual === 'click'}
             aria-label="模型 id"
             inputClassName="st-mono"
             placeholder="模型 id"
@@ -214,7 +219,8 @@ export function ModelAdder({
               if (e.key === 'Enter' && !e.nativeEvent.isComposing) void addManual();
             }}
           />
-          <Button disabled={!id || dup || down} onClick={() => void addManual()}>
+          {/* 用 aria-disabled：加完这个 id 马上算重复，原生 disabled 会让带着焦点的钮丢焦点 */}
+          <Button aria-disabled={!id || dup || down || undefined} onClick={() => void addManual()}>
             添加
           </Button>
         </div>

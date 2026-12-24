@@ -72,6 +72,30 @@ export function checkText(check: MemoryCheck, maxChars: number): string {
 export const sameContent = (text: string, memory: Memory): boolean =>
   tidyMemory(text) === memory.content;
 
+/** 修改中的草稿：text 是框里的全文，base 是改起时这一条的内容 */
+export interface EditDraft {
+  text: string;
+  base: string;
+}
+
+/** 没改过字：和改起时的内容一样（整理以后）。这样的草稿切走时丢掉，那一条在别处变了跟着换成新的 */
+export const untouched = (d: EditDraft): boolean => tidyMemory(d.text) === tidyMemory(d.base);
+
+/**
+ * 修改框里的字，和要不要提醒已在别处更新：那一条和改起时的不一样了，框里的字又不是正好改成了现在的内容。
+ * 没改过字的草稿在内容变时已经换成新的（memory.ts 的 settleDrafts），轮不到提醒
+ */
+export function editorOf(
+  draft: EditDraft | undefined,
+  m: Memory,
+): { text: string; outdated: boolean } {
+  if (!draft) return { text: m.content, outdated: false };
+  return { text: draft.text, outdated: m.content !== draft.base && !sameContent(draft.text, m) };
+}
+
+/** 修改框下面的提醒 */
+export const OUTDATED_NOTICE = '此记忆已在别处更新，保存将覆盖更新后的内容';
+
 /* ---------- 头 ---------- */
 
 /** 头里的「14 / 100」 */

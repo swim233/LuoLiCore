@@ -2505,6 +2505,11 @@ export type LogsResponse = {
   /** 送来的 after 比文件还大（日志被截断过）：手上的作废，重新取 */
   reset?: true;
 };
+/**
+ * LogsQuery 的 q 最多几个字：接口按它校验，面板的搜索框按它限长。网页只能引类型，两边的数都照这个类型写，
+ * 改这里时哪边没跟着改都编译不过
+ */
+export type LogsSearchMax = 200;
 /** 取日志的条件（GET /api/logs 的查询参数），一次最多 200 条 */
 export type LogsQuery = {
   /** before、after 二选一，都不给是取最新的 */
