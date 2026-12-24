@@ -209,13 +209,13 @@ type Round = {
   /** 第一条触发的时间，等待的上限从这里算 */
   startedAt: number;
   /**
-   * 等待合并的计时到了。还在 waiting 是因为触发者还有消息在路上（见 tryReply）；
+   * 等待合并的计时到了。还在 waiting 是因为触发者还有消息在路上、或者还没确认（见 tryReply）；
    * 等待期间又记录了消息时重新计时，变回 false
    */
   ready: boolean;
-  /** 因为触发者在路上的消息先不开始回复：从什么时候起（Date.now()） */
-  heldSince?: number;
-  /** 等待合并的计时；在等在路上的消息时是等到上限的计时 */
+  /** 计时到了先不开始回复：从什么时候起（Date.now()），期间见到触发者有消息在路上没有（没有就只是在等确认） */
+  held?: { since: number; arriving: boolean };
+  /** 等待合并的计时；先不开始回复时是等到上限的计时 */
   timer?: NodeJS.Timeout;
   /** 「正在输入」和发文件时的状态（见 keepTyping） */
   activity: Activity;
@@ -244,6 +244,9 @@ type ReplyState = {
   quote?: number;
   decide: boolean;
   fields: { conversationId: string };
+  /** 什么时候开始的（Date.now()），回应的是谁触发的（见 noteLate） */
+  startedAt: number;
+  authors: readonly string[];
   /** 排进发送队列：前面的都发完才开始这一个 */
   enqueue<T>(task: () => Promise<T>): Promise<T>;
   /** 读到了的工具调用 */
@@ -378,7 +381,7 @@ export function createTelegramBot({
   albumOf?: (raw: TelegramRaw) => TelegramRaw[];
   /**
    * 在路上的消息（ADR-0020，见 arrivals.ts，由适配器登记）：一轮等待合并到时间时，触发者在这个聊天里
-   * 还有消息在路上就先不开始回复。没有时不等
+   * 还有消息在路上、或者还没确认就先不开始回复。没有时不等
    */
   inFlight?: InFlight;
   logger: Logger;
@@ -622,7 +625,7 @@ export function createTelegramBot({
 
   /**
    * 等待计时：重置为等待合并的时长，但不超过从第一条触发算起的最长等待。两个时长排的时候现取：
-   * 已经排好的不因为改了设置重排。到时间时看触发者还有没有消息在路上（见 tryReply）
+   * 已经排好的不因为改了设置重排。到时间时看能不能开始回复（见 tryReply）
    */
   function schedule(session: Session, round: Round): void {
     clearTimeout(round.timer);
@@ -639,32 +642,34 @@ export function createTelegramBot({
   }
 
   /**
-   * 等待合并到时间了（ready）：这一轮的触发者（任何一个）在这个聊天里还有消息在路上（见 arrivals.ts）就先
-   * 不开始回复，等它们处理完：记进了历史的照常走 onMessage 重新计时；没记录的离开时（cause 为 left）再看一遍。
-   * 每条在路上的消息最多算到从收到算起的上限，到了（cause 为 limit）就当它不在路上。这段等待不受最长等待
-   * 限制。只看触发者自己的，别人的不等；只有任务到点的一轮（没有人触发）不等。等的期间「正在输入」照常。
-   * 晚开始了的记一行 telegram.round_held：多等了多久、等到了（arrived）还是到了上限（limit）
+   * 等待合并到时间了（ready）：这一轮的触发者（任何一个）在这个聊天里还有消息在路上、或者还没确认（见
+   * arrivals.ts）就先不开始回复：
+   * - 在路上的等它们处理完：记进了历史的照常走 onMessage 重新计时；没记录的离开时（cause 为 left）再看一遍；
+   * - 没确认的等拉取成功一次：带回了触发者的新消息就成了在路上的，没有就马上开始（cause 也是 left）。
+   * 两种都最多算到从收到算起的上限，到了（cause 为 limit）就不等了。这段等待不受最长等待限制。只看触发者自己的，
+   * 别人的不等；只有任务到点的一轮（没有人触发）不等。等的期间「正在输入」照常。
+   * 晚开始了的记一行 telegram.round_held：多等了多久，等到了消息（arrived）、只是等到了确认（confirmed），还是到了
+   * 上限（limit）
    */
   function tryReply(session: Session, round: Round, cause: 'wait' | 'left' | 'limit'): void {
     if (closing || session.round !== round || round.state !== 'waiting' || !round.ready) return;
-    const authors = [
-      ...new Set(
-        round.triggers.flatMap(({ author }) => (author.id === undefined ? [] : [author.id])),
-      ),
-    ];
-    const heldMs = authors.length > 0 ? inFlight?.heldFor(session.chatId, authors) : undefined;
+    const authors = authorsOf(round.triggers);
+    const arrivingMs = inFlight?.heldFor(session.chatId, authors);
+    const heldMs = arrivingMs ?? inFlight?.unconfirmedFor(session.chatId, authors);
     if (heldMs !== undefined) {
-      round.heldSince ??= Date.now();
+      round.held ??= { since: Date.now(), arriving: false };
+      if (arrivingMs !== undefined) round.held.arriving = true;
       clearTimeout(round.timer);
       round.timer = setTimeout(() => tryReply(session, round, 'limit'), heldMs);
       return;
     }
-    if (round.heldSince !== undefined) {
+    if (round.held) {
+      const { since, arriving } = round.held;
       logger.info(
         {
           conversationId: session.conversationId,
-          heldMs: Date.now() - round.heldSince,
-          result: cause === 'limit' ? 'limit' : 'arrived',
+          heldMs: Date.now() - since,
+          result: cause === 'limit' ? 'limit' : arriving ? 'arrived' : 'confirmed',
         },
         'telegram.round_held',
       );
@@ -672,14 +677,41 @@ export function createTelegramBot({
     void replyRound(session, round);
   }
 
-  // 在路上的消息离开了（处理完、或过了上限不再等）：那个聊天里在等它的一轮再看一遍
-  const stopListening = inFlight?.onLeave(({ chatId, reason }) => {
+  /** 在等的那一轮再看一遍 */
+  function recheck(chatId: string, cause: 'left' | 'limit'): void {
     void sessions.get(chatId)?.then(
-      (session) =>
-        session.round && tryReply(session, session.round, reason === 'expired' ? 'limit' : 'left'),
+      (session) => session.round && tryReply(session, session.round, cause),
       () => {},
     );
-  });
+  }
+  const stopListening = [
+    // 在路上的消息离开了：处理完、或过了上限不再等
+    inFlight?.onLeave(({ chatId, reason }) =>
+      recheck(chatId, reason === 'expired' ? 'limit' : 'left'),
+    ),
+    inFlight?.onConfirm((chatId) => recheck(chatId, 'left')),
+  ];
+
+  /**
+   * 正在回复时记下了触发者的一条消息，而它在这次回复开始之前就发出了：记一行 telegram.late_message（发出、回复
+   * 开始到记下各多久）。等确认就是为了不让它晚到，这一行用来看还漏了多少。Telegram 的时间只到秒，那一秒过完了还
+   * 早于回复开始才算，免得把刚发的算进来
+   */
+  function noteLate(session: Session, raw: TelegramRaw, author: string | undefined): void {
+    const reply = session.round?.current;
+    if (!reply || author === undefined || !reply.authors.includes(author)) return;
+    if ((raw.date + 1) * 1000 > reply.startedAt) return;
+    const now = Date.now();
+    logger.info(
+      {
+        conversationId: session.conversationId,
+        messageId: String(raw.message_id),
+        sentAgoMs: now - raw.date * 1000,
+        afterStartMs: now - reply.startedAt,
+      },
+      'telegram.late_message',
+    );
+  }
 
   /**
    * 等待结束：回复；期间又被触发就接着再回一次，引用期间最后一条触发。每次回复取走到这时为止的
@@ -759,6 +791,8 @@ export function createTelegramBot({
       ...(quote === undefined ? {} : { quote }),
       decide,
       fields,
+      startedAt: Date.now(),
+      authors: authorsOf(triggers),
       enqueue(task) {
         const run = tail.then(task);
         tail = run.then(
@@ -1652,6 +1686,7 @@ export function createTelegramBot({
         }
         // 相册任一条触发即整条触发，回复引用相册的第一条
         const [first] = raws as [TelegramRaw, ...TelegramRaw[]];
+        noteLate(session, first, input.author.id);
         // 唤醒词、过期时限照判断这一刻的
         const { wakeWords, staleMs } = current();
         let trigger = raws.some((r) => isTriggered(r, { bot: bot(), wakeWords }))
@@ -1916,7 +1951,7 @@ export function createTelegramBot({
     async close(graceMs = 10_000): Promise<void> {
       closing = true;
       commandsStopping.abort();
-      stopListening?.();
+      for (const stop of stopListening) stop?.();
       const opened = await openedSessions();
       for (const session of opened) {
         for (const command of [...session.commands]) {
@@ -1946,6 +1981,11 @@ export function createTelegramBot({
       await Promise.all(opened.map((session) => session.conversation.close()));
     },
   };
+}
+
+/** 这几次触发是哪几个人（没有 id 的不算） */
+function authorsOf(triggers: readonly Trigger[]): string[] {
+  return [...new Set(triggers.flatMap(({ author }) => author.id ?? []))];
 }
 
 /** 回复发到触发消息所在的聊天；论坛群里回到它所在的话题 */

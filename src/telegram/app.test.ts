@@ -1685,7 +1685,8 @@ describe('Telegram 前端（本地假 Bot API）', () => {
       { role: 'assistant', text: '两张都看到了' },
     ]);
     expect(await filesOf(storage, group.id)).toEqual([2, 0]);
-    expect(api.downloads).toEqual(['files/a1', 'files/a2']);
+    // 两张同时下载，哪张先到不一定
+    expect([...api.downloads].sort()).toEqual(['files/a1', 'files/a2']);
     expect(promptFiles(model, 0)).toEqual(['image/jpeg', 'image/jpeg']);
     expect(api.delivered[0]?.replyTo).toBe(first);
 

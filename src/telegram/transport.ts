@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { Agent, request, type Dispatcher } from 'undici';
 
 // 到 Telegram 的请求走自己的连接池（ADR-0024）：只用 HTTP/1.1，每种请求有自己的时限，上传看进展。
@@ -16,10 +17,12 @@ export type TelegramTimeouts = {
   connectMs: number;
   /** 长轮询（getUpdates）：等响应头的时限是它自己的等待时间（timeout 秒）再加这么多 */
   pollGraceMs: number;
+  /** 确认的那次拉取（见 adapter.ts）：从头到尾最多多久，建立连接、连上了不回应的都算 */
+  confirmMs: number;
+  /** 启动时的两个请求（getMe、deleteWebhook）：同上 */
+  startMs: number;
   /** 别的请求（发字、发送的状态、取文件信息等）：等响应头、读响应体各最多多久；下载文件整个最多多久 */
   requestMs: number;
-  /** 启动时的两个请求（getMe、deleteWebhook）：从头到尾最多多久，连上了不回应的也算 */
-  startMs: number;
   /** 上传文件：这么久没有进展（请求体一块都没再交出去）算停住 */
   uploadStallMs: number;
   /**
@@ -32,8 +35,9 @@ export type TelegramTimeouts = {
 const defaultTelegramTimeouts: Readonly<TelegramTimeouts> = Object.freeze({
   connectMs: 10_000,
   pollGraceMs: 15_000,
-  requestMs: 30_000,
+  confirmMs: 6_000,
   startMs: 10_000,
+  requestMs: 30_000,
   uploadStallMs: 45_000,
   uploadResponseMs: 30_000,
 });
@@ -65,10 +69,11 @@ export class UploadStalledError extends Error {
 export type RequestKind =
   /** 长轮询，带着它自己的等待时间（秒） */
   | { kind: 'poll'; waitSeconds: number }
+  /** 确认的那次拉取、启动时的两个请求：从头到尾有时限 */
+  | { kind: 'confirm' }
+  | { kind: 'start' }
   /** 上传文件：看进展 */
   | { kind: 'upload' }
-  /** 启动时的：从头到尾有时限 */
-  | { kind: 'start' }
   /** 别的 */
   | { kind: 'plain' };
 
@@ -80,21 +85,28 @@ const sliceBytes = 64 * 1024;
 /**
  * 给 Telegram 用的连接池和三种请求：
  * - post：POST 一个请求、读完响应（状态码和文字）。时限照种类：长轮询等响应头 waitSeconds 秒加 pollGraceMs；
- *   启动时的从头到尾 startMs；别的等响应头、读响应体各 requestMs；上传见 upload。超时、出错时 undici 销毁那条连接，
- *   下一个请求用新的连接；
+ *   确认的那次拉取从头到尾 confirmMs，启动时的两个从头到尾 startMs；别的等响应头、读响应体各 requestMs；上传见
+ *   upload。超时、出错时 undici 销毁那条连接，下一个请求用新的连接；
  * - get：GET 一个地址（下载收到的文件），整个最多 requestMs，响应体最多读 maxBytes；
  * - close：关掉连接池（进行中的请求以出错结束）。
+ * post、get 读完响应以后让出一轮（nextTurn）再返回：响应刚收完时那条连接还被算作忙着，马上发下一个请求（取完文件信息
+ * 就下载）会另建一条。
  * 被 signal 中止时抛出中止的原因（undici 的做法），超时、网络错误抛 undici 的错误，由调用方换成适配器的错误类
  */
 export function createTelegramTransport(timeouts: Partial<TelegramTimeouts> = {}) {
   const limits: TelegramTimeouts = { ...defaultTelegramTimeouts, ...timeouts };
-  const agent = new Agent({
+  const options: Agent.Options = {
     // 只用 HTTP/1.1：一条连接同时只走一个请求，坏了只连累它上面那一个
     allowH2: false,
     connect: { timeout: limits.connectMs },
     headersTimeout: limits.requestMs,
     bodyTimeout: limits.requestMs,
-  });
+  };
+  const agent = new Agent(options);
+  // 拉取更新另用一份，只留一条连接，一次接一次都走它。混在一起的话，刚用完的那条可能先被别的请求占走，它换到的另一条
+  // 多半早就断开了：确认的那次要新建连接，在代理后面多花约一秒，偶尔还卡住，回复就跟着晚
+  const createPollAgent = () => new Agent({ ...options, connections: 1 });
+  let pollAgent = createPollAgent();
 
   async function post(
     url: string,
@@ -105,17 +117,34 @@ export function createTelegramTransport(timeouts: Partial<TelegramTimeouts> = {}
     if (kind.kind === 'upload' && body.kind === 'multipart') return upload(url, body, signal);
     const headersTimeout =
       kind.kind === 'poll' ? kind.waitSeconds * 1000 + limits.pollGraceMs : limits.requestMs;
-    const deadline = kind.kind === 'start' ? AbortSignal.timeout(limits.startMs) : undefined;
+    let deadline: AbortSignal | undefined;
+    if (kind.kind === 'confirm') deadline = AbortSignal.timeout(limits.confirmMs);
+    if (kind.kind === 'start') deadline = AbortSignal.timeout(limits.startMs);
     const ending = signal && deadline ? AbortSignal.any([signal, deadline]) : (signal ?? deadline);
-    const response = await request(url, {
-      dispatcher: agent,
-      method: 'POST',
-      ...encode(body),
-      headersTimeout,
-      bodyTimeout: limits.requestMs,
-      ...(ending ? { signal: ending } : {}),
-    });
-    return { status: response.statusCode, text: await response.body.text() };
+    const polling = kind.kind === 'poll' || kind.kind === 'confirm';
+    const exchange = async () => {
+      const response = await request(url, {
+        dispatcher: polling ? pollAgent : agent,
+        method: 'POST',
+        ...encode(body),
+        headersTimeout,
+        bodyTimeout: limits.requestMs,
+        ...(ending ? { signal: ending } : {}),
+      });
+      const text = await response.body.text();
+      await nextTurn();
+      return { status: response.statusCode, text };
+    };
+    try {
+      return await (ending ? untilAborted(exchange(), ending) : exchange());
+    } catch (error) {
+      if (polling) {
+        // 换一份新的：卡在建立连接的那条占着唯一的位置，要等满 connectMs 才让出来
+        void pollAgent.destroy();
+        pollAgent = createPollAgent();
+      }
+      throw error;
+    }
   }
 
   /**
@@ -213,6 +242,7 @@ export function createTelegramTransport(timeouts: Partial<TelegramTimeouts> = {}
       }
       chunks.push(chunk);
     }
+    await nextTurn();
     return { status: response.statusCode, data: Buffer.concat(chunks) };
   }
 
@@ -220,8 +250,23 @@ export function createTelegramTransport(timeouts: Partial<TelegramTimeouts> = {}
     post,
     get,
     /** 关掉连接池：进行中的请求以出错结束（退出时用，那时回复都已经收尾） */
-    close: (): Promise<void> => agent.destroy(),
+    close: async (): Promise<void> => {
+      await Promise.all([agent.destroy(), pollAgent.destroy()]);
+    },
   };
+}
+
+/**
+ * 等 task，signal 一中止就以它的原因结束，不管 task。undici 在建立连接期间不理会中止，要等连接建好或者建不成
+ * （connectMs）才结束
+ */
+function untilAborted<T>(task: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+    void task.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
 }
 
 /** 请求头和请求体 */

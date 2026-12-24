@@ -890,7 +890,7 @@ describe('等在路上的消息（ADR-0020）', () => {
     expect(promptText(model, 0)).toContain('Bob 的图');
   });
 
-  it('别人的消息在路上不等；只有任务到点的一轮也不等；都不记 telegram.round_held', async () => {
+  it('别人的消息在路上、没确认都不等；只有任务到点的一轮也不等；都不记 telegram.round_held', async () => {
     const arrivals = createArrivals();
     const { model, calledAt } = timed('回 Alice', '任务的回复');
     const { bot, storage, entries } = setup({
@@ -901,6 +901,8 @@ describe('等在路上的消息（ADR-0020）', () => {
     const trigger = message({ text: 'nori 在吗' });
     arrive(arrivals, trigger);
     arrive(arrivals, message({ text: 'Bob 还在下载的图', from: bob }));
+    arrivals.pullSucceeded([{ chatId: String(group.id), userId: String(bob.id) }]);
+    arrivals.pullStarted();
 
     const triggeredAt = Date.now();
     await deliver(bot, arrivals, trigger);
@@ -909,6 +911,8 @@ describe('等在路上的消息（ADR-0020）', () => {
 
     // Alice 又有消息在路上，任务到点：没有人触发的一轮不等
     arrive(arrivals, message({ text: 'Alice 还在下载的图' }));
+    arrivals.pullSucceeded([{ chatId: String(group.id), userId: String(alice.id) }]);
+    arrivals.pullStarted();
     const info = await storage.findConversation('telegram', String(group.id));
     const dueAt = Date.now();
     bot.due({ conversationId: info!.id, tasks: [{ id: 1, ref: 't1', action: '提醒喝水' }] });
@@ -948,6 +952,43 @@ describe('等在路上的消息（ADR-0020）', () => {
     const after = typing.length;
     await sleep(60);
     expect(typing.length).toBe(after);
+  });
+});
+
+describe('晚到的消息（telegram.late_message）', () => {
+  it('回复开始之前就发出、正在回复时才记下的触发者的消息记一行；刚发的、别人的、不在回复时的不记', async () => {
+    const { model, release, calledAt } = gated('第一次', '第二次');
+    const { bot, storage, entries } = setup({ model });
+    const ago = (seconds: number) => Math.floor(Date.now() / 1000) - seconds;
+    const late = () => entries.filter((e) => e.msg === 'telegram.late_message');
+
+    await bot.handle(message({ text: '不在回复时', date: ago(30) }));
+    await bot.handle(message({ text: 'nori 看看我转的', date: ago(12) }));
+    while (calledAt.length === 0) await sleep(5);
+    await bot.handle(message({ text: '别人早就发了的', from: bob, date: ago(10) }));
+    // 和回复开始在同一秒，分不出先后
+    await bot.handle(message({ text: '刚发的', date: Math.floor(calledAt[0]! / 1000) }));
+    const forwarded = message({ text: '早就发了的', date: ago(10) });
+    await bot.handle(forwarded);
+    release();
+    await bot.idle();
+
+    const info = await storage.findConversation('telegram', String(group.id));
+    expect(late()).toEqual([
+      {
+        level: 'info',
+        msg: 'telegram.late_message',
+        fields: {
+          conversationId: info!.id,
+          messageId: String(forwarded.message_id),
+          sentAgoMs: expect.any(Number),
+          afterStartMs: expect.any(Number),
+        },
+      },
+    ]);
+    const { sentAgoMs, afterStartMs } = late()[0]!.fields as Record<string, number>;
+    expect(sentAgoMs).toBeGreaterThanOrEqual(10_000);
+    expect(afterStartMs).toBeLessThan(5_000);
   });
 });
 

@@ -2,7 +2,7 @@ import { createMemoryState } from '@chat-adapter/state-memory';
 import { Chat, type StateAdapter } from 'chat';
 import { createRedactor, type Logger, type Storage } from '../core/index.js';
 import { LuoliTelegramAdapter, sdkLogger } from './adapter.js';
-import { arrivalLimitMs, createArrivals } from './arrivals.js';
+import { albumLimitMs, arrivalLimitMs, createArrivals } from './arrivals.js';
 import type { AvatarHookup, AvatarReport } from './avatars.js';
 import {
   createTelegramBot,
@@ -49,6 +49,7 @@ export async function startTelegram({
   onRound,
   onConnectionChange,
   arrivalLimit = arrivalLimitMs,
+  albumLimit = albumLimitMs,
   timeouts,
   avatars,
   contacts,
@@ -77,6 +78,8 @@ export async function startTelegram({
   onConnectionChange?: () => void;
   /** 在路上的更新从收到算起最多算多久（毫秒，见 arrivals.ts）；测试里调小 */
   arrivalLimit?: number;
+  /** 相册最多等多久来确认收齐了（毫秒，见 arrivals.ts）；测试里调小 */
+  albumLimit?: number;
   /** 到 Telegram 的各种请求的时限（见 transport.ts），没给的照默认；测试里调小 */
   timeouts?: Partial<TelegramTimeouts>;
   /**
@@ -105,6 +108,7 @@ export async function startTelegram({
   // 在路上的更新（ADR-0020）：适配器照先后处理，bot 等触发者在路上的消息
   const arrivals = createArrivals({
     limitMs: arrivalLimit,
+    albumMs: albumLimit,
     // 后到的更新等轮询攒着的相册等满了上限
     onTimeout: ({ chatId, waitedMs }) =>
       logger.warn({ chatId, waitedMs }, 'telegram.order_timeout'),

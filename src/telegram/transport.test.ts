@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createSecureServer } from 'node:http2';
-import type { AddressInfo } from 'node:net';
+import { createServer as createTcpServer, type AddressInfo } from 'node:net';
 import type { TLSSocket } from 'node:tls';
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 import { Agent, request } from 'undici';
@@ -11,6 +11,7 @@ import {
   encodeMultipart,
   formParts,
   UploadStalledError,
+  type RequestKind,
   type TelegramTimeouts,
   type TelegramTransport,
 } from './transport.js';
@@ -38,6 +39,18 @@ async function serve(handler: (request: IncomingMessage, response: ServerRespons
     await new Promise((resolve) => server.close(resolve));
   });
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, seen };
+}
+
+/** 接了 TCP 就不再说话的 HTTPS 服务：TLS 握手一直不完成，请求卡在建立连接 */
+async function stuckServer() {
+  let connections = 0;
+  const server = createTcpServer(() => void connections++);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  running.push(async () => void server.close());
+  return {
+    url: `https://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    connections: () => connections,
+  };
 }
 
 function transport(timeouts: Partial<TelegramTimeouts>): TelegramTransport {
@@ -152,14 +165,94 @@ describe('普通的请求', () => {
     expect(elapsed).toBeLessThan(3000);
   });
 
-  it('被中止：抛出中止的原因', async () => {
-    const server = await serve((request) => void request.resume());
-    const client = transport({ requestMs: 5000 });
-    const controller = new AbortController();
+  it.for(['confirm', 'start'] as const)(
+    '从头到尾有时限的（%s）：没有回音、卡在建立连接都算，重试时另建一条',
+    async (kind) => {
+      let first = true;
+      const server = await serve((request, response) => {
+        if (!first) return answer(request, response);
+        first = false;
+        request.resume();
+      });
+      const stuck = await stuckServer();
+      const client = transport({
+        confirmMs: 4000,
+        startMs: 4000,
+        [`${kind}Ms`]: 200,
+        connectMs: 5000,
+        requestMs: 5000,
+      });
+      // 调用方自己的信号一直没有中止
+      const { signal } = new AbortController();
+      const post = (url: string) => client.post(url, json, { kind }, signal);
 
-    const pending = client.post(`${server.url}/a`, json, { kind: 'plain' }, controller.signal);
-    setTimeout(() => controller.abort(), 50);
-    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+      for (const url of [server.url, stuck.url, stuck.url]) {
+        const started = Date.now();
+        await expect(post(url)).rejects.toMatchObject({ name: 'TimeoutError' });
+        expect(Date.now() - started).toBeLessThan(2000);
+      }
+      // 重试的那次另建一条，不排在卡住的那条后面
+      expect(stuck.connections()).toBe(2);
+      expect((await post(server.url)).status).toBe(200);
+    },
+  );
+
+  it('拉取一次接一次都用同一条连接，不和别的请求混用；失败以后换一条', async () => {
+    let hang = false;
+    const server = await serve((request, response) =>
+      hang ? void request.resume() : answer(request, response),
+    );
+    const client = transport({ confirmMs: 200 });
+    const poll = () => client.post(server.url, json, { kind: 'poll', waitSeconds: 30 });
+    const confirm = () => client.post(server.url, json, { kind: 'confirm' });
+
+    await client.post(server.url, json, { kind: 'plain' });
+    await poll();
+    await confirm();
+    await poll();
+    const [other, ...polls] = server.seen.map(({ connection }) => connection);
+    expect(new Set(polls).size).toBe(1);
+    expect(polls).not.toContain(other);
+
+    hang = true;
+    await expect(confirm()).rejects.toMatchObject({ name: 'TimeoutError' });
+    hang = false;
+    await confirm();
+    expect(polls).not.toContain(server.seen.at(-1)!.connection);
+  });
+
+  it('别的请求一个接一个时也用同一条连接（取文件信息以后接着下载），不各建一条', async () => {
+    const server = await serve(answer);
+    const client = transport({});
+
+    await client.post(server.url, json, { kind: 'plain' });
+    await client.get(server.url, 1000);
+    await client.post(server.url, json, { kind: 'plain' });
+    await client.post(server.url, json, { kind: 'plain' });
+    expect(new Set(server.seen.map(({ connection }) => connection)).size).toBe(1);
+  });
+
+  it('被中止：马上抛出中止的原因，卡在建立连接时也一样（undici 自己要等到建不成）', async () => {
+    const hung = await serve((request) => void request.resume());
+    const stuck = await stuckServer();
+    const client = transport({ requestMs: 5000, connectMs: 5000 });
+    const kinds: RequestKind[] = [
+      { kind: 'plain' },
+      { kind: 'start' },
+      { kind: 'confirm' },
+      { kind: 'poll', waitSeconds: 30 },
+    ];
+
+    for (const { url } of [hung, stuck]) {
+      for (const kind of kinds) {
+        const controller = new AbortController();
+        const started = Date.now();
+        const pending = client.post(url, json, kind, controller.signal);
+        setTimeout(() => controller.abort(), 50);
+        await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+        expect(Date.now() - started).toBeLessThan(2000);
+      }
+    }
   });
 });
 

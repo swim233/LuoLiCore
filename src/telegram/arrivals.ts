@@ -5,10 +5,16 @@
      接着处理，它也从这里去掉（晚到时照常处理）。别的照旧等到处理完；
    - bot 等在路上的消息：一轮等待合并到时间时，触发者在这个聊天里还有新消息在路上（heldFor），就先不开始
      回复。每条新消息从收到算起最多算 limitMs；编辑不算。
+   另外记着最近一次成功的拉取带回了谁的新消息：Telegram 收到第一条就返回，紧跟着的那一条要等下一次拉取才带回来。
+   下一次成功了才知道后面还有没有（「确认」）；它断了、卡住时，另一条根本没收到，上面那本账里看不到。所以一轮
+   等待合并到时间时，触发者的消息还没确认（unconfirmedFor）也先不开始回复，上限同样是从收到算起 limitMs。
    不依赖 Chat SDK，时钟能换（测试里用假的）。 */
 
 /** 在路上的更新从收到算起最多算多久（等它的先后、等它开始回复都是），过了就当它不在路上 */
 export const arrivalLimitMs = 20_000;
+
+/** 相册从第一条收到算起，最多等这么久来确认后面没有了，过了就处理手上的几张。比上面的短，给攒齐、下载图片留时间 */
+export const albumLimitMs = 12_000;
 
 /** 时钟：现在的时刻（毫秒），过一会儿调用一个函数（返回取消的函数） */
 export type Clock = {
@@ -71,15 +77,17 @@ type Arrival = {
 
 export type Arrivals = ReturnType<typeof createArrivals>;
 
-/** bot 看的那一部分：谁的消息还在路上、离开时通知 */
-export type InFlight = Pick<Arrivals, 'heldFor' | 'onLeave'>;
+/** bot 看的那一部分：谁的消息还在路上、谁的还没确认，变了时通知 */
+export type InFlight = Pick<Arrivals, 'heldFor' | 'unconfirmedFor' | 'onLeave' | 'onConfirm'>;
 
 export function createArrivals({
   limitMs = arrivalLimitMs,
+  albumMs = albumLimitMs,
   clock = systemClock,
   onTimeout,
 }: {
   limitMs?: number;
+  albumMs?: number;
   clock?: Clock;
   /** 有更新在等的、轮询晚交出来的一条过了上限，不再等它：在哪个聊天、最早的那个等了多久 */
   onTimeout?: (info: { chatId: string; waitedMs: number }) => void;
@@ -88,6 +96,14 @@ export function createArrivals({
   // 每个聊天里在路上的，按收到的先后
   const byChat = new Map<string, Arrival[]>();
   const listeners = new Set<(departure: Departure) => void>();
+  // 还没确认的新消息：最近一次成功的拉取是什么时候、带回了哪些聊天里谁的（聊天 → 发言人）。更早的都确认过了
+  let unconfirmed: { at: number; senders: Map<string, Set<string>> } = {
+    at: 0,
+    senders: new Map(),
+  };
+  // 拉取正在进行，或者没连上、在等重试：这时才等得到确认
+  let pulling = false;
+  const confirmListeners = new Set<(chatId: string) => void>();
 
   /** 从账里去掉，前面等它的接着走；没有 reason 时不通知（停止时） */
   function leave(arrival: Arrival, reason?: Departure['reason']): void {
@@ -208,6 +224,69 @@ export function createArrivals({
       return () => listeners.delete(listener);
     },
 
+    /** 开始拉取更新。失败、中止都不用报告：还会再拉，照样算没确认 */
+    pullStarted(): void {
+      pulling = true;
+    },
+
+    /**
+     * 拉取成功：之前收到的都确认过了，通知那几个聊天。brought 是这次带回来的，先登记（receive）再调这里，通知到的
+     * 那一轮才看得到它们在路上
+     */
+    pullSucceeded(brought: readonly ArrivalInfo[]): void {
+      pulling = false;
+      const senders = new Map<string, Set<string>>();
+      for (const { chatId, userId } of brought) {
+        if (userId === undefined) continue;
+        senders.set(chatId, (senders.get(chatId) ?? new Set()).add(userId));
+      }
+      const confirmed = [...unconfirmed.senders.keys()];
+      unconfirmed = { at: clock.now(), senders };
+      for (const chatId of confirmed) {
+        for (const listener of confirmListeners) {
+          try {
+            listener(chatId);
+          } catch {
+            // 通知出错不影响别的
+          }
+        }
+      }
+    },
+
+    /** 有新消息还没确认：下一次拉取该早点回来 */
+    get unconfirmed(): boolean {
+      return unconfirmed.senders.size > 0;
+    },
+
+    /**
+     * 这个聊天里这几个人有新消息还没确认、而且等得到时，还要算多久（毫秒）；没有时 undefined。轮询停在处理
+     * 上一批时等不到，不算
+     */
+    unconfirmedFor(chatId: string, userIds: readonly string[]): number | undefined {
+      const senders = unconfirmed.senders.get(chatId);
+      if (!pulling || !senders || !userIds.some((id) => senders.has(id))) return undefined;
+      const left = unconfirmed.at + limitMs - clock.now();
+      return left > 0 ? left : undefined;
+    },
+
+    /**
+     * 轮询还攒着相册（或者相册里某一条的编辑）没交出来时，最早的那个还能再等多久来确认（毫秒，过了是 0）；没有攒着的
+     * 是 undefined
+     */
+    collectingFor(): number | undefined {
+      const since = [...byKey.values()].flatMap(({ deferred, started, receivedAt }) =>
+        deferred && !started ? [receivedAt] : [],
+      );
+      if (since.length === 0) return undefined;
+      return Math.max(0, Math.min(...since) + albumMs - clock.now());
+    },
+
+    /** 一个聊天里没确认的消息确认了时调用；返回取消的函数 */
+    onConfirm(listener: (chatId: string) => void): () => void {
+      confirmListeners.add(listener);
+      return () => confirmListeners.delete(listener);
+    },
+
     /**
      * 停止：轮询不会再交出来的（晚交出来、还没开始处理的）不再等它们，去掉，排在后面的接着处理。
      * 已经开始处理的照常等它们处理完。不通知
@@ -220,6 +299,8 @@ export function createArrivals({
 
     /** 清空（停止的最后），还在等的都接着走。不通知 */
     clear(): void {
+      pulling = false;
+      unconfirmed = { at: 0, senders: new Map() };
       for (const arrival of [...byKey.values()]) {
         arrival.expire();
         leave(arrival);

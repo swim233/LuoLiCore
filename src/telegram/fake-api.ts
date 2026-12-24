@@ -79,6 +79,9 @@ export type SendFailure = { status: number; description: string };
 export type CallFailure =
   (SendFailure & { retryAfter?: number }) | { status: number; body: unknown };
 
+/** 一次 getUpdates 出的毛病：过这么久（毫秒）才回应（slow），或者过这么久断开、不回应（drop） */
+export type PollFault = { kind: 'slow' | 'drop'; ms: number };
+
 /** getChat 的 photo（ChatPhoto） */
 type ChatPhotoIds = {
   small_file_id: string;
@@ -121,6 +124,10 @@ export async function startFakeTelegram() {
   let richSupported = true;
   // 为 true 时 getUpdates 一律返回 502（模拟连不上 Telegram）
   let pollsFailing = false;
+  // 之后新来的 getUpdates 依次出这样的毛病；空了就正常
+  const pollFaults: PollFault[] = [];
+  // 上一次 getUpdates 交出了新消息，之后还没有正常回应过：再来的那次是前端的「确认」（见 adapter.ts）
+  let confirming = false;
   // setMyCommands、deleteMyCommands 依次这样失败，按 scope 的 type；空了就成功
   const menuFailures = new Map<string, CallFailure[]>();
   // 有时 setMyCommands 等它放行才回应
@@ -238,12 +245,19 @@ export async function startFakeTelegram() {
         if (!failure) return ok(response, true);
         return failCall(response, failure);
       }
-      case 'getUpdates':
+      case 'getUpdates': {
         polls.push(body);
         if (pollsFailing) {
           return reply(response, 502, { ok: false, error_code: 502, description: 'Bad Gateway' });
         }
-        return ok(response, await pending(body, request));
+        const fault = pollFaults.shift();
+        if (fault) await new Promise((resolve) => setTimeout(resolve, fault.ms));
+        if (fault?.kind === 'drop') return void request.socket.destroy();
+        const waitMs = confirming ? confirmWaitMs : Number(body.timeout ?? 0) * 1000;
+        const found = await pending(body, request, waitMs);
+        confirming = found.some((update) => update.message);
+        return ok(response, found);
+      }
       case 'getFile': {
         const fileId = String(body.file_id);
         if (!files.has(fileId)) {
@@ -488,8 +502,8 @@ export async function startFakeTelegram() {
     response.end(data);
   }
 
-  /** getUpdates：有新更新立即返回，否则等到有更新或超时，客户端断开时放弃 */
-  async function pending(body: Record<string, unknown>, request: IncomingMessage) {
+  /** getUpdates：有新更新立即返回，否则等到有更新或过了 waitMs，客户端断开时放弃 */
+  async function pending(body: Record<string, unknown>, request: IncomingMessage, waitMs: number) {
     const offset = Number(body.offset ?? 0);
     // 与真的 Bot API 一样：带上 offset 就算确认了它之前的更新，之后不再返回（重启后也不会）
     updates.splice(0, updates.filter((update) => update.update_id < offset).length);
@@ -501,7 +515,7 @@ export async function startFakeTelegram() {
           clearTimeout(timer);
           resolve();
         };
-        const timer = setTimeout(done, Number(body.timeout ?? 0) * 1000);
+        const timer = setTimeout(done, waitMs);
         waiting.add(done);
         request.on('close', done);
       });
@@ -664,6 +678,10 @@ export async function startFakeTelegram() {
       pollsFailing = failing;
       if (failing) for (const wake of [...waiting]) wake();
     },
+    /** 之后新来的 getUpdates 依次出这样的毛病；正在等的那次不算 */
+    disturbPolls(...faults: PollFault[]) {
+      pollFaults.push(...faults);
+    },
     /** 之后的 sendMessage 依次以这些状态码失败（说明文字是 Internal Server Error） */
     failSends(...statuses: number[]) {
       sendFailures.push(
@@ -717,6 +735,12 @@ export async function startFakeTelegram() {
     },
   };
 }
+
+/**
+ * 确认的那次拉取没有新消息时等多久就返回（毫秒）。真的 Telegram 等它要的 1 秒；几乎每条用例都要等一次确认才开始
+ * 回复，照真的等，Telegram 的测试要多花一分多钟
+ */
+const confirmWaitMs = 20;
 
 const headers: Record<string, number[]> = {
   'image/jpeg': [0xff, 0xd8, 0xff, 0xe0],

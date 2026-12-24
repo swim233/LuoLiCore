@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import {
   TelegramAdapter,
   type TelegramAdapterConfig,
@@ -85,6 +86,14 @@ import {
  * - 连接状态：记下最近一次拉取更新是否成功（connected）与成功的时间，变了时调 onConnectionChange，
  *   洛璃服务据此报告「离线」。断开期间的拉取不长轮询（timeout 0），恢复后第一次拉取就立即返回、
  *   变回连上；之后照旧长轮询。否则恢复后要等一次长轮询返回（默认 30 秒）才知道连上了。
+ * - 确认（记账在 arrivals.ts）：Telegram 收到第一条就返回，紧跟着的另一条要等下一次拉取。所以带回了新消息以后的那次
+ *   只等 confirmSeconds：后面有就马上带回来，没有也很快知道。它从头到尾的时限也短（transport.ts 的 confirmMs），
+ *   卡住时早点换一条连接；代理慢时短的时限可能一直不够，连着失败 confirmTries 次以后照平时的，直到有一次成功。
+ * - 相册收齐了没有，也要确认：轮询（pollingLoop）手上攒着相册时，最后一条收到以后满 1 秒就中止拉取、去处理；拉取
+ *   失败了也是先处理相册、再重试。连接卡住、断了时，剩下的几张和评论还没到，就会当成两个相册。所以还有新消息没确认、
+ *   又有相册攒着时（见 pull）：它的中止先压着，等这次确认有结果；失败不抛给它，在这里照它的间隔重试。从相册第一条
+ *   收到算起最多 albumLimitMs，过了放开，让它处理手上的。停下（disconnect）时的中止马上生效。
+ *   依赖 4.43.0 的 pollingLoop：中止以后抛 AbortError 就当拉到了空的，接着处理攒齐的，升级前要核对。
  */
 export class LuoliTelegramAdapter extends TelegramAdapter {
   /** 在路上的更新（见 arrivals.ts）：收到时登记，照先后处理，处理完时去掉；bot 也看它 */
@@ -105,6 +114,10 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
   // 最近一次拉取更新是否成功，以及最近一次成功的时间
   private polled = false;
   private polledAt?: Date;
+  // 最近一次成功以后连着失败了几次
+  private failedPolls = 0;
+  // 停下（disconnect）时中止进行中的拉取
+  private readonly stopping = new AbortController();
 
   /** connected 变了（连上、断开）时调用；抛错不影响轮询 */
   onConnectionChange?: (connected: boolean) => void;
@@ -200,21 +213,17 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
     if (this.backlogPassed && this.backlog.size === 0) this.markCaughtUp();
   }
 
-  /** 登记收到的这一批更新（照收到的先后），返回各自在账里的键 */
+  /** 登记拉取成功收到的这一批更新（照收到的先后），返回各自在账里的键 */
   private receive(updates: TelegramUpdate[]): string[] {
-    const keys: string[] = [];
-    for (const update of updates) {
-      const arrival = arrivalOf(update);
-      if (!arrival) continue;
-      this.arrivals.receive(arrival.key, arrival.info, arrival.part);
-      keys.push(arrival.key);
-    }
+    const arrivals = updates.flatMap((update) => arrivalOf(update) ?? []);
+    for (const { key, info, part } of arrivals) this.arrivals.receive(key, info, part);
+    this.arrivals.pullSucceeded(arrivals.map(({ info }) => info));
     try {
       this.onUpdates?.(updates);
     } catch (error) {
       this.logger.warn('Telegram update observer failed', { error: String(error) });
     }
-    return keys;
+    return arrivals.map(({ key }) => key);
   }
 
   protected override async telegramFetch<TResult>(
@@ -231,51 +240,103 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
         ? this.call<TResult>(method, body, { kind: 'start' }, request?.signal ?? this.startSignal)
         : this.call<TResult>(method, body, { kind: 'plain' }, request?.signal);
     }
+    return (await this.pull(payload, request?.signal)) as TResult;
+  }
+
+  /**
+   * 轮询的一次 getUpdates。还有新消息没确认、又有相册攒着时（见文件开头），轮询的中止先压着，失败了在这里重试，都到
+   * 相册的上限为止；别的时候就是拉取一次
+   */
+  private async pull(
+    payload: Record<string, unknown> | undefined,
+    aborted: AbortSignal | undefined,
+  ): Promise<TelegramUpdate[]> {
+    const holdMs = this.arrivals.unconfirmed ? this.arrivals.collectingFor() : undefined;
+    if (!holdMs) return this.fetchUpdates(payload, aborted);
+    const released = new AbortController();
+    let over = false;
+    const timer = setTimeout(() => {
+      over = true;
+      const release = () => released.abort(aborted?.reason);
+      if (aborted?.aborted) release();
+      else aborted?.addEventListener('abort', release, { once: true });
+    }, holdMs);
+    const signal = AbortSignal.any([released.signal, this.stopping.signal]);
     try {
-      const updates = await this.fetchUpdates<TResult>(payload, request);
+      for (;;) {
+        try {
+          return await this.fetchUpdates(payload, signal);
+        } catch (error) {
+          if (over || signal.aborted) throw error;
+          // 间隔、日志照轮询自己的
+          const retryDelayMs = Math.min(1000 * 2 ** (this.failedPolls - 1), 30_000);
+          this.logger.warn('Telegram polling request failed', {
+            error: String(error),
+            retryDelayMs,
+            consecutiveFailures: this.failedPolls,
+          });
+          await sleep(retryDelayMs, undefined, { signal });
+        }
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** 拉取一次，记下连着还是断开；被中止的不算断开 */
+  private async fetchUpdates(
+    payload: Record<string, unknown> | undefined,
+    signal: AbortSignal | undefined,
+  ): Promise<TelegramUpdate[]> {
+    try {
+      const updates = await this.requestUpdates(payload, signal);
+      this.failedPolls = 0;
       this.setPolled(true);
       return updates;
     } catch (error) {
-      if (!request?.signal?.aborted) this.setPolled(false);
+      if (!signal?.aborted) {
+        this.failedPolls++;
+        this.setPolled(false);
+      }
       throw error;
     }
   }
 
-  /** getUpdates：收到的登记进在路上的账；积压取完之前、断开期间都不长轮询 */
-  private async fetchUpdates<TResult>(
+  /**
+   * 发一次 getUpdates，收到的登记进在路上的账。积压取完之前、断开期间立即返回，带回了新消息以后的那次只等
+   * confirmSeconds（见文件开头的「确认」），别的长轮询
+   */
+  private async requestUpdates(
     payload: Record<string, unknown> | undefined,
-    request?: { signal?: AbortSignal },
-  ): Promise<TResult> {
-    if (this.backlogDrained) {
+    signal: AbortSignal | undefined,
+  ): Promise<TelegramUpdate[]> {
+    const draining = !this.backlogDrained;
+    if (!draining) {
       // 轮询要等上一批都处理完才拉下一批：积压的最后一批里轮询自己等着的这时已经处理完；
       // 攒着的相册、在后台处理的要等它们离开（见构造里的 onLeave）
       this.backlogPassed = true;
       this.checkCaughtUp();
-      // 断开期间（上一次拉取失败）：立即返回，成功了就算连上，下一次再长轮询
-      const quick = !this.polled;
-      const updates = await this.poll(quick ? { ...payload, timeout: 0 } : payload, request);
-      this.receive(updates);
-      return updates as TResult;
     }
-    // 还在取积压：不等新消息，立即返回
-    const updates = await this.poll({ ...payload, timeout: 0 }, request);
-    for (const key of this.receive(updates)) this.backlog.add(key);
-    if (updates.length < Number(payload?.limit ?? 100)) this.backlogDrained = true;
-    return updates as TResult;
-  }
-
-  /** 一次 getUpdates：等响应头的时限是它的等待时间（timeout 秒）加 pollGraceMs */
-  private poll(
-    payload: Record<string, unknown> | undefined,
-    request?: { signal?: AbortSignal },
-  ): Promise<TelegramUpdate[]> {
-    const waitSeconds = Number(payload?.timeout ?? 0);
-    return this.call<TelegramUpdate[]>(
+    const confirming = this.arrivals.unconfirmed;
+    const longest = Number(payload?.timeout ?? 0);
+    // 断开期间（上一次拉取失败）立即返回：成功了就算连上，下一次再长轮询
+    const quick = draining || !this.polled;
+    const timeout = quick ? 0 : confirming ? Math.min(confirmSeconds, longest) : longest;
+    this.arrivals.pullStarted();
+    const updates = await this.call<TelegramUpdate[]>(
       'getUpdates',
-      { kind: 'json', text: JSON.stringify(payload ?? {}) },
-      { kind: 'poll', waitSeconds: Number.isFinite(waitSeconds) ? waitSeconds : 0 },
-      request?.signal,
+      { kind: 'json', text: JSON.stringify({ ...payload, timeout }) },
+      confirming && this.failedPolls < confirmTries
+        ? { kind: 'confirm' }
+        : { kind: 'poll', waitSeconds: timeout },
+      signal,
     );
+    const keys = this.receive(updates);
+    if (draining) {
+      for (const key of keys) this.backlog.add(key);
+      if (updates.length < Number(payload?.limit ?? 100)) this.backlogDrained = true;
+    }
+    return updates;
   }
 
   /**
@@ -616,6 +677,7 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
    * 前端（bot）也在这之后才关，所以这些更新照常记录，不会在关闭以后写会话
    */
   override async disconnect(): Promise<void> {
+    this.stopping.abort();
     await super.disconnect();
     this.arrivals.stopWaiting();
     while (this.detached.size > 0) await Promise.all(this.detached);
@@ -668,6 +730,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 const albumTtlMs = 5 * 60_000;
+
+/** 确认的那次拉取等多久（秒） */
+const confirmSeconds = 1;
+/** 确认连着失败这么多次以后，时限照平时的 */
+const confirmTries = 2;
 
 /** 下载收到的文件最多多少字节（同 4.43.0 的 TELEGRAM_FILE_LIMIT） */
 const telegramFileLimit = 25 * 1024 * 1024;

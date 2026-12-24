@@ -13,6 +13,7 @@ import {
   waitUntil as waitWithin,
   type LogEntry,
 } from './test-kit.js';
+import type { TelegramTimeouts } from './transport.js';
 
 /* 等在路上的消息、照先后记录（ADR-0020），经过真的适配器和本地假的 Bot API。Chat SDK 攒相册要 2 秒左右，
    这里的测试各自独立（各开一个假接口），并发着跑 */
@@ -53,7 +54,7 @@ function timedReplying(...texts: string[]) {
 
 /**
  * 启动一个 Telegram 前端。events 按先后记下：会话里写进了哪条消息（append 正文）、会话关闭（close）、
- * telegram.* 的日志（log 名字）。测试结束时停下、关掉假接口
+ * telegram.* 的日志（log 名字）、连上和断开（link）。测试结束时停下、关掉假接口
  */
 async function start(
   context: TestContext,
@@ -62,12 +63,20 @@ async function start(
     storage = createMemoryStorage(),
     wait = { idleMs: 200, maxMs: 5000 },
     arrivalLimit,
+    albumLimit,
     backlog,
+    pollSeconds,
+    timeouts,
   }: {
     storage?: Storage;
     wait?: { idleMs: number; maxMs: number };
+    /** 长轮询等多久（秒）；要数第几次拉取时给长一点，免得中间自己返回 */
+    pollSeconds?: number;
+    timeouts?: Partial<TelegramTimeouts>;
     /** 在路上的更新最多算多久；默认是正式的 20 秒 */
     arrivalLimit?: number;
+    /** 相册最多等多久来确认收齐了；默认是正式的 12 秒 */
+    albumLimit?: number;
     /** 启动前就在假接口里的更新，相当于停机期间积压的 */
     backlog?: (api: FakeTelegram) => void;
   } = {},
@@ -102,6 +111,10 @@ async function start(
       },
     }),
     arrivalLimit,
+    albumLimit,
+    ...(pollSeconds === undefined ? {} : { pollTimeoutSeconds: pollSeconds }),
+    ...(timeouts ? { timeouts } : {}),
+    onConnectionChange: () => note('link'),
   });
   context.onTestFinished(async () => {
     // 先放行还卡着的下载：轮询正等着它（处理相册时轮询等着），不放行就停不下来
@@ -148,6 +161,15 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const texts = async (storage: Storage, chatId: number) =>
   (await historyOf(storage, chatId)).map((message) => message.text);
+
+/** 每条消息的图片数 */
+async function imagesOf(storage: Storage, chatId: number) {
+  const info = await storage.findConversation('telegram', String(chatId));
+  const store = await storage.openConversation(info!.id);
+  return (await store.list()).map(
+    (message) => message.parts.filter((part) => part.type === 'file').length,
+  );
+}
 
 /** 某个时刻（events 里第一条以 what 开头的） */
 const when = (events: Array<{ at: number; what: string }>, what: string) =>
@@ -446,7 +468,205 @@ describe.concurrent('群里：只等触发者自己的，照先后记录', () =>
   });
 });
 
+describe.concurrent('后面那条还没拉到：拉取成功一次再回复', () => {
+  const comment = { chat: privateChat, from: alice, text: '你看看这个' };
+  const forwarded = { chat: privateChat, from: alice, text: '转发的话' };
+
+  it.for<[string, (api: FakeTelegram) => void]>([
+    ['慢了', (api) => api.disturbPolls({ kind: 'slow', ms: 700 })],
+    ['断了', (api) => api.disturbPolls({ kind: 'drop', ms: 300 })],
+    ['卡住没有回音', (api) => api.hang('getUpdates')],
+  ])(
+    '评论和转发分两次拉取，第二次%s：只回复一次，历史照发送的先后，回复引用最后一条',
+    async ([, disturb], context) => {
+      const { expect } = context;
+      const { model } = timedReplying('看到了', '不该出现');
+      const { api, app, storage, entries } = await start(context, model, {
+        pollSeconds: 30,
+        timeouts: { confirmMs: 400 },
+      });
+      await app.caughtUp;
+      await waitUntil(() => api.polls.length === 2);
+
+      disturb(api);
+      api.push(comment);
+      await waitUntil(() => api.polls.length === 3);
+      const [last] = api.push(forwarded);
+      await waitUntil(() => api.delivered.length === 1);
+      await app.bot.idle();
+      await sleep(300);
+
+      expect(model.doStreamCalls).toHaveLength(1);
+      expect(await texts(storage, alice.id)).toEqual(['你看看这个', '转发的话', '看到了']);
+      expect(api.delivered[0]?.replyTo).toBe(last);
+      expect(logged(entries, 'telegram.round_held').map((e) => e.fields.result)).toEqual([
+        'arrived',
+      ]);
+    },
+  );
+
+  it('评论先到，相册只到了第一张就卡住：等连上收齐，相册还是一条、两张图，只回复一次', async (context) => {
+    const { expect } = context;
+    const { model } = timedReplying('看到了', '不该出现');
+    // 卡住的时间比轮询攒相册的 1 秒长
+    const { api, app, storage } = await start(context, model, {
+      wait: { idleMs: 600, maxMs: 5000 },
+      pollSeconds: 30,
+      timeouts: { confirmMs: 1500 },
+    });
+    await app.caughtUp;
+    await waitUntil(() => api.polls.length === 2);
+
+    api.push(comment);
+    // 确认过了，又在长轮询
+    await waitUntil(() => api.polls.length === 4);
+    api.hang('getUpdates');
+    api.push(albumItem(api, { fileId: 'q1', caption: '转发的相册' }));
+    await waitUntil(() => api.polls.length === 5);
+    api.push(albumItem(api, { fileId: 'q2' }));
+    await waitUntil(() => api.delivered.length === 1);
+    await app.bot.idle();
+    await sleep(300);
+
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect(await texts(storage, alice.id)).toEqual(['你看看这个', '转发的相册', '看到了']);
+    expect(await imagesOf(storage, alice.id)).toEqual([0, 2, 0]);
+  });
+
+  it('相册先到一半，剩下的和评论没到就断了：等连上收齐，先后不变，只回复一次', async (context) => {
+    const { expect } = context;
+    const { model } = timedReplying('看到了', '不该出现');
+    const { api, app, storage, entries } = await start(context, model, { pollSeconds: 30 });
+    await app.caughtUp;
+    await waitUntil(() => api.polls.length === 2);
+
+    // 断得比轮询攒相册的 1 秒早：失败以后它会先处理手上的
+    api.disturbPolls({ kind: 'drop', ms: 200 });
+    api.push(albumItem(api, { fileId: 'r1', caption: '转发的相册' }));
+    await waitUntil(() => api.polls.length === 3);
+    api.push(albumItem(api, { fileId: 'r2' }), comment);
+    await waitUntil(() => api.delivered.length === 1);
+    await app.bot.idle();
+    await sleep(300);
+
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect(await texts(storage, alice.id)).toEqual(['转发的相册', '你看看这个', '看到了']);
+    expect(await imagesOf(storage, alice.id)).toEqual([2, 0, 0]);
+    // 在我们这一层重试的，日志和轮询自己的一样
+    expect(
+      logged(entries, 'chat.warn')
+        .map((e) => e.fields)
+        .filter((fields) => fields.detail === 'Telegram polling request failed'),
+    ).toEqual([
+      {
+        sdk: 'telegram',
+        detail: 'Telegram polling request failed',
+        error: 'NetworkError: Network error calling Telegram getUpdates',
+        retryDelayMs: 1000,
+        consecutiveFailures: 1,
+      },
+    ]);
+  });
+
+  it('别人的相册在攒时卡住：私聊的一轮照样等到确认，后面那条也看得到，只回复一次', async (context) => {
+    const { expect } = context;
+    const { model } = timedReplying('看到了', '不该出现');
+    const { api, app, storage } = await start(context, model, {
+      pollSeconds: 30,
+      timeouts: { confirmMs: 1500 },
+    });
+    await app.caughtUp;
+    await waitUntil(() => api.polls.length === 2);
+
+    api.hang('getUpdates');
+    api.push(
+      comment,
+      albumItem(api, { chat: group, from: bob, fileId: 's1', caption: '乙的相册' }),
+    );
+    await waitUntil(() => api.polls.length === 3);
+    api.push(forwarded);
+    await waitUntil(() => api.delivered.length === 1);
+    await app.bot.idle();
+    await waitUntil(async () => (await historyOf(storage, group.id)).length === 1);
+
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect(await texts(storage, alice.id)).toEqual(['你看看这个', '转发的话', '看到了']);
+  });
+
+  it('只有一条，确认断了：重试成功以后马上回复，不再等一遍；记 telegram.round_held（confirmed）', async (context) => {
+    const { expect } = context;
+    const { model, calledAt } = timedReplying('好', '不该出现');
+    const { api, app, entries, events } = await start(context, model, {
+      wait: { idleMs: 600, maxMs: 5000 },
+      pollSeconds: 30,
+    });
+    await app.caughtUp;
+    await waitUntil(() => api.polls.length === 2);
+
+    api.disturbPolls({ kind: 'drop', ms: 0 });
+    api.push(comment);
+    await waitUntil(() => api.delivered.length === 1);
+    await app.bot.idle();
+
+    // 最后一次变化是重试连上
+    const back = events.findLast((event) => event.what === 'link')!.at;
+    expect(calledAt).toHaveLength(1);
+    expect(calledAt[0]!).toBeGreaterThanOrEqual(back - 5);
+    expect(calledAt[0]! - back).toBeLessThan(300);
+    expect(logged(entries, 'telegram.round_held').map((e) => e.fields.result)).toEqual([
+      'confirmed',
+    ]);
+  });
+});
+
 describe.concurrent('上限', () => {
+  it('一直拉不通：到上限照旧回复，记 telegram.round_held（limit）', async (context) => {
+    const { expect } = context;
+    const { model, calledAt } = timedReplying('好', '不该出现');
+    const { api, app, entries } = await start(context, model, {
+      arrivalLimit: 1500,
+      pollSeconds: 30,
+    });
+    await app.caughtUp;
+    await waitUntil(() => api.polls.length === 2);
+
+    api.disturbPolls(...Array.from({ length: 5 }, () => ({ kind: 'drop' as const, ms: 0 })));
+    const pushedAt = Date.now();
+    api.push({ chat: privateChat, from: alice, text: '在吗' });
+    await waitUntil(() => api.delivered.length === 1);
+
+    expect(calledAt[0]! - pushedAt).toBeGreaterThanOrEqual(1400);
+    expect(logged(entries, 'telegram.round_held').map((e) => e.fields.result)).toEqual(['limit']);
+  });
+
+  it('评论和相册的第一张到了以后一直拉不通：相册到它的上限就交出手上的，这一轮到上限照旧回复', async (context) => {
+    const { expect } = context;
+    const { model } = timedReplying('好', '不该出现');
+    const { api, app, storage, entries, events } = await start(context, model, {
+      albumLimit: 1500,
+      arrivalLimit: 4000,
+      pollSeconds: 30,
+    });
+    await app.caughtUp;
+    await waitUntil(() => api.polls.length === 2);
+
+    api.disturbPolls(...Array.from({ length: 9 }, () => ({ kind: 'drop' as const, ms: 0 })));
+    const pushedAt = Date.now();
+    api.push(
+      { chat: privateChat, from: alice, text: '你看看这个' },
+      albumItem(api, { fileId: 't1', caption: '半个相册' }),
+    );
+    await waitUntil(() => api.delivered.length === 1);
+
+    // 交出去以后 Chat SDK 还要再攒 1 秒
+    const recordedAfter = when(events, 'append 半个相册')! - pushedAt;
+    expect(recordedAfter).toBeGreaterThanOrEqual(2400);
+    expect(recordedAfter).toBeLessThan(3900);
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect(await texts(storage, alice.id)).toEqual(['你看看这个', '半个相册', '好']);
+    expect(logged(entries, 'telegram.round_held').map((e) => e.fields.result)).toEqual(['limit']);
+  });
+
   it('触发者的相册一直下载不完：这一轮在上限到时开始回复，记 telegram.round_held（limit）；之后相册记进去时照现在的规矩再回复', async (context) => {
     const { expect } = context;
     const { model, calledAt } = timedReplying('先回评论', '再回相册', '不该出现');
@@ -574,6 +794,25 @@ describe.concurrent('启动时的积压与停止', () => {
     expect(events.slice(closedAt).filter((event) => event.what.startsWith('append'))).toEqual([]);
     expect(entries.filter((e) => e.level === 'error')).toEqual([]);
     expect(entries.filter((e) => e.level === 'warn' && e.msg.startsWith('chat.'))).toEqual([]);
+  });
+
+  it('等确认的时候停止（那次拉取还没有回音，相册还攒着）：不多等，放弃这一轮，不开始回复', async (context) => {
+    const { expect } = context;
+    const { model } = timedReplying('不该出现');
+    const { api, app, storage, stop } = await start(context, model, { pollSeconds: 30 });
+    await app.caughtUp;
+    await waitUntil(() => api.polls.length === 2);
+
+    api.hang('getUpdates');
+    api.push({ chat: privateChat, from: alice, text: '在吗' }, albumItem(api, { fileId: 'u1' }));
+    // 轮询攒相册的 1 秒已经过了，它的中止压着
+    await sleep(1300);
+    const stoppingAt = Date.now();
+    await stop();
+
+    expect(Date.now() - stoppingAt).toBeLessThan(1000);
+    expect(model.doStreamCalls).toHaveLength(0);
+    expect(await texts(storage, alice.id)).toEqual(['在吗']);
   });
 
   it('相册已经交出来（在攒齐的最后一秒）、后面排着消息时停止：等相册记完，排着的接着记，然后才关闭', async (context) => {

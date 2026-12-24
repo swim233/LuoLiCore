@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { createArrivals, type Clock, type Departure } from './arrivals.js';
+import {
+  albumLimitMs,
+  createArrivals,
+  type ArrivalInfo,
+  type Clock,
+  type Departure,
+} from './arrivals.js';
 
 /** 假时钟：advance 拨过去，到点的计时依次调用（期间新排的、也到点了的照样调用） */
 function fakeClock() {
@@ -209,6 +215,92 @@ describe('谁的消息还在路上（heldFor）', () => {
     expect(arrivals.heldFor('a', ['11'])).toBe(1);
     time.advance(1);
     expect(arrivals.heldFor('a', ['11'])).toBeUndefined();
+  });
+});
+
+describe('谁的新消息还没确认（unconfirmedFor）', () => {
+  /** 一次成功的拉取，带回这几条 */
+  const pull = (arrivals: ReturnType<typeof setup>['arrivals'], ...brought: ArrivalInfo[]) => {
+    arrivals.pullStarted();
+    arrivals.pullSucceeded(brought);
+  };
+
+  it('收到以后到下一次拉取成功为止；只看给的这几个人、这个聊天里的新消息；换成新带回来的，通知原来那几个聊天', () => {
+    const { time, arrivals } = setup();
+    const confirmed: string[] = [];
+    const stop = arrivals.onConfirm((chatId) => confirmed.push(chatId));
+    expect(arrivals.unconfirmed).toBe(false);
+    pull(arrivals, { chatId: 'a', userId: '11' }, { chatId: 'b', userId: '22' }, { chatId: 'c' });
+    expect(arrivals.unconfirmed).toBe(true);
+    // 轮询在处理这一批，还没有再拉：等不到，不算
+    expect(arrivals.unconfirmedFor('a', ['11'])).toBeUndefined();
+
+    time.advance(1_000);
+    arrivals.pullStarted();
+    expect(arrivals.unconfirmedFor('a', ['33', '11'])).toBe(limitMs - 1_000);
+    expect(arrivals.unconfirmedFor('a', ['22'])).toBeUndefined();
+    expect(arrivals.unconfirmedFor('b', ['11'])).toBeUndefined();
+    // 编辑不算
+    expect(arrivals.unconfirmedFor('c', ['11'])).toBeUndefined();
+
+    expect(confirmed).toEqual([]);
+    arrivals.pullSucceeded([{ chatId: 'a', userId: '22' }]);
+    expect(confirmed).toEqual(['a', 'b']);
+    arrivals.pullStarted();
+    expect(arrivals.unconfirmedFor('a', ['11'])).toBeUndefined();
+    expect(arrivals.unconfirmedFor('a', ['22'])).toBe(limitMs);
+    stop();
+    arrivals.pullSucceeded([]);
+    expect(arrivals.unconfirmed).toBe(false);
+    expect(confirmed).toEqual(['a', 'b']);
+  });
+
+  it('一直没有拉取成功：算到从收到算起的上限', () => {
+    const { time, arrivals } = setup();
+    pull(arrivals, { chatId: 'a', userId: '11' });
+    // 失败了不报告，重试时又开始一次
+    arrivals.pullStarted();
+    time.advance(5_000);
+    arrivals.pullStarted();
+    expect(arrivals.unconfirmedFor('a', ['11'])).toBe(limitMs - 5_000);
+    time.advance(limitMs - 5_000);
+    expect(arrivals.unconfirmedFor('a', ['11'])).toBeUndefined();
+  });
+
+  it('清空：不再等，不通知；通知出错不影响别的', () => {
+    const { arrivals } = setup();
+    const confirmed: string[] = [];
+    arrivals.onConfirm(() => {
+      throw new Error('通知出错');
+    });
+    arrivals.onConfirm((chatId) => confirmed.push(chatId));
+    pull(arrivals, { chatId: 'a', userId: '11' });
+    pull(arrivals, { chatId: 'b', userId: '11' });
+    expect(confirmed).toEqual(['a']);
+
+    arrivals.pullStarted();
+    arrivals.clear();
+    expect(arrivals.unconfirmed).toBe(false);
+    expect(confirmed).toEqual(['a']);
+  });
+});
+
+describe('攒着的相册还能等多久来确认（collectingFor）', () => {
+  it('从最早的那个收到算起；交出来的、不是攒着的不算；过了是 0', () => {
+    const { time, arrivals } = setup();
+    arrivals.receive('text', { chatId: 'a', userId: '11' });
+    expect(arrivals.collectingFor()).toBeUndefined();
+    arrivals.receive('first', { chatId: 'a', userId: '11', deferred: true }, 'p1');
+    time.advance(3_000);
+    arrivals.receive('second', { chatId: 'b', userId: '22', deferred: true }, 'p1');
+    arrivals.receive('first', { chatId: 'a', userId: '11', deferred: true }, 'p2');
+    expect(arrivals.collectingFor()).toBe(albumLimitMs - 3_000);
+    arrivals.begin('first');
+    expect(arrivals.collectingFor()).toBe(albumLimitMs);
+    time.advance(albumLimitMs + 1);
+    expect(arrivals.collectingFor()).toBe(0);
+    arrivals.begin('second');
+    expect(arrivals.collectingFor()).toBeUndefined();
   });
 });
 
