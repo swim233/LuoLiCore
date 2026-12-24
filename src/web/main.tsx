@@ -29,6 +29,7 @@ import './styles/tasks-full.css';
 import './styles/task-parts.css';
 import './styles/card-tasks.css';
 import './styles/log-parts.css';
+import './styles/gone.css';
 import './styles/jump-down.css';
 import './styles/sessions.css';
 import './styles/related.css';

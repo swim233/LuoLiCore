@@ -18,8 +18,9 @@ import { toLocalPx, zoomOf } from '../zoom';
    - 切换会话（resetKey 变）：给了 anchorKey 就停在那一条（离浮着的标题下沿留一点空）并且不贴底，否则直接到底（瞬间，不滑）；
    - 新条目进来时如果本来就在底部附近（距底 < 80px）就滑过去：贴底、内容往上推，约 0.18 秒（动画开着时；../slide.ts）；
      内容变高（逐字、气泡外框的补间、折叠展开）时，原本贴底的在同一帧里继续贴底（见下面「同一帧」）；
-   - 顶上多了条目（往上翻取回了更早的消息）：画面停在原来看的那一条，不跳（瞬间）；
-   - unstickKey 加一（和这一次的条目增减一起给）：不再贴底，画面停在原处（在原地展开几条时用，不然贴着底的会把点的那一行推上去）；
+   - 顶上多了条目（往上翻取回了更早的消息）：画面停在原来看的那一条（跳过标了 loose 的），不跳（瞬间）；
+   - unstickKey 加一（和这一次的条目增减一起给）：不再贴底，画面停在原处（在原地展开几条时用，不然贴着底的会把点的那一行推上去）。
+     内容不满一屏（贴底排）时内容上面的空也留着，多出来的往下长、可以滚到；滚回底部或内容缩回去时照常；
    - jumpKey 加一（对话里发出了消息）：不管现在滚到哪里，回到最底下，之后新来的内容照常贴底。离得远时滑过去
      （ease-out，最长 0.45 秒），滑的途中新内容长出来、目标跟着往下走；用户自己滚动、点按就放手；
    - onScrollState：滚动、内容变了之后报告「在不在最底下」「是不是快到顶了」（时间线据此标已读、取更早的消息）。
@@ -49,7 +50,7 @@ import { toLocalPx, zoomOf } from '../zoom';
    bottomAlign 从关变开（只有分隔线的会话来了第一条消息）当场换到位，不做位移。
    从短到排满的那一次：lead 变成 0，位移从原来的 lead 缩到 0，同时照常滑动 scrollTop。children 的高度不算在内容里。算式（lead、推多少、位移逐帧缩小）在 bottom-align.ts。
 
-   对外：VirtualLog 的 props（items、resetKey、label、live、children、anchorKey、anchorTop、topNotice、onScrollState、jumpKey、className、underHead、gap、bottomAlign、keepPush，
+   对外：VirtualLog 的 props（items、resetKey、label、live、children、anchorKey、anchorTop、topNotice、onScrollState、jumpKey、unstickKey、className、underHead、gap、gapInItems、bottomAlign、keepPush，
    和两个回调 onRowsMoved、onPositioned）、类型 LogItem、ScrollState。DOM：滚动区带 class ll-pane-sc、ll-vlog，加 className；
    里面是 div.ll-vlog-top（topNotice，样式在 vlog.css）、一层包着内容的 div（贴底排的上外边距、位移时的裁切在它上）和绝对定位的各条（data-index、data-key，高度变了会被逐条观察）。
    滚动区的 display 在行内样式里写成 block（盖过用的地方给 className 带来的 flex 之类）。
@@ -62,6 +63,8 @@ export interface LogItem {
   key: string;
   node: React.ReactNode;
   est?: number;
+  /** 顶上取回更早的内容时高度会跟着变的条目：不拿它当停住的那一条（看得见的全是这种时才用它） */
+  loose?: boolean;
 }
 export interface ScrollState {
   /** 最后一条消息完整露在下面的浮层（输入框）上面 */
@@ -176,6 +179,7 @@ export function VirtualLog({
   className,
   underHead,
   gap = 10,
+  gapInItems = false,
   bottomAlign = false,
   keepPush = false,
   onRowsMoved,
@@ -204,6 +208,9 @@ export function VirtualLog({
   underHead?: boolean;
   /** 条目之间的空，px；不写是 10 */
   gap?: number;
+  /** 行距已经算在条目里：每个条目自己在下面留出 gap 那么多（要收起一条时行距能跟着收掉，不留的条目等于和下一条
+      贴在一起）。各条的位置、内容总高、估高都和不开时一样 */
+  gapInItems?: boolean;
   /** 内容不满一屏时贴着底排（空在上面），新条目来了往上推；不写从顶上排。排满以后没有区别 */
   bottomAlign?: boolean;
   /** resetKey 变了、但还是同一条时间线（占位换成真的、重新取了一遍）：推到一半的位移接着放完；不给是当场清掉（换了会话） */
@@ -216,6 +223,9 @@ export function VirtualLog({
   const scRef = useRef<HTMLDivElement>(null);
   /* 上内边距（浮着的标题加留白）：虚拟列表从这里开始，告诉虚拟器（scrollMargin），它算可视范围、滚到某一条才是对的 */
   const [padTop, setPadTop] = useState(0);
+  /** 条目量出来的高度里带着的行距：交给虚拟器以前减掉，它看到的高度、用的 gap 和不带的时候一样 */
+  const inner = gapInItems ? gap : 0;
+  const sizeOf = (el: Element, entry?: ResizeObserverEntry) => rowSize(el, entry) - inner;
   const virt = useVirtualizer({
     count: items.length,
     getScrollElement: () => scRef.current,
@@ -223,7 +233,7 @@ export function VirtualLog({
     gap,
     overscan: 6,
     getItemKey: (i) => items[i]?.key ?? i,
-    measureElement: rowSize,
+    measureElement: sizeOf,
     initialRect: { width: 600, height: 500 },
     scrollMargin: padTop,
   });
@@ -270,6 +280,8 @@ export function VirtualLog({
   const alignOn = useRef(false);
   /** 上一次看到的可见高度（见 absorbView） */
   const viewH = useRef(0);
+  /** unstickKey 之后：此刻不让 lead 变小 */
+  const holdLead = useRef(false);
   const paintRes = () => {
     const a = align.current;
     const w = wrap.current;
@@ -319,7 +331,8 @@ export function VirtualLog({
       next = leadOf(c.clientHeight - p.top - p.bottom, virt.getTotalSize());
       a.clip = p.bottom;
     }
-    if (next === a.lead) return;
+    if (stick.current || next > a.lead) holdLead.current = false;
+    if (next === a.lead || holdLead.current) return;
     if (push && motionOn()) pushRes(a.lead - next);
     a.lead = next;
     w.style.marginTop = `${next}px`;
@@ -343,7 +356,7 @@ export function VirtualLog({
       const el = e.target as HTMLElement;
       const i = Number(el.dataset.index);
       if (!el.isConnected || !Number.isInteger(i)) continue;
-      virt.resizeItem(i, rowSize(el, e));
+      virt.resizeItem(i, sizeOf(el, e));
     }
     box.style.height = `${virt.getTotalSize()}px`;
     applyLead(align.current.arm);
@@ -418,6 +431,7 @@ export function VirtualLog({
     if (unstickKey === unstickSeen.current) return;
     unstickSeen.current = unstickKey;
     stick.current = false;
+    holdLead.current = true;
     if (scRef.current) sliderOf(scRef.current).cancel();
   }, [unstickKey]);
   const lastKey = useRef<string | null | undefined>(undefined);
@@ -438,11 +452,15 @@ export function VirtualLog({
   ) {
     const c = scRef.current;
     const ct = c.getBoundingClientRect().top;
-    for (const el of c.querySelectorAll<HTMLElement>('[data-key]')) {
+    const rows = [...c.querySelectorAll<HTMLElement>('[data-key]')];
+    for (const el of [
+      ...rows.filter((e) => e.dataset.loose === undefined),
+      ...rows.filter((e) => e.dataset.loose !== undefined),
+    ]) {
       const r = el.getBoundingClientRect();
       /* 高 0 的条目看不见，不能当盯着的那一条：用的地方可能在最前面放一条键跟着「取到哪」换的占位项，盯上它，
          取回更早的以后键找不到、位置不恢复，仍停在顶上，接着又取下一批 */
-      if (r.height > 0 && r.bottom > ct + 1) {
+      if (r.height > 0 && r.bottom - inner * scaleOf(c) > ct + 1) {
         /* 离滚动区顶边的距离，换成滚动区自己的 css 像素（后面和 scrollTop、虚拟器的位置一起算）：滚动区在 CSS zoom 里时量出来的是视口像素，除以缩放；没有 zoom 时是 1 */
         topSnap.current = { key: el.dataset.key!, top: toLocalPx(r.top - ct, scaleOf(c)) };
         break;
@@ -461,8 +479,8 @@ export function VirtualLog({
       const ct = c.getBoundingClientRect().top;
       for (const el of c.querySelectorAll<HTMLElement>('[data-key]')) {
         const r = el.getBoundingClientRect();
-        // 同上：高 0 的不算看着的那一条
-        if (r.height > 0 && r.bottom > ct + 1) {
+        // 同上：高 0 的不算看着的那一条；条目里带着的行距露在外面的也不算
+        if (r.height > 0 && r.bottom - inner * scaleOf(c) > ct + 1) {
           view = { key: el.dataset.key!, top: toLocalPx(r.top - ct, scaleOf(c)) };
           break;
         }
@@ -520,7 +538,7 @@ export function VirtualLog({
         const h = rowSize(el);
         // 高度是 0 的（容器还没显示出来）不量，等 ResizeObserver 报真的
         if (!h) continue;
-        virt.resizeItem(i, h);
+        virt.resizeItem(i, h - inner);
         fresh = true;
       }
       if (fresh) {
@@ -586,6 +604,7 @@ export function VirtualLog({
     /* 虚拟器算的位置用的是上一次渲染的上内边距；刚量出新的、还没重新渲染时按差补上 */
     const dm = pads(c).top - virt.options.scrollMargin;
     if (switched) {
+      holdLead.current = false;
       stopSettle.current?.();
       stopSettle.current = null;
       sliderOf(c).cancel();
@@ -764,6 +783,7 @@ export function VirtualLog({
                 key={v.key}
                 data-index={v.index}
                 data-key={String(v.key)}
+                data-loose={it.loose ? '' : undefined}
                 ref={watchRow}
                 style={{
                   position: 'absolute',

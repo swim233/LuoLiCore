@@ -20,6 +20,7 @@ import { useBusRev } from '../../model/rev';
 import { db } from '../../model/db';
 import { link, useLinkPhase } from '../../model/link';
 import { replyInfo } from '../../model/replyInfo';
+import { useAssistantName } from '../../model/who';
 import { getSource } from '../../model/source';
 import { status } from '../../model/status';
 import { watchRead } from '../../model/sync';
@@ -28,7 +29,7 @@ import type { ConversationRow } from '../../../server/types';
 import { creatingReq, startedFrom } from '../chat/chatCore';
 import type { Req } from '../chat/chatCore';
 import { chatItems, EMPTY_KEY, EMPTY_WEB, segItem, startedItems } from '../chat/items';
-import { headOf } from './conv-rules';
+import { useGone } from './gone-timeline';
 import { logOf } from './ConvPane';
 import { LogMsg, LogNote, newDivider, peerOf } from './LogParts';
 import { followsNew, readTarget, settledOf } from './read-rules';
@@ -101,6 +102,8 @@ const layoutOf = (host: TlHost, web: boolean) => ({
   className: (host === 'full' ? 'lm-tl' : 'dk-tl') + (web ? ' cx-tl' : ''),
   underHead: host === 'full',
   gap: 14,
+  // 网页会话以外的行距收进各条里（styles/gone.css 的 .tl-it）
+  gapInItems: !web,
   // 消息不满一屏时贴着底排，空在上面（卡片和全屏一样）
   bottomAlign: true,
 });
@@ -202,6 +205,8 @@ function ConvTimeline({
   const hasInfo = !!info;
   const web = conv?.platform === 'web';
   const jump = useJumpOnSend(convId);
+  const gone = useGone(wrap, convId);
+  const luoli = useAssistantName();
   const { report, setLogShown } = useFar(onFar);
   /* 卡片的时间线：还原回桌面前全屏把位置交给了它（rev 变了），重新摆到那里 */
   const syncRev = useStore(tlSync, (s) => (host === 'card' ? s.rev : 0));
@@ -378,7 +383,12 @@ function ConvTimeline({
     const raw = entriesOf(convId, dividerSeq);
     /* 群友的头像：同一个人连着说的只有第一条带；段的分隔线、「以下是新消息」、事件、洛璃的消息把一串断开（它们的 who 是 null） */
     const whos = raw.map((e) => ('row' in e ? peerOf(e.row) : null));
-    const heads = headOf(whos.map((w) => (w ? w.id || w.name : null)));
+    const at = gone.layout(
+      raw.map((e) => e.key),
+      raw.map((e) => ('row' in e ? e.row : null)),
+      whos.map((w) => (w ? w.id || w.name : null)),
+      luoli,
+    );
     if (seen.current.key !== resetKey)
       seen.current = openFresh(
         resetKey,
@@ -387,7 +397,7 @@ function ConvTimeline({
       );
     const now = Date.now();
     items = raw.map((e, i): LogItem => {
-      if (!('row' in e)) return e;
+      if (!('row' in e)) return { ...e, node: at.other(e.node) };
       const isNew = isFresh(seen.current, e.key, e.row.seq > seen.current.minSeq, now);
       const failReason =
         e.row.role === 'assistant' && e.row.message.metadata?.failed
@@ -395,17 +405,19 @@ function ConvTimeline({
           : undefined;
       return {
         key: e.key,
-        node: (
+        loose: at.loose(i),
+        node: at.message(i, (head, spare) => (
           <LogMsg
             row={e.row}
             who={whos[i]}
             convId={convId}
             platform={conv.platform}
-            head={heads[i]}
+            head={head}
+            spare={spare}
             isNew={isNew}
             failReason={failReason}
           />
-        ),
+        )),
       };
     });
   }
@@ -449,6 +461,8 @@ function ConvTimeline({
       topNotice={topNotice}
       onScrollState={onScrollState}
       jumpKey={web ? jump : undefined}
+      unstickKey={gone.unstickKey}
+      onRowsMoved={gone.onRowsMoved}
     />
   );
 }

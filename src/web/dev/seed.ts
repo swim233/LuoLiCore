@@ -4,6 +4,7 @@ import type { NewMessage } from '../model/source';
 import type {
   ImageInfo,
   ImagePart,
+  MsgRow,
   Part,
   TaskMonitor,
   TaskRow,
@@ -790,6 +791,88 @@ function seedStickers(now: number) {
   sticker(1004, '😺', lottie('cat'));
   U(g, 1001, '最后再来一张', at());
   sticker(1001, '⭐', lottie('star'));
+}
+
+/* 「移出上下文」群：被移出的各种消息都放在这里（别处造不出这些情况，改时间线时看它），最后一条留给「移除 / 恢复」 */
+function seedGone(now: number) {
+  const g = server.addConv({
+    platform: 'telegram',
+    kind: 'group',
+    title: '移出上下文',
+    chatId: '-1001288369003',
+    at: now - DAY,
+    id: 'c-gone',
+  }).id;
+  server.addSeg(g, 'first', now - 3 * HOUR, null);
+  let min = 22;
+  const at = () => now - min-- * (MIN / 2);
+  const gone = () => ({ at: iso(now), by: { id: UIDS[1001], name: PEOPLE[1001]! } });
+  /* 标上移出：改的是刚写进去的那一条 */
+  const off = (row: MsgRow) => {
+    row.message.metadata = { ...row.message.metadata!, dismissed: gone() };
+  };
+  U(g, 1001, '今天聊聊周末看什么书', at());
+  off(U(g, 1002, '这条是发错群的，别算', at()));
+  U(g, 1003, '我想读《三体》', at());
+  U(g, 1003, '手滑了，这句撤回', at());
+  off(server.conv(g)!.msgs.at(-1)!);
+  U(g, 1003, '第二部也行', at());
+  off(U(g, 1004, '好', at()));
+  off(U(g, 1004, '广告：加群领资料，名额有限', at()));
+  off(U(g, 1004, '链接在这 https://example.com/spam', at()));
+  off(
+    U(
+      g,
+      1001,
+      '刚才那几条是机器人发的广告，大家不要点。我把群里的设置改了一下，以后新进群的人要先验证才能发言；另外周末的读书会照常，下午三点老地方，想来的提前说一声，我好订位子，迟到的自己找地方坐。',
+      at(),
+    ),
+  );
+  off(U(g, 1002, '', at(), { image: imgPart(215, 28, '一张截图', 1280, 800, 'wide') }));
+  off(
+    U(g, 1003, '上周拍的三张', at(), {
+      images: [imgPart(200, 30, '一'), imgPart(150, 60, '二'), imgPart(300, 20, '三')],
+    }),
+  );
+  off(U(g, 1001, '', at(), { image: imgPart(340, 300, '晚安', 512, 512, 'sticker') }));
+  U(g, 1002, '刚才那条长的我同意', at(), {
+    replyTo: {
+      name: PEOPLE[1001]!,
+      uid: UIDS[1001],
+      createdAt: iso(now - HOUR),
+      text: '刚才那几条是机器人发的广告，大家不要点。',
+    },
+  });
+  off(
+    U(g, 1004, '带引用行的这条移出了', at(), {
+      replyTo: {
+        name: PEOPLE[1003]!,
+        uid: UIDS[1003],
+        createdAt: iso(now - HOUR),
+        text: '第二部也行',
+      },
+    }),
+  );
+  U(g, 1001, '@洛璃 查一下周六的天气，顺便推荐一本书', at());
+  off(
+    A(
+      g,
+      '周六多云，傍晚有小雨，出门带把伞比较稳。\n\n书的话推荐《献给阿尔吉侬的花束》：\n\n- 不到 300 页，一个周末能读完\n- 适合读书会聊，话题很多\n- 读完后劲很大，记得准备纸巾\n\n想读硬一点的也可以看《你一生的故事》。',
+      at(),
+      {
+        think: ['先查天气，再挑一本一个周末能读完的书。', 3],
+        tool: { url: 'https://example.com/weather', summary: '周末天气预报', ms: 620, chars: 900 },
+        usage: [2400, 1536, 120],
+      },
+    )!,
+  );
+  U(g, 1002, '@洛璃 再详细说说', at());
+  off(A(g, '好的，这本书讲的是', at(), { failed: true })!);
+  U(g, 1003, '@洛璃 那就定这本？', at());
+  U(g, 1002, '那我也报个名', at());
+  U(g, 1002, '对了，上一句发错群了', at());
+  U(g, 1002, '几点集合？', at());
+  A(g, '定啦～ 周六下午三点见。', at(), { usage: [2600, 2048, 24] });
 }
 
 function seedNormal() {
@@ -1694,6 +1777,7 @@ export function loadData(kind: Dataset) {
     if (kind === 'normal') {
       seedNormal();
       seedWorkerShowcase();
+      seedGone(Date.now());
     } else if (kind === 'big') seedBig();
     else if (kind === 'noweb') {
       // 有会话，但一个网页会话都没有：正常的数据去掉网页会话

@@ -1,3 +1,4 @@
+import { WEB_AUTHOR } from './demo-state';
 import { pad2, startOfDay, uid } from '@luoli/ui/util';
 import { mockWorkers, rowOf } from './mock-worker-store';
 import { ApiError } from '../model/api';
@@ -359,6 +360,26 @@ class MockServer implements Api {
       this.hooks!.conversation(this.rowOf(convId));
     });
     return row;
+  }
+  /** 把一个会话的最后一条消息移出上下文，已经移出的恢复（演示用）；返回移出以后是不是带着标记 */
+  toggleDismissed(convId: string): boolean | undefined {
+    const c = this.convs.get(convId);
+    const i = c?.msgs.findLastIndex((m) => !m.message.metadata?.event) ?? -1;
+    if (!c || i < 0) return undefined;
+    const old = c.msgs[i];
+    const { dismissed, ...meta } = old.message.metadata!;
+    const row = {
+      ...old,
+      message: {
+        ...old.message,
+        metadata: dismissed
+          ? meta
+          : { ...meta, dismissed: { at: new Date().toISOString(), by: { name: WEB_AUTHOR } } },
+      },
+    } as MsgRow;
+    c.msgs[i] = row as (typeof c.msgs)[number];
+    this.fire(() => this.hooks!.message({ conversationId: convId, message: row, edited: true }));
+    return !dismissed;
   }
   /** 数据统计换了数据档位：按现在的档位把汇总推给客户端（卡片、全屏跟着变） */
   pushToday() {

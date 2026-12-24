@@ -38,6 +38,7 @@ export const LogMsg = memo(function LogMsg({
   head,
   isNew,
   failReason,
+  spare,
 }: {
   row: MsgRow;
   who: Who;
@@ -50,6 +51,8 @@ export const LogMsg = memo(function LogMsg({
   isNew: boolean;
   /** 出错的回复的原因（服务推来的那一句，replyInfo 记着；由上一层算好传进来，memo 才跟着它变） */
   failReason?: string;
+  /** 不带头像时也画着、看不见：旁边的消息移出、放回时它淡进淡出（styles/gone.css） */
+  spare?: boolean;
 }) {
   const luoli = useAssistantName();
   const openImage = useImageOpener(row, platform);
@@ -70,7 +73,7 @@ export const LogMsg = memo(function LogMsg({
   const author = authorOf(row);
   return (
     <div className="lm" data-side={side} data-cont={who && !head ? '' : undefined}>
-      {who && head && (
+      {who && (head || spare) && (
         <PersonAvatar
           className="lm-av"
           convId={convId}

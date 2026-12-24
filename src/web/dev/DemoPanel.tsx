@@ -167,6 +167,9 @@ export function DemoPanel() {
               <button className="dbtn" type="button" data-act="two">
                 两个群同时在回复
               </button>
+              <button className="dbtn is-wide" type="button" data-act="gone-toggle">
+                移除 / 恢复最后一条
+              </button>
             </div>
           </section>
           <section>

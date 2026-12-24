@@ -200,8 +200,10 @@
        <style>，有 JS 时以那里写的为准（盖过这里）。这里静态地再写一份同样的值，只引样式、没有加载 easing 的项目也能用。
        两处的值必须一样：改一处要改另一处。 */
     --ll-ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+    --ll-ease-morph: cubic-bezier(0.35, 0.2, 0.15, 1);
     --ll-dur-hover: 200ms;
     --ll-dur-card: 300ms;
+    --ll-dur-morph: 500ms;
     --ll-dur-glide: 300ms;
     --ll-dur-glide-in: 140ms;
     --ll-dur-glide-out: 250ms;

@@ -91,6 +91,7 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
 - 启动时连不上 Telegram，在后台重试：`.handoff/telegram-retry/`
 - 把发给模型的文字里指代不清的句子写明白：`.handoff/prompt-clarity/`
 - Telegram 收消息：转发附带评论只回一次，读出隐藏的链接和按钮的网址，图片没下载到在后台接着试（ADR-0045）：`.handoff/telegram-receive/`
+- 将一条消息移出上下文的指令 `/dismiss`，面板上收成一行（ADR-0046）：`.handoff/dismiss/`
 
 ## 结构
 

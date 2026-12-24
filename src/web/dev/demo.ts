@@ -154,6 +154,13 @@ export function setTelegram(mode: 'on' | 'offline' | 'off') {
 }
 
 export const ACTIONS: Record<string, () => void> = {
+  /* 把正开着的会话（没有就是「移出上下文」群）的最后一条移出上下文，再点恢复 */
+  'gone-toggle'() {
+    const cur = currentConv();
+    const id = cur && server.has(cur) ? cur : 'c-gone';
+    const gone = server.toggleDismissed(id);
+    if (gone === undefined) toast('没有可移出的消息：切到「正常」数据');
+  },
   plain() {
     if (!needOnline()) return;
     const key = pick(['c-book', 'c-star', 'c-ball']);
