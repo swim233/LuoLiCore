@@ -582,7 +582,7 @@ describe('请求末尾的 <workers>', () => {
     expect(blockOf(s.requests().main.at(-1)).at).toBe(-1);
   });
 
-  it('排在插件的块前面；回复前的钩子去掉了分派的工具，这一次就没有', async () => {
+  it('排在位置后面、插件的块前面；回复前的钩子去掉了分派的工具，这一次就没有', async () => {
     const slow = held();
     let removeTools: string[] = [];
     const s = await background(
@@ -590,10 +590,23 @@ describe('请求末尾的 <workers>', () => {
       { hook: async () => ({ removeTools, tail: ['插件的块'] }) },
     );
     await toBackground(s, 1);
+    // 手机在标记的地点上报过位置（ADR-0041）
+    s.service.location.addPlace({
+      name: '公司',
+      latitude: 12,
+      longitude: 34,
+      radius: 200,
+      wifi: [],
+      resident: false,
+    });
+    s.service.location.receive([
+      { id: 'p1', at: start, latitude: 12, longitude: 34, accuracy: 20, reason: 'scheduled' },
+    ]);
 
     await s.round();
     const { at, texts } = blockOf(s.requests().main.at(-1));
     expect(texts.slice(at + 1)).toEqual(['插件的块']);
+    expect(texts[at - 1]).toMatch(/^<location>\n/);
 
     removeTools = ['run_worker'];
     await s.round();

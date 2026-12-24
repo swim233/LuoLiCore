@@ -10,6 +10,7 @@ import { testPrompts } from '../core/test-prompts.js';
 import { closeAll } from '../net/test-server.js';
 import { declarePlugin } from './plugin-host/declaration.js';
 import { fakeService } from './services/test-services.js';
+import { intervalChangedText, intervalResetText, locatedText } from './location/texts.js';
 import { assembleTools } from './test-kit.js';
 import { toolSummaries } from './tool-summary.js';
 import { repoPlugins } from './test-plugins.js';
@@ -19,14 +20,14 @@ import { createMemoryStore } from '../core/storage/memory.js';
 // 仓库里的插件经宿主安装以后整理成的声明（ADR-0030）
 const plugins = await repoPlugins();
 
-// 工具的显示名（ADR-0019）：十九个工具的显示名和摘要的样子是用户审过的表，照工具箱的拼法装出全部工具来对；
+// 工具的显示名（ADR-0019）：二十一个工具的显示名和摘要的样子是用户审过的表，照工具箱的拼法装出全部工具来对；
 // 显示名只给人看，发给模型的工具定义里没有它
 
 afterEach(closeAll);
 
 /**
- * 装配全部十九个工具（assembleTools）：仓库里的插件（fetch；和风天气缺凭据不装）加一个装上了的假服务（名称、
- * 接口的名称照和风天气写），服务层、任务、试跑监听、查动态、记忆、发送文件、查看原图、分派 worker 都有
+ * 装配全部二十一个工具（assembleTools）：仓库里的插件（fetch；和风天气缺凭据不装）加一个装上了的假服务（名称、
+ * 接口的名称照和风天气写），服务层、任务、试跑监听、查动态、记忆、发送文件、查看原图、分派 worker、查询位置、调整上报间隔都有
  */
 function assembleAll(): InstalledTool[] {
   const weather = declarePlugin({
@@ -46,7 +47,7 @@ function assembleAll(): InstalledTool[] {
   return [...assembled.tools!];
 }
 
-describe('十九个工具的显示名', () => {
+describe('二十一个工具的显示名', () => {
   it('和用户审过的表逐字相同，照发给模型的次序', () => {
     const tools = assembleAll();
     const summarize = toolSummaries(tools);
@@ -72,6 +73,8 @@ describe('十九个工具的显示名', () => {
         ['get_original_image', '查看原图'],
         ['run_worker', '分派 worker'],
         ['stop_worker', '中止 worker'],
+        ['get_user_location', '查询位置'],
+        ['set_location_interval', '调整上报间隔'],
       ],
     );
   });
@@ -158,6 +161,23 @@ describe('十九个工具的显示名', () => {
         '已附上 2 张原图：#3f9c2a7b、#5e1d0c44',
       ),
     ).toBe('#3f9c2a7b、#5e1d0c44');
+    const located = (reported?: string) => ({
+      type: 'luoli-content',
+      parts: [{ type: 'text', text: locatedText }],
+      ...(reported === undefined ? {} : { ui: { type: 'luoli-location', reported } }),
+    });
+    expect(summarize('get_user_location', {}, located('3 小时前上报'))).toBe('3 小时前上报');
+    expect(summarize('get_user_location', {}, located())).toBeUndefined();
+    expect(
+      summarize(
+        'set_location_interval',
+        { minutes: 10, hours: 4 },
+        intervalChangedText(10, new Date(2026, 11, 23, 18)),
+      ),
+    ).toBe('10 分钟，至 18:00');
+    expect(summarize('set_location_interval', { minutes: 60 }, intervalResetText)).toBe(
+      '恢复为 60 分钟',
+    );
   });
 
   it('还没有结果、出错时的摘要：去掉动词和编号；和显示名说同一句话的没有摘要', () => {
@@ -218,13 +238,13 @@ describe('十九个工具的显示名', () => {
 });
 
 describe('显示名不进发给模型的工具定义', () => {
-  it('十九个工具发给模型的定义只有名字、说明、参数结构；去掉全部显示名以后发出去的逐字相同', async () => {
+  it('二十一个工具发给模型的定义只有名字、说明、参数结构；去掉全部显示名以后发出去的逐字相同', async () => {
     const tools = assembleAll();
     const untitled = installTools(
       tools.map(({ definition }) => ({ ...definition, title: undefined })),
       {},
     ).tools;
-    expect(untitled.map((tool) => tool.definition.title)).toEqual(Array(19).fill(undefined));
+    expect(untitled.map((tool) => tool.definition.title)).toEqual(Array(21).fill(undefined));
 
     const sent = async (installed: readonly InstalledTool[]) => {
       const model = new MockLanguageModelV4({

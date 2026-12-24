@@ -19,6 +19,7 @@ import {
   type WorkerResult,
 } from '../../core/index.js';
 import type { Gists } from '../gists/service.js';
+import { locationToolNames } from '../location/tool.js';
 import type { SavedFiles } from '../send-files/saved-files.js';
 import { createSaveFileTools } from '../send-files/save-tools.js';
 import { prepareTextFiles } from '../send-files/text-files.js';
@@ -83,11 +84,12 @@ export const workerTimeoutMs = 30 * 60_000;
 const keepMs = 30 * 24 * 3_600_000;
 const pruneIntervalMs = 24 * 3_600_000;
 
-/** worker 没有的工具：不能再派 worker、不能中止 worker；往会话里发东西归洛璃，它有的是保存（见 run） */
+/** worker 没有的工具：不能再派 worker、不能中止 worker；往会话里发东西归洛璃，它有的是保存（见 run）；用户的位置只给她 */
 const withheld: ReadonlySet<string> = new Set([
   workerToolName,
   stopWorkerToolName,
   ...sendFileToolNames,
+  ...locationToolNames,
 ]);
 
 /** 她的这个工具，worker 有没有（她这一次有的话） */

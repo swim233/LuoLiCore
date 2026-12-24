@@ -125,7 +125,7 @@ function setup(
   const { logger, entries } = recordingLogger();
   const settings = fixedSettings({ model, maxRetries });
   const sessions = createSessions({
-    settings: (platform) => (platforms.push(platform), settings()),
+    settings: (conversation) => (platforms.push(conversation?.platform), settings()),
     prompts: testPrompts('你是测试助手'),
     storage,
     fileStore: createMemoryFileStore(),

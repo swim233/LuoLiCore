@@ -55,6 +55,7 @@ export function createToolkit({
   images,
   history: historyDeps,
   workers,
+  location,
   monitorDoc,
   define,
 }: {
@@ -71,6 +72,7 @@ export function createToolkit({
   images: Parameters<typeof createToolCatalog>[0]['images'];
   history: Parameters<typeof createToolCatalog>[0]['history'];
   workers: Parameters<typeof createToolCatalog>[0]['workers'];
+  location: Parameters<typeof createToolCatalog>[0]['location'];
   /** 元文档；测试里换成临时文件 */
   monitorDoc?: MonitorDoc;
   define: (catalog: ToolCatalog) => Promise<void>;
@@ -129,6 +131,7 @@ export function createToolkit({
         images,
         history: historyDeps,
         workers,
+        location,
         ...(monitorDoc ? { monitorDoc } : {}),
         checkDoc: strict,
       });

@@ -14,9 +14,11 @@ import { missingImage, unreadableImage } from './message.js';
  * 工具结果带图片：执行函数返回它（ADR-0006「工具结果里的图片」）。文字一段（可以为空），图片
  * 可以多张，每张给出字节与媒体类型。核心把图片存进文件存储，文字与图片一起交给模型，以后的回复
  * 与摘要里同样。普通的返回值（字符串、能转成 JSON 的值）照旧。
- * 另有两样可选的（ADR-0024）：
+ * 另有三样可选的（ADR-0024、ADR-0041）：
  * - transient：只在这一次回复交给模型的一段文字和几张图片。图片不写进文件存储，历史里只留描述（媒体类型、
  *   宽高、字节数）；当次回复里排在常驻的文字和图片后面交给模型，以后的回复与摘要里整个不出现。
+ * - unsaved：只在这一次回复交给模型、哪里都不存的一段文字，如用户的位置。当次回复里模型看到的是它，不是 text；存进
+ *   历史的、随回复流出去的、以后的回复与摘要里都只有 text
  * - ui：给界面的数据，能转成 JSON 的值，核心不认识它的内容。存进历史里的工具结果、随回复流里工具的结果
  *   出去，从不发给模型
  */
@@ -24,22 +26,26 @@ export class TextAndImages {
   readonly text: string;
   readonly images: readonly NewFile[];
   readonly transient?: { readonly text: string; readonly images: readonly NewFile[] };
+  readonly unsaved?: string;
   readonly ui?: unknown;
 
   constructor({
     text = '',
     images = [],
     transient,
+    unsaved,
     ui,
   }: {
     text?: string;
     images?: readonly NewFile[];
     transient?: { text?: string; images?: readonly NewFile[] };
+    unsaved?: string;
     ui?: unknown;
   }) {
     this.text = text;
     this.images = images;
     if (transient) this.transient = { text: transient.text ?? '', images: transient.images ?? [] };
+    if (unsaved !== undefined) this.unsaved = unsaved;
     if (ui !== undefined) this.ui = ui;
   }
 }
@@ -212,24 +218,28 @@ export function isTransientImageKey(key: string): boolean {
 }
 
 /**
- * 一次回复里只在这一次回复交给模型的图片的数据（见 TextAndImages 的 transient），按工具调用 id 记：工具执行完
- * 记进来，交给模型时（toolModelOutput）取出。只在内存里，回复结束时 release 放掉
+ * 一次回复里只在这一次回复交给模型、又不存的内容：图片的数据（见 TextAndImages 的 transient）、不存的文字（unsaved），
+ * 按工具调用 id 记：工具执行完记进来，交给模型时（toolModelOutput）取出。只在内存里，回复结束时 release 放掉
  */
 export type TransientImages = {
   /** 记下一个工具调用的这些图片，按 StoredToolContent 的 transient 里图片的次序 */
   put(toolCallId: string, images: readonly NewFile[]): void;
   get(toolCallId: string): readonly TransientImage[] | undefined;
+  /** 记下一个工具调用的不存的文字 */
+  putText(toolCallId: string, text: string): void;
+  textOf(toolCallId: string): string | undefined;
   /**
    * 记下过的图片的内容的 SHA-256（十六进制），请求记录据此把它们换成不含数据的标记。只增不减，release 以后
    * 照旧记着（请求记录在请求结束以后才写）
    */
   readonly digests: ReadonlySet<string>;
-  /** 放掉全部图片数据 */
+  /** 放掉全部图片数据、文字 */
   release(): void;
 };
 
 export function createTransientImages(): TransientImages {
   const byCall = new Map<string, TransientImage[]>();
+  const texts = new Map<string, string>();
   const digests = new Set<string>();
   return {
     put(toolCallId, images) {
@@ -243,15 +253,20 @@ export function createTransientImages(): TransientImages {
       );
     },
     get: (toolCallId) => byCall.get(toolCallId),
+    putText: (toolCallId, text) => void texts.set(toolCallId, text),
+    textOf: (toolCallId) => texts.get(toolCallId),
     digests,
-    release: () => byCall.clear(),
+    release() {
+      byCall.clear();
+      texts.clear();
+    },
   };
 }
 
 /**
  * 当次回复里工具结果交给模型的样子（SDK 的 toModelOutput）。带图片的结果是内容部件（见
  * toolContentOutput），图片带上这次回复的标记，拒收时据此找出可疑的图片；只在这一次回复的部分从 transient
- * 取出图片数据（不给时那几张图片换成「[图片已丢失]」）。其余照 SDK 的默认：
+ * 取出图片数据（不给时那几张图片换成「[图片已丢失]」），有不存的文字时用它代替常驻的文字。其余照 SDK 的默认：
  * 字符串是 text，其他转成 JSON；请求的形状与不设 toModelOutput 时相同
  */
 export function toolModelOutput(
@@ -260,7 +275,16 @@ export function toolModelOutput(
 ): (options: { toolCallId: string; output: unknown }) => Promise<ToolResultOutput> {
   return async ({ toolCallId, output }) => {
     if (isStoredToolContent(output)) {
-      return toolContentOutput(output, files, {
+      const unsaved = transient?.textOf(toolCallId);
+      const images = toolContentImages(output);
+      if (unsaved !== undefined && images.length === 0 && !output.transient) {
+        return { type: 'text', value: unsaved };
+      }
+      const content: StoredToolContent =
+        unsaved === undefined
+          ? output
+          : { ...output, parts: [{ type: 'text', text: unsaved }, ...images] };
+      return toolContentOutput(content, files, {
         fresh: true,
         transient: transient?.get(toolCallId) ?? [],
       });

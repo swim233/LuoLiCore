@@ -192,6 +192,8 @@ const coreToolTitles = [
   ['get_original_image', '查看原图'],
   ['run_worker', '分派 worker'],
   ['stop_worker', '中止 worker'],
+  ['get_user_location', '查询位置'],
+  ['set_location_interval', '调整上报间隔'],
 ] as const;
 
 /** 插件的项的名字，照表里的次序（每个工具的开关接在最后，照发给模型的次序） */
@@ -566,6 +568,12 @@ describe('GET /api/settings', () => {
         title: 'worker',
         tools: ['run_worker', 'stop_worker'],
         master: 'LUOLI_WORKER',
+      },
+      {
+        id: 'location',
+        title: '位置',
+        desc: '查询用户的位置，调整手机上报位置的间隔。',
+        tools: ['get_user_location', 'set_location_interval'],
       },
     ]);
   });

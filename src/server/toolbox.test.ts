@@ -1267,6 +1267,8 @@ describe('工具的开关', () => {
       ...fileToolNames,
       ...imageToolNames,
       ...workerToolNames,
+      'get_user_location',
+      'set_location_interval',
     ]);
     expect(row('search')).toEqual({
       name: 'search',

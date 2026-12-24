@@ -1,7 +1,7 @@
 import type { Context } from 'hono';
 import { streamSSE, type SSEStreamingApi } from 'hono/streaming';
 import type { Logger } from '../core/index.js';
-import type { Hello, ServerEvents } from './types.js';
+import type { Hello, LocationRequestEvent, ServerEvents } from './types.js';
 
 /** 心跳的间隔：这么久发一次注释行，免得连接被中间环节当成空闲断掉 */
 export const heartbeatMs = 25_000;
@@ -27,6 +27,8 @@ type Client = {
   release: () => void;
   /** 这个连接的登录还在不在（ADR-0034）；CLI 令牌连的没有，不查 */
   valid?: () => boolean;
+  /** 声明了能报位置（ADR-0041，安卓 app） */
+  locates: boolean;
 };
 
 /**
@@ -37,7 +39,8 @@ export type ConnectionWatch = { valid: () => boolean; every: number };
 /**
  * SSE 的连接与广播。handle 是 GET /api/events 的处理函数：连上先发 hello，之后定时发心跳注释，
  * 断开时清理；给了 watch 时定时重查这个连接的登录，没了就断开（面板重连时就是 401）；recheck 马上重查全部连接
- * （本进程里撤掉了登录时）；broadcast 给所有连着的面板发一个事件；close 在退出时结束所有连接。
+ * （本进程里撤掉了登录时）；broadcast 给所有连着的面板发一个事件；askLocation 只发给声明了能报位置的连接；close 在退出时
+ * 结束所有连接。
  * 连上的那一刻，hello 与加入广播名单在同一个同步步骤里完成：之前推过的事件都已包含在 hello 里，
  * 之后推的都排在 hello 后面，一个不缺、不重。事件在推的那一刻就转成 JSON，之后数据再变也不影响
  */
@@ -107,7 +110,11 @@ export function createEvents({
   }
 
   return {
-    handle(c: Context, watch?: ConnectionWatch): Response {
+    handle(
+      c: Context,
+      watch?: ConnectionWatch,
+      { locates = false }: { locates?: boolean } = {},
+    ): Response {
       const headers = {
         'Content-Type': 'text/event-stream',
         'Cache-Control': 'no-cache',
@@ -130,6 +137,7 @@ export function createEvents({
             dropped: false,
             release,
             ...(watch ? { valid: watch.valid } : {}),
+            locates,
           };
           let finish!: () => void;
           const finished = new Promise<void>((resolve) => (finish = resolve));
@@ -166,10 +174,20 @@ export function createEvents({
     },
 
     /** 给所有连着的面板发一个事件；没有面板连着时什么也不做 */
-    broadcast<K extends keyof ServerEvents>(event: K, data: ServerEvents[K]): void {
+    broadcast<K extends Exclude<keyof ServerEvents, 'location-request'>>(
+      event: K,
+      data: ServerEvents[K],
+    ): void {
       if (clients.size === 0) return;
       const text = JSON.stringify(data);
       for (const client of clients) send(client, event, text);
+    },
+
+    /** 向手机现取一次位置（见 LocationRequestEvent）；一个能报位置的连接都没有时不发，返回 false */
+    askLocation(data: LocationRequestEvent): boolean {
+      const phones = [...clients].filter((client) => client.locates && !client.dropped);
+      for (const phone of phones) send(phone, 'location-request', JSON.stringify(data));
+      return phones.length > 0;
     },
 
     /** 马上重查全部连接的登录（本进程里撤掉了登录：改密码、退出登录），没了的断开 */

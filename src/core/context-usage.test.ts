@@ -166,6 +166,7 @@ async function setup({
   memories = [],
   shared = false,
   relatedMemories,
+  extraTail,
   wrap,
 }: {
   calls: StreamPart[][];
@@ -175,6 +176,8 @@ async function setup({
   shared?: boolean;
   /** 另附别的会话的几条（ADR-0042） */
   relatedMemories?: () => Promise<RelatedMemory[]>;
+  /** 每次回复的请求末尾另加的一块，估算时也给 */
+  extraTail?: string;
   /** 换掉会话的存储（数调用、出错用） */
   wrap?: (store: ConversationStore) => ConversationStore;
 }) {
@@ -216,13 +219,18 @@ async function setup({
     tools: installTools(tools, {}).tools,
     settings: () => settings.current,
     ...(relatedMemories === undefined ? {} : { relatedMemories }),
+    ...(extraTail === undefined ? {} : { estimatedTail: () => extraTail }),
   });
   opened.push(conversation);
   const say = (text: string, author = alice, createdAt?: string) =>
     conversation.append({ author, text, ...(createdAt === undefined ? {} : { createdAt }) });
   const round = async (text: string) => {
     await say(text);
-    return readAll(conversation.reply());
+    return readAll(
+      conversation.reply(
+        extraTail === undefined ? {} : { prepare: async () => ({ tail: [extraTail] }) },
+      ),
+    );
   };
   const set = (patch: Partial<ConversationSettings>) => {
     settings.current = { ...settings.current, ...patch };
@@ -303,6 +311,31 @@ describe('估算的', () => {
       Math.round((first.messages.at(-1)!.chars * 120_000) / first.total),
     );
     expect(usage.memories).toBe(memories.length);
+    const outcome = await s.conversation.compact({ by: alice });
+    await s.round('继续');
+
+    const [before, , next] = s.model.doStreamCalls.map(bodyOf);
+    const prefix = next!.total - next!.messages[0]!.chars;
+    expect(outcome).toMatchObject({
+      context: { before: 120_000, after: Math.round((120_000 * prefix) / before!.total) },
+    });
+  });
+
+  it('末尾另加的、估算时也给的一块：算进内置说明，压缩前后的大小照真发出去的数', async () => {
+    const extraTail = '另加的一块'.repeat(40);
+    const s = await setup({
+      calls: [answer('好的', 120_000), answer('小明在读第三章。'), answer('嗯')],
+      memories: ['回答尽量简短'],
+      extraTail,
+    });
+    await s.round('今天读到第三章');
+    const usage = estimated(await s.conversation.contextUsage());
+    const first = bodyOf(s.model.doStreamCalls[0]);
+    expect(usage.parts.builtin).toBe(
+      Math.round(
+        ((first.system.length - persona.length + extraTail.length) * 120_000) / first.total,
+      ),
+    );
     const outcome = await s.conversation.compact({ by: alice });
     await s.round('继续');
 

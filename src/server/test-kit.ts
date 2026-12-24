@@ -69,7 +69,9 @@ import { createGistQueue } from './gists/queue.js';
 import { createGists, type Gists } from './gists/service.js';
 import { createLive } from './live.js';
 import { openLocationDb, type LocationDb } from './location/location-db.js';
+import { qweatherCity } from './location/city.js';
 import { createLocationService } from './location/service.js';
+import { locationToolNames, type LocationToolDeps } from './location/tool.js';
 import { observeStorage } from './observed-storage.js';
 import { createPromptStore } from './prompts.js';
 import { relayChanges } from './relay.js';
@@ -101,6 +103,7 @@ import {
   trackModelSecrets,
   type Model,
   type ModelOptions,
+  type UnavailableTools,
 } from './settings/runtime.js';
 import type { PluginCommands } from './plugin-host/commands.js';
 import type { HostExtensions } from './plugin-host/extensions.js';
@@ -510,6 +513,7 @@ export async function testService({
       images: () => imageDeps,
       history: () => historyDeps,
       workers: () => workers!,
+      location: () => location,
     });
     toolExtras = createPluginToolExtras({
       plugins: plugins.prepared.list,
@@ -671,9 +675,18 @@ export async function testService({
   const location = createLocationService({
     db: locationDb,
     notify: () => events.broadcast('location', {}),
+    askPhone: (id) => events.askLocation({ id }),
+    city: monitors ? qweatherCity(monitors.layer) : () => undefined,
+    owner: () => settings?.current.values().LUOLI_TELEGRAM_OWNER,
+    storage,
     logger,
     clock,
   });
+  // 不管开关都不给的工具：照服务的接法
+  const unavailable: UnavailableTools = (conversation) => [
+    ...(historyDeps.index ? [] : historyToolNames),
+    ...(location.available(conversation) ? [] : locationToolNames),
+  ];
   const relay = relayChanges({ views, events, logger });
   const observed = observeStorage(storage, (change) => {
     relay.onChange(change);
@@ -772,7 +785,7 @@ export async function testService({
           models ?? (() => fixed!),
           toolbox ? toolbox.forReply : () => ({ tools: installed, disabled: [] }),
           uploadsOf,
-          historyDeps.index ? [] : historyToolNames,
+          unavailable,
         )
       : fixedSettings({ model: fixed!, maxRetries });
     if (gistModel) {
@@ -811,6 +824,7 @@ export async function testService({
       settings: conversationSettings,
       workers: workers.session,
       relatedMemories: () => memories.shared.fromGroups(),
+      location,
     });
     sessions.onReply(live.listener);
     sessions.onReply(workers.replyListener);
@@ -985,8 +999,8 @@ export async function testService({
                     reply: replyToolsFrom(
                       settings.current,
                       toolbox!.forReply,
-                      historyDeps.index ? [] : historyToolNames,
-                    )('web'),
+                      unavailable,
+                    )({ platform: 'web' }),
                     installed: toolbox!.installed(),
                     catalog: toolbox!.catalog.tools,
                     ...((await memories.shared.state()).joined
@@ -1159,6 +1173,7 @@ export type TestPlugins = {
     images: () => OriginalImageDeps;
     history: () => HistoryToolDeps;
     workers: () => Workers;
+    location: LocationToolDeps;
   }): void;
 };
 
@@ -1186,6 +1201,7 @@ export function testPlugins(
     images: () => bound().images(),
     history: () => bound().history(),
     workers: () => bound().workers(),
+    location: () => bound().location(),
     ...(monitorDoc ? { monitorDoc } : {}),
   });
   if (!built.ok) throw new Error(built.error);
@@ -1627,6 +1643,7 @@ export function assembleTools(
     images: notNow('查看原图要的东西'),
     history: notNow('检索历史消息要的东西'),
     workers: notNow('做 worker 的那一层'),
+    location: notNow('位置那一层'),
     ...(monitorDoc ? { monitorDoc } : {}),
   });
   if (!builtCatalog.ok) return { error: builtCatalog.error, entries, lines };

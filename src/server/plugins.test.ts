@@ -38,9 +38,11 @@ const memoryToolNames = ['add_memory', 'update_memory', 'delete_memory'];
 /** 检索、读取历史消息：接在记忆的工具后面 */
 const historyToolNames = ['search_history', 'read_history'];
 const fileToolNames = ['send_file', 'send_text_file'];
-/** 最后是查看原图、分派 worker（开关默认关着，发给模型的里没有） */
+/** 接着是查看原图、分派 worker（开关默认关着，发给模型的里没有） */
 const imageToolNames = ['get_original_image'];
 const workerToolNames = ['run_worker', 'stop_worker'];
+/** 最后是位置的两个工具 */
+const locationToolNames = ['get_user_location', 'set_location_interval'];
 
 /** 现生成一对 Ed25519 密钥：私钥的 PEM、写着它的临时文件、公钥 */
 function ed25519(): { pem: string; file: string; publicKey: KeyObject } {
@@ -88,6 +90,7 @@ describe('装配插件与工具（照工具箱的拼法：工具目录加工具�
       ...fileToolNames,
       ...imageToolNames,
       ...workerToolNames,
+      ...locationToolNames,
     ]);
     const missing = [
       'QWEATHER_API_HOST',
@@ -120,6 +123,7 @@ describe('装配插件与工具（照工具箱的拼法：工具目录加工具�
             ...fileToolNames,
             ...imageToolNames,
             ...workerToolNames,
+            ...locationToolNames,
           ],
         },
       },
@@ -141,6 +145,7 @@ describe('装配插件与工具（照工具箱的拼法：工具目录加工具�
       ...fileToolNames,
       ...imageToolNames,
       ...workerToolNames,
+      ...locationToolNames,
     ];
     expect(names).toEqual(all);
     expect(lines).toEqual(['工具 web_search 未安装：缺少凭据 EXA_API_KEY']);
@@ -170,6 +175,7 @@ describe('装配插件与工具（照工具箱的拼法：工具目录加工具�
       ...fileToolNames,
       ...imageToolNames,
       ...workerToolNames,
+      ...locationToolNames,
     ]);
   });
 
@@ -465,6 +471,7 @@ describe('装配服务', () => {
       ...fileToolNames,
       ...imageToolNames,
       ...workerToolNames,
+      ...locationToolNames,
     ]);
     expect(lines).toEqual(['服务 needs 未安装：缺少凭据 TEST_B']);
     expect(entries.slice(0, 2)).toEqual([
@@ -654,6 +661,7 @@ describe('装配服务', () => {
       ...fileToolNames,
       ...imageToolNames,
       ...workerToolNames,
+      ...locationToolNames,
     ]);
     expect(lines).toEqual(['工具 needs_key 安装失败：TOOL_KEY_FILE 指向的文件读不了（ENOENT）']);
     expect(lines.join('\n')).not.toContain(missing);
@@ -929,6 +937,12 @@ describe('工具的组（ADR-0023）', () => {
         tools: ['run_worker', 'stop_worker'],
         master: 'LUOLI_WORKER',
       },
+      {
+        id: 'location',
+        title: '位置',
+        desc: '查询用户的位置，调整手机上报位置的间隔。',
+        tools: ['get_user_location', 'set_location_interval'],
+      },
     ]);
   });
 
@@ -954,6 +968,7 @@ describe('工具的组（ADR-0023）', () => {
       ['files', '发送文件', ['send_file', 'send_text_file']],
       ['captions', '图像描述生成', ['get_original_image']],
       ['worker', 'worker', ['run_worker', 'stop_worker']],
+      ['location', '位置', ['get_user_location', 'set_location_interval']],
     ]);
     expect(catalog!.entries.slice(0, 2)).toEqual([
       { name: 'lookup', title: '查一查', plugin: 'a' },

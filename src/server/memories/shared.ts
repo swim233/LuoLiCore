@@ -4,6 +4,7 @@ import type {
   MemoryJoinCounts,
   Storage,
   StorageOptions,
+  StoredConversation,
 } from '../../core/index.js';
 import type { Settings } from '../settings/settings.js';
 import type {
@@ -30,19 +31,30 @@ export function ownerId(owner: string | undefined): string | undefined {
   return owner !== undefined && /^[1-9]\d*$/.test(owner) ? owner : undefined;
 }
 
+/** 一个会话在哪里：平台，和平台里的会话 id（网页、CLI 会话没有） */
+export type ConversationPlace = Pick<StoredConversation, 'platform' | 'platformConversationId'>;
+
 /**
- * 一个会话该不该用合并后的那份（给存储的 sharesMemory）：网页、CLI 会话都用；Telegram 的只有合并时的 owner 的私聊，而且
- * 此刻设置里的 owner 还是这个人。群聊、别人的私聊、别的平台不用。ownerNow 取此刻设置里的 owner
+ * 是不是 owner 自己的会话：网页、CLI 会话都是；Telegram 的只有他的私聊。群聊、别人的私聊、别的平台不是。owner 是设置里的
+ * 原文（见 ownerId）。合并记忆（memorySharing）、告诉她位置（location/service.ts）都照它
+ */
+export function isOwnConversation(
+  { platform, platformConversationId }: ConversationPlace,
+  owner: string | undefined,
+): boolean {
+  if (platform === 'web' || platform === 'cli') return true;
+  const id = ownerId(owner);
+  return platform === 'telegram' && id !== undefined && id === platformConversationId;
+}
+
+/**
+ * 一个会话该不该用合并后的那份（给存储的 sharesMemory）：此刻 owner 自己的会话（见 isOwnConversation），其中 Telegram 的
+ * 还要是合并时的 owner 的私聊。ownerNow 取此刻设置里的 owner
  */
 export function memorySharing(
   ownerNow: () => string | undefined,
 ): NonNullable<StorageOptions['sharesMemory']> {
-  return ({ platform, platformConversationId }, owner) => {
-    if (platform === 'web' || platform === 'cli') return true;
-    if (platform !== 'telegram') return false;
-    const id = ownerId(owner);
-    return id !== undefined && id === ownerId(ownerNow()) && id === platformConversationId;
-  };
+  return (place, owner) => isOwnConversation(place, owner) && isOwnConversation(place, ownerNow());
 }
 
 type Outcome<Reason> = { ok: true } | { ok: false; reason: Reason };

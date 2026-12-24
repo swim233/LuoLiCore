@@ -106,7 +106,7 @@ export type ToolQuota = {
  * 截短到 maxChars 字、或自定义的呈现函数（返回能转成 JSON 的值，字符串也行）。
  * 当次回复的循环里模型看到的总是完整结果。结果带图片（TextAndImages）时只对文字部分这样处理，
  * 呈现函数拿到的 output 是文字，图片照样发；不保留时图片一起省略。只在这一次回复交给模型的部分
- * （TextAndImages 的 transient）以后整个不出现，不经过这里
+ * （TextAndImages 的 transient、unsaved）以后整个不出现，不经过这里
  */
 export type ToolHistory<INPUT = unknown, OUTPUT = unknown> =
   'full' | 'omit' | { maxChars: number } | ((call: { input: INPUT; output: OUTPUT }) => unknown);
@@ -131,12 +131,13 @@ export type ToolDefinition = {
 
 /**
  * 给界面看的一句话摘要：拿到参数与结果（还没有结果、出错时 output 为 undefined；带图片的结果
- * 只给常驻的文字部分），返回一句话；没有可说的返回 undefined。面板与 CLI 显示工具调用时用它，
+ * 只给常驻的文字部分，带着给界面的数据时另给 ui），返回一句话；没有可说的返回 undefined。面板与 CLI 显示工具调用时用它，
  * 没写时显示工具名加参数的前一截。由洛璃服务调用，出错时当作没写
  */
 export type ToolSummary<INPUT = unknown, OUTPUT = unknown> = (call: {
   input: INPUT;
   output?: OUTPUT;
+  ui?: unknown;
 }) => string | undefined;
 
 /**
@@ -187,7 +188,13 @@ export function defineTool<SCHEMA extends z.ZodType, OUTPUT, ENV extends string 
     ...(summary
       ? {
           summary: (call) =>
-            summary(call as { input: z.output<SCHEMA>; output?: HistoryOutput<Awaited<OUTPUT>> }),
+            summary(
+              call as {
+                input: z.output<SCHEMA>;
+                output?: HistoryOutput<Awaited<OUTPUT>>;
+                ui?: unknown;
+              },
+            ),
         }
       : {}),
     execute: (input, ctx) => execute(input as z.output<SCHEMA>, ctx),
@@ -387,7 +394,7 @@ export function toolCallRecorder({
  * 时限到或回复被中止时立即结束这次调用，不等工具停下（它的 ctx.abortSignal 已触发）。
  * 出错都换成 ToolError：工具抛的错照 SDK 的写法转成文字，超时是「工具执行超时（N 秒）」。
  * 结果带图片（TextAndImages）时，图片存进 files，返回只含地址的结果（见 StoredToolContent）；只在这一次
- * 回复的图片不存，数据按 toolCallId 记进 transient；给界面的数据转不了 JSON 时按失败处理。
+ * 回复的图片、不存的文字不存，按 toolCallId 记进 transient；给界面的数据转不了 JSON 时按失败处理。
  * 结果长度只算常驻的文字，tool.end 另记常驻的图片张数，有只在这一次回复的图片时另记它的张数
  */
 export async function runTool(
@@ -431,7 +438,7 @@ export async function runTool(
     record: RecordToolCall;
     /** 结果里的图片存在这里 */
     files: FileStore;
-    /** 这次回复里只在这一次回复交给模型的图片的数据记在这里 */
+    /** 这次回复里只在这一次回复交给模型的图片的数据、不存的文字记在这里 */
     transient: TransientImages;
     /** 在哪种请求里（见 ToolPurpose），原样放进 ctx */
     purpose: ToolPurpose;
@@ -556,6 +563,7 @@ export async function runTool(
     }
     const { stored, transientImages } = result;
     if (transientImages.length > 0) transient.put(toolCallId, transientImages);
+    if (output.unsaved !== undefined) transient.putText(toolCallId, output.unsaved);
     await end('info', 'completed', {
       resultLength: toolContentText(stored).length,
       images: toolContentImages(stored).length,

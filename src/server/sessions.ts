@@ -18,16 +18,18 @@ import {
   type ToolsSource,
   type Usage,
 } from '../core/index.js';
+import type { LocationService } from './location/service.js';
+import type { ConversationPlace } from './memories/shared.js';
 import { endsWithMarker } from './monitors/rules.js';
 import type { LiveTask } from './types.js';
 
 /** 建会话对象的参数，所有会话共用这一份 */
 export type SessionOptions = {
   /**
-   * 设置来源（ADR-0016）：核心在一次回复、一次摘要开始时取一份，分段的四项用到时现取。platform 是会话所在的平台，打开
-   * 会话时查的，查不到时没有（见 createSessions 里的 platformOf）；摘要、估算上下文取的也带着它，工具定义才和回复的一致
+   * 设置来源（ADR-0016）：核心在一次回复、一次摘要开始时取一份，分段的四项用到时现取。conversation 是会话在哪里，打开
+   * 会话时查的，查不到时没有（见 createSessions 里的 placeOf）；摘要、估算上下文取的也带着它，工具定义才和回复的一致
    */
-  settings: (platform: string | undefined) => ConversationSettings;
+  settings: (conversation: ConversationPlace | undefined) => ConversationSettings;
   prompts: PromptSource;
   /**
    * 呈现历史里的工具调用用的工具（见核心 createConversation 的 tools）：可以是取值函数，插件运行中安装、卸载时
@@ -40,7 +42,7 @@ export type SessionOptions = {
   /**
    * 回复的排版说明（ADR-0020）：按会话所在的平台给出用哪一种，undefined 是不带。打开会话时查一次平台，
    * 之后核心在每次回复、每次摘要开始时经它取一次（见 createConversation 的 replyFormat）。不给时都不带。
-   * 查平台出错时不带，会话照常打开（见 createSessions 里的 platformOf）
+   * 查平台出错时不带，会话照常打开（见 createSessions 里的 placeOf）
    */
   replyFormat?: (platform: string) => ReplyFormat | undefined;
   /** 插件的扩展点（ADR-0030）：回复前问插件，记了人发的消息、第一次打开会话时通知。不给时没有 */
@@ -57,6 +59,8 @@ export type SessionOptions = {
    * relatedMemories）。不给时没有
    */
   relatedMemories?: () => Promise<readonly RelatedMemory[]>;
+  /** 用户在哪（ADR-0041，见 location/service.ts）：哪些会话给由它定。不给时没有 */
+  location?: Pick<LocationService, 'tail' | 'estimate'> | undefined;
 };
 
 /**
@@ -193,16 +197,22 @@ export function createSessions(options: SessionOptions) {
   let closing = false;
 
   /**
-   * 会话所在的平台，排版说明、她自己的那一份工具按它给。查不到时（存储出错，或者查不到这个会话）记一行
-   * sessions.platform_unknown（只有会话 id 和错误的类别，查不到会话时类别是 missing），照「别的平台」处理：
-   * 不带排版说明，分派 worker 的说明里也不讲以文件交付，会话照常打开：不该因为这两样让会话打不开。
+   * 会话在哪里（平台、平台里的会话 id），排版说明、她自己的那一份工具、给不给位置都按它定。查不到时（存储出错，或者
+   * 查不到这个会话）记一行 sessions.platform_unknown（只有会话 id 和错误的类别，查不到会话时类别是 missing），照「别的平台」
+   * 处理：不带排版说明，分派 worker 的说明里也不讲以文件交付，不给位置，会话照常打开：不该因为这几样让会话打不开。
    * 只在打开时查一次：这次运行里这个会话就一直不带，不再重查（出错本来就少见），重启以后再查
    */
-  async function platformOf(conversationId: string): Promise<string | undefined> {
+  async function placeOf(conversationId: string): Promise<ConversationPlace | undefined> {
     let errorType: string;
     try {
       const overview = await storage.overview(conversationId, { textChars: 0 });
-      if (overview) return overview.platform;
+      if (overview) {
+        const { platform, platformConversationId } = overview;
+        return {
+          platform,
+          ...(platformConversationId === undefined ? {} : { platformConversationId }),
+        };
+      }
       errorType = 'missing';
     } catch (error) {
       errorType = errorKind(error);
@@ -212,14 +222,18 @@ export function createSessions(options: SessionOptions) {
   }
 
   /** 包一层：reply 经过会话管理，close 留给会话管理；压缩、清空、上下文的占用原样交给核心 */
-  function share(conversationId: string, core: Conversation): SharedConversation {
+  function share(
+    conversationId: string,
+    core: Conversation,
+    place: ConversationPlace | undefined,
+  ): SharedConversation {
     return {
       append: async (input) => {
         const message = await core.append(input);
         if (!('event' in input)) options.plugins?.messageAdded(conversationId, message);
         return message;
       },
-      reply: (replyOptions) => reply(conversationId, core, replyOptions),
+      reply: (replyOptions) => reply(conversationId, core, place, replyOptions),
       compact: (compactOptions) => core.compact(compactOptions),
       clear: (clearOptions) => core.clear(clearOptions),
       messages: () => core.messages(),
@@ -232,6 +246,7 @@ export function createSessions(options: SessionOptions) {
   function reply(
     conversationId: string,
     core: Conversation,
+    place: ConversationPlace | undefined,
     { tasks, onEnd, ...replyOptions }: SessionReplyOptions = {},
   ): ReadableStream<MessageChunk> {
     if (closing) throw new Error('核心服务正在退出，不再开始新的回复');
@@ -240,7 +255,7 @@ export function createSessions(options: SessionOptions) {
     if (decide) {
       logger.info({ conversationId, tasks: tasks!.map(({ id }) => id) }, 'sessions.decide_reply');
     }
-    const { plugins, workers } = options;
+    const { plugins, workers, location } = options;
     const cause = replyCause(tasks, replyOptions.triggers);
     const toolUsage = workers?.usage(tasks);
     /** 回复前问插件（ADR-0030）；开始退出以后不问 */
@@ -262,19 +277,20 @@ export function createSessions(options: SessionOptions) {
       onHistoryRead: (own) => (seq = own),
       ...(decide ? { discard: endsWithMarker } : {}),
       ...(toolUsage ? { toolUsage } : {}),
-      ...(askPlugins || workers
+      ...(askPlugins || workers || location
         ? {
-            // 末尾另加的几块：在后台执行的 worker 在前，插件的在后
+            // 末尾另加的几块，依次是：用户最近一次上报的位置，在后台执行的 worker，插件的
             prepare: async (context) => {
               const asked = await askPlugins?.(context);
               const removed = asked?.removeTools ?? [];
-              const running = workers?.tail(
-                conversationId,
-                context.tools.filter((name) => !removed.includes(name)),
-              );
-              return running === undefined
+              const tools = context.tools.filter((name) => !removed.includes(name));
+              const own = [
+                place && location?.tail(place, tools),
+                workers?.tail(conversationId, tools),
+              ].filter((text) => text !== undefined);
+              return own.length === 0
                 ? asked
-                : { ...asked, tail: [running, ...(asked?.tail ?? [])] };
+                : { ...asked, tail: [...own, ...(asked?.tail ?? [])] };
             },
           }
         : {}),
@@ -412,8 +428,9 @@ export function createSessions(options: SessionOptions) {
         const created = (async () => {
           const store = await storage.openConversation(conversationId);
           const { replyFormat } = options;
-          // 会话所在的平台不会变，打开时查一次（见 platformOf），排版说明和她自己的那一份工具都按它给
-          const platform = await platformOf(conversationId);
+          // 会话在哪里不会变，打开时查一次（见 placeOf），排版说明、她自己的那一份工具、位置都按它给
+          const place = await placeOf(conversationId);
+          const { location } = options;
           const common = {
             prompts: options.prompts,
             tools: options.tools,
@@ -422,19 +439,20 @@ export function createSessions(options: SessionOptions) {
             logger,
             conversationId,
             checkIdleOnCreate,
-            ...(replyFormat && platform !== undefined
-              ? { replyFormat: () => replyFormat(platform) }
-              : {}),
+            ...(replyFormat && place ? { replyFormat: () => replyFormat(place.platform) } : {}),
             ...(options.captions ? { captions: options.captions } : {}),
             ...(options.relatedMemories ? { relatedMemories: options.relatedMemories } : {}),
           };
           const core = createConversation({
             ...common,
-            settings: () => options.settings(platform),
+            settings: () => options.settings(place),
+            ...(location && place
+              ? { estimatedTail: (tools) => location.estimate(place, tools) }
+              : {}),
           });
           logger.info({ conversationId }, 'sessions.open');
           options.plugins?.conversationOpened(conversationId);
-          return { core, shared: share(conversationId, core) };
+          return { core, shared: share(conversationId, core, place) };
         })();
         created.catch(() => {
           if (opened.get(conversationId) === created) opened.delete(conversationId);

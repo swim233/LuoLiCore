@@ -507,6 +507,11 @@ type ConversationOptions = {
    * 哪些会话来、怎么挑的。抛错时当作没有。不给、一条都没有时请求和没有这一项时逐字节相同
    */
   relatedMemories?: () => Promise<readonly RelatedMemory[]>;
+  /**
+   * 回复时请求末尾另加的几块（见 ReplyPreparation 的 tail）里，估算上下文（/usage、压缩和清空前后的大小）时也要算上的那
+   * 一块，照此刻的写；tools 是下一次回复会带的工具名。没有时返回 undefined。不要抛错。不给时不算
+   */
+  estimatedTail?: (tools: readonly string[]) => string | undefined;
 };
 
 export function createConversation({
@@ -521,6 +526,7 @@ export function createConversation({
   replyFormat,
   captions,
   relatedMemories,
+  estimatedTail,
 }: ConversationOptions): Conversation {
   let replying = false;
 
@@ -1238,10 +1244,11 @@ export function createConversation({
         logFields,
         'context.memory_failed',
       );
-      const tail = messages.map((message) =>
-        typeof message.content === 'string' ? message.content : '',
-      );
       const tools = await toolSpecs(toolsFor(settings, shared));
+      const tail = [
+        ...messages.map((message) => (typeof message.content === 'string' ? message.content : '')),
+        estimatedTail?.(tools.map(({ name }) => name)) ?? '',
+      ];
       const beforeChars = lastStepChars({
         system: systemPrompt(texts, segment, systemOptions(settings, format, captioner)),
         history,
@@ -1339,7 +1346,6 @@ export function createConversation({
     const tailText = memoryTail(texts, settings, memories, use);
     const memoryText = settings.memory ? tailText : undefined;
     const offText = settings.memory ? undefined : tailText;
-    const tail = [tailText ?? ''].filter((text) => text !== '');
     const common = {
       ...(settings.memory ? { memories: memories.memories.length } : {}),
       ...(history.length > 0 ? { lastMessageAt: history.at(-1)!.metadata?.createdAt } : {}),
@@ -1356,6 +1362,8 @@ export function createConversation({
     if (index === -1) return noReply;
     const reply = history[index]!;
     const tools = await toolSpecs(toolsFor(settings, use.shared));
+    const extra = estimatedTail?.(tools.map(({ name }) => name));
+    const tail = [tailText ?? '', extra ?? ''].filter((text) => text !== '');
     const system = systemPrompt(texts, segment, systemOptions(settings, format, captioner));
     // 开着图片的描述时：图按此刻存着的描述数字数（下一次回复里，触发的消息以外的图都是描述）
     const view = captioner ? await storedView(captioner, history) : undefined;
@@ -1383,7 +1391,12 @@ export function createConversation({
     );
     const chars = {
       persona: persona.length,
-      builtin: system.length - persona.length - (summary?.length ?? 0) + (offText?.length ?? 0),
+      builtin:
+        system.length -
+        persona.length -
+        (summary?.length ?? 0) +
+        (offText?.length ?? 0) +
+        (extra?.length ?? 0),
       summary: summary?.length ?? 0,
       tools: tools.reduce((total, tool) => total + toolSpecChars(tool), 0),
       memory: memoryText?.length ?? 0,

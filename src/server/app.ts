@@ -39,7 +39,7 @@ import type { Views } from './views.js';
  * 除了查登录状态、用密码登录和页面文件都要登录）；接口；网页面板。
  * - /api/auth：查登录状态、登录、退出登录、改密码，见 auth/service.ts；
  * - GET /api/health：服务此刻的状态（JSON）；
- * - GET /api/events：SSE，见 events.ts；
+ * - GET /api/events：SSE，见 events.ts；带 ?location=1 的是能报位置的手机；
  * - 会话、消息、已读、数据统计、文件：见 api.ts；
  * - 对话（发消息、重试、中止）：见 api.ts 的 chatRoutes；取消任务：taskRoutes；worker 的详情、中止：workerRoutes；上传图片：见 upload.ts；
  * - 设置：见 api.ts 的 settingsRoutes；提示词：promptRoutes；
@@ -123,7 +123,9 @@ export function createApp({
 
   app.route('/api', auth.routes);
   app.get('/api/health', (c) => c.json(status()));
-  app.get('/api/events', (c) => events.handle(c, auth.watchOf(c)));
+  app.get('/api/events', (c) =>
+    events.handle(c, auth.watchOf(c), { locates: c.req.query('location') === '1' }),
+  );
   app.route('/api', apiRoutes({ views, events }));
   if (chats) app.route('/api', chatRoutes({ chats, heartbeat: chatHeartbeat }));
   if (tasks) app.route('/api', taskRoutes({ tasks, views }));

@@ -33,8 +33,10 @@ import { createGistQueue } from './gists/queue.js';
 import { createGists, type Gists } from './gists/service.js';
 import { hostname, listen, type Listener } from './listen.js';
 import { createLive } from './live.js';
+import { qweatherCity } from './location/city.js';
 import { openLocationDb, type LocationDb } from './location/location-db.js';
 import { createLocationService } from './location/service.js';
+import { locationToolNames } from './location/tool.js';
 import { openFeedsDb, type FeedsDb } from './feeds-db.js';
 import { createMemoryMerging, mergeNotifier, startMemoryMergeSchedule } from './memories/merge.js';
 import { startBackupPruning } from './memories/prune.js';
@@ -85,6 +87,7 @@ import {
   replyToolsFrom,
   gistSource,
   trackModelSecrets,
+  type UnavailableTools,
 } from './settings/runtime.js';
 import {
   describeServices,
@@ -123,6 +126,7 @@ const coreCatalog = createToolCatalog({
   images: () => originalImages,
   history: () => historyTools,
   workers: () => workers,
+  location: () => location,
   checkDoc: false,
 });
 if (!coreCatalog.ok) {
@@ -306,7 +310,7 @@ const services: { layer: ServiceLayer; feeds: FeedsDb; requester: Requester } = 
   requester,
 };
 
-// 哪些会话该用合并后的那份记忆（ADR-0042）照此刻设置里的 owner
+// 哪些会话该用合并后的那份记忆（ADR-0042）、哪些会话给位置（ADR-0041）照此刻设置里的 owner
 const memoryOwner = () => settings.values().LUOLI_TELEGRAM_OWNER;
 
 // 数据库、任务、记忆在插件安装之前准备好（ADR-0030）：插件的 apply 里就能经 ctx 读写会话、建任务、记记忆，不用等
@@ -460,6 +464,7 @@ const toolkit = createToolkit({
   images: () => originalImages,
   history: () => historyTools,
   workers: () => workers,
+  location: () => location,
   define: (catalog) => syncSettings(catalog),
 });
 const firstBuild = await toolkit.rebuild(host.plugins(), { strict: true });
@@ -634,12 +639,16 @@ const events = config.web
       logger,
     })
   : undefined;
-// 位置：收下手机上报的点，管标记的地点和上报的间隔
+// 位置：收下手机上报的点，管标记的地点和上报的间隔，在用户自己的会话里告诉她用户在哪
 const location =
   locationDb &&
   createLocationService({
     db: locationDb,
     notify: () => events?.broadcast('location', {}),
+    askPhone: (id) => events?.askLocation({ id }) ?? false,
+    city: qweatherCity(services.layer),
+    owner: memoryOwner,
+    storage,
     logger,
   });
 // 白名单里 id 的名称：Telegram 会话的标题，用到时现读
@@ -806,7 +815,11 @@ const memoryMerging = createMemoryMerging({
   enabled: () => settings.values().LUOLI_MEMORY,
 });
 const toolsForReply = (platform?: string) => toolkit.toolbox().forReply(platform);
-const unavailableTools = history ? [] : historyToolNames;
+// 不管开关都不给的：search.db 打不开时检索、读取历史消息；位置的两个工具只在用户自己的会话里给
+const unavailableTools: UnavailableTools = (conversation) => [
+  ...(history ? [] : historyToolNames),
+  ...(location?.available(conversation) ? [] : locationToolNames),
+];
 const conversationSettings = conversationSource(
   settings,
   modelOf,
@@ -869,6 +882,8 @@ const sessions = createSessions({
   captions: captioner,
   // owner 自己的会话附上群聊的记忆里和他有关的几条
   relatedMemories: () => memoryService.shared.fromGroups(),
+  // 用户自己的会话附上手机最近一次上报的位置
+  location,
 });
 sessions.onReply(live.listener);
 // 一次回复派出的 worker 要等它结束了才来说
@@ -1008,7 +1023,7 @@ if (config.web && events && views && webState) {
           // 读取接口）
           descriptions: async () =>
             toolDescriptions({
-              reply: replyTools('web'),
+              reply: replyTools({ platform: 'web' }),
               installed: toolkit.toolbox().installed(),
               catalog: toolkit.catalog().tools,
               ...((await memoryService.shared.state()).joined

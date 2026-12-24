@@ -214,7 +214,7 @@ export type ApiMessage = {
    * - step-start 等其他段，不认识的不显示即可。
    * 工具的 output：字符串；或能转成 JSON 的值；或带图片的结果
    * `{ type: 'luoli-content', parts: [{ type: 'text', text }, { type: 'image', url, mediaType, width?, height?, bytes }], transient?, ui? }`
-   * （ui 是给界面的数据，如发出的文件，见 SentFilesUi；transient 是只在当次回复交给模型的部分的描述）。
+   * （ui 是给界面的数据，照它的 type 认，如发出的文件，见 SentFilesUi；transient 是只在当次回复交给模型的部分的描述）。
    * 结果的文字超过 2000 个字符时截成开头 2000 个字符（不是字符串的值截成 JSON 文字的开头，
    * 变成字符串；带图片的结果只截文字，图片、ui、transient 照留），errorText 先抹掉 API key 等秘密（写成 ***）再同样截。
    * 截没截、原来多长见 tools。
@@ -2063,6 +2063,13 @@ export type LocationResponse = {
   last: { at: string; accuracy: number; placeId: string | null } | null;
 };
 
+/**
+ * SSE 的 location-request 事件：向手机现取一次位置。只推给声明了能报位置的连接（GET /api/events?location=1），面板收不到。
+ * 手机取到以后照旧经 POST /api/location/points 上报，reason 是 requested；最多等 3 秒，晚到的照收。id 是这一次的编号，
+ * 上报时不用带回来
+ */
+export type LocationRequestEvent = { id: string };
+
 /** SSE 的 location 事件：间隔（含到时恢复的那一刻）、标记的地点变了，不带内容，收到的重新取。来了新的点不推 */
 export type LocationEvent = Record<string, never>;
 
@@ -2137,6 +2144,8 @@ export type ServerEvents = {
   'image-description': ImageDescriptionEvent;
   /** 上报的间隔、标记的地点变了，见 LocationEvent */
   location: LocationEvent;
+  /** 向手机现取一次位置，只推给能报位置的连接，见 LocationRequestEvent */
+  'location-request': LocationRequestEvent;
 };
 
 /**

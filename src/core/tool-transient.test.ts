@@ -632,6 +632,65 @@ describe('给界面的数据', () => {
   });
 });
 
+describe('不存的文字（ADR-0041）', () => {
+  /** 查一处：常驻的一句，不存的一段；images 时另带一张常驻的图 */
+  const secret = '第一行\n第二行';
+  const lookTool = (images: NewFile[] = []) =>
+    defineTool({
+      name: 'look',
+      description: '查一处',
+      input: z.object({}),
+      execute: async () => new TextAndImages({ text: '已查询', unsaved: secret, images }),
+    });
+
+  it('当次回复里代替常驻的文字，每一步、重试时都一样；流里、历史里、以后的回复和摘要里只有常驻的', async () => {
+    const model = scriptedModel(
+      calls(toolCall('look')),
+      streamError(),
+      calls(toolCall('dice')),
+      answer('好'),
+    );
+    const { round, conversation, lastReply, store } = setup({
+      model,
+      definitions: [lookTool(), dice],
+    });
+    const chunks = await round('查一下');
+
+    for (const index of [1, 2, 3]) {
+      expect(toolResultsOf(requestOf(model, index))['call-look']).toEqual({
+        type: 'text',
+        value: secret,
+      });
+    }
+    expect(JSON.stringify(chunks)).not.toContain('第二行');
+    expect(toolPartsOf(await lastReply())[0]?.output).toEqual({
+      type: 'luoli-content',
+      parts: [{ type: 'text', text: '已查询' }],
+    });
+    expect((await store.toolCalls())[0]).toMatchObject({ outputChars: 3 });
+
+    await round('再说一句');
+    await conversation.compact({ by: alice });
+    for (const index of [4, 5]) {
+      expect(toolResultsOf(requestOf(model, index))['call-look']).toEqual({
+        type: 'content',
+        value: [{ type: 'text', text: '已查询' }],
+      });
+    }
+  });
+
+  it('同时带着图片时，只代替文字', async () => {
+    const image = png(8, 6);
+    const model = scriptedModel(calls(toolCall('look')), answer('好'));
+    const { round } = setup({ model, definitions: [lookTool([asPng(image)])] });
+    await round('查一下');
+    expect(toolResultsOf(requestOf(model, 1))['call-look']).toMatchObject({
+      type: 'content',
+      value: [{ type: 'text', text: secret }, imagePart(image)],
+    });
+  });
+});
+
 describe('发出的请求（openai-compatible）', () => {
   /** 第一次回一个 send 的调用，之后回「好」；记下每次请求的正文 */
   function fakeServer() {
@@ -913,14 +972,17 @@ describe('请求记录：原样存的请求体', () => {
 });
 
 describe('图片数据的去留', () => {
-  it('release 以后取不到数据；内容的 SHA-256 照旧记着', () => {
+  it('release 以后取不到数据、不存的文字；内容的 SHA-256 照旧记着', () => {
     const images = createTransientImages();
     images.put('call-1', [asPng(png(1, 1))]);
+    images.putText('call-2', '一段文字');
 
     expect(images.get('call-1')).toHaveLength(1);
+    expect(images.textOf('call-2')).toBe('一段文字');
     expect(images.digests.size).toBe(1);
     images.release();
     expect(images.get('call-1')).toBeUndefined();
+    expect(images.textOf('call-2')).toBeUndefined();
     expect(images.digests.size).toBe(1);
   });
 });

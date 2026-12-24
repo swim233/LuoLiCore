@@ -231,6 +231,20 @@ const CATALOG: ToolSpec[] = [
       '此工具用于中止此会话中正在后台执行的 worker，中止后不会有结论，中止前已做的改动不会撤回。有人表示不再需要，或要求有变、需要重新分派时使用。正在执行的 worker 及其编号见 <workers> 标签。',
     calls: { total: 0, failed: 0 },
   },
+  {
+    name: 'get_user_location',
+    title: '查询位置',
+    description:
+      '此工具用于查询用户的即时位置，查询结果包含坐标。回答用户的问题需要知道用户在哪里，而请求末尾 <location> 中的信息不够用时使用：需要用户的准确位置（如查找用户附近的店铺、规划路线），<location> 中的上报时间较早，或请求末尾没有 <location>。此时直接使用此工具查询，不要询问用户在哪里。用户的问题与用户的位置无关时，不要使用此工具。记忆和对话中提到的用户所在地，不代表用户当前位于该地。查询结果仅在此次回复中可见，之后的回复需要时重新查询。回复中不要写出坐标，也不要仅依据查询结果新增记忆。',
+    calls: { total: 3, failed: 0 },
+  },
+  {
+    name: 'set_location_interval',
+    title: '调整上报间隔',
+    description:
+      '此工具用于调整用户的手机上报位置的时间间隔。手机默认每 60 分钟上报一次；用户进出标记的地点、使用 get_user_location 查询时，手机会另行上报，无需为此调整间隔。仅在完成用户的要求需要手机更频繁或更少地上报位置时使用。间隔越短，手机耗电越多。超过 hours 指定的时长后，间隔自动恢复为 60 分钟。',
+    calls: { total: 1, failed: 0 },
+  },
 ];
 
 /** 核心服务自己的几组（字照服务的 coreGroups） */
@@ -282,6 +296,12 @@ const CORE_GROUPS: Array<Omit<SettingsToolGroup, 'tools'> & { tools: string[] }>
     master: 'LUOLI_IMAGE_CAPTIONS',
   },
   { id: 'worker', title: 'worker', tools: ['run_worker', 'stop_worker'], master: 'LUOLI_WORKER' },
+  {
+    id: 'location',
+    title: '位置',
+    desc: '查询用户的位置，调整手机上报位置的间隔。',
+    tools: ['get_user_location', 'set_location_interval'],
+  },
 ];
 
 /** 插件：名称和简介（工具的组用） */
