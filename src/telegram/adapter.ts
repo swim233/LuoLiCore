@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import {
   TelegramAdapter,
   type TelegramAdapterConfig,
+  type TelegramCallbackQuery,
   type TelegramUpdate,
 } from '@chat-adapter/telegram';
 import type { ChatInstance, Logger as ChatLogger, WebhookOptions } from 'chat';
@@ -10,6 +11,7 @@ import { createArrivals, type ArrivalInfo, type Arrivals } from './arrivals.js';
 import { chatPhotoOf, profilePhotoOf, type AvatarSubject, type FetchedAvatar } from './avatars.js';
 import { FileSendError, type ChatAction, type FileRequest } from './files.js';
 import type { MessageEntity } from './footer.js';
+import type { Button, ChatPermissions } from './members.js';
 import type { MenuCommand, MenuScope } from './menu.js';
 import { senderOf, type TelegramRaw } from './message.js';
 import { RichMessageError, type InputRichMessage } from './rich.js';
@@ -66,6 +68,9 @@ import {
  *   throwTelegramApiError，在它抛出的错误上记下（errorCodes）。发送的状态（chatAction）经 telegramFetch 调
  *   sendChatAction（startTyping 只发 typing）。依赖 4.43.0 的 appendChatTargetToFormData、throwTelegramApiError、
  *   isAbortError，升级前要核对。
+ * - 按钮的点击（handleCallbackQuery，ADR-0048）：基类收到就回一个空的应答，之后再弹字就弹不出来了，所以整份接管，交给
+ *   onCallbackQuery，由它应答。它马上返回，后面的在后台做，不拖住轮询。依赖 4.43.0 的 collectUpdateTasks 把 callback_query
+ *   交给这个方法，升级前要核对。
  * - 到 Telegram 的请求（ADR-0024）：整份接管 telegramFetch，不再用基类那一份（它用全局的 fetch，
  *   Node 和 api.telegram.org 协商成 HTTP/2，全部请求挤在一条连接上，连接坏了要等 300 秒）。请求经 transport.ts
  *   的连接池（只用 HTTP/1.1，按种类给时限，上传看进展）。照基类的样子收尾：网址是 apiBaseUrl 加 bot、token
@@ -127,6 +132,9 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
    * 种类（如 my_chat_member）。抛错只记日志，这一批照常处理
    */
   onUpdates?: (updates: readonly TelegramUpdate[]) => void;
+
+  /** 有人点了按钮。须马上返回、不抛错；每次点击都要由它应答（answerCallback），不然对方的按钮一直转圈 */
+  onCallbackQuery?: (query: TelegramCallbackQuery) => void;
 
   /**
    * 连得上 Telegram：最近一次拉取更新（getUpdates）成功。拉取失败（网络不通、token 失效等）时为 false，
@@ -450,14 +458,15 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
 
   /**
    * 发一条普通消息（sendMessage），文字原样，entities 是格式标记（offset、length 对着这段文字算，
-   * UTF-16 码元）。引用的规则同 postRichMessage。linkPreview 为 false 时不带链接预览。失败原样抛出（和 postMessage 一样）
+   * UTF-16 码元）。引用的规则同 postRichMessage。linkPreview 为 false 时不带链接预览；buttons 是消息底下的一排按钮。
+   * 失败原样抛出（和 postMessage 一样）
    */
   async postTextMessage(
     threadId: string,
     text: string,
     entities: readonly MessageEntity[] | undefined,
     replyTo?: string,
-    { linkPreview = true }: { linkPreview?: boolean } = {},
+    { linkPreview = true, buttons }: { linkPreview?: boolean; buttons?: readonly Button[] } = {},
   ): Promise<number | undefined> {
     const thread = this.resolveThreadId(threadId);
     const sent = await this.telegramFetch<{ message_id?: number }>('sendMessage', {
@@ -465,6 +474,13 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
       text,
       entities,
       ...(linkPreview ? {} : { link_preview_options: { is_disabled: true } }),
+      ...(buttons
+        ? {
+            reply_markup: {
+              inline_keyboard: [buttons.map(({ text, data }) => ({ text, callback_data: data }))],
+            },
+          }
+        : {}),
       reply_parameters: this.buildReplyParameters(replyTo, thread.chatId),
     });
     return messageIdOf(sent);
@@ -472,7 +488,7 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
 
   /**
    * 把 bot 发过的一条消息的文字换掉（editMessageText，纯文本；插件经 ctx.telegram 编辑，ADR-0030）。不经过 SDK 的
-   * editMessage：它会转 Markdown、截断文字
+   * editMessage：它会转 Markdown、截断文字。底下有按钮时一并去掉（不带 reply_markup 就是去掉）
    */
   async editText(chatId: string, messageId: number, text: string): Promise<void> {
     await this.telegramFetch('editMessageText', { chat_id: chatId, message_id: messageId, text });
@@ -481,6 +497,55 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
   /** 删掉一条消息（deleteMessage；插件经 ctx.telegram 删 bot 发过的，ADR-0030） */
   async deleteOwn(chatId: string, messageId: number): Promise<void> {
     await this.telegramFetch('deleteMessage', { chat_id: chatId, message_id: messageId });
+  }
+
+  /** 应答一次按钮的点击；text 是弹给点的人看的字，没有时什么都不弹 */
+  async answerCallback(queryId: string, text?: string): Promise<void> {
+    await this.telegramFetch('answerCallbackQuery', {
+      callback_query_id: queryId,
+      ...(text === undefined ? {} : { text }),
+    });
+  }
+
+  /** 一个人此刻在群里的身份（getChatMember 的 ChatMember，原样） */
+  async chatMember(chatId: string, userId: string): Promise<unknown> {
+    return this.telegramFetch('getChatMember', {
+      chat_id: Number(chatId),
+      user_id: Number(userId),
+    });
+  }
+
+  /** 封禁（banChatMember）；until 是到什么时候（Unix 秒），没有时是永久 */
+  async banMember(chatId: string, userId: string, until?: number): Promise<void> {
+    await this.telegramFetch('banChatMember', {
+      chat_id: Number(chatId),
+      user_id: Number(userId),
+      ...(until === undefined ? {} : { until_date: until }),
+    });
+  }
+
+  /** 解除封禁（unbanChatMember）。总是带 only_if_banned：不带的话，人还在群里时会被移出去 */
+  async unbanMember(chatId: string, userId: string): Promise<void> {
+    await this.telegramFetch('unbanChatMember', {
+      chat_id: Number(chatId),
+      user_id: Number(userId),
+      only_if_banned: true,
+    });
+  }
+
+  /** 限制一个人能发什么（restrictChatMember，只有超级群有）；until 同 banMember */
+  async restrictMember(
+    chatId: string,
+    userId: string,
+    permissions: ChatPermissions,
+    until?: number,
+  ): Promise<void> {
+    await this.telegramFetch('restrictChatMember', {
+      chat_id: Number(chatId),
+      user_id: Number(userId),
+      permissions,
+      ...(until === undefined ? {} : { until_date: until }),
+    });
   }
 
   /**
@@ -539,7 +604,7 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
     await this.telegramFetch('sendChatAction', { ...this.buildChatTargetParams(thread), action });
   }
 
-  /** Telegram 返回的错误：照基类换成适配器的错误类，另在它身上记下 error_code（发文件时分原因用） */
+  /** Telegram 返回的错误：照基类换成适配器的错误类，另在它身上记下 error_code（发文件时分原因用）和说明（见 refusalOf） */
   protected override throwTelegramApiError(
     method: string,
     status: number,
@@ -548,7 +613,10 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
     try {
       return super.throwTelegramApiError(method, status, data);
     } catch (error) {
-      if (error instanceof Error) errorCodes.set(error, data.error_code ?? status);
+      if (error instanceof Error) {
+        errorCodes.set(error, data.error_code ?? status);
+        if (typeof data.description === 'string') descriptions.set(error, data.description);
+      }
       throw error;
     }
   }
@@ -633,6 +701,10 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
     if (rest.length > 0) album!.raws = rest;
     else this.albums.delete(key);
     return taken.length > 0 ? taken.sort((a, b) => a.message_id - b.message_id) : [raw];
+  }
+
+  protected override handleCallbackQuery(query: TelegramCallbackQuery): void {
+    this.onCallbackQuery?.(query);
   }
 
   protected override cacheMessage(): void {}
@@ -791,6 +863,18 @@ const adapterErrorClasses = new Map<number, AdapterErrorClass>();
 
 /** Telegram 返回错误时基类抛出的错误 → 那次的 error_code（没有时是 HTTP 状态码） */
 const errorCodes = new WeakMap<Error, number>();
+/** 同上，那次的 description：基类对 403、404、429 抛的错误里没有它 */
+const descriptions = new WeakMap<Error, string>();
+
+/**
+ * Telegram 拒绝了一次请求：状态码和它给的说明。没有得到它的答复的（连不上、超时、5xx，说不准执行了没有）是 undefined
+ */
+export function refusalOf(error: unknown): { status: number; description: string } | undefined {
+  if (!(error instanceof Error) || transientFailure(error)?.kind === 'network') return undefined;
+  const status = errorCodes.get(error);
+  if (status === undefined) return undefined;
+  return { status, description: descriptions.get(error) ?? `HTTP ${status}` };
+}
 
 /**
  * 下载一个文件失败：超时、连不上、状态码不对、太大；retry 是过一会儿再试可能会好，Telegram 说了要等多久时带上

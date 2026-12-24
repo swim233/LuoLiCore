@@ -16,6 +16,7 @@ import { contactEvents, type ContactReport } from './contacts.js';
 import { fileRequest } from './files.js';
 import type { DownloadHealth, DownloadTiming } from './images.js';
 import { createLateImages } from './late-images.js';
+import { createMembers } from './members.js';
 import { createCommandMenus, type MenuPluginCommand, type MenuTiming } from './menu.js';
 import type { TelegramRaw } from './message.js';
 import { untilConnected, type StartRetry } from './start.js';
@@ -57,6 +58,7 @@ export async function startTelegram({
   albumLimit = albumLimitMs,
   downloadTiming,
   lateClock,
+  membersClock,
   timeouts,
   avatars,
   contacts,
@@ -96,6 +98,8 @@ export async function startTelegram({
   downloadTiming?: Partial<DownloadTiming>;
   /** 后台补图用的时钟；测试里换成假的 */
   lateClock?: Clock;
+  /** 确认按钮用的时钟（见 members.ts）；测试里换成假的 */
+  membersClock?: Clock;
   /** 到 Telegram 的各种请求的时限（见 transport.ts），没给的照默认；测试里调小 */
   timeouts?: Partial<TelegramTimeouts>;
   /**
@@ -143,7 +147,19 @@ export async function startTelegram({
       botToken: config.token,
       apiUrl: config.apiUrl,
       mode: 'polling',
-      longPolling: { timeout: pollTimeoutSeconds },
+      // 每次都写明要哪几种：不写时 Telegram 沿用这个 token 上一次写过的，可能是别的程序写的。my_chat_member 是
+      // contacts.ts 读的，别的是适配器会处理的（4.43.0 的 processUpdate）；漏了一种，那种更新就收不到，也不会报错
+      longPolling: {
+        timeout: pollTimeoutSeconds,
+        allowedUpdates: [
+          'message',
+          'edited_message',
+          'channel_post',
+          'edited_channel_post',
+          'my_chat_member',
+          'callback_query',
+        ],
+      },
       // 显式给出，免得适配器去读 TELEGRAM_* 环境变量：白名单由前端自己判断
       allowedUserIds: [],
       mentionOnReply: false,
@@ -265,6 +281,34 @@ export async function startTelegram({
     ...(commands ? { commands } : {}),
   });
 
+  // 管理成员和确认按钮（ADR-0048）
+  const members = createMembers({
+    api: {
+      ask: (target, text, buttons, replyTo) =>
+        adapter.postTextMessage(
+          threadId(target),
+          text,
+          undefined,
+          replyTo === undefined ? undefined : String(replyTo),
+          { linkPreview: false, buttons },
+        ),
+      editText: (chatId, messageId, text) => adapter.editText(chatId, messageId, text),
+      answer: (queryId, text) => adapter.answerCallback(queryId, text),
+      member: (chatId, uid) => adapter.chatMember(chatId, uid),
+      ban: (chatId, uid, until) => adapter.banMember(chatId, uid, until),
+      unban: (chatId, uid) => adapter.unbanMember(chatId, uid),
+      restrict: (chatId, uid, permissions, until) =>
+        adapter.restrictMember(chatId, uid, permissions, until),
+    },
+    inReply: bot.inReply,
+    botId: () => adapter.botUserId,
+    settings: config.settings,
+    logger,
+    redact,
+    ...(membersClock ? { clock: membersClock } : {}),
+  });
+  adapter.onCallbackQuery = members.clicked;
+
   // 不订阅任何线程：私聊进 onDirectMessage，@bot 进 onNewMention，其余进不带模式的
   // onNewMessage，每条消息恰好到其中一个。/命令 由适配器单独派发（开头是 bot_command 实体、没有
   // @ 或 @ 的是本 bot 时只走 onSlashCommand，不再进上面三个），同样交给 handle：内置的指令
@@ -321,8 +365,13 @@ export async function startTelegram({
     .then(() => lateImages.start());
 
   return {
-    bot,
+    bot: { ...bot, manageMember: members.manage },
     adapter,
+    /**
+     * 确认按钮不再收点击，等着点的丢掉，正在执行的做完（ADR-0048）。结果要写进会话，核心服务退出时在关会话之前先调它；
+     * stop() 里也会调
+     */
+    closeMembers: members.close,
     /** 离线积压处理完、其余会话也已打开（测试用） */
     caughtUp,
     /** 启动时的那一轮指令菜单登记完（成功或失败都算，测试用） */
@@ -340,7 +389,7 @@ export async function startTelegram({
     },
     async stop(): Promise<void> {
       unwatch?.();
-      await Promise.all([menus.stop(), lateImages.stop()]);
+      await Promise.all([menus.stop(), lateImages.stop(), members.close()]);
       await chat.shutdown();
       await bot.close();
       // 回复都收尾了：关掉连接池（还在路上的以出错结束）

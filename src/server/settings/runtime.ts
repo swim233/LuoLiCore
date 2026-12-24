@@ -53,11 +53,11 @@ function disabledOf(
  */
 export function replyToolsFrom(
   settings: Pick<Settings, 'values'>,
-  toolsOf: (platform?: string) => ReplyTools,
+  toolsOf: (conversation?: ConversationPlace) => ReplyTools,
   unavailable: UnavailableTools = () => [],
 ): (conversation?: ConversationPlace) => ReplyTools & { disabledTools: readonly string[] } {
   return (conversation) => {
-    const reply = toolsOf(conversation?.platform);
+    const reply = toolsOf(conversation);
     const withheld = unavailable(conversation);
     return { ...reply, disabledTools: disabledOf(settings.values(), reply.disabled, withheld) };
   };
@@ -218,7 +218,7 @@ export type ReplyTools = {
 export function conversationSource(
   settings: Pick<Settings, 'values' | 'modelSources'>,
   modelOf: ModelOf,
-  toolsOf: (platform?: string) => ReplyTools,
+  toolsOf: (conversation?: ConversationPlace) => ReplyTools,
   uploadsOf: UploadsOf = () => undefined,
   unavailable?: UnavailableTools,
 ): (conversation?: ConversationPlace) => ConversationSettings {

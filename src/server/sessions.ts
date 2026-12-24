@@ -65,9 +65,9 @@ export type SessionOptions = {
 
 /**
  * 会话管理里回复的参数：核心的那些，加上 tasks（任务到点触发的回复：是哪几个任务）。tasks 不交给核心，
- * 只交给旁听者
+ * 只交给旁听者；核心只知道有没有（eventTriggered，由这里照 tasks 给）
  */
-export type SessionReplyOptions = Omit<ReplyOptions, 'onHistoryRead'> & {
+export type SessionReplyOptions = Omit<ReplyOptions, 'onHistoryRead' | 'eventTriggered'> & {
   tasks?: readonly LiveTask[];
   /** 这次回复结束时调用一次，在流结束之前（见 ReplyReach）。不要抛错 */
   onEnd?: (reach: ReplyReach | undefined) => void;
@@ -278,6 +278,7 @@ export function createSessions(options: SessionOptions) {
     let said = false;
     const source = core.reply({
       ...replyOptions,
+      ...(tasks && tasks.length > 0 ? { eventTriggered: true as const } : {}),
       onHistoryRead: (own) => (seq = own),
       ...(decide ? { discard: endsWithMarker } : {}),
       ...(toolUsage ? { toolUsage } : {}),

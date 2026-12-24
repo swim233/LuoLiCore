@@ -310,6 +310,8 @@ export type ReplyOptions = {
    * 在这次回复里给原图（见 caption-view.ts）
    */
   triggers?: readonly Trigger[];
+  /** 除了 triggers，还有事件引起了这次回复：原样交给工具（ctx.eventTriggered） */
+  eventTriggered?: true;
   /**
    * 这次回复要不要丢掉：回复正常完成时，拿最后一步的文字（这一步的各段文字用换行连起来）问一次，
    * 返回 true 时这条回复不写入历史（连同前面几步说的话、调过的工具），流的 finish 段的
@@ -1641,6 +1643,7 @@ export function createConversation({
     reply({
       abortSignal,
       triggers = [],
+      eventTriggered,
       discard,
       prepare,
       toolUsage: spentBefore,
@@ -1924,6 +1927,7 @@ export function createConversation({
                 conversation: { id: conversationId, title },
                 replyId,
                 triggers: toolTriggers,
+                ...(eventTriggered ? { eventTriggered } : {}),
                 ...(removedTools.length > 0 ? { removedTools } : {}),
                 reportUsage: (usage) => (toolUsage = sumUsage(toolUsage, usage)),
                 stepCalls: counted.calls(),

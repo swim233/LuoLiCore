@@ -89,11 +89,12 @@ async function run(tools: readonly InstalledTool[], name: string, input: Record<
 }
 
 describe('装配插件与工具（照工具箱的拼法：工具目录加工具箱，不经插件的宿主）', () => {
-  it('插件清单（没配和风天气，没有高德、Exa 的 key）：工具是 fetch 加任务的四个；和风天气、高德地图、在线搜索不装，各提示一行（缺的是凭据的名字）', () => {
+  it('插件清单（没配和风天气，没有高德、Exa 的 key）：工具是 fetch、管理成员加任务的四个；和风天气、高德地图、在线搜索不装，各提示一行（缺的是凭据的名字）', () => {
     const { names, entries, lines } = assembleTools(plugins);
 
     expect(names).toEqual([
       'fetch',
+      'manage_member',
       ...taskToolNames,
       ...memoryToolNames,
       ...historyToolNames,
@@ -123,6 +124,7 @@ describe('装配插件与工具（照工具箱的拼法：工具目录加工具�
         fields: {
           tools: [
             'fetch',
+            'manage_member',
             ...taskToolNames,
             ...memoryToolNames,
             ...historyToolNames,
@@ -136,13 +138,14 @@ describe('装配插件与工具（照工具箱的拼法：工具目录加工具�
     ]);
   });
 
-  it('插件清单（.env 里照旧写私钥文件的路径）：装上 qweather；工具是 fetch、读文档与调服务、任务的四个、试跑监听、查动态', () => {
+  it('插件清单（.env 里照旧写私钥文件的路径）：装上 qweather；工具是 fetch、管理成员、读文档与调服务、任务的四个、试跑监听、查动态', () => {
     const env = { ...qweatherIds, QWEATHER_PRIVATE_KEY_FILE: ed25519().file };
     const { names, services, entries, lines } = assembleTools(plugins, env);
 
     expect(services).toEqual(['qweather']);
     const all = [
       'fetch',
+      'manage_member',
       ...serviceToolNames,
       ...taskToolNames,
       ...monitorToolNames,
@@ -872,8 +875,8 @@ describe('和风天气经服务层调用（本地 HTTP 服务代替和风天气�
 });
 
 describe('工具的组（ADR-0023）', () => {
-  // ADR-0030：插件照插件名排，高德地图（amap）、在线搜索（exa）、抓取网页（fetch）
-  it('仓库里的插件：高德地图、在线搜索、抓取网页（插件声明的名称、简介）在前，然后是外部服务、任务、监听、记忆；组里照发给模型的次序', () => {
+  // ADR-0030：插件照插件名排，高德地图（amap）、在线搜索（exa）、抓取网页（fetch）、Telegram 操作（telegram）
+  it('仓库里的插件：高德地图、在线搜索、抓取网页、Telegram 操作（插件声明的名称、简介）在前，然后是外部服务、任务、监听、记忆；组里照发给模型的次序', () => {
     const { catalog } = assembleTools(plugins);
 
     expect(catalog!.groups).toEqual([
@@ -897,6 +900,13 @@ describe('工具的组（ADR-0023）', () => {
         desc: '读取网页、GitHub 与维基百科的内容，转换为 Markdown。',
         plugin: 'fetch',
         tools: ['fetch'],
+      },
+      {
+        id: 'telegram',
+        title: 'Telegram 操作',
+        desc: '由所有者在群里要求时，封禁、移出、禁言成员。',
+        plugin: 'telegram',
+        tools: ['manage_member'],
       },
       {
         id: 'services',

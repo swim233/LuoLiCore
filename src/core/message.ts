@@ -20,6 +20,8 @@ export type Trigger = {
   readonly author: Readonly<Author>;
   readonly messageId: string;
   readonly platformMessageId?: string;
+  /** 这一条是转发来的：里面的字不是发的人自己写的 */
+  readonly forwarded?: true;
 };
 
 /**

@@ -42,7 +42,12 @@ import { openFeedsDb, type FeedsDb } from './feeds-db.js';
 import { createMemoryMerging, mergeNotifier, startMemoryMergeSchedule } from './memories/merge.js';
 import { startBackupPruning } from './memories/prune.js';
 import { createMemoryService } from './memories/service.js';
-import { followMemoryOwner, joinMemoriesAtStart, memorySharing } from './memories/shared.js';
+import {
+  followMemoryOwner,
+  joinMemoriesAtStart,
+  memorySharing,
+  type ConversationPlace,
+} from './memories/shared.js';
 import { observeStorage } from './observed-storage.js';
 import { createViewedImages, type OriginalImageDeps } from './original-image.js';
 import { createEmbed, createEmbeddingTest, embeddingConfigOf } from './history/embedding.js';
@@ -842,7 +847,8 @@ const memoryMerging = createMemoryMerging({
   notify: mergeNotifier(events),
   enabled: () => settings.values().LUOLI_MEMORY,
 });
-const toolsForReply = (platform?: string) => toolkit.toolbox().forReply(platform);
+const toolsForReply = (conversation?: ConversationPlace) =>
+  toolkit.toolbox().forReply(conversation);
 // 不管开关都不给的：search.db 打不开时检索、读取历史消息；位置的几个工具只在用户自己的会话里给
 const unavailableTools: UnavailableTools = (conversation) => [
   ...(history ? [] : historyToolNames),
@@ -1194,11 +1200,18 @@ const stop = async (exitCode = 0) => {
   host.extensions.close();
   // 后台执行的 worker 中止，下次启动时说作废；不再写它们的事件
   workers.close();
+  // 群里的确认按钮不再收点击；已经点了、正在执行的做完，结果要写进会话，所以在下面关会话之前等它
+  const membersClosed = telegram?.closeMembers();
   // 先停掉定时器和监听的引擎：不再有新的到点、新的检查（进行中的请求中止，正在处理的那次做完）；
   // feeds.db、search.db 在后面关
   await taskService.stop();
   // 不再清留底（正在清的那一次做完）；不再定时合并往事，进行中的合并（定时的、手动的）中止
-  await Promise.all([backupPruning.stop(), mergeSchedule.stop(), memoryMerging.close()]);
+  await Promise.all([
+    backupPruning.stop(),
+    mergeSchedule.stop(),
+    memoryMerging.close(),
+    membersClosed,
+  ]);
   // 不再接新连接；开着的连接留到最后，期间面板还连着
   web?.listener.stopListening();
   // 网页会话不再接新消息，排队的补回复取消

@@ -35,6 +35,8 @@ export type PluginDeclaration = {
   readonly probes: readonly ToolProbe[];
   /** 插件的工具每天的上限（ADR-0023）；没有时是空的 */
   readonly quotas: readonly PluginQuota[];
+  /** 只在 Telegram 的群里给的工具（名字，ADR-0048）；没有时是空的 */
+  readonly telegramGroupOnly: readonly string[];
 };
 
 /**
@@ -124,6 +126,7 @@ export function declarePlugin({
   settings = [],
   probes = [],
   quotas = [],
+  telegramGroupOnly = [],
 }: {
   /** 插件名：小写字母、数字、下划线，以字母开头，不重复 */
   name: string;
@@ -143,6 +146,8 @@ export function declarePlugin({
   probes?: readonly ToolProbe[];
   /** 插件的工具每天的上限：每项写工具名、上限是哪一项设置、名称（见 PluginQuota） */
   quotas?: readonly PluginQuota[];
+  /** 只在 Telegram 的群里给的工具（名字） */
+  telegramGroupOnly?: readonly string[];
 }): PluginDeclaration {
   return {
     name,
@@ -154,5 +159,6 @@ export function declarePlugin({
     settings: settings.map((setting) => ({ ...setting })),
     probes: probes.map((probe) => ({ ...probe })),
     quotas: quotas.map((quota) => ({ ...quota })),
+    telegramGroupOnly: [...telegramGroupOnly],
   };
 }

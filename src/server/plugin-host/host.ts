@@ -127,6 +127,8 @@ type ToolRecord = {
   /** 交给工具箱的那一份：execute 包了一层（记进行中的调用；撤掉以后转给同名的新的那一份） */
   definition: ToolDefinition;
   probe?: ToolProbeRun;
+  /** 只在 Telegram 的群里给 */
+  telegramGroupOnly: boolean;
   live: boolean;
   inflight: number;
   idle: Array<() => void>;
@@ -407,6 +409,9 @@ export function createPluginHost({
         record.probe ? [{ tool: record.definition.name, run: record.probe }] : [],
       ),
       quotas: own(quotas).map(({ tool, setting, title }) => ({ tool, setting, title })),
+      telegramGroupOnly: ownTools
+        .filter((record) => record.telegramGroupOnly)
+        .map((record) => record.definition.name),
     });
   }
 
@@ -465,7 +470,10 @@ export function createPluginHost({
     constructor(ctx: Context) {
       super(ctx, 'tools');
     }
-    register(tool: ToolDefinition, options: { probe?: ToolProbeRun } = {}): () => void {
+    register(
+      tool: ToolDefinition,
+      options: { probe?: ToolProbeRun; telegramGroupOnly?: boolean } = {},
+    ): () => void {
       const caller = this.ctx;
       const install = installOf(caller);
       if (coreToolNames.includes(tool.name)) {
@@ -485,6 +493,7 @@ export function createPluginHost({
         install,
         definition: tool,
         ...(options.probe ? { probe: options.probe } : {}),
+        telegramGroupOnly: options.telegramGroupOnly === true,
         live: true,
         inflight: 0,
         idle: [],
@@ -656,7 +665,14 @@ export function createPluginHost({
         throw new Error('仅插件可以调用核心服务的模块');
       }
       // 卸载、重新加载时等着做完的调用照常能用模块：按 cordis 真的撤掉它算，不按卸载开始算
-      return { plugin: install.plugin, inject: install.inject, alive: () => !install.disposed };
+      const { config } = install;
+      return {
+        plugin: install.plugin,
+        inject: install.inject,
+        alive: () => !install.disposed,
+        // 按新的配置重新安装时用的还是这一条记录，换的是配置
+        installed: () => alive(install) && install.config === config,
+      };
     },
     ...(core ? { core } : {}),
     telegram,

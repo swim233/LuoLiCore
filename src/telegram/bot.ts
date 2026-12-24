@@ -1905,6 +1905,8 @@ export function createTelegramBot({
               author: input.author,
               messageId: message.id,
               platformMessageId: input.platformMessageId,
+              // 来源认不认得出都算转发
+              ...(raws.some((r) => r.forward_origin !== undefined) ? { forwarded: true } : {}),
             },
           },
         );
@@ -1947,6 +1949,24 @@ export function createTelegramBot({
         return groups.map(() => ({ sent: true }));
       }
       return state.enqueue(() => sendGroups(state, round.activity, groups, caption, signal));
+    },
+
+    /**
+     * 在这个会话正在进行的那次回复的发送队列里做一件事（发确认按钮，ADR-0048）：和发文件一样，这次工具调用之前的话先
+     * 发出去。发的东西不算这次回复发的（不进 recordSent）。开始做之前被中止时抛出中止的原因
+     */
+    async inReply<T>(
+      conversationId: string,
+      { toolCallId, signal }: { toolCallId?: string; signal: AbortSignal },
+      task: (target: ChatTarget, quote: number | undefined) => Promise<T>,
+    ): Promise<T> {
+      const state = byConversation.get(conversationId)?.round?.current;
+      if (!state) throw new Error(`会话 ${conversationId} 此刻没有进行中的回复`);
+      if (toolCallId !== undefined) await reached(state, toolCallId, signal);
+      return state.enqueue(async () => {
+        signal.throwIfAborted();
+        return task(state.target, state.quote);
+      });
     },
 
     /**

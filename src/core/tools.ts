@@ -53,6 +53,11 @@ export type ToolContext<ENV extends string = string> = {
    */
   triggers: readonly Trigger[];
   /**
+   * 除了上面的触发者，还有不是人说的事件引起了这次回复（任务到点、监听查到东西等）。核心不认识是什么事件，由调用方说
+   * （ReplyOptions 的 eventTriggered）。只听某个人的工具据此知道这次回复不全是那个人引起的
+   */
+  eventTriggered?: true;
+  /**
    * 回复前问到的要求（ReplyPreparation 的 removeTools，如插件的钩子）里这一次不带的工具，只有名字。另给别的请求配
    * 工具的工具（派 worker 的）照样去掉它们。只有回复里有，没有去掉的时候没有
    */
@@ -435,6 +440,7 @@ export async function runTool(
     conversation,
     replyId,
     triggers,
+    eventTriggered,
     removedTools,
     reportUsage,
     stepCalls,
@@ -456,6 +462,7 @@ export async function runTool(
     conversation: ToolContext['conversation'];
     replyId: ToolContext['replyId'];
     triggers: ToolContext['triggers'];
+    eventTriggered?: ToolContext['eventTriggered'];
     removedTools?: ToolContext['removedTools'];
     reportUsage?: ToolContext['reportUsage'];
     stepCalls?: ToolContext['stepCalls'];
@@ -536,6 +543,7 @@ export async function runTool(
     purpose,
     ...(workerId === undefined ? {} : { workerId }),
     triggers,
+    ...(eventTriggered ? { eventTriggered } : {}),
     ...(removedTools ? { removedTools } : {}),
     ...(reportUsage ? { reportUsage } : {}),
     ...(stepCalls ? { stepCalls } : {}),

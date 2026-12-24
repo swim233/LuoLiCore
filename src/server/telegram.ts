@@ -69,6 +69,7 @@ export async function startTelegramFrontend({
   | 'signal'
   | 'onStartRetry'
   | 'redact'
+  | 'membersClock'
 >) {
   let started = false;
   const announce = () => events?.broadcast('status', status.status());

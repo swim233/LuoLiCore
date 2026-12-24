@@ -7,6 +7,7 @@ import {
   type Storage,
   type StoredMessage,
   type Task,
+  type ToolContext,
 } from '../../core/index.js';
 import { createRequester as createSafeRequester, type Requester } from '../../net/index.js';
 import type {
@@ -17,6 +18,7 @@ import type {
   CoreSettingValue,
   FeedsModule,
   HttpModule,
+  ManageMemberInput,
   MemoriesModule,
   ModuleResult,
   PluginMemory,
@@ -35,6 +37,8 @@ import type { Settings } from '../settings/settings.js';
 import { describeSchedule } from '../tasks/schedule.js';
 import { creatorOf, maxPluginEventChars, type TaskService } from '../tasks/service.js';
 import type { PluginSendFailure } from '../../telegram/bot.js';
+import type { MemberOutcome, MemberRequest } from '../../telegram/members.js';
+import { ownerRequestTexts, refuseUnlessOwner } from './owner-request.js';
 
 // 挂到 ctx 上的核心服务模块（ADR-0030）：八个模块各包一层薄的接口，底下调现有的模块（存储、任务服务、记忆的服务、
 // 设置、安全请求、Telegram 前端），规矩照旧。这里只管：认是哪个插件（inject 里要写了模块名、插件还装着）、把结果
@@ -68,7 +72,9 @@ export type CoreAccess = {
   webTitle?: (conversationId: string) => string | undefined;
 };
 
-/** Telegram 前端给插件用的几样（见 bot.ts 的 post、editText、remove）；post 的 plain 只给登录通知用 */
+/**
+ * Telegram 前端给插件用的几样（见 bot.ts 的 post、editText、remove，members.ts 的 manage）；post 的 plain 只给登录通知用
+ */
 export type TelegramAccess = {
   post(
     chatId: string,
@@ -85,10 +91,20 @@ export type TelegramAccess = {
     chatId: string,
     messageId: number,
   ): Promise<{ ok: true } | { ok: false; reason: PluginSendFailure }>;
+  /** 管理一名成员；调用之前先看过是 owner 要求的（refuseUnlessOwner） */
+  manageMember(request: MemberRequest): Promise<MemberOutcome>;
 };
 
-/** 调用方是哪个插件：名字、inject 里写了什么、此刻还装着没有 */
-export type ModuleCaller = { plugin: string; inject: readonly string[]; alive: () => boolean };
+/**
+ * 调用方是哪个插件：名字、inject 里写了什么、此刻还能不能用模块（alive），调用时的那一次安装还算不算数（installed：开始卸载、
+ * 重新安装过就不算了）
+ */
+export type ModuleCaller = {
+  plugin: string;
+  inject: readonly string[];
+  alive: () => boolean;
+  installed: () => boolean;
+};
 
 export type CoreModulesDeps = {
   /** 调用方的 ctx 属于哪个插件；不是插件时抛错 */
@@ -424,6 +440,7 @@ export function registerCoreModules(root: Context, deps: CoreModulesDeps): void 
     }
   }
 
+  const memberActions: readonly string[] = ['ban', 'kick', 'mute', 'unban', 'unmute'];
   const taskKinds: readonly string[] = ['once', 'daily', 'weekdays', 'weekly', 'monthly'];
 
   class TasksService extends Service implements TasksModule {
@@ -752,6 +769,95 @@ export function registerCoreModules(root: Context, deps: CoreModulesDeps): void 
       if (!result.ok) return done(failed(telegramFailure(result.reason, '消息删除失败')));
       sentByPlugin.get(plugin)?.delete(key);
       return done({ ok: true });
+    }
+    async manageMember(
+      context: ToolContext,
+      input: ManageMemberInput,
+    ): Promise<ModuleResult<{ text: string }>> {
+      const { plugin, installed } = use(this.ctx, 'telegram');
+      const wrong = wrongArg([
+        ['context', isObject(context), 'object'],
+        ['input', isObject(input), 'object'],
+        ['uid', isString(input?.uid), 'string'],
+        ['minutes', optional(input?.minutes, isPositive), 'positive'],
+      ]);
+      if (wrong) return failed(wrong);
+      const { action, uid } = input;
+      if (!memberActions.includes(action)) {
+        return failed(`action 须为 ${memberActions.join('、')} 之一`);
+      }
+      // 别的操作没有时长
+      const minutes = action === 'ban' || action === 'mute' ? input.minutes : undefined;
+      const conversationId = context.conversation.id ?? '';
+      const place = await overviewOf(conversationId);
+      const chatId = place?.platformConversationId;
+      // 写法不一样的同一个 id（如前面带 0）先变成一样的，后面才比得出是不是 owner、是不是她自己
+      const target = /^\d+$/.test(uid) && isPositive(Number(uid)) ? String(Number(uid)) : undefined;
+      const refused = (reason: string, error: string) => {
+        logger.info(
+          {
+            plugin,
+            action,
+            conversationId,
+            ...(chatId === undefined ? {} : { chatId }),
+            ...(target === undefined ? {} : { uid: target }),
+            ...(minutes === undefined ? {} : { minutes }),
+            reason,
+          },
+          'telegram.member_refused',
+        );
+        return failed(error);
+      };
+      const owner = settings().values().LUOLI_TELEGRAM_OWNER;
+      const refusal = refuseUnlessOwner({ owner, place, context });
+      if (refusal || owner === undefined || chatId === undefined) {
+        const reason = refusal ?? 'not-owner';
+        return refused(reason, ownerRequestTexts[reason]);
+      }
+      if (target === undefined) return refused('bad-uid', `uid ${mustBe.positive}`);
+      const bot = deps.telegram();
+      if (!bot) return refused('not-started', 'Telegram 未启动');
+      const outcome = await bot.manageMember({
+        conversationId,
+        chatId,
+        action,
+        uid: target,
+        ...(minutes === undefined ? {} : { minutes }),
+        requester: owner,
+        ...(context.toolCallId === undefined ? {} : { toolCallId: context.toolCallId }),
+        signal: context.abortSignal,
+        installed,
+        record: (text) => recordEvent(plugin, conversationId, text),
+      });
+      if (outcome.ok) return { ok: true, text: outcome.text };
+      switch (outcome.reason) {
+        case 'closing':
+        case 'not-allowed':
+          return refused(outcome.reason, telegramFailure(outcome.reason, ''));
+        case 'not-owner':
+          return refused(outcome.reason, ownerRequestTexts['not-owner']);
+        default:
+          return refused(outcome.reason, outcome.error);
+      }
+    }
+  }
+
+  /** 替插件往会话里写一条事件，不叫她说话；写不进去只记日志 */
+  async function recordEvent(plugin: string, conversationId: string, text: string): Promise<void> {
+    try {
+      const { tasks } = await core();
+      const result = await tasks.pluginEvent({ conversationId, plugin, text, reply: false });
+      if (!result.ok) {
+        logger.warn(
+          { plugin, conversationId, error: result.error },
+          'telegram.member_event_failed',
+        );
+      }
+    } catch (error) {
+      logger.error(
+        { plugin, conversationId, error: String(error) },
+        'telegram.member_event_failed',
+      );
     }
   }
 

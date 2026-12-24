@@ -507,6 +507,18 @@ describe.concurrent('后面那条还没拉到：拉取成功一次再回复', ()
       expect(logged(entries, 'telegram.round_held').map((e) => e.fields.result)).toEqual([
         'arrived',
       ]);
+      // 取积压的（0）、长轮询的（30）、确认的（1）、没成又重试的，每一次都写明要哪几种更新
+      expect(api.polls.map(({ timeout }) => timeout)).toEqual(expect.arrayContaining([0, 1, 30]));
+      for (const poll of api.polls) {
+        expect(poll.allowed_updates).toEqual([
+          'message',
+          'edited_message',
+          'channel_post',
+          'edited_channel_post',
+          'my_chat_member',
+          'callback_query',
+        ]);
+      }
     },
   );
 

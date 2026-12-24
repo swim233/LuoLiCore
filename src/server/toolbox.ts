@@ -8,6 +8,7 @@ import {
 } from '../core/index.js';
 import type { ServiceDefinition } from '../plugin-api.js';
 import type { PluginDeclaration } from './plugin-host/declaration.js';
+import { isTelegramGroup } from './plugin-host/owner-request.js';
 import type { Env } from '../shared/config.js';
 import { setupTools } from '../shared/tools.js';
 import {
@@ -26,6 +27,7 @@ import {
 import { createLocationTools, locationToolNames, type LocationToolDeps } from './location/tool.js';
 import { memoryToolNames } from './memories/rules.js';
 import type { MemoryService } from './memories/service.js';
+import type { ConversationPlace } from './memories/shared.js';
 import { createMemoryTools } from './memories/tools.js';
 import { createMonitorDoc, monitorDocClash, type MonitorDoc } from './monitors/docs.js';
 import {
@@ -141,6 +143,10 @@ export type ToolCatalog = {
   readonly sharedMemoryTools: readonly ToolDefinition[];
   /** 这个平台的会话发不发得了文件；不知道平台时算发不了 */
   canSendTo(platform: string | undefined): boolean;
+  /**
+   * 只在 Telegram 的群里给的插件工具（注册时写明的，ADR-0048）。worker 的工具清单不带是哪个会话，所以它永远没有这些
+   */
+  readonly telegramGroupOnly: ReadonlySet<string>;
   /** 只有 worker 有的（两个保存文件的）：不在上面的清单里，没有开关；认显示名、摘要用，也不许插件的工具和它们重名 */
   readonly workerTools: readonly InstalledTool[];
 };
@@ -355,6 +361,7 @@ export function createToolCatalog({
       ],
       sharedMemoryTools: createMemoryTools(memories, { sharedMemory: true }),
       canSendTo: (platform) => canSendTo(sendFiles().deliveries, platform),
+      telegramGroupOnly: new Set(plugins.flatMap((plugin) => plugin.telegramGroupOnly)),
       workerTools: workerTools.map((definition) => ({ definition, env: {} })),
     },
   };
@@ -401,12 +408,13 @@ function groupsOf(
 export type ToolBox = {
   /**
    * 这次回复、摘要用的工具（经设置来源交给核心）：tools 是此刻装上的工具，「测试监听」的开关关着时是任务工具
-   * 不带监听部分、没有试跑监听的那一份；disabled 是开关关着的工具（照 catalog 的次序），核心把它们去掉。
+   * 不带监听部分、没有试跑监听的那一份；disabled 是开关关着的工具（照 catalog 的次序），连同只在 Telegram 的群里给、
+   * 这个会话不是的，核心把它们去掉。
    * 插件的工具挂着设置项此刻的值和每天的计数（给了 extras 时）。arrange 把它换成她自己的那一份（核心的 arrangeTools）：
-   * 用合并后的那份记忆的会话换记忆的三个工具，能分派 worker 时换几个（见 worker/arrange.ts）；worker 用 tools。platform
-   * 是会话所在的平台，只有 arrange 看它
+   * 用合并后的那份记忆的会话换记忆的三个工具，能分派 worker 时换几个（见 worker/arrange.ts）；worker 用 tools。
+   * conversation 是会话在哪里；不知道时（worker）不给，照哪里都不是处理
    */
-  forReply(platform?: string): {
+  forReply(conversation?: ConversationPlace): {
     tools: readonly InstalledTool[];
     disabled: readonly string[];
     arrange: NonNullable<ConversationSettings['arrangeTools']>;
@@ -766,18 +774,21 @@ export function createToolBox({
   return {
     ok: true,
     toolbox: {
-      forReply: (platform) => {
+      forReply: (conversation) => {
+        const group = isTelegramGroup(conversation);
         const unmonitored = !toolEnabled(tryMonitorName) && plain;
         const tools = unmonitored || current;
         return {
           // 插件的工具挂上设置项此刻的值：这次回复从头到尾用这一份
           tools: extras ? extras.attach(tools) : tools,
-          disabled: catalog.entries.flatMap(({ name }) => (toolEnabled(name) ? [] : [name])),
+          disabled: catalog.entries.flatMap(({ name }) =>
+            toolEnabled(name) && (group || !catalog.telegramGroupOnly.has(name)) ? [] : [name],
+          ),
           arrange: (offered, { sharedMemory }) =>
             arrangeForDispatch(
               sharedMemory ? offered.map(withSharedMemory) : offered,
               dispatched[unmonitored ? 'unmonitored' : 'monitored'],
-              () => catalog.canSendTo(platform),
+              () => catalog.canSendTo(conversation?.platform),
             ),
         };
       },

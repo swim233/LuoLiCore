@@ -6,18 +6,26 @@
 // 提供的几样的类型（文末）；这个文件只引这两处和 cordis 的类型，不引前端、服务的代码。插件的测试另有
 // src/plugin-test-api.ts
 import type {} from 'cordis';
-import type { Logger, ToolDefinition, ToolQuota, ToolSettingValue } from './core/index.js';
+import type {
+  Logger,
+  ToolContext,
+  ToolDefinition,
+  ToolQuota,
+  ToolSettingValue,
+} from './core/index.js';
 import type { Requester } from './net/index.js';
 
 export {
   defineTool,
   describeImage,
+  durationText,
   imageSize,
   isSupportedImage,
   TextAndImages,
   ToolError,
   type Logger,
   type NewFile,
+  type ToolContext,
   type ToolDefinition,
   type ToolQuota,
   type ToolSettingValue,
@@ -206,9 +214,13 @@ export interface ToolRegistry {
   /**
    * 注册一个工具（defineTool 的结果）。工具名不可与核心服务的工具、别的插件的工具重名；env 里的凭据须是本插件
    * Config 里的字符串项。发给模型时插件之间照插件名排，插件里照注册的先后。probe 是测试凭据的办法。
+   * telegramGroupOnly 为 true 时只有 Telegram 的群会话有这个工具，别的会话和 worker 都没有。
    * 不合规时抛错，这个插件安装失败。返回撤销的函数（卸载时自动撤销）
    */
-  register(tool: ToolDefinition, options?: { probe?: ToolProbeRun }): () => void;
+  register(
+    tool: ToolDefinition,
+    options?: { probe?: ToolProbeRun; telegramGroupOnly?: boolean },
+  ): () => void;
 }
 
 /** ctx.services：注册外部服务（defineService 的结果） */
@@ -476,7 +488,14 @@ export interface HttpModule {
   requester(): Requester;
 }
 
-/** ctx.telegram：经 bot 往白名单里的群、私聊发消息。发出的消息不进历史，她看不到 */
+/** 管理一名成员：做什么、对谁（Telegram 的用户 id）、多久（分钟，仅 ban、mute；未填写时为永久） */
+export type ManageMemberInput = {
+  action: 'ban' | 'kick' | 'mute' | 'unban' | 'unmute';
+  uid: string;
+  minutes?: number | undefined;
+};
+
+/** ctx.telegram：经 bot 往白名单里的群、私聊发消息，管理成员。发出的消息不进历史，她看不到 */
 export interface TelegramModule {
   /**
    * 发一段文字，排版同她的回复（富文本的开关照旧，长的分成几条）；replyTo 是这个聊天里要回复（引用）的那条
@@ -491,6 +510,15 @@ export interface TelegramModule {
   edit(chatId: string | number, messageId: number, text: string): Promise<ModuleResult>;
   /** 删掉本插件经 send 发出的一条消息。仅本次启动后发出的 */
   delete(chatId: string | number, messageId: number): Promise<ModuleResult>;
+  /**
+   * 照这次回复的请求，在会话所在的群里管理一名成员（ADR-0048）。context 是工具执行时拿到的那一份：是不是 owner 要求的、
+   * 是哪个群都从它看。ban、kick、mute 只发出带按钮的确认消息就返回，点击以后执行，结果作为本插件的事件写进会话；
+   * unban、unmute 当场执行。text、error 是给模型看的字
+   */
+  manageMember(
+    context: ToolContext,
+    input: ManageMemberInput,
+  ): Promise<ModuleResult<{ text: string }>>;
 }
 
 // ─── 回复前后的钩子、事件、定时器（ADR-0030）──────────────────────────────────────────

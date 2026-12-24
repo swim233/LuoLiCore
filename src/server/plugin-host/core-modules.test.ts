@@ -5,11 +5,18 @@ import type { TelegramChat } from '@chat-adapter/telegram';
 import { MockLanguageModelV4 } from 'ai/test';
 import type { Context } from 'cordis';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { silentLogger, type Message, type StickerMark } from '../../core/index.js';
+import { z } from 'zod';
+import {
+  silentLogger,
+  type Message,
+  type StickerMark,
+  type ToolContext,
+} from '../../core/index.js';
 import { FetchError, type Requester } from '../../net/index.js';
 import { closeAll, serve } from '../../net/test-server.js';
 import { startFakeTelegram } from '../../telegram/fake-api.js';
 import type { TelegramSettings } from '../../telegram/config.js';
+import type { MemberRequest } from '../../telegram/members.js';
 import { layerFor } from '../monitors/test-monitors.js';
 import { createTaskService } from '../tasks/service.js';
 import { addSource, orderSources, patchSource } from '../settings/model-sources.js';
@@ -106,6 +113,7 @@ async function setup({
   telegram,
   createRequester,
   monitors,
+  config,
   onApply,
   data = false,
 }: {
@@ -115,6 +123,8 @@ async function setup({
   telegram?: () => TelegramAccess | undefined;
   createRequester?: () => Requester;
   monitors?: ReturnType<typeof layerFor>;
+  /** 插件的 Config */
+  config?: z.ZodObject;
   /** apply 里另外做的（如注册指令） */
   onApply?: (ctx: Context) => void;
   /** 放在数据目录（能重新加载），「已安装」打开 */
@@ -135,6 +145,7 @@ async function setup({
   const module = {
     name: 'helper',
     inject,
+    ...(config ? { Config: config } : {}),
     apply(ctx: Context) {
       contexts.push(ctx);
       onApply?.(ctx);
@@ -1167,6 +1178,87 @@ describe('telegram', () => {
     });
     // 不进历史：发过以后这个群也没有会话
     expect(await s.service.storage.listConversations('telegram')).toEqual([]);
+  });
+
+  describe('管理成员（ADR-0048；整条链见 src/server/telegram-members.test.ts）', () => {
+    /** 一次由 owner（11）在群里要求的工具调用；front 收到的要求记在 requests 里 */
+    async function managing(options: Parameters<typeof setup>[0] = {}) {
+      const requests: MemberRequest[] = [];
+      const front = {
+        manageMember: async (request: MemberRequest) => {
+          requests.push(request);
+          return { ok: true, text: '好' };
+        },
+      } as unknown as TelegramAccess;
+      const s = await setup({
+        telegram: () => front,
+        ...options,
+        env: { LUOLI_TELEGRAM_OWNER: '11', ...options.env },
+      });
+      const id = await s.service.storage.createConversation({
+        platform: 'telegram',
+        platformConversationId: String(group.id),
+      });
+      const context: ToolContext = {
+        conversation: { id },
+        replyId: 'r1',
+        toolCallId: 'call-1',
+        purpose: 'reply',
+        triggers: [{ author: { id: '11', name: 'Alice' }, messageId: 'm1' }],
+        abortSignal: new AbortController().signal,
+        logger: silentLogger,
+        env: {},
+      };
+      return { ...s, id, requests, context };
+    }
+
+    it('群从会话来；uid 写成一样的，时长只给封禁、禁言', async () => {
+      const { ctx, id, requests, context } = await managing();
+      const { telegram } = ctx();
+      await telegram.manageMember(context, { action: 'mute', uid: '0022', minutes: 60 });
+      await telegram.manageMember(context, { action: 'kick', uid: '22', minutes: 60 });
+      const common = { conversationId: id, chatId: String(group.id), uid: '22', requester: '11' };
+      expect(requests).toMatchObject([
+        { ...common, action: 'mute', minutes: 60, toolCallId: 'call-1' },
+        { ...common, action: 'kick' },
+      ]);
+      expect(requests[1]).not.toHaveProperty('minutes');
+    });
+
+    it('不是 owner 要求的不交给前端；没启动 Telegram；参数不对', async () => {
+      const s = await managing();
+      const ban = { action: 'ban', uid: '22' } as const;
+      const manage = (context: ToolContext, input: unknown) =>
+        s.ctx().telegram.manageMember(context, input as typeof ban);
+      const failed = (error: string) => ({ ok: false, error });
+      expect(await manage({ ...s.context, triggers: [] }, ban)).toEqual(
+        failed('此操作仅限 owner 要求，未执行'),
+      );
+      expect(await manage(s.context, { ...ban, uid: 22 })).toEqual(failed('uid 须为字符串'));
+      expect(await manage(s.context, { ...ban, uid: '甲' })).toEqual(failed('uid 须为正整数'));
+      expect(await manage(s.context, { ...ban, minutes: 0 })).toEqual(failed('minutes 须为正整数'));
+      expect(await manage(s.context, { ...ban, action: 'promote' })).toEqual(
+        failed('action 须为 ban、kick、mute、unban、unmute 之一'),
+      );
+      expect(s.requests).toEqual([]);
+
+      const offline = await managing({ telegram: () => undefined });
+      expect(await offline.ctx().telegram.manageMember(offline.context, ban)).toEqual(
+        failed('Telegram 未启动'),
+      );
+    });
+
+    it('按新的配置重新安装过，以前交去的要求就不算还装着', async () => {
+      const { ctx, trial, requests, context } = await managing({
+        config: z.object({ HELPER_COUNT: z.int().min(1).max(9).default(1).meta({ title: '数' }) }),
+      });
+      await ctx().telegram.manageMember(context, { action: 'ban', uid: '22' });
+      expect(requests[0]!.installed()).toBe(true);
+      expect((await trial.settings.update({ HELPER_COUNT: 2 })).ok).toBe(true);
+      expect(requests[0]!.installed()).toBe(false);
+      await ctx().telegram.manageMember(context, { action: 'ban', uid: '22' });
+      expect(requests[1]!.installed()).toBe(true);
+    });
   });
 
   it('只能编辑、删除本插件发出的消息', async () => {

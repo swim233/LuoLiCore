@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { TelegramMessage, TelegramUpdate, TelegramUser } from '@chat-adapter/telegram';
+import { createFakeMembers, isSupergroupId, type FakeMember } from './fake-members.js';
 import { richParts, richRejection } from './fake-rich.js';
 import type { MessageEntity } from './footer.js';
 import type { TelegramRaw } from './message.js';
@@ -67,6 +68,8 @@ export type Delivered = {
   method?: string;
   threadId?: number;
   media?: DeliveredMedia[];
+  /** 底下的按钮上的字；编辑时没带按钮就没有了 */
+  buttons?: string[];
 };
 
 /** 让发送失败：状态码与 Telegram 的说明文字 */
@@ -103,9 +106,11 @@ type PhotoSizeIds = {
 };
 
 /**
- * 只实现前端用到的方法：getMe、deleteWebhook、getUpdates（长轮询）、
- * sendMessage、sendRichMessage、sendChatAction、getFile、登记和撤掉指令菜单的 setMyCommands、deleteMyCommands，插件编辑、删除 bot 发过的消息用的 editMessageText（只收纯文本）、deleteMessage，取头像的 getChat、getUserProfilePhotos，发文件的 sendPhoto、sendVideo、
- * sendAudio、sendAnimation、sendDocument、sendMediaGroup（只收 multipart 上传，见 sendMedia），以及文件下载
+ * 只实现前端用到的方法：getMe、deleteWebhook、getUpdates（长轮询，只给 allowed_updates 里的，没写时沿用上一次写的）、
+ * sendMessage、sendRichMessage、sendChatAction、getFile、登记和撤掉指令菜单的 setMyCommands、deleteMyCommands，
+ * 插件编辑、删除 bot 发过的消息用的 editMessageText（只收纯文本）、deleteMessage，取头像的 getChat、
+ * getUserProfilePhotos，管理成员的四个（见 fake-members.ts）、应答点击的 answerCallbackQuery，发文件的 sendPhoto、
+ * sendVideo、sendAudio、sendAnimation、sendDocument、sendMediaGroup（只收 multipart 上传，见 sendMedia），以及文件下载
  * （/file/bot<token>/<路径>）。其他返回 404（真的 Bot API 对不认识的方法也是 404）。
  * 两种发送的引用照真的 Bot API：被引用的消息不在这个聊天里（没发过、被删了）时，
  * 带 allow_sending_without_reply 就不带引用发出，否则 400。
@@ -174,6 +179,18 @@ export async function startFakeTelegram() {
   const chatPhotos = new Map<string, ChatPhotoIds | null>();
   const userPhotos = new Map<string, PhotoSizeIds[] | null>();
   let nextPhoto = 1;
+  // 群里各人的身份（管理成员的几个方法）
+  const members = createFakeMembers(fakeBot.id);
+  // 上一次 getUpdates 写的 allowed_updates；从来没写过时没有
+  let allowedUpdates: ReadonlySet<string> | undefined;
+  // 发过的带按钮的消息：chat id:消息 id → 各个按钮。编辑以后照旧留着：对方的客户端可能还没刷新，照样点得出来
+  const keyboards = new Map<string, Array<{ text: string; callback_data: string }>>();
+  // 点击等着应答的，和应答过的（弹的字，没有时是空应答）
+  const unanswered = new Set<string>();
+  const answers: Array<{ queryId: string; text?: string }> = [];
+  let nextQueryId = 1;
+  // 这些方法的请求照常做完，先不回应，等放行；关闭时都放行
+  const heldAnswers = new Map<string, { gate: Promise<void>; release: () => void }>();
   // 接下来这个方法的请求依次按这里失败
   const callFailures = new Map<string, CallFailure[]>();
 
@@ -211,6 +228,14 @@ export async function startFakeTelegram() {
     }
     const failure = callFailures.get(method)?.shift();
     if (failure) return failCall(response, failure);
+    if (members.has(method)) {
+      const answer = members.handle(method, body);
+      await heldAnswers.get(method)?.gate;
+      if ('failure' in answer) {
+        return fail(response, answer.failure.status, answer.failure.description);
+      }
+      return ok(response, answer.result);
+    }
     switch (method) {
       case 'getMe':
         return ok(response, fakeBot);
@@ -238,6 +263,20 @@ export async function startFakeTelegram() {
           response,
           sizes ? { total_count: 1, photos: [sizes] } : { total_count: 0, photos: [] },
         );
+      }
+      case 'answerCallbackQuery': {
+        const queryId = String(body.callback_query_id);
+        if (!unanswered.delete(queryId)) {
+          return fail(
+            response,
+            400,
+            'Bad Request: query is too old and response timeout expired or query ID is invalid',
+          );
+        }
+        const text = body.text as string | undefined;
+        if ((text ?? '').length > 200) return fail(response, 400, 'Bad Request: MESSAGE_TOO_LONG');
+        answers.push({ queryId, ...(text ? { text } : {}) });
+        return ok(response, true);
       }
       case 'deleteWebhook':
       case 'sendChatAction':
@@ -276,7 +315,7 @@ export async function startFakeTelegram() {
       }
       case 'sendMessage':
         if (sendDelayMs) await new Promise((resolve) => setTimeout(resolve, sendDelayMs));
-        return send(response, 'plain', body);
+        return send(response, 'plain', body, heldAnswers.get(method)?.gate);
       case 'sendRichMessage':
         if (!richSupported) return notFound(response);
         if (sendDelayMs) await new Promise((resolve) => setTimeout(resolve, sendDelayMs));
@@ -296,6 +335,7 @@ export async function startFakeTelegram() {
         if (found) {
           Object.assign(found, plainParts(text, undefined), { kind: 'plain' as const });
           delete found.rich;
+          delete found.buttons;
         }
         edits.push({ chatId, messageId, text });
         return ok(response, {
@@ -345,6 +385,8 @@ export async function startFakeTelegram() {
     response: ServerResponse,
     kind: Delivered['kind'],
     body: Record<string, unknown>,
+    /** 发出以后等它再回应 */
+    held?: Promise<void>,
   ): void {
     const failure = (kind === 'rich' ? richFailures : sendFailures).shift();
     if (failure) return fail(response, failure.status, failure.description);
@@ -374,6 +416,11 @@ export async function startFakeTelegram() {
     if (quoted && replyTo === undefined && !quoted.allow_sending_without_reply) {
       return fail(response, 400, 'Bad Request: message to be replied not found');
     }
+    const markup = body.reply_markup as { inline_keyboard?: unknown } | undefined;
+    const buttons = markup && buttonsOf(markup.inline_keyboard);
+    if (markup && !buttons) return fail(response, 400, 'Bad Request: BUTTON_DATA_INVALID');
+    const threadId =
+      body.message_thread_id === undefined ? undefined : Number(body.message_thread_id);
     const seen = rich ? richParts(rich) : plainParts(String(body.text), entities);
     const sent = {
       message_id: nextMessageId++,
@@ -387,6 +434,7 @@ export async function startFakeTelegram() {
       ...(rich ? { rich_message: rich } : { text: String(body.text) }),
     } as TelegramMessage;
     remember(chatId, sent.message_id);
+    if (buttons) keyboards.set(`${chatId}:${sent.message_id}`, buttons);
     delivered.push({
       kind,
       chatId,
@@ -395,7 +443,10 @@ export async function startFakeTelegram() {
       ...(replyTo === undefined ? {} : { replyTo }),
       ...(rich ? { rich } : {}),
       ...(entities ? { entities } : {}),
+      ...(buttons ? { buttons: buttons.map(({ text }) => text) } : {}),
+      ...(buttons && threadId !== undefined ? { threadId } : {}),
     });
+    if (held) return void held.then(() => ok(response, sent));
     return ok(response, sent);
   }
 
@@ -516,7 +567,13 @@ export async function startFakeTelegram() {
     const offset = Number(body.offset ?? 0);
     // 与真的 Bot API 一样：带上 offset 就算确认了它之前的更新，之后不再返回（重启后也不会）
     updates.splice(0, updates.filter((update) => update.update_id < offset).length);
-    const available = () => updates.filter((update) => update.update_id >= offset);
+    if (Array.isArray(body.allowed_updates)) {
+      allowedUpdates = new Set(body.allowed_updates.map(String));
+    }
+    const wanted = (update: TelegramUpdate) =>
+      !allowedUpdates || Object.keys(update).some((kind) => allowedUpdates!.has(kind));
+    const available = () =>
+      updates.filter((update) => update.update_id >= offset && wanted(update));
     if (available().length === 0) {
       await new Promise<void>((resolve) => {
         const done = () => {
@@ -542,6 +599,87 @@ export async function startFakeTelegram() {
     downloads,
     /** bot 发出、群里看得到的消息，按发出先后（编辑过的是编辑以后的文字） */
     delivered,
+    /** 应答过的点击，按先后：弹给点的人看的字，空应答没有 */
+    answers,
+    /**
+     * 登记群里的一个人（管理成员的几个方法用）：status 是身份，bot 自己是 fakeBot。没登记过的群回 chat not found，没登记过
+     * 的人回 user not found
+     */
+    setMember(
+      chatId: number,
+      user: TelegramUser,
+      status: FakeMember['status'],
+      fields: Record<string, unknown> = {},
+    ) {
+      members.set(chatId, { user, status, ...fields });
+    },
+    /** 一个人此刻的身份（到了时限的封禁、禁言自己解除） */
+    memberOf: (chatId: number, userId: number) => members.get(chatId, userId),
+    /** 之后这个方法（sendMessage、管理成员的四个）的请求照常做完，先不回应，等 releaseAnswers（关闭时也回应） */
+    holdAnswers(method: string) {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      heldAnswers.set(method, { gate, release: () => release() });
+    },
+    releaseAnswers() {
+      for (const held of heldAnswers.values()) held.release();
+      heldAnswers.clear();
+    },
+    /** 封禁、禁言的时限照这个时钟算（毫秒） */
+    useClock: members.useClock,
+    /**
+     * from 点了一条消息底下写着 button 的按钮（编辑以后没有按钮了也点得出来，像对方的客户端还没刷新），返回这次点击的
+     * id。button 是 { data } 时像改过的客户端：什么消息都能点，带的数据随便填。消息的字、底下的按钮（reply_markup）
+     * 照此刻的；inaccessible 时像太久以前的消息，不带内容；sender 是那条消息的发送者，默认是 bot 自己
+     */
+    click(
+      from: TelegramUser,
+      chatId: number,
+      messageId: number,
+      button: string | { data: string },
+      {
+        inaccessible = false,
+        sender = fakeBot,
+      }: { inaccessible?: boolean; sender?: TelegramUser } = {},
+    ): string {
+      const keyboard = keyboards.get(`${chatId}:${messageId}`);
+      const data =
+        typeof button === 'string'
+          ? keyboard?.find(({ text }) => text === button)?.callback_data
+          : button.data;
+      if (data === undefined) throw new Error(`消息 ${messageId} 没有按钮 ${String(button)}`);
+      const queryId = `query-${nextQueryId++}`;
+      unanswered.add(queryId);
+      const chat = {
+        id: chatId,
+        type: isSupergroupId(chatId) ? 'supergroup' : 'group',
+        title: '群',
+      };
+      const shown = delivered.find(
+        (entry) => entry.chatId === String(chatId) && entry.messageId === messageId,
+      );
+      updates.push({
+        update_id: nextUpdateId++,
+        callback_query: {
+          id: queryId,
+          from,
+          chat_instance: String(chatId),
+          data,
+          message: (inaccessible
+            ? { message_id: messageId, chat, date: 0 }
+            : {
+                message_id: messageId,
+                chat,
+                date: Math.floor(Date.now() / 1000),
+                from: sender,
+                text: shown?.text,
+                ...(shown?.buttons ? { reply_markup: { inline_keyboard: [keyboard] } } : {}),
+              }) as TelegramMessage,
+        },
+      });
+      for (const wake of [...waiting]) wake();
+      return queryId;
+    },
     /** 编辑过的消息（editMessageText），按先后 */
     edits,
     /** 删掉的消息（deleteMessage），按先后 */
@@ -746,6 +884,7 @@ export async function startFakeTelegram() {
       for (const wake of [...waiting]) wake();
       for (const hold of fileHolds.values()) hold.release();
       fileHold?.release();
+      for (const held of heldAnswers.values()) held.release();
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
     },
@@ -794,6 +933,18 @@ export function plainParts(
     text: text.slice(0, tail.offset).replace(/\n\n$/, ''),
     footer: text.slice(tail.offset),
   };
+}
+
+/** 一排按钮（inline_keyboard 只收一排）：每个要有字，带的数据是 1 到 64 字节；不合时 undefined */
+function buttonsOf(rows: unknown): Array<{ text: string; callback_data: string }> | undefined {
+  if (!Array.isArray(rows) || rows.length !== 1 || !Array.isArray(rows[0])) return undefined;
+  const row = rows[0] as Array<{ text?: unknown; callback_data?: unknown }>;
+  const valid = row.every(({ text, callback_data: data }) => {
+    if (typeof text !== 'string' || !text || typeof data !== 'string') return false;
+    const bytes = Buffer.byteLength(data);
+    return bytes >= 1 && bytes <= 64;
+  });
+  return valid ? (row as Array<{ text: string; callback_data: string }>) : undefined;
 }
 
 function ok(response: ServerResponse, result: unknown): void {
