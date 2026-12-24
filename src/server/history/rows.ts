@@ -26,12 +26,13 @@ export type HistoryRow = {
 };
 
 /**
- * 一条存下的消息在检索表里的样子；不进表（system 消息、文字是空的）时为 undefined。
+ * 一条存下的消息在检索表里的样子；不进表（system 消息、移出了上下文的、文字是空的）时为 undefined。
  * 回复、转发的来源只看别人的消息；被回复的消息的摘录不收（那是别的消息的字）
  */
 export function rowOf(conversationId: string, entry: StoredMessage): HistoryRow | undefined {
   const { seq, createdAt, message } = entry;
   if (message.role !== 'user' && message.role !== 'assistant') return undefined;
+  if (message.metadata?.dismissed) return undefined;
   const text = messageText(message).trim();
   if (text === '') return undefined;
   const at = Date.parse(createdAt);

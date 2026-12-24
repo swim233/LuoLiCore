@@ -126,6 +126,47 @@ describe('检索历史消息的索引：同步', () => {
     db.check();
   });
 
+  it('移出上下文的删掉；补记发出的消息 id 不重写那一行', async () => {
+    let writes = 0;
+    const { observed, db, index } = setup({
+      wrapDb: (inner) => ({
+        ...inner,
+        put(row) {
+          writes++;
+          inner.put(row);
+        },
+      }),
+    });
+    const { id } = await conversation(observed);
+    const store = await observed.openConversation(id);
+    const question = said('小明', '周六去爬山吗');
+    const answer = message('assistant', '去哪座？');
+    await store.add(question);
+    await store.add(answer);
+    await index.settled();
+    expect(writes).toBe(2);
+
+    const sent = { ...answer, metadata: { ...answer.metadata!, sentMessageIds: ['31', '32'] } };
+    await store.update(sent);
+    await index.settled();
+    expect(writes).toBe(2);
+    expect(texts(db, id)).toHaveLength(2);
+
+    const dismissed = { at: '2026-12-03T14:00:00.000Z', by: { name: '小明' } };
+    await store.update({ ...question, metadata: { ...question.metadata!, dismissed } });
+    await index.settled();
+    expect(texts(db, id)).toEqual([[2, '去哪座？']]);
+    // 助手的回复也一样
+    await store.update({ ...sent, metadata: { ...sent.metadata, dismissed } });
+    await index.settled();
+    expect(texts(db, id)).toEqual([]);
+    // 没经过通知的，启动时的对账删掉
+    const quiet = setup({ storage: observed, dir: tempDir() });
+    quiet.db.put({ conversationId: id, messageId: question.id, seq: 1, kind: 'user', text: '旧' });
+    await quiet.index.reconcile();
+    expect(texts(quiet.db, id)).toEqual([]);
+  });
+
   it('同一条连着几次通知：按收到的先后做，每次读存储此刻的样子，最后是最后的样子', async () => {
     const { observed, db, index } = setup();
     const { id } = await conversation(observed);

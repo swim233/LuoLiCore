@@ -5,6 +5,7 @@ import {
   type TextStreamPart,
   type ToolSet,
 } from 'ai';
+import type { ContextHistory } from './dismissed.js';
 import { imageMediaTypeOf } from './files.js';
 import { unreadableImage, type Message } from './message.js';
 import type { FreshImageTag } from './tool-content.js';
@@ -27,11 +28,13 @@ export function isRejectedRequest(error: unknown): boolean {
  * 可疑图片：最后一条助手消息之后的用户消息里、还没被标记的 `luoli-file:` 图片，按消息 id 分组；
  * 没有助手消息时整段都算。过后补上的（metadata 的 filledImages）不管在哪一条都算：后面的回复可能是补上之前的，
  * 那次没有发过它。读不到的文件、不是图片的地址不算（发给模型的是「[图片已丢失]」，见 inlineFiles）。
+ * messages 是这次请求里的历史，sinceReply 是其中最后一条助手消息之后的（见 dismissed.ts 的 ContextHistory）。不在 messages
+ * 里自己找那条助手消息：它移出了上下文时不在里面，会找到更早的一条，已经被接受过的图又变得可疑。
  * 给了 sent（开着图片的描述时：这一次真的以原图发出去的图，按消息 id，见 caption-view.ts 的 describeImages）时只看
  * 它，不管在最后一条助手消息前后；描述是文字，不算。读不到的同样不算
  */
 export async function suspectImages(
-  history: Message[],
+  { messages, sinceReply }: Pick<ContextHistory, 'messages' | 'sinceReply'>,
   readable: (url: string) => Promise<boolean>,
   sent?: ReadonlyMap<string, readonly string[]>,
 ): Promise<Map<string, string[]>> {
@@ -44,14 +47,15 @@ export async function suspectImages(
     }
     return suspects;
   }
-  const lastReply = history.findLastIndex((message) => message.role === 'assistant');
-  for (const [index, message] of history.entries()) {
+  // 两份是分别算出来的，同一条消息不一定是同一个对象，照 id 认
+  const recent = new Set(sinceReply.map(({ id }) => id));
+  for (const message of messages) {
     if (message.role !== 'user') continue;
     const filled = message.metadata?.filledImages ?? [];
     const urls: string[] = [];
     for (const part of message.parts) {
       if (part.type !== 'file' || imageMediaTypeOf(part.url) === undefined) continue;
-      if (index < lastReply && !filled.includes(part.url)) continue;
+      if (!recent.has(message.id) && !filled.includes(part.url)) continue;
       if (message.metadata?.unreadableFiles?.includes(part.url)) continue;
       if (await readable(part.url)) urls.push(part.url);
     }

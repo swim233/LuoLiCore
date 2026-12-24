@@ -1,3 +1,4 @@
+import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import {
   createConversation,
@@ -29,12 +30,13 @@ export const alice = { id: 'u-alice', name: 'Alice' };
 export const instructions = '你是测试助手';
 
 /**
- * 模型的一次调用：回复文本（可带输入用量、缓存命中数，或等 gate 放行后才输出），或请求失败（fail：等 gate
- * 放行后才失败）
+ * 模型的一次调用：回复文本（可带输入用量、缓存命中数，或等 gate 放行后才输出），一串现成的段（如调用工具的一步），或
+ * 请求失败（fail：等 gate 放行后才失败）
  */
 export type Turn =
   | string
   | { text: string; input?: number; cacheRead?: number; gate?: Promise<void> }
+  | { parts: StreamPart[] }
   | { fail: Error; gate: Promise<void> }
   | Error;
 
@@ -49,6 +51,9 @@ function scripted(...turns: Turn[]): MockLanguageModelV4 {
       if (typeof turn !== 'string' && 'fail' in turn) {
         await turn.gate;
         throw turn.fail;
+      }
+      if (typeof turn !== 'string' && 'parts' in turn) {
+        return { stream: simulateReadableStream({ chunks: turn.parts }) };
       }
       const { text, input = 1, cacheRead, gate } = typeof turn === 'string' ? { text: turn } : turn;
       let aborted = false;

@@ -1,5 +1,6 @@
 import { convertToModelMessages, isToolUIPart, type LanguageModel } from 'ai';
 import { askOnce } from './ask-once.js';
+import { readContext } from './dismissed.js';
 import { summarizeError } from './errors.js';
 import { contentHashOf, imageMediaTypeOf, inlineFiles, type FileStore } from './files.js';
 import type { FileUploads } from './file-refs.js';
@@ -80,10 +81,12 @@ export type Captioner = {
   ): number;
   /**
    * 补写一个会话当前段里还缺描述的图（消息里的、工具结果里的、记下的被回复的，见 captionImagesOf、replyImagesOf）：
-   * 没有描述、或者失败过还不到 3 次的放进队列，记在这个会话下。返回放进去几张
+   * 没有描述、或者失败过还不到 3 次的放进队列，记在这个会话下。移出了上下文的不补。返回放进去几张
    */
   backfill(
-    target: CaptionTarget & { store: Pick<ConversationStore, 'currentSegment' | 'list'> },
+    target: CaptionTarget & {
+      store: Pick<ConversationStore, 'currentSegment' | 'entries' | 'findContaining'>;
+    },
   ): Promise<number>;
   /** 这几张图此刻的样子（按地址；不是文件存储的地址的不在结果里） */
   lookup(urls: readonly string[]): Promise<Map<string, CaptionLookup>>;
@@ -408,9 +411,9 @@ export function createCaptioner({
     async backfill(target) {
       if (closed || !enabled()) return 0;
       const segment = await target.store.currentSegment();
-      const history = await target.store.list({ from: segment.startSeq });
+      const { messages } = await readContext(target.store, { from: segment.startSeq });
       const images = new Map<string, CaptionImage>();
-      for (const message of history) {
+      for (const message of messages) {
         for (const image of [...captionImagesOf(message), ...replyImagesOf(message)]) {
           if (!images.has(image.url)) images.set(image.url, image);
         }

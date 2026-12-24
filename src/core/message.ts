@@ -93,7 +93,8 @@ export type ReplyTarget = {
   /**
    * 被回复的消息在平台里的 id（如 Telegram 的 message_id），同一个聊天里的才有（别的聊天里的、外部回复没有），以前
    * 存的也没有。不写进标签：核心据此在当前段里认出被回复的那条（对上它的 platformMessageId，相册里每一张的也算，见
-   * MessageMetadata 的 albumImages），开着图片的描述时那条里的图在这次回复里给原图（见 caption-view.ts）
+   * MessageMetadata 的 albumImages），开着图片的描述时那条里的图在这次回复里给原图（见 caption-view.ts）；被回复的那条
+   * 移出了上下文时，据它去掉这里的内容（见 dismissed.ts）
    */
   platformMessageId?: string;
   /**
@@ -214,6 +215,21 @@ export type MessageMetadata = {
    * 它总是可疑的（见 suspectImages）
    */
   filledImages?: string[];
+  /**
+   * 相册全部各条的平台消息 id，按平台上的先后，平台给了才有。albumImages 里没有的几条（视频、下载失败的图）也在。只用来
+   * 按 id 认出要移出上下文的是哪一条（见 dismissed.ts），不用来找被回复的图
+   */
+  albumMessageIds?: string[];
+  /**
+   * 助手的回复发到平台上的各条消息的 id（分开发的几条、文件、出错的提示），发完以后补记（见 Conversation.recordSent）；
+   * 没有补记过的没有。用处同 albumMessageIds
+   */
+  sentMessageIds?: string[];
+  /**
+   * 移出了上下文：什么时候（ISO）、谁做的（显示名，平台有不变的 id 时连同 id）。有它的消息不再发给模型，别的消息回复它
+   * 时也不带它的内容（见 dismissed.ts）。parts 和别的 metadata 都照旧。at 写在前面：在库里按字面找它
+   */
+  dismissed?: { at: string; by: Author };
   /**
    * 模型服务拒收过的图片（`luoli-file:` 地址）：用户消息里的图片，或助手消息里工具结果的图片。
    * 文件与 parts 不变，发给模型时换成「[图片无法读取]」

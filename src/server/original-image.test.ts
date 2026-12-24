@@ -327,6 +327,49 @@ describe('被回复的图', () => {
   });
 });
 
+describe('移出了上下文的', () => {
+  it('移除了的消息里的图（别人发的、工具结果里的）、只因为回复了它才记下的图，都不算本会话的；别的消息里也有时照旧能看', async () => {
+    const photo = png(1);
+    const fetched = png(2);
+    const shared = png(3);
+    const fetchPage = defineTool({
+      name: 'fetch_page',
+      description: '抓取网页',
+      input: z.object({}),
+      execute: async () => new TextAndImages({ text: '网页的正文', images: [fetched] }),
+    });
+    const all = view(refOf(photo), refOf(fetched), refOf(shared));
+    const model = captionAwareModel(
+      calls({ tool: 'fetch_page', input: {} }),
+      answerParts('抓好了'),
+      all,
+      answerParts('好'),
+    );
+    const { open, append, round } = await setup(model, { extra: [fetchPage], captions: true });
+    const conversation = await open();
+    const said = { author: alice, platformMessageId: '11' };
+    await conversation.append({ ...said, files: [photo, shared] });
+    const replyTo = { name: 'Alice', text: '[图片]', platformMessageId: '11' };
+    const replying = await conversation.append({ author: alice, text: '这张', replyTo });
+    expect(replying.metadata?.replyTo?.images).toHaveLength(2);
+    await append([shared]);
+    await round('抓一下');
+    const reply = (await conversation.messages()).at(-1)!;
+    await conversation.recordSent(reply.id, ['31']);
+    for (const platformMessageId of ['11', '31']) {
+      await conversation.dismiss({ platformMessageId, by: alice });
+    }
+
+    expect(resultsOf(await round())).toEqual([
+      [
+        `已附上 1 张原图：${refOf(shared)}`,
+        `${refOf(photo)} 不是本会话中的图片`,
+        `${refOf(fetched)} 不是本会话中的图片`,
+      ].join('\n'),
+    ]);
+  });
+});
+
 describe('上限', () => {
   it('同一张一次回复里只给一次；合计 10 张，超过的写一行；下一次回复重新计', async () => {
     const images = Array.from({ length: 12 }, (_, i) => png(i + 1));

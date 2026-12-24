@@ -36,6 +36,12 @@ describe('检索表的一行', () => {
     expect(cli?.author).toEqual({ name: 'alice' });
   });
 
+  it('移出了上下文的不进表：别人的消息、她的回复', () => {
+    const dismissed = { at, by: { name: '小明' } };
+    expect(rowOf('c1', stored('user', [text('周六去爬山吗')], { dismissed }))).toBeUndefined();
+    expect(rowOf('c1', stored('assistant', [text('去哪座')], { dismissed }))).toBeUndefined();
+  });
+
   it('图片写「[图片]」，贴纸写「[贴纸 😂]」、没有 emoji 时「[贴纸]」；各段按先后用换行连起来', () => {
     const onlyImage = stored('user', [image('luoli-file:a')]);
     expect(rowOf('c1', onlyImage)?.text).toBe('[图片]');

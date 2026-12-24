@@ -1,8 +1,9 @@
+import type { ContextHistory, ContextReader } from './dismissed.js';
 import { summarizeError } from './errors.js';
 import type { Logger } from './logger.js';
 import type { Author, Message, Usage } from './message.js';
 import { formatTime, type SummaryScope } from './prompt.js';
-import type { ConversationStore, StoredSegment } from './storage/types.js';
+import type { ConversationStore, StoredMessage, StoredSegment } from './storage/types.js';
 
 export type SegmentOptions = {
   /** 会话空闲多久后切段（毫秒），默认 240 分钟 */
@@ -56,6 +57,26 @@ export type ClearOptions = {
   by: Author;
 };
 
+export type DismissOptions = {
+  /** 要移除的那条在平台上的 id：消息自己的，相册里哪一条的都行，助手的回复发出的哪一条的都行（见 platformIdsOf） */
+  platformMessageId: string;
+  /** 谁执行的：显示名，平台有不变的 id 时连同 id；记在那条消息上 */
+  by: Author;
+};
+
+/**
+ * 移出上下文的结果。
+ * - dismissed：移除了；kind 是一条用户消息、整个相册、助手的一整条回复；
+ * - already-dismissed：以前就移除过（不管在哪一段）；
+ * - not-in-context：不在当前段里，不处理；summary 是当前段带不带摘要（它的内容可能已经写在里面）；
+ * - not-found：会话里没有这一条
+ */
+export type DismissOutcome =
+  | { result: 'dismissed'; kind: 'message' | 'album' | 'reply' }
+  | { result: 'already-dismissed' }
+  | { result: 'not-in-context'; summary: boolean }
+  | { result: 'not-found' };
+
 /**
  * 手动压缩的结果。compacted：新开了一段，带着新摘要；nothing-to-compact：当前段还没有消息，
  * 什么都没做；aborted：被中止（调用方的信号、会话关闭、或被清空接手），不切段
@@ -77,7 +98,7 @@ export type ContextSize = { before: number; after: number };
 
 /**
  * Conversation.compact 的结果。compacted 时另有：
- * - messages：并进这次摘要的消息条数（这一段到界线为止的全部消息，人说的、助手回的、事件都算）；
+ * - messages：并进这次摘要的消息条数（这一段到界线为止的全部消息，人说的、助手回的、事件都算，移除了的不算）；
  * - summaryTokens：摘要的 token（摘要请求的输出，服务端报了思考时减去思考），没报输出时没有；
  * - context：压缩前和压缩后（估算）的大小（见 ContextSize），这一段没有带 contextTokens 的助手消息、
  *   估算出错时没有；
@@ -98,7 +119,7 @@ export type CompactOutcome =
 
 /**
  * Conversation.clear 的结果。cleared 时另有：
- * - messages：被清掉的消息条数（这一段到界线为止的消息；只有摘要、没有消息的那一段被改写时是 0）；
+ * - messages：被清掉的消息条数（这一段到界线为止的消息，移除了的不算；只有摘要、没有消息的那一段被改写时是 0）；
  * - context：清空前和清空后（估算）的大小，同 CompactOutcome；
  * - threshold：同 CompactOutcome
  */
@@ -114,7 +135,7 @@ export type SegmenterCompact =
   | {
       result: 'compacted';
       segment: StoredSegment;
-      history: Message[];
+      history: ContextHistory;
       usage?: Usage;
       memory?: MemoryChanges;
     }
@@ -122,18 +143,19 @@ export type SegmenterCompact =
 
 /**
  * 清空在切段器里的结果；会话据此补上条数、上下文的大小（ClearOutcome）。cleared 带被清空的那一段（清空
- * 之前的样子）和被清掉的消息（这一段到界线为止的；改写空段时没有）
+ * 之前的样子）和被清掉的消息（这一段到界线为止的；改写空段时一条都没有）
  */
 export type SegmenterClear =
-  { result: 'cleared'; segment: StoredSegment; history: Message[] } | { result: 'already-empty' };
+  | { result: 'cleared'; segment: StoredSegment; history: ContextHistory }
+  | { result: 'already-empty' };
 
 /**
- * 会话正忙，压缩、清空不能进行，什么都没改：replying 是回复进行中，compacting 是另一次手动压缩
+ * 会话正忙，压缩、清空、移除不能进行，什么都没改：replying 是回复进行中，compacting 是另一次手动压缩
  * 还没结束。等它们结束再调用（排队是调用方的事）
  */
 export class ConversationBusyError extends Error {
   constructor(readonly reason: 'replying' | 'compacting') {
-    super(reason === 'replying' ? '回复进行中，不能压缩或清空上下文' : '上一次压缩还没结束');
+    super(reason === 'replying' ? '回复进行中，不能改动上下文' : '上一次压缩还没结束');
     this.name = 'ConversationBusyError';
   }
 }
@@ -155,15 +177,23 @@ function unlessAborted(
   });
 }
 
-/** 会话关闭之后调用清空 */
-function closedError(): Error {
-  return new Error('会话已关闭，不能清空上下文');
+/** 会话关闭之后调用清空、移除 */
+function closedError(action: '清空上下文' | '移除消息'): Error {
+  return new Error(`会话已关闭，不能${action}`);
+}
+
+/** 移除的是哪一种（见 DismissOutcome） */
+function dismissedKind({ role, metadata }: Message): 'message' | 'album' | 'reply' {
+  if (role === 'assistant') return 'reply';
+  return metadata?.albumImages || (metadata?.albumMessageIds?.length ?? 0) > 1
+    ? 'album'
+    : 'message';
 }
 
 /** 一次切段：摘要 history（当前段到 toSeq 为止），成功后从 startSeq 开始新的一段 */
 type Plan = {
   segment: StoredSegment;
-  history: Message[];
+  history: ContextHistory;
   toSeq: number;
   startSeq: number;
   scope: SummaryScope;
@@ -172,14 +202,19 @@ type Plan = {
 /** 摘要的原因，手动压缩连同执行人 */
 type Cause = { reason: 'idle' | 'compress' } | { reason: 'manual'; startedBy: Author };
 
+/** 空闲切段切的是哪里：哪一段（它的起点）、到哪一条为止 */
+type IdleCut = { startSeq: number; toSeq: number };
+
 /**
- * 正在进行的一次切段（空闲、自动压缩）或手动操作（手动压缩、清空）。同一会话同时只有一个
+ * 正在进行的一次切段（空闲、自动压缩）或手动操作（手动压缩、清空、移除）。同一会话同时只有一个
  */
 type Job = {
-  kind: 'idle' | 'compress' | 'manual' | 'clear';
+  kind: 'idle' | 'compress' | 'manual' | 'clear' | 'dismiss';
+  /** 空闲切段才有 */
+  idle?: IdleCut;
   /** 结束时兑现（此时已经让出位置），从不 reject */
   done: Promise<void>;
-  /** 中止这次摘要；清空很快、不能中止，对它是空操作 */
+  /** 中止这次摘要；清空、移除很快、不能中止，对它们是空操作 */
   abort(): void;
 };
 
@@ -201,11 +236,12 @@ const maxDelayMs = 2 ** 31 - 1;
 const compressBackoffMs = 10 * 60_000;
 
 /**
- * 决定何时、从哪里切段（ADR-0004）：空闲切段与压缩，以及手动压缩与清空。同一会话同时只进行
- * 一次切段或手动操作，摘要成功后才插入新段，失败只写日志、不切段（手动压缩失败时抛出）。
+ * 决定何时、从哪里切段（ADR-0004）：空闲切段与压缩，以及手动压缩与清空；和它们互斥的移除一条消息也在这里。同一会话
+ * 同时只进行一次切段或手动操作，摘要成功后才插入新段，失败只写日志、不切段（手动压缩失败时抛出）。
  */
 export function createSegmenter({
   store,
+  context,
   logger,
   logFields: fieldsNow,
   options,
@@ -213,7 +249,9 @@ export function createSegmenter({
   isReplying,
   checkOnCreate = true,
 }: {
-  store: ConversationStore;
+  /** 没有读消息的几样：历史一律从 context 读，移除了的才不会进摘要 */
+  store: Pick<ConversationStore, 'last' | 'currentSegment' | 'addSegment' | 'clearSegment'>;
+  context: ContextReader;
   logger: Logger;
   /** 每条 summary.* 日志都带上（会话 id、模型 id）；记日志时现取 */
   logFields: () => object;
@@ -225,7 +263,7 @@ export function createSegmenter({
   summarize: Summarize;
   /**
    * 回复进行中不做空闲检查：回复与它回答的消息不能分到两段。回复结束后会重新安排检查。
-   * 回复进行中也不能手动压缩、清空
+   * 回复进行中也不能手动压缩、清空、移除
    */
   isReplying: () => boolean;
   /** 创建时是否立即检查一次空闲（见下）；前端要先处理完离线积压时传 false */
@@ -236,8 +274,12 @@ export function createSegmenter({
   // 还没结束的手动操作（含还在等前一个让出位置的），从调用起到结束；期间不开始自动切段，
   // 回复开始前等它们结束
   const manual = new Set<Promise<unknown>>();
-  // 有一次手动压缩还没结束（从调用起）：再调用压缩时拒绝
+  // 有一次手动压缩还没结束（从调用起）：再调用压缩、移除时拒绝
   let compacting = false;
+  // 最近一次移除（从不 reject）：之后的手动操作排在它后面，见 exclusive
+  let dismissing: Promise<unknown> | undefined;
+  // 被移除中止了的空闲切段：移除做完以后重做，见 resumeIdle
+  let interrupted: IdleCut | undefined;
   // 上次压缩失败后，到这个时刻之前不再压缩
   let compressAllowedAt = 0;
   // 空闲检查串行进行，读消息与决定切段之间不会插进另一次检查
@@ -260,7 +302,7 @@ export function createSegmenter({
     | {
         outcome: 'cut' | 'duplicate';
         segment: StoredSegment;
-        history: Message[];
+        history: ContextHistory;
         usage?: Usage;
         memory?: MemoryChanges;
       }
@@ -289,7 +331,7 @@ export function createSegmenter({
       const result = await summarize({
         reason,
         segment,
-        history,
+        history: history.messages,
         scope,
         maxChars: options().summaryMaxChars,
         abortSignal: signal,
@@ -339,7 +381,11 @@ export function createSegmenter({
   }
 
   /** 在后台开始一次空闲切段或自动压缩；已经有切段、手动操作进行中或会话已关闭时不开始 */
-  function begin(reason: 'idle' | 'compress', plan: () => Promise<Plan | undefined>): void {
+  function begin(
+    reason: 'idle' | 'compress',
+    plan: () => Promise<Plan | undefined>,
+    idle?: IdleCut,
+  ): void {
     if (cutting || manual.size > 0 || closing.signal.aborted) return;
     const controller = new AbortController();
     const signal = AbortSignal.any([closing.signal, controller.signal]);
@@ -354,24 +400,41 @@ export function createSegmenter({
       .finally(() => {
         cutting = undefined;
       });
-    cutting = { kind: reason, done, abort: () => controller.abort() };
+    cutting = {
+      kind: reason,
+      done,
+      abort: () => controller.abort(),
+      ...(idle === undefined ? {} : { idle }),
+    };
   }
 
   /**
    * 手动操作：先等进行中的空闲检查做完，再等进行中的切段或手动操作让出位置（自动摘要、手动压缩
-   * 先中止，清空等它做完），占住位置再执行 run，结束时让出。从调用起就算在 manual 里。
+   * 先中止，清空、移除等它做完），占住位置再执行 run，结束时让出。从调用起就算在 manual 里。
    * 等空闲检查：检查可能读消息读到一半，等它做完，它算好的计划才不会在手动操作之后才开始
-   * （它看到有手动操作，不开始切段，见 begin）。空闲检查那边不等手动操作，不会互相等
+   * （它看到有手动操作，不开始切段，见 begin）。空闲检查那边不等手动操作，不会互相等。
+   * beforeAbort（移除用）在中止进行中的自动摘要之前问一次：给出结果时就此结束，不中止它。问的时候后来的手动操作可能
+   * 抢到前面，所以之后的都先等移除做完
    */
   function exclusive<T>(
-    kind: 'manual' | 'clear',
+    kind: 'manual' | 'clear' | 'dismiss',
     run: (signal: AbortSignal) => Promise<T>,
+    beforeAbort?: () => Promise<T | undefined>,
   ): Promise<T> {
+    const earlier = dismissing;
     const operation = (async () => {
+      if (earlier) await earlier;
       for (;;) {
         await checking;
         const current = cutting;
         if (!current) break;
+        if (beforeAbort && (current.kind === 'idle' || current.kind === 'compress')) {
+          const result = await beforeAbort();
+          if (result !== undefined) return result;
+          // 问的时候它自己做完了
+          if (cutting !== current) continue;
+          if (current.idle) interrupted = current.idle;
+        }
         current.abort();
         await current.done;
       }
@@ -387,9 +450,40 @@ export function createSegmenter({
       }
     })();
     manual.add(operation);
-    const forget = () => manual.delete(operation);
+    const forget = () => {
+      manual.delete(operation);
+      resumeIdle();
+    };
     operation.then(forget, forget);
     return operation;
+  }
+
+  /**
+   * 手动操作都做完以后，重做被移除中止了的空闲切段：还是原来的界线，内容照此刻看得见的重新读。不重新判断空不空闲：
+   * 当时已经决定要切，之后写入的消息、正等着的回复都是照归入新的一段来的。已经换了一段（清空、压缩了）时不做
+   */
+  function resumeIdle(): void {
+    if (!interrupted || manual.size > 0) return;
+    const cut = interrupted;
+    interrupted = undefined;
+    begin(
+      'idle',
+      async () => {
+        const segment = await store.currentSegment();
+        return segment.startSeq === cut.startSeq ? planWhole(segment, cut.toSeq) : undefined;
+      },
+      cut,
+    );
+  }
+
+  /**
+   * 把整段到 toSeq 为止的写成摘要（空闲切段、手动压缩），新段从 toSeq 之后开始：摘要生成期间写入的消息都归入新段。
+   * 一条看得见的消息都没有时不切，为 undefined
+   */
+  async function planWhole(segment: StoredSegment, toSeq: number): Promise<Plan | undefined> {
+    const history = await context.read({ from: segment.startSeq, before: toSeq + 1 });
+    if (history.messages.length === 0) return undefined;
+    return { segment, history, toSeq, startSeq: toSeq + 1, scope: { kind: 'idle' } };
   }
 
   /** 到时检查是否空闲；没到时间就按剩余时间重新安排 */
@@ -417,18 +511,11 @@ export function createSegmenter({
         const { idleMs } = options();
         if (idleFor < idleMs) return schedule(idleMs - idleFor);
         const segment = await store.currentSegment();
-        // 当前段还没有消息（如刚切过段）时不切
+        // 当前段还没有消息（如刚切过段）、或者全移除了时不切
         if (last.seq < segment.startSeq) return;
-        const history = await store.list({ from: segment.startSeq, before: last.seq + 1 });
-        // 新段从最后那条消息之后开始：摘要生成期间写入的消息都归入新段
-        const plan: Plan = {
-          segment,
-          history,
-          toSeq: last.seq,
-          startSeq: last.seq + 1,
-          scope: { kind: 'idle' },
-        };
-        begin('idle', async () => plan);
+        const plan = await planWhole(segment, last.seq);
+        if (!plan) return;
+        begin('idle', async () => plan, { startSeq: segment.startSeq, toSeq: last.seq });
       } catch (error) {
         logger.error(
           { ...fieldsNow(), reason: 'idle', error: summarizeError(error) },
@@ -443,7 +530,8 @@ export function createSegmenter({
     // 这次回复用的段已经被切过（回复期间另一次压缩完成了）：下一次回复用的是新段，由它重新判断
     if ((await store.currentSegment()).startSeq !== segment.startSeq) return undefined;
     // 摘要请求到刚完成的回复为止，与这次回复的前缀一致；回复期间写入的消息不在其中
-    const entries = await store.entries({ from: segment.startSeq, before: replySeq + 1 });
+    const history = await context.read({ from: segment.startSeq, before: replySeq + 1 });
+    const { entries } = history;
     const { keepMessages } = options();
     let keepFrom = entries.length - keepMessages;
     // 新段以用户消息开头：保留部分以助手回复开头时，向前多保留到最近的一条用户消息。
@@ -478,7 +566,7 @@ export function createSegmenter({
     const kept = entries.slice(keepFrom);
     return {
       segment,
-      history: entries.map((entry) => entry.message),
+      history,
       toSeq: entries[keepFrom - 1]!.seq,
       startSeq: kept[0]!.seq,
       scope: time ? { kind: 'before', time } : { kind: 'recent', keep: keepMessages },
@@ -521,6 +609,7 @@ export function createSegmenter({
      * 之后写入的消息（等自动摘要收尾、压缩进行中的时候）归入新段，不进这次摘要。
      * 进行中的自动摘要先中止。
      * 回复进行中、另一次手动压缩还没结束时以 ConversationBusyError 拒绝，什么都不改。
+     * 这一段里没有消息、或者全移除了时什么都不做。
      * 失败时不切段、抛出错误（不影响自动压缩的间隔）；被中止（abortSignal、关闭会话、清空接手）
      * 时不切段，结果是 aborted
      */
@@ -552,14 +641,7 @@ export function createSegmenter({
             const last = await boundary;
             const segment = await store.currentSegment();
             if (!last || last.seq < segment.startSeq) return undefined;
-            const history = await store.list({ from: segment.startSeq, before: last.seq + 1 });
-            return {
-              segment,
-              history,
-              toSeq: last.seq,
-              startSeq: last.seq + 1,
-              scope: { kind: 'idle' },
-            };
+            return planWhole(segment, last.seq);
           },
           signal,
         );
@@ -591,7 +673,7 @@ export function createSegmenter({
      */
     clear({ by }: ClearOptions): Promise<SegmenterClear> {
       if (isReplying()) return Promise.reject(new ConversationBusyError('replying'));
-      if (closing.signal.aborted) return Promise.reject(closedError());
+      if (closing.signal.aborted) return Promise.reject(closedError('清空上下文'));
       // 界线在调用的那一刻取定（同压缩）：之后写入的消息归入清空之后的一段，不被清掉
       const boundary = store.last();
       boundary.catch(() => {});
@@ -601,16 +683,18 @@ export function createSegmenter({
           const segment = await store.currentSegment();
           const last = attempt === 1 ? await boundary : await store.last();
           // 等着的时候会话被关闭了：什么都不写
-          if (closing.signal.aborted) throw closedError();
+          if (closing.signal.aborted) throw closedError('清空上下文');
           const fields = { ...fieldsNow(), byId: by.id };
           let startSeq: number;
           let written: boolean;
           let rewritten: boolean;
-          // 被清掉的消息：这一段到界线为止的（改写空段时没有）
-          let history: Message[] = [];
+          // 被清掉的消息：这一段到界线为止的（改写空段时一条都没有）
+          const history = await context.read({
+            from: segment.startSeq,
+            before: (last?.seq ?? 0) + 1,
+          });
           if (last && last.seq >= segment.startSeq) {
             startSeq = last.seq + 1;
-            history = await store.list({ from: segment.startSeq, before: startSeq });
             written = await store.addSegment({ startSeq, startReason: 'clear', startedBy: by });
             rewritten = false;
           } else if (segment.priorSummary) {
@@ -634,7 +718,69 @@ export function createSegmenter({
     },
 
     /**
-     * 等正在进行的空闲检查、空闲切段与手动操作（手动压缩、清空）结束：之后读到的是它们之后的
+     * 把一条消息移出上下文（见 DismissOutcome）：标记写在那条消息的 metadata 里，不开新的一段。
+     * 进行中的自动摘要的请求里有这一条，先中止；没有东西要移除时不动它。中止的是空闲切段时，移除以后重做（见
+     * resumeIdle）；自动压缩由下一次回复再触发。进行中的清空等它做完。
+     * 回复进行中、手动压缩还没结束时以 ConversationBusyError 拒绝，会话已关闭时以普通的错误拒绝，都什么都不改。
+     * 有结果时记一行 dismiss.end（不记正文、执行人的名字）
+     */
+    dismiss({ platformMessageId, by }: DismissOptions): Promise<DismissOutcome> {
+      if (isReplying()) return Promise.reject(new ConversationBusyError('replying'));
+      if (compacting) return Promise.reject(new ConversationBusyError('compacting'));
+      if (closing.signal.aborted) return Promise.reject(closedError('移除消息'));
+
+      type Located = { outcome: DismissOutcome; found?: StoredMessage };
+      /** 认出是哪一条，看此刻能不能移除；能的话结果先写成 dismissed */
+      const locate = async (): Promise<Located> => {
+        const found = await context.find(platformMessageId);
+        if (!found) return { outcome: { result: 'not-found' } };
+        if (found.message.metadata?.dismissed) {
+          return { outcome: { result: 'already-dismissed' }, found };
+        }
+        const segment = await store.currentSegment();
+        if (found.seq < segment.startSeq) {
+          const summary = Boolean(segment.priorSummary);
+          return { outcome: { result: 'not-in-context', summary }, found };
+        }
+        return { outcome: { result: 'dismissed', kind: dismissedKind(found.message) }, found };
+      };
+
+      const operation = exclusive<Located>(
+        'dismiss',
+        async () => {
+          // 轮到自己以后再看一次：被中止的自动摘要要是赶在中止之前切完了，它就不在当前段里了
+          const located = await locate();
+          if (located.outcome.result !== 'dismissed') return located;
+          // 等着的时候会话被关闭了：什么都不写
+          if (closing.signal.aborted) throw closedError('移除消息');
+          await context.dismiss(located.found!.message.id, {
+            at: new Date().toISOString(),
+            by: { ...(by.id === undefined ? {} : { id: by.id }), name: by.name },
+          });
+          return located;
+        },
+        async () => {
+          const located = await locate();
+          return located.outcome.result === 'dismissed' ? undefined : located;
+        },
+      );
+      dismissing = operation.catch(() => {});
+      return operation.then(({ outcome, found }) => {
+        logger.info(
+          {
+            ...fieldsNow(),
+            byId: by.id,
+            ...outcome,
+            ...(found ? { messageId: found.message.id, seq: found.seq } : {}),
+          },
+          'dismiss.end',
+        );
+        return outcome;
+      });
+    },
+
+    /**
+     * 等正在进行的空闲检查、空闲切段与手动操作（手动压缩、清空、移除）结束：之后读到的是它们之后的
      * 当前段。不等自动压缩：压缩进行中照常用当前段，压缩完成后，下一次读当前段时自然用上新段。
      * 等完返回 true。有要等的切段或手动操作，而 abortSignal 已经中止或等的时候中止了，马上返回
      * false，不再等（切段与手动操作照常做完）；没有要等的时不看 abortSignal

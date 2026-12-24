@@ -555,6 +555,23 @@ describe('conversations', () => {
     expect((await ctx().conversations.messages(id))?.messages).toHaveLength(50);
     expect((await ctx().conversations.messages(id, { limit: 1000 }))?.messages).toHaveLength(200);
     expect((await ctx().conversations.messages(id, { limit: 0 }))?.messages).toHaveLength(1);
+
+    // 移出了上下文的不给，也不占条数：最近两条移除了，要两条时给它们前面的两条
+    const dismissed = { at: '2026-11-09T14:00:00.000Z', by: { name: 'Alice' } };
+    const dismiss = (message: Message) =>
+      store.update({ ...message, metadata: { ...message.metadata!, dismissed } });
+    const newest = (await store.page({ limit: 4 })).entries;
+    for (const { message } of newest.slice(-2)) await dismiss(message);
+    const seen = await ctx().conversations.messages(id, { limit: 2 });
+    expect(seen?.messages.map((message) => message.seq)).toEqual(
+      newest.slice(0, 2).map(({ seq }) => seq),
+    );
+    expect(seen?.hasMore).toBe(true);
+    // 助手的回复（第 2 条）移除了也一样
+    await dismiss((await store.page({ before: 3, limit: 1 })).entries[0]!.message);
+    const first = await ctx().conversations.messages(id, { before: 3, limit: 1 });
+    expect(first?.messages.map((message) => message.seq)).toEqual([1]);
+    expect(first?.hasMore).toBe(false);
   });
 });
 

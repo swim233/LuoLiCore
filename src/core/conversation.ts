@@ -31,6 +31,7 @@ import {
   type ContextUsage,
   type ToolSpec,
 } from './context-size.js';
+import { createContextReader, type ContextHistory, type MeasuredReply } from './dismissed.js';
 import { errorKind, summarizeError } from './errors.js';
 import type { FileUploads } from './file-refs.js';
 import {
@@ -97,6 +98,8 @@ import {
   type CompactOptions,
   type CompactOutcome,
   type ContextSize,
+  type DismissOptions,
+  type DismissOutcome,
   type MemoryChanges,
   type SegmentOptions,
   type Summarize,
@@ -131,12 +134,12 @@ export type Conversation = {
   /**
    * 补上一张记下消息时没拿到的图（append 的 missing 里的第 at 张），结果和当时就拿到了一样（见 fill.ts）。给 text 时
    * 没有图可放，只把占位换成它。不产生回复，不算编辑（不写 editedAt），也不算会话有了新动静。
-   * 消息不在了、不缺这一张时返回 undefined，什么都不改
+   * 消息不在了、移出了上下文、不缺这一张时返回 undefined，什么都不改
    */
   fillImage(
     fill: { platformMessageId: string; at: number } & ({ file: AppendFile } | { text: string }),
   ): Promise<Message | undefined>;
-  /** 补上一张贴纸的原文件。消息不在了、贴纸已经有原文件时返回 undefined */
+  /** 补上一张贴纸的原文件。消息不在了、移出了上下文、贴纸已经有原文件时返回 undefined */
   fillStickerMotion(fill: {
     platformMessageId: string;
     motion: NewFile;
@@ -200,9 +203,25 @@ export type Conversation = {
    * 前缀是带着「已被清空」那一句的 system、工具定义、记忆。估算出错时同 compact
    */
   clear(options: ClearOptions): Promise<ClearOutcome>;
+  /**
+   * 把一条消息移出上下文：给它在平台上的 id（一条用户消息；相册里哪一条的都行，移除整个相册；助手的回复发出的哪一条的
+   * 都行，移除整条回复，连同思考、工具调用和结果）。之后的请求（回复、摘要、整理记忆）、/usage 的估算里都没有它，别的
+   * 消息回复它时也不带它的内容。数据不删，messages() 照样给出，metadata 的 dismissed 记着什么时候、谁做的。不能撤销。
+   * 不请求模型，不开新的一段。只管当前段里的，别的情况见 DismissOutcome。
+   * 期间开始的回复等它做完；进行中的自动摘要先中止（没有东西要移除时不动它），中止的是空闲切段时，移除以后重做。
+   * 回复进行中、手动压缩还没结束时以 ConversationBusyError 拒绝，会话已关闭时以普通的错误拒绝，都什么都不改
+   */
+  dismiss(options: DismissOptions): Promise<DismissOutcome>;
+  /**
+   * 助手的一条回复发到平台上以后，补记发出的各条消息的 id（分开发的几条、文件、出错的提示），之后才能按其中哪一条把
+   * 这条回复移出上下文。replyId 是回复的 id（流的 start 段的 messageId）。可以分几次给，合在一起、不重复。那条回复没有
+   * 写进历史时什么都不做。不进发给模型的请求
+   */
+  recordSent(replyId: string, platformMessageIds: readonly string[]): Promise<void>;
+  /** 全部消息，移除了的也在 */
   messages(): Promise<Message[]>;
   /**
-   * 这条消息下一次回复还看不看得到（在不在那时的当前段里）；没有这条消息时为 false。空闲检查和 append 写入前的
+   * 这条消息下一次回复还看不看得到（在不在那时的当前段里、有没有移除）；没有这条消息时为 false。空闲检查和 append 写入前的
    * 相同（太久了就在后台切段），再同 reply 一样等切段、手动压缩、清空结束才看，所以可能要等一次摘要写完
    */
   inContext(messageId: string): Promise<boolean>;
@@ -233,6 +252,11 @@ export type AppendInput = {
   createdAt?: string;
   /** 平台里的消息 id，存进 metadata 与 platform_message_id 列 */
   platformMessageId?: string;
+  /**
+   * 几条平台消息合成一条时（Telegram 的相册）全部各条的 id，没有图的几条（视频、下载失败的）也在，存进 metadata。只用来
+   * 按 id 移除它（见 Conversation.dismiss）
+   */
+  albumMessageIds?: readonly string[];
   /** 转发的消息：原消息的来源，存进 metadata（ADR-0020） */
   forward?: ForwardOrigin;
   /**
@@ -546,6 +570,8 @@ export function createConversation({
   estimatedTail,
 }: ConversationOptions): Conversation {
   let replying = false;
+  // 为了发给模型、为了估算而读历史的都从它读，不直接读 store：移除了的消息才不会漏出去
+  const context = createContextReader(store);
 
   // 图片的描述：记在这个会话下
   const captionTarget: CaptionTarget = {
@@ -1213,6 +1239,7 @@ export function createConversation({
 
   const segmenter = createSegmenter({
     store,
+    context,
     logger,
     // 模型 id 取记日志那一刻的设置（设置可能换过模型）；摘要开始以后换成摘要实际用的
     logFields: () => ({ conversationId, modelId: current().model.modelId }),
@@ -1237,7 +1264,7 @@ export function createConversation({
    * 样子），history 是它在界线之前的消息。
    * - 之前：history 里最近一条带 contextTokens 的助手消息的值（那次回复最后一步的输入）；没有时为 undefined。
    * - 之前的字数对准那次回复最后一步的请求：这一段的 system、history 里那条助手消息之前的消息（照回复时的
-   *   呈现，工具结果照历史的规矩截短）、那条助手消息里最后一个 step-start 之前的部分（前几步的思考、工具调用、
+   *   呈现，工具结果照历史的规矩截短；那以后才移除的还算，见 MeasuredReply）、那条助手消息里最后一个 step-start 之前的部分（前几步的思考、工具调用、
    *   工具结果；循环里模型看到的是全文，工具结果用存下的原文、不截短）、请求末尾的记忆、工具定义。
    * - 之后的字数是下一次回复的前缀：当前段（压缩、清空之后的新段）的 system、请求末尾的记忆、工具定义；
    *   新的一段还没有消息，历史不算。
@@ -1247,14 +1274,10 @@ export function createConversation({
   async function contextOf(
     command: 'compact' | 'clear',
     segment: StoredSegment,
-    history: readonly Message[],
+    { measured }: ContextHistory,
   ): Promise<ContextSize | undefined> {
-    const index = history.findLastIndex(
-      (message) =>
-        message.role === 'assistant' && typeof message.metadata?.contextTokens === 'number',
-    );
-    if (index === -1) return undefined;
-    const before = history[index]!.metadata!.contextTokens!;
+    if (!measured) return undefined;
+    const before = measured.tokens;
     const logFields = { conversationId, command };
     try {
       const settings = current();
@@ -1272,15 +1295,14 @@ export function createConversation({
         ...messages.map((message) => (typeof message.content === 'string' ? message.content : '')),
         estimatedTail?.(tools.map(({ name }) => name)) ?? '',
       ];
-      const beforeChars = lastStepChars({
+      const beforeChars = await lastStepChars({
         system: systemPrompt(texts, segment, systemOptions(settings, format, captioner)),
-        history,
-        index,
+        measured,
         tail,
         tools,
         settings,
         logFields,
-        view: captioner ? await storedView(captioner, history) : undefined,
+        captioner,
       });
       const afterChars = requestChars({
         system: systemPrompt(
@@ -1301,39 +1323,37 @@ export function createConversation({
   }
 
   /**
-   * history[index]（一条带 contextTokens 的助手消息，「那次回复」）最后一步的请求有多少字（见 requestChars）：
-   * system、那条之前的消息（照回复时的呈现，工具结果照历史的规矩截短）、那条里最后一个 step-start 之前的部分
-   * （前几步的思考、工具调用、工具结果；循环里模型看到的是全文，用存下的原文、不截短）、请求末尾的那几段、
-   * 工具定义。压缩前的字数（contextOf）和 /usage 的比例（contextUsage）都用它。
-   * 给了 view（开着图片的描述时，只有存着的描述）：那条之前的消息里的图照它换成描述再数（那次回复里给原图的认不出，
-   * 也按描述数）；那条自己前几步的工具结果是那次回复里的，给的是原图，不换
+   * measured 的那次回复最后一步的请求有多少字（见 requestChars）：system、那条之前的消息（照回复时的呈现，工具结果照
+   * 历史的规矩截短）、那条里最后一个 step-start 之前的部分（前几步的思考、工具调用、工具结果；循环里模型看到的是全文，
+   * 用存下的原文、不截短）、请求末尾的那几段、工具定义。压缩前的字数（contextOf）和 /usage 的比例（contextUsage）都
+   * 用它。
+   * 给了 captioner（开着图片的描述时）：那条之前的消息里的图照此刻存着的描述换了再数（那次回复里给原图的认不出，也按
+   * 描述数）；那条自己前几步的工具结果是那次回复里的，给的是原图，不换
    */
-  function lastStepChars({
+  async function lastStepChars({
     system,
-    history,
-    index,
+    measured: { reply, before },
     tail,
     tools,
     settings,
     logFields,
-    view,
+    captioner,
   }: {
     system: string;
-    history: readonly Message[];
-    index: number;
+    measured: MeasuredReply;
     tail: readonly string[];
     tools: readonly ToolSpec[];
     settings: ConversationSettings;
     logFields: object;
-    view: ImageView | undefined;
-  }): number {
-    const reply = history[index]!;
+    captioner: typeof captions;
+  }): Promise<number> {
+    const view = captioner ? await storedView(captioner, before) : undefined;
     // 那次回复自己前几步的内容：最后一个 step-start 之前的部分（单步的回复没有）
     const lastStep = reply.parts.findLastIndex((part) => part.type === 'step-start');
     const earlierSteps: Message = { ...reply, parts: reply.parts.slice(0, Math.max(lastStep, 0)) };
     return requestChars({
       system,
-      history: [...shown(history.slice(0, index), logFields, settings, view), earlierSteps],
+      history: [...shown(before, logFields, settings, view), earlierSteps],
       tail,
       tools,
     });
@@ -1349,7 +1369,9 @@ export function createConversation({
     const captioner = describing() ? captions : undefined;
     const texts = await prompts.load();
     const segment = await store.currentSegment();
-    const history = await store.list({ from: segment.startSeq });
+    const { messages: history, measured } = await context.read({ from: segment.startSeq });
+    // 空闲从最后写入的那条算起，移除了的也算（见 segments.ts 的 checkIdle）；一条看得见的都没有时不会切段
+    const last = history.length > 0 ? await store.last() : undefined;
     // 记忆的取法同回复：会话没有 id 时没有
     const memories: MemorySet =
       conversationId === undefined
@@ -1368,37 +1390,31 @@ export function createConversation({
     const offText = settings.memory ? undefined : tailText;
     const common = {
       ...(settings.memory ? { memories: memories.memories.length } : {}),
-      ...(history.length > 0 ? { lastMessageAt: history.at(-1)!.metadata?.createdAt } : {}),
+      ...(last ? { lastMessageAt: last.createdAt } : {}),
       idleMs: settings.segments.idleMs,
     };
     const userCount = (messages: readonly Message[]) =>
       messages.filter((message) => message.role === 'user').length;
     const noReply: ContextUsage = { kind: 'no-reply', ...common, newMessages: userCount(history) };
 
-    const index = history.findLastIndex(
-      (message) =>
-        message.role === 'assistant' && typeof message.metadata?.contextTokens === 'number',
-    );
-    if (index === -1) return noReply;
-    const reply = history[index]!;
+    if (!measured) return noReply;
     const tools = await toolSpecs(toolsFor(settings, use.shared));
     const extra = estimatedTail?.(tools.map(({ name }) => name));
     const tail = [tailText ?? '', extra ?? ''].filter((text) => text !== '');
     const system = systemPrompt(texts, segment, systemOptions(settings, format, captioner));
     // 开着图片的描述时：图按此刻存着的描述数字数（下一次回复里，触发的消息以外的图都是描述）
     const view = captioner ? await storedView(captioner, history) : undefined;
-    const beforeChars = lastStepChars({
+    const beforeChars = await lastStepChars({
       system,
-      history,
-      index,
+      measured,
       tail,
       tools,
       settings,
       logFields,
-      view,
+      captioner,
     });
     if (!(beforeChars > 0)) return noReply;
-    const ratio = reply.metadata!.contextTokens! / beforeChars;
+    const ratio = measured.tokens / beforeChars;
 
     // 下一次回复的前缀里各部分的字数：当前段的全部消息照回复时的呈现
     const { persona, summary } = systemParts(
@@ -1439,14 +1455,14 @@ export function createConversation({
         (count, message) => count + message.parts.filter((part) => isToolUIPart(part)).length,
         0,
       ),
-      repliedAt: reply.metadata!.createdAt,
-      newMessages: userCount(history.slice(index + 1)),
+      repliedAt: measured.reply.metadata!.createdAt,
+      newMessages: userCount(measured.after),
     };
   }
 
   /**
    * 回复了某条消息时记下被回复的图（ReplyTarget 的 images）。只在开着图片的描述、被回复的不是助手自己的消息、不是
-   * 外部回复、记了平台消息 id 时：先在这个会话里找存下的那条（相册只取被回复的那一张，见 findRepliedImages）；找不到
+   * 外部回复、记了平台消息 id、那条没有移出上下文时：先在这个会话里找存下的那条（相册只取被回复的那一张，见 findRepliedImages）；找不到
    * 时由平台现取（download），存进文件存储。别的情况不记；出错时记一行 warn，不记，消息照常写
    */
   async function repliedImages(
@@ -1456,6 +1472,7 @@ export function createConversation({
     const id = target.platformMessageId;
     if (!describing() || target.assistant || target.external || id === undefined) return [];
     try {
+      if (await context.isDismissed(id)) return [];
       const found = await findRepliedImages(store, id);
       if (found) return found;
       if (!download) return [];
@@ -1511,6 +1528,7 @@ export function createConversation({
     missing = [],
     createdAt,
     platformMessageId,
+    albumMessageIds = [],
     forward,
     replyTo,
     downloadReplied,
@@ -1537,6 +1555,7 @@ export function createConversation({
             }),
         ...(stickers.length > 0 ? { stickers } : {}),
         ...(albumImages.length > 0 ? { albumImages } : {}),
+        ...(albumMessageIds.length > 0 ? { albumMessageIds: [...new Set(albumMessageIds)] } : {}),
         ...(missing.length > 0 ? { missingImages: [...missing] } : {}),
       },
       parts: [
@@ -1981,7 +2000,10 @@ export function createConversation({
           const headers = settings.sessionHeaders?.(currentSegment.sessionId);
           seq = await store.reserve();
           // 只看当前段里预留号之前的消息：模型看到的正是排在回复之前的那些
-          const history = await store.list({ from: currentSegment.startSeq, before: seq });
+          const { messages: history, sinceReply } = await context.read({
+            from: currentSegment.startSeq,
+            before: seq,
+          });
           onHistoryRead?.(seq);
           const system = systemPrompt(
             texts,
@@ -2036,7 +2058,7 @@ export function createConversation({
           const stream = withFallback(first, async (error) => {
             if (!isRejectedRequest(error)) return undefined;
             const suspects = await suspectImages(
-              history,
+              { messages: history, sinceReply },
               async (url) => (await fileStore.read(url)) !== undefined,
               view ? sent : undefined,
             );
@@ -2226,16 +2248,16 @@ export function createConversation({
       const threshold = thresholdNow();
       return segmenter.compact(options).then(async (done): Promise<CompactOutcome> => {
         if (done.result !== 'compacted') return { result: done.result };
-        const context = await contextOf('compact', done.segment, done.history);
+        const size = await contextOf('compact', done.segment, done.history);
         // 摘要的 token：输出减去思考（服务端报了思考时）
         const { output, reasoning } = done.usage ?? {};
         const summaryTokens =
           output === undefined ? undefined : Math.max(0, output - (reasoning ?? 0));
         return {
           result: 'compacted',
-          messages: done.history.length,
+          messages: done.history.messages.length,
           ...(summaryTokens === undefined ? {} : { summaryTokens }),
-          ...(context === undefined ? {} : { context }),
+          ...(size === undefined ? {} : { context: size }),
           ...(threshold === undefined ? {} : { threshold }),
           ...(done.memory === undefined ? {} : { memory: done.memory }),
         };
@@ -2247,15 +2269,19 @@ export function createConversation({
       const threshold = thresholdNow();
       return segmenter.clear(options).then(async (done): Promise<ClearOutcome> => {
         if (done.result !== 'cleared') return { result: done.result };
-        const context = await contextOf('clear', done.segment, done.history);
+        const size = await contextOf('clear', done.segment, done.history);
         return {
           result: 'cleared',
-          messages: done.history.length,
-          ...(context === undefined ? {} : { context }),
+          messages: done.history.messages.length,
+          ...(size === undefined ? {} : { context: size }),
           ...(threshold === undefined ? {} : { threshold }),
         };
       });
     },
+
+    dismiss: (options) => segmenter.dismiss(options),
+
+    recordSent: (replyId, platformMessageIds) => context.recordSent(replyId, platformMessageIds),
 
     messages: () => store.list(),
 
@@ -2263,7 +2289,8 @@ export function createConversation({
       await segmenter.checkIdle();
       await segmenter.settled();
       const entry = await store.entry(messageId);
-      return entry !== undefined && entry.seq >= (await store.currentSegment()).startSeq;
+      if (!entry || entry.message.metadata?.dismissed) return false;
+      return entry.seq >= (await store.currentSegment()).startSeq;
     },
 
     contextUsage,

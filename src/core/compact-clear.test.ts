@@ -83,13 +83,13 @@ const setup = (options: SetupOptions) =>
  * 用来让某一步「读到一半」，好插进别的操作
  */
 function slowStore(base: ConversationStore = createMemoryStore({ title: '读书会' })) {
-  let armed: 'list' | 'currentSegment' | undefined;
+  let armed: 'entries' | 'currentSegment' | undefined;
   const control = {
     held: false,
     ...gated(),
-    arm: (method: 'list' | 'currentSegment') => (armed = method),
+    arm: (method: 'entries' | 'currentSegment') => (armed = method),
   };
-  const hold = async (method: 'list' | 'currentSegment') => {
+  const hold = async (method: 'entries' | 'currentSegment') => {
     if (armed !== method) return;
     armed = undefined;
     control.held = true;
@@ -97,9 +97,9 @@ function slowStore(base: ConversationStore = createMemoryStore({ title: '读书�
   };
   const store: ConversationStore = {
     ...base,
-    list: async (range) => {
-      await hold('list');
-      return base.list(range);
+    entries: async (range) => {
+      await hold('entries');
+      return base.entries(range);
     },
     currentSegment: async () => {
       await hold('currentSegment');
@@ -590,7 +590,7 @@ describe('空闲检查读到一半时的手动操作', () => {
       });
       await round('第1句');
       // 空闲检查读当前段的消息时停住：它已经算好要从哪里切段
-      control.arm('list');
+      control.arm('entries');
       advance(60_000);
       await until(() => control.held);
 
@@ -748,7 +748,7 @@ describe('自动压缩失败后的间隔', () => {
 });
 
 describe('会话关闭之后', () => {
-  it('清空：以普通的错误拒绝（不是正忙），什么都不写', async () => {
+  it('清空、移除：以普通的错误拒绝（不是正忙），什么都不写', async () => {
     const { conversation, store, entries, round } = setup({ turns: ['答1'] });
     await round('第1句');
     await conversation.close();
@@ -758,6 +758,8 @@ describe('会话关闭之后', () => {
     expect(error).toBeInstanceOf(Error);
     expect(error).not.toBeInstanceOf(ConversationBusyError);
     expect((error as Error).message).toBe('会话已关闭，不能清空上下文');
+    const dismissing = conversation.dismiss({ platformMessageId: '11', by: bob });
+    expect(((await rejection(dismissing)) as Error).message).toBe('会话已关闭，不能移除消息');
     expect(await segmentsOf(store)).toEqual([[1, 'first']]);
     expect(logsOf(entries, 'clear.end')).toHaveLength(0);
   });
@@ -976,10 +978,10 @@ describe('以调用那一刻为界', () => {
 });
 
 describe('正忙', () => {
-  it('回复进行中（含刚调用 reply、还没发出请求）：压缩、清空都以 ConversationBusyError 拒绝，段不变，没有请求模型', async () => {
+  it('回复进行中（含刚调用 reply、还没发出请求）：压缩、清空、移除都以 ConversationBusyError 拒绝，段不变，没有请求模型', async () => {
     const { gate, release } = gated();
     const { conversation, model, store } = setup({ turns: [{ text: '慢慢回答', gate }] });
-    await conversation.append({ author: alice, text: '问个问题' });
+    await conversation.append({ author: alice, text: '问个问题', platformMessageId: '11' });
     const before = await store.segments();
 
     const replying = readAll(conversation.reply());
@@ -993,6 +995,12 @@ describe('正忙', () => {
     expect(compactError).toBeInstanceOf(ConversationBusyError);
     expect(clearError).toBeInstanceOf(ConversationBusyError);
     expect((clearError as ConversationBusyError).reason).toBe('replying');
+    const dismissError = await rejection(
+      conversation.dismiss({ platformMessageId: '11', by: bob }),
+    );
+    expect(dismissError).toBeInstanceOf(ConversationBusyError);
+    expect((dismissError as ConversationBusyError).reason).toBe('replying');
+    expect((await store.list())[0]!.metadata).not.toHaveProperty('dismissed');
 
     release();
     await replying;
@@ -1002,7 +1010,7 @@ describe('正忙', () => {
     expect((await conversation.clear({ by: bob })).result).toBe('cleared');
   });
 
-  it('手动压缩进行中再压缩：以 ConversationBusyError（compacting）拒绝；清空则中止那次压缩，清空生效', async () => {
+  it('手动压缩进行中再压缩、移除：以 ConversationBusyError（compacting）拒绝；清空则中止那次压缩，清空生效', async () => {
     const { conversation, model, store, round } = setup({
       turns: ['答1', { text: '摘要', gate: never }],
     });
@@ -1013,6 +1021,8 @@ describe('正忙', () => {
     const again = await rejection(conversation.compact({ by: carol }));
     expect(again).toBeInstanceOf(ConversationBusyError);
     expect((again as ConversationBusyError).reason).toBe('compacting');
+    const dismissing = conversation.dismiss({ platformMessageId: '11', by: carol });
+    expect(((await rejection(dismissing)) as ConversationBusyError).reason).toBe('compacting');
     expect(model.doStreamCalls).toHaveLength(2);
 
     expect((await conversation.clear({ by: carol })).result).toBe('cleared');

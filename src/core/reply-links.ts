@@ -1,5 +1,5 @@
 import { withLinks, type Message, type ReplyLink, type ReplyTarget } from './message.js';
-import { platformIdsOf } from './replied.js';
+import { contentIdsOf } from './replied.js';
 
 // 被回复的内容（reply_text）带不带网址。内容最多 100 个字，网址会占满，还会被截成打不开的半截：存的时候内容里只有字，
 // 链接和按钮另记（ReplyTarget 的 links），她在这次请求的历史里看得到网址的不带，看不到的才带上。
@@ -81,7 +81,7 @@ export function replyLinksOf(history: readonly Message[]): Map<string, readonly 
     }
     const body = message.parts.flatMap((part) => (part.type === 'text' ? [part.text] : []));
     if (message.role === 'assistant') own.push(body.join('\n'));
-    else for (const id of platformIdsOf(message)) bodies.set(id, body.join('\n'));
+    else for (const id of contentIdsOf(message)) bodies.set(id, body.join('\n'));
   }
   return written;
 }

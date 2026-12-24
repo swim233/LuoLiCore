@@ -29,6 +29,7 @@ export type {
   ContextUsageNoReply,
 } from './context-size.js';
 export { decideRound } from './decide-round.js';
+export { dismissedMark, seenMessages } from './dismissed.js';
 export { editMessage } from './edit.js';
 export { errorFields, errorKind } from './errors.js';
 export {
@@ -137,6 +138,8 @@ export {
   type CompactOutcome,
   type CompactResult,
   type ContextSize,
+  type DismissOptions,
+  type DismissOutcome,
   type MemoryChanges,
   type SegmentOptions,
 } from './segments.js';

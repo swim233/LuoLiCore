@@ -168,7 +168,7 @@ export type ContextUsageEstimated = {
   threshold?: number;
   /** 这个会话有几条记忆；记忆的开关关着时没有 */
   memories?: number;
-  /** 当前段有几条消息（人说的、事件、她的回复都算） */
+  /** 当前段有几条消息（人说的、事件、她的回复都算，移出了上下文的不算；下面几项同样） */
   messages: number;
   /** 当前段的消息里有几次工具调用 */
   toolCalls: number;
@@ -176,7 +176,7 @@ export type ContextUsageEstimated = {
   repliedAt: string;
   /** 那次回复之后写进历史的消息条数（人说的、事件；不算助手消息） */
   newMessages: number;
-  /** 当前段最后一条消息的时间（ISO） */
+  /** 当前段最后一条消息的时间（ISO）。空闲从它算起，移出了上下文的也算 */
   lastMessageAt?: string;
   /** 此刻的空闲切段时长（毫秒） */
   idleMs: number;

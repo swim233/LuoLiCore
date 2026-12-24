@@ -727,7 +727,7 @@ describe('什么时候写', () => {
     expect((await store.calls()).map((call) => call.purpose)).toEqual(['reply', 'caption']);
   });
 
-  it('补写：只补当前段里缺描述的图（消息里的、工具结果里的），写好了、读不了、写不出的不补，失败过的补', async () => {
+  it('补写：只补当前段里缺描述的图（消息里的、工具结果里的），写好了、读不了、写不出的不补，失败过的补；移出了上下文的、只因为回复了它才记下的不补', async () => {
     const model = captionModel();
     const t = setup(model);
     const { id, store, conversation } = await t.conversation();
@@ -764,6 +764,22 @@ describe('什么时候写', () => {
         },
       ],
     });
+    const gone = await conversation.append({
+      author: alice,
+      files: [png(40)],
+      platformMessageId: '11',
+    });
+    await store.add({
+      id: 'replying',
+      role: 'user',
+      metadata: {
+        author: alice,
+        createdAt: new Date().toISOString(),
+        replyTo: { name: 'Alice', platformMessageId: '11', images: [{ url: urlsOf(gone)[0]! }] },
+      },
+      parts: [{ type: 'text', text: '这是哪' }],
+    });
+    await conversation.dismiss({ platformMessageId: '11', by: alice });
     expect(model.doStreamCalls).toHaveLength(0);
     const [done, unreadable, failed, pending] = urlsOf(settled);
     const put = (url: string, status: ImageCaption['status']) =>

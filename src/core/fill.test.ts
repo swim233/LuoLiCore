@@ -209,6 +209,29 @@ describe('补上当时没拿到的图', () => {
     expect(await stored()).toEqual(before);
   });
 
+  it('消息已经移出了上下文：图、换占位的字、贴纸的原文件都不补，消息一字不变，也不写描述', async () => {
+    const { conversation, append, stored, described } = await setup();
+    const sticker = picture('s', { sticker: { emoji: '😂' } });
+    await append({
+      text: '[没下到]',
+      files: [sticker],
+      missing: [{ at: 0, placeholder: '[没下到]', offset: 0 }],
+    });
+    await conversation.dismiss({ platformMessageId: '7', by: alice });
+    const before = await stored();
+    described.length = 0;
+
+    const fill = { platformMessageId: '7', at: 0 };
+    expect(await conversation.fillImage({ ...fill, file: picture('p') })).toBeUndefined();
+    expect(await conversation.fillImage({ ...fill, text: '[读不了的文件]' })).toBeUndefined();
+    const motion = { data: Uint8Array.from([0x1f, 0x8b, 8]), mediaType: 'application/x-tgsticker' };
+    expect(
+      await conversation.fillStickerMotion({ platformMessageId: '7', motion }),
+    ).toBeUndefined();
+    expect(await stored()).toEqual(before);
+    expect(described).toEqual([]);
+  });
+
   it('在当前段里的写描述（只写补上的那张）；清空以后补到的不写，之后的请求逐字节不变', async () => {
     const input = {
       text: '[没下到]\n看',

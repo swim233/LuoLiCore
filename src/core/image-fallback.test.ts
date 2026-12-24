@@ -274,6 +274,37 @@ describe('模型拒收图片时恢复', () => {
     expect(model.doStreamCalls).toHaveLength(1);
   });
 
+  it('上一条回复移出了上下文：它之前的图片已经被接受过，仍然不可疑；过后补上的可疑，所在的那条也移除了的不算、不标记', async () => {
+    const model = rejecting({ replies: ['第一张看到了', '第二张看不清'] });
+    const { conversation, store } = setup({ model });
+    const missing = [{ at: 0, placeholder: '[没下到]', offset: 0 }];
+    for (const [platformMessageId, text] of [
+      ['1', '要移除的'],
+      ['2', '第一张'],
+    ] as const) {
+      const input = { author: alice, text: `[没下到]\n${text}`, files: [fine], missing };
+      await conversation.append({ ...input, platformMessageId });
+    }
+    await readAll(conversation.reply());
+    await conversation.recordSent((await store.list())[2]!.id, ['31']);
+    for (const platformMessageId of ['1', '2']) {
+      await conversation.fillImage({ platformMessageId, at: 0, file: broken });
+    }
+    for (const platformMessageId of ['1', '31']) {
+      await conversation.dismiss({ platformMessageId, by: alice });
+    }
+    await conversation.append({ author: alice, text: '第二张', files: [broken] });
+
+    await readAll(conversation.reply());
+
+    expect(shapeOf(model, 2)).toEqual([
+      expect.stringMatching(/第一张\|\[图片无法读取\]\|<图片 fine>\|<\/message>$/),
+      expect.stringMatching(/第二张\|\[图片无法读取\]\|<\/message>$/),
+    ]);
+    const marks = (await store.list()).map((m) => m.metadata?.unreadableFiles?.length ?? 0);
+    expect(marks).toEqual([0, 1, 0, 1, 0]);
+  });
+
   it('没有可疑图片时被 400 拒收：只请求一次，照旧按失败处理', async () => {
     const model = new MockLanguageModelV4({
       doStream: async () => {

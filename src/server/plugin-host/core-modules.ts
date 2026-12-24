@@ -162,9 +162,10 @@ function infoOf(
   };
 }
 
-/** 一条消息（给插件看的样子）；system 的不给 */
+/** 一条消息（给插件看的样子）；system 的、移出了上下文的不给 */
 function messageOf({ seq, createdAt, message }: StoredMessage): ConversationMessage | undefined {
   const { metadata } = message;
+  if (metadata?.dismissed) return undefined;
   if (message.role === 'assistant') {
     return { seq, kind: 'assistant', text: messageText(message), createdAt };
   }
@@ -361,13 +362,21 @@ export function registerCoreModules(root: Context, deps: CoreModulesDeps): void 
         wanted === undefined
           ? defaultPluginMessages
           : Math.min(maxPluginMessages, Math.max(1, Math.floor(wanted)));
-      const before = options?.before;
       const store = await access.storage.openConversation(conversationId);
-      const page = await store.page({ ...(before === undefined ? {} : { before }), limit });
-      return {
-        messages: page.entries.flatMap((entry) => messageOf(entry) ?? []),
-        hasMore: page.hasMore,
-      };
+      // 不给的那些不占条数，接着往前取：一页全是不给的时，插件拿不到序号，就翻不下去了
+      const messages: ConversationMessage[] = [];
+      let before = options?.before;
+      let hasMore = true;
+      while (hasMore && messages.length < limit) {
+        const page = await store.page({
+          ...(before === undefined ? {} : { before }),
+          limit: limit - messages.length,
+        });
+        messages.unshift(...page.entries.flatMap((entry) => messageOf(entry) ?? []));
+        before = page.entries[0]?.seq;
+        ({ hasMore } = page);
+      }
+      return { messages, hasMore };
     }
   }
 

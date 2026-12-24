@@ -1111,6 +1111,56 @@ describe('被回复的旧图', () => {
     expect(users.join('')).not.toContain('«原图');
   });
 
+  it('被回复的那条移出了上下文：移除以前、以后回复的，都不带它的图、描述和编号；以后回复的不找也不下载', async () => {
+    const t = setup();
+    const reply = scripted();
+    const { conversation, store } = await t.conversation({ reply });
+    const sea = await t.picture(1, { text: '一片海' });
+    const land = await t.picture(2, { text: '一片地' });
+    await conversation.append({
+      author: alice,
+      text: '海边',
+      files: [
+        { ...sea.file, platformMessageId: '30' },
+        { ...land.file, platformMessageId: '31' },
+      ],
+      platformMessageId: '30',
+      // 32 是视频，没有图：没移除时回复它会现下载
+      albumMessageIds: ['30', '31', '32'],
+      createdAt: at(1),
+    });
+    let downloads = 0;
+    const ask = (platformMessageId: string, minute: number) =>
+      conversation.append({
+        author: bob,
+        text: '这是哪',
+        replyTo: { name: 'Alice', uid: 'u-alice', text: '[图片]', platformMessageId },
+        downloadReplied: async () => {
+          downloads++;
+          return [png(9)];
+        },
+        createdAt: at(minute),
+      });
+    const before = await ask('31', 2);
+    expect(await repliedOf(store, before.id)).toEqual([{ url: land.url }]);
+    await ask('32', 3);
+    expect(downloads).toBe(1);
+    await conversation.dismiss({ platformMessageId: '30', by: alice });
+    const after = await ask('32', 4);
+    expect(downloads).toBe(1);
+    expect(await repliedOf(store, after.id)).toBeUndefined();
+
+    await round(conversation, before);
+    await round(conversation, after);
+    await conversation.compact({ by: alice });
+    expect(reply.doStreamCalls).toHaveLength(3);
+    for (const call of reply.doStreamCalls) {
+      const users = usersOf(call).slice(0, 3);
+      expect(users.map(bodyOf)).toEqual(Array(3).fill('«标签»\n这是哪\n</message>'));
+      expect(users.map(replyTextOf)).toEqual([undefined, undefined, undefined]);
+    }
+  });
+
   it('库里没有：现下载、存进文件存储、写描述（等它写好），reply_text 里是编号和描述；下载失败、出错时照旧', async () => {
     const t = setup();
     const reply = scripted();

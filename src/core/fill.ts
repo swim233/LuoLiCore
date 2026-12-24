@@ -15,7 +15,7 @@ export type StoredImage = {
 /**
  * 把第 at 张图放回那条消息：排在它本来的位置上，正文里的占位换成它该有的写法。给的是 text 时没有图可放（拿到了，但不是
  * 图片），只把占位换成 text。占位不在原处了（消息被编辑过）时正文不动。
- * 消息不在了、不缺这一张（已经补过）时返回 undefined，什么都不改
+ * 消息不在了、移出了上下文、不缺这一张（已经补过）时返回 undefined，什么都不改
  */
 export async function fillImage(
   store: ConversationStore,
@@ -28,7 +28,7 @@ export async function fillImage(
   const message = await store.findByPlatformMessageId(platformMessageId);
   const { missingImages = [], ...metadata } = message?.metadata ?? {};
   const missing = missingImages.find((one) => one.at === at);
-  if (!message || !missing) return undefined;
+  if (!message || message.metadata?.dismissed || !missing) return undefined;
 
   const { offset, placeholder } = missing;
   const before = message.parts.map((part) => (part.type === 'text' ? part.text : '')).join('');
@@ -77,7 +77,8 @@ export async function fillImage(
 }
 
 /**
- * 给那条消息里还没有原文件的贴纸记上原文件的地址（一条消息至多一张贴纸）。消息不在了、没有这样的贴纸时返回 undefined
+ * 给那条消息里还没有原文件的贴纸记上原文件的地址（一条消息至多一张贴纸）。消息不在了、移出了上下文、没有这样的贴纸时
+ * 返回 undefined
  */
 export async function fillStickerMotion(
   store: ConversationStore,
@@ -86,7 +87,7 @@ export async function fillStickerMotion(
   const message = await store.findByPlatformMessageId(platformMessageId);
   const stickers = message?.metadata?.stickers ?? [];
   const at = stickers.findIndex((sticker) => sticker.motion === undefined);
-  if (!message?.metadata || at === -1) return undefined;
+  if (!message?.metadata || message.metadata.dismissed || at === -1) return undefined;
   const filled: Message = {
     ...message,
     metadata: { ...message.metadata, stickers: stickers.with(at, { ...stickers[at]!, motion }) },

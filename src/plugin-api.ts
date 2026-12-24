@@ -339,7 +339,7 @@ export interface ConversationsModule {
   list(options?: { platform?: string }): Promise<ConversationInfo[]>;
   /**
    * 一个会话的消息，从最新的往前翻：before 给了时只要序号小于它的；limit 默认 50，最多 200（超出按 200，小于 1
-   * 按 1）。没有这个会话时是 undefined
+   * 按 1）。移出了上下文的消息不给，也不占条数。没有这个会话时是 undefined
    */
   messages(
     conversationId: string,

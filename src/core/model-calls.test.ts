@@ -226,9 +226,9 @@ describe('模型调用表：回复', () => {
     // 读当前段的消息时 Date 往后走 5 秒
     const store: ConversationStore = {
       ...base,
-      list: async (range) => {
+      entries: async (range) => {
         if (range) advance(5000);
-        return base.list(range);
+        return base.entries(range);
       },
     };
     const { round } = setup({ turns: [answer('好')], store });

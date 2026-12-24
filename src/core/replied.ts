@@ -42,8 +42,11 @@ function imagesOfPlatformMessage(
   });
 }
 
-/** 一条用户消息的平台消息 id：它自己的，和相册里每一张的 */
-export function platformIdsOf(message: Message): Set<string> {
+/**
+ * 一条用户消息自己的平台消息 id，和相册里有图的各条的：按它们找得到这条的内容、图。相册里没有图的、她发出的不在里面，
+ * 移除用的全部的 id 见 dismissed.ts 的 platformIdsOf
+ */
+export function contentIdsOf(message: Message): Set<string> {
   const { platformMessageId, albumImages = [] } = message.metadata ?? {};
   return new Set([
     ...(platformMessageId === undefined ? [] : [platformMessageId]),
@@ -61,7 +64,7 @@ export function platformIndex(
   const index = new Map<string, { messageId: string; images: ReplyImage[] }>();
   for (const message of history) {
     if (message.role !== 'user') continue;
-    for (const id of platformIdsOf(message)) {
+    for (const id of contentIdsOf(message)) {
       index.set(id, { messageId: message.id, images: imagesOfPlatformMessage(message, id)! });
     }
   }

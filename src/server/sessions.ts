@@ -221,7 +221,7 @@ export function createSessions(options: SessionOptions) {
     return undefined;
   }
 
-  /** 包一层：reply 经过会话管理，close 留给会话管理；压缩、清空、上下文的占用、补图原样交给核心 */
+  /** 包一层：reply 经过会话管理，close 留给会话管理；压缩、清空、移除、上下文的占用、补图等原样交给核心 */
   function share(
     conversationId: string,
     core: Conversation,
@@ -238,6 +238,8 @@ export function createSessions(options: SessionOptions) {
       reply: (replyOptions) => reply(conversationId, core, place, replyOptions),
       compact: (compactOptions) => core.compact(compactOptions),
       clear: (clearOptions) => core.clear(clearOptions),
+      dismiss: (dismissOptions) => core.dismiss(dismissOptions),
+      recordSent: (replyId, platformMessageIds) => core.recordSent(replyId, platformMessageIds),
       messages: () => core.messages(),
       inContext: (messageId) => core.inContext(messageId),
       contextUsage: () => core.contextUsage(),

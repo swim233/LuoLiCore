@@ -3,8 +3,10 @@ import { z } from 'zod';
 import {
   contentHashOf,
   defineTool,
+  dismissedMark,
   imageMediaTypeOf,
   isStoredToolContent,
+  seenMessages,
   TextAndImages,
   toolContentImages,
   ToolError,
@@ -87,14 +89,18 @@ type Found = { url: string; rejected: boolean };
 
 /**
  * 在会话里找内容哈希以 prefix 开头的图：用户消息里的图、用户消息记下的被回复的图（含现下载的）、存进历史的工具结果
- * 里的图（哪一段的都行）。messages 是存下的 JSON 里含有这串地址开头的消息（几个编号的一起），最近的在前（见
- * ConversationStore 的 findContaining）；在这些消息的图里取最近出现的那一张（同一条里取靠后的）。只在文字里提到、
- * 别的 metadata 里有的不算。没有时为 undefined
+ * 里的图（哪一段的都行）。stored 是存下的 JSON 里含有这串地址开头的消息（几个编号的一起），最近的在前（见
+ * ConversationStore 的 findContaining），seen 是它们在上下文里的样子（见核心的 seenMessages）：移除了的消息里的图、只因为
+ * 回复了它才记下的图都不在里面。在 seen 的图里取最近出现的那一张（同一条里取靠后的）。只在文字里提到、别的 metadata 里有
+ * 的不算。没有时为 undefined
  */
-function findImage(messages: readonly Message[], prefix: string): Found | undefined {
+function findImage(
+  { seen, stored }: { seen: readonly Message[]; stored: readonly Message[] },
+  prefix: string,
+): Found | undefined {
   const matches = (url: string) =>
     contentHashOf(url)?.startsWith(prefix) === true && imageMediaTypeOf(url) !== undefined;
-  for (const message of messages) {
+  for (const message of seen) {
     // 被回复的图（记在 replyTo 里的，见核心的 replied.ts）算在这条消息自己的图前面
     const urls: string[] =
       message.role === 'user'
@@ -114,7 +120,7 @@ function findImage(messages: readonly Message[], prefix: string): Found | undefi
     if (url === undefined) continue;
     return {
       url,
-      rejected: messages.some((one) => one.metadata?.unreadableFiles?.includes(url) === true),
+      rejected: stored.some((one) => one.metadata?.unreadableFiles?.includes(url) === true),
     };
   }
   return undefined;
@@ -155,10 +161,14 @@ export function createOriginalImageTool(deps: () => OriginalImageDeps): ToolDefi
       const conversationId = ctx.conversation.id;
       const store =
         conversationId === undefined ? undefined : await storage.openConversation(conversationId);
-      // 几个编号一起找：含有这几串地址开头的消息只扫一遍会话
-      const candidates = store
-        ? await store.findContaining(prefixes.map((prefix) => `luoli-file:${prefix}`))
+      // 几个编号、移除了的消息一起找：只扫一遍会话
+      const stored = store
+        ? await store.findContaining([
+            ...prefixes.map((prefix) => `luoli-file:${prefix}`),
+            dismissedMark,
+          ])
         : [];
+      const candidates = { seen: seenMessages(stored), stored };
       const { hashes: seen, total } = viewed.of(conversationId ?? '', ctx.replyId, ctx.workerId);
       const attached: Array<{ ref: string; file: NewFile }> = [];
       const problems: string[] = [];

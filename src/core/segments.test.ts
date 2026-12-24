@@ -331,8 +331,15 @@ describe('空闲切段', () => {
     advance(2 * idleMs);
     expect(await conversation.inContext(message!.id)).toBe(true);
     expect(await conversation.inContext(message!.id)).toBe(false);
-    const next = await conversation.append({ author: alice, text: '又来了' });
+    const next = await conversation.append({
+      author: alice,
+      text: '又来了',
+      platformMessageId: '11',
+    });
     expect(await conversation.inContext(next.id)).toBe(true);
+    // 移出了上下文的：还在当前段里，也看不到了
+    await conversation.dismiss({ platformMessageId: '11', by: alice });
+    expect(await conversation.inContext(next.id)).toBe(false);
   });
 
   it('关闭会话时中止进行中的摘要：不切段，记 summary.aborted 而不是失败', async () => {

@@ -231,6 +231,16 @@ describe('带不带网址', () => {
     expect(await replyText([first, say, cut, asking(own)], said)).toBe(carried);
     // 别人的消息里有不算
     expect(await replyText([original, asking(own)])).toBe(carried);
+    // 说过的那条移出了上下文，就看不到了；还有别的一条里有时照旧不带
+    const dismiss = async (conversation: Conversation) => {
+      await conversation.recordSent((await conversation.messages()).at(-1)!.id, ['31']);
+      await conversation.dismiss({ platformMessageId: '31', by: alice });
+    };
+    const second = { ...first, platformMessageId: '13' };
+    expect(await replyText([first, say, dismiss, asking(own)], said)).toBe(carried);
+    expect(await replyText([first, say, second, say, dismiss, asking(own)], said)).toBe(
+      '新图 来源',
+    );
   });
 
   it('写法：字在内容里的就地写；字被截掉了的、按钮接在后面，空格隔开，不计入 100 个字；字看不见的写「链接」', async () => {

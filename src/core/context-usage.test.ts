@@ -18,7 +18,15 @@ import {
 } from './index.js';
 import { formatForModel } from './prompt.js';
 import { testPrompts } from './test-prompts.js';
-import { readAll, recordingLogger, usage, finish, textParts, type StreamPart } from './test-kit.js';
+import {
+  readAll,
+  recordingLogger,
+  sleep,
+  usage,
+  finish,
+  textParts,
+  type StreamPart,
+} from './test-kit.js';
 
 // 现在的上下文占了多少（Conversation.contextUsage，Telegram 的 /usage，ADR-0026）。比例的「之前的字数」拿
 // mock 模型实际收到的那次请求来数（数法同核心：只数正文），和核心自己算的对上
@@ -466,6 +474,76 @@ describe('估算的', () => {
       newMessages: 2,
       repliedAt: latest.repliedAt,
       lastMessageAt: '2026-12-08T03:00:00.000Z',
+    });
+  });
+
+  it('移除了的：比例照那次回复时的样子（以前就移除的不算，后来才移除的连同回复它的内容都算），各部分照现在看得见的；那次回复自己移除了也照样拿它算', async () => {
+    const s = await setup({
+      calls: [answer('好的', 50_000), answer('嗯', null), answer('摘要'), answer('在')],
+    });
+    const dismiss = async (platformMessageId: string) => {
+      // 移除和回复开始的先后按时间认（毫秒）
+      await sleep(3);
+      const outcome = await s.conversation.dismiss({ platformMessageId, by: bob });
+      expect(outcome.result).toBe('dismissed');
+      await sleep(3);
+    };
+    const say = (text: string, id: string, replyTo?: string) =>
+      s.conversation.append({
+        author: alice,
+        text,
+        platformMessageId: id,
+        ...(replyTo
+          ? { replyTo: { name: 'Bob', text: '引'.repeat(90), platformMessageId: replyTo } }
+          : {}),
+      });
+    await say('早就移除的'.repeat(60), '11');
+    await say('后来才移除的'.repeat(60), '12');
+    await say('回复它的', '13', '12');
+    await dismiss('11');
+    await s.round('第1句');
+    const [, , , , reply] = await s.conversation.messages();
+    await s.conversation.recordSent(reply!.id, ['14']);
+    await say('最后一条，也移除', '15');
+    await dismiss('12');
+    await dismiss('15');
+
+    // 那次回复的实际请求给出比例，下一次回复的请求（去掉新的那一句）就是此刻看得见的
+    const ratio = 50_000 / bodyOf(s.model.doStreamCalls[0]).total;
+    const visible = await s.conversation.contextUsage();
+    await dismiss('14');
+    const withoutReply = await s.conversation.contextUsage();
+    await s.round('第2句');
+    const seen = bodyOf(s.model.doStreamCalls[1]).messages.slice(0, -1);
+    expect(seen).toHaveLength(2);
+    const dialogue = sumOf(seen.map(({ chars }) => chars));
+    expect(estimated(withoutReply)).toMatchObject({
+      parts: {
+        persona: Math.round(persona.length * ratio),
+        dialogue: Math.round(dialogue * ratio),
+      },
+      messages: 2,
+      newMessages: 0,
+    });
+    expect(estimated(visible)).toMatchObject({
+      parts: { dialogue: Math.round((dialogue + '好的'.length) * ratio) },
+      messages: 3,
+      newMessages: 0,
+      // 预计什么时候切段：移除了的那条也算说过话
+      lastMessageAt: (await s.store.list()).find((m) => m.metadata?.platformMessageId === '15')!
+        .metadata!.createdAt,
+    });
+
+    // 压缩前后的大小同一个比例
+    const outcome = await s.conversation.compact({ by: bob });
+    await s.round('第3句');
+    const next = bodyOf(s.model.doStreamCalls[3]);
+    expect(outcome).toMatchObject({
+      messages: 4,
+      context: {
+        before: 50_000,
+        after: Math.round((next.total - next.messages[0]!.chars) * ratio),
+      },
     });
   });
 

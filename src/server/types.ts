@@ -221,7 +221,8 @@ export type ApiMessage = {
    * 助手消息的 metadata 里：reasoningMs 是每段思考用了多少毫秒（按 reasoning 段的顺序一一对应，
    * 中止时还在想的那段为 null；以前的消息没有，就不显示秒数）；aborted、failed、usage 等见 core。
    * 用户消息的 metadata 里：forward 是转发的来源，replyTo 是被回复的消息（ADR-0020，形状见 core 的
-   * ForwardOrigin、ReplyTarget；以前的消息没有）
+   * ForwardOrigin、ReplyTarget；以前的消息没有）。
+   * 两种消息的 metadata 里都可能有 dismissed：移出了上下文，什么时候、谁做的（见 core）；消息照样给出整条
    */
   message: Message;
   /** 每个有结果的工具调用：toolCallId → 结果的长度 */
