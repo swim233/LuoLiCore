@@ -1,6 +1,6 @@
 # 记忆（ADR-0019、ADR-0042）
 
-发给模型的字用户逐段审过，要改先问。原文：请求末尾那一块和三个工具在 `.grill/memory/final.md`，其中新增、更新两个工具的说明改后的在 `.grill/usage-curate/final.md`；合并往事的在 `.grill/memory-digest/final.md`；用合并后的那份的会话，三个工具、那一块、整理的指令另有一套，在 `.grill/main-user-memory/final.md`，其中来自群聊的那一段在同目录的 `drafts/memory-groups.md`，合并以后整理的指令在 `drafts/memory-join.md`。
+发给模型的字用户逐段审过，要改先问。原文：请求末尾那一块和三个工具在 `.grill/memory/final.md`，其中新增、更新两个工具的说明改后的在 `.grill/usage-curate/final.md`；合并往事的在 `.grill/memory-digest/final.md`；用合并后的那份的会话，三个工具、那一块、整理的指令另有一套，在 `.grill/main-user-memory/final.md`，其中来自群聊的那一段在同目录的 `drafts/memory-groups.md`，合并以后整理的指令在 `drafts/memory-join.md`。其中 2026-12-23 改过的几句以 `.handoff/manager/prompt-clarity.md` 为准。
 
 ## 记忆
 

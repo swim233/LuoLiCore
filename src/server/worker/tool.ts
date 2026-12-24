@@ -41,7 +41,7 @@ const conclusionNotice =
 
 /** 她这一次发得了文件时，说明里讲以文件交付的一行 */
 export const deliverText =
-  '对方要求以文件交付时，在 instructions 中写明保存为文件，结论仅给出文件的编号，收到后用 send_file 发送。';
+  '用户要求以文件交付时，在 instructions 中写明将内容保存为文件、结论中仅给出文件的编号；收到 worker 的结论后，用 send_file 发送该文件。';
 
 /** 工具的说明；一个服务都没安装时没有讲服务、监听的两条和服务的列表 */
 function describe(services: readonly ServiceInfo[], delivering: boolean): string {
@@ -53,10 +53,10 @@ function describe(services: readonly ServiceInfo[], delivering: boolean): string
       : []),
     '- 需要多次搜索、读取多个网页才能回答的问题；',
     '- 步骤多、耗时长的整理工作。',
-    '仅当搜索一次或读取一个网页即可回答时，才直接使用 web_search、fetch；预计需要两次以上时，在第一步就分派；对方一次给出多个网址时同样分派，不要自行同时读取。',
+    '仅当搜索一次或读取一个网页即可回答时，才直接使用 web_search、fetch；预计需要两次以上时，在第一步就分派；用户一次给出多个网址时，同样分派给 worker，不要自行同时读取这些网址。',
     'worker 看不到此会话的消息和记忆，仅知道 instructions 的内容。可以拆开的工作，在同一步中分派给多个 worker，同时执行。',
     ...(delivering ? [deliverText] : []),
-    '60 秒内完成时，结果即为结论；未完成时转为后台执行，请告诉对方稍后会有结果，完成后你会收到 <event type="worker">。在此之前不要自行重做，也不要重复分派。',
+    '60 秒内完成时，结果即为结论；未完成时转为后台执行，请告诉提出要求的用户稍后会有结果；worker 完成后，你会收到 <event type="worker">。收到该事件之前，不要自行重做这项工作，也不要重复分派。',
     ...(serving ? ['当前可用服务：', serviceList(services)] : []),
   ].join('\n');
 }

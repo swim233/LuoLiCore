@@ -2,7 +2,7 @@
 
 让她查到已经不在上下文里的旧消息：核心服务建的索引，按内容检索、按位置读取的两个工具，和 system 里说明原文能查的半句。检索分字面、语义两路，各查各的。
 
-发给模型的字用户逐字审过，要改先问，原文在 `.grill/history-search/final.md`「用户审过的字」；时间线里的界面摘要在 `.handoff/history-search/step-5/strings.md`。
+发给模型的字用户逐字审过，要改先问，原文在 `.grill/history-search/final.md`「用户审过的字」；时间线里的界面摘要在 `.handoff/history-search/step-5/strings.md`。其中 2026-12-23 改过的几句以 `.handoff/manager/prompt-clarity.md` 为准。
 
 ## 索引
 

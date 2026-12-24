@@ -99,7 +99,7 @@ const restOf = ({ purpose }: ToolContext) =>
 const texts = {
   range: (earliest: number, latest: number, rest: string) =>
     `可检索的范围：${minuteOf(earliest)} 至 ${minuteOf(latest)}，${rest}。`,
-  noSemantic: '语义检索当前不可用，以下仅有字面的结果。',
+  noSemantic: '语义检索当前不可用，以下仅包含按字面匹配检索词找到的结果。',
   /** 语义用不了、字面又是 0 处时，接在「未找到…」前面（strings.md） */
   noSemanticNothing: '语义检索当前不可用。',
   literal: (groups: number) => `字面 ${groups} 处`,

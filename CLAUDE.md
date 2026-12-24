@@ -87,6 +87,7 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
 - 合并所有者几个会话的记忆，合并后整理重复的（ADR-0042）：`main-user-memory/`
 - 通用的概括，任务、worker 的标题和 worker 的摘要：`title-more/`
 - 启动时连不上 Telegram，在后台重试：`.handoff/telegram-retry/`
+- 把发给模型的文字里指代不清的句子写明白：`.handoff/prompt-clarity/`
 
 ## 结构
 

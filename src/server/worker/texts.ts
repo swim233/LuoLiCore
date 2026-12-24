@@ -43,10 +43,10 @@ export function withFiles(conclusion: string, files: readonly SavedFile[]): stri
 
 /** 60 秒没做完时工具的结果 */
 export const backgroundText = (ref: string) =>
-  `worker ${formatRef(ref)} 尚未完成，已转为后台执行。请告诉对方稍后会有结果。`;
+  `worker ${formatRef(ref)} 尚未完成，已转为后台执行。请告诉提出要求的用户稍后会有结果。`;
 
 /** 派它的那次回复是「自行决定」的：事件的第二行 */
-const decideLine = `派出这些 worker 的任务处理方式为自行决定：值得告知时照第一行去做；不值得告知时仅回复 ${discardMarker}，此次回复不会发出，也不会保留在会话中。`;
+const decideLine = `派出这些 worker 的任务处理方式为自行决定：这些 worker 的结论或执行情况值得告知用户时，照正文第一行去做；不值得告知时，仅回复 ${discardMarker}，此次回复不会发出，也不会保留在会话中。`;
 
 /** 要求的人的名字，按先后、不重复，用顿号连起来；没有人要求时是空的 */
 function namesOf(workers: readonly WorkerRecord[]): string {
@@ -153,7 +153,7 @@ export const stoppedOnPanelText = 'worker 已在面板上被中止，没有结�
 /** 后台的在面板上被中止了：写进会话的事件正文，只写不触发 */
 export const stoppedEventText = ({ ref, instructions }: WorkerRecord) =>
   [
-    '以下 worker 已在面板上被中止，不会有结论。无需主动告知；有人问起时据此回答，不要自行重新分派。',
+    '以下 worker 已在面板上被中止，不会有结论。无需主动告知用户；用户问起这些 worker 时据此回答，不要自行重新分派。',
     '',
     `worker ${formatRef(ref)}`,
     `工作说明：${instructions.trim()}`,

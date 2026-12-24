@@ -1,6 +1,6 @@
 # 核心
 
-发给模型的字，用户逐字看过，要改先问。原文：格式说明里解释标签的几行、三种回复排版在 `.grill/forward-markdown/final.md`，`time` 带星期和用户名的在 `.grill/backlog/final.md`，事件说明里和插件有关的在 `.handoff/cordis/step-6/dev-report.md`，图片以描述代替的、描述的提示词、查看原图在 `.grill/image-caption/final.md`，概括的提示词在 `.grill/title-more/gist-final.md`。
+发给模型的字，用户逐字看过，要改先问。原文：格式说明里解释标签的几行、三种回复排版在 `.grill/forward-markdown/final.md`，`time` 带星期和用户名的在 `.grill/backlog/final.md`，事件说明里和插件有关的在 `.handoff/cordis/step-6/dev-report.md`，图片以描述代替的、描述的提示词、查看原图在 `.grill/image-caption/final.md`，概括的提示词在 `.grill/title-more/gist-final.md`。其中 2026-12-23 改过的几句以 `.handoff/manager/prompt-clarity.md` 为准。
 
 ## 回复
 

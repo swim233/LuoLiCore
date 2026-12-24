@@ -82,7 +82,7 @@ describe('监听触发的事件', () => {
   });
 
   it(`处理方式是自行决定时第一行后面多一行说明（带约定的标记），也算进 ${monitorLimits.maxEventChars} 字；别的处理方式没有`, () => {
-    const line = `此任务的处理方式为自行决定：值得告知时照任务内容去做；不值得告知时仅回复 ${discardMarker}，此次回复不会发出，也不会保留在会话中。`;
+    const line = `此任务的处理方式为自行决定：任务的结果值得告知用户时，照任务内容去做；不值得告知时，仅回复 ${discardMarker}，此次回复不会发出，也不会保留在会话中。`;
     const decided = monitorEventText('说一声', 't7', entries(1), { ...monitor, mode: 'decide' });
     expect(decided.split('\n').slice(0, 3)).toEqual([
       '监听触发：说一声',

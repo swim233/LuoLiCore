@@ -271,7 +271,7 @@ export function seedWorkerShowcase() {
     CONV,
     'worker-stopped',
     aborted,
-    `以下 worker 已在面板上被中止，不会有结论。无需主动告知；有人问起时据此回答，不要自行重新分派。\n\nworker ${aborted.ref}\n工作说明：${aborted.instructions}`,
+    `以下 worker 已在面板上被中止，不会有结论。无需主动告知用户；用户问起这些 worker 时据此回答，不要自行重新分派。\n\nworker ${aborted.ref}\n工作说明：${aborted.instructions}`,
     (at += MIN),
   );
   ask('那把周末的活动再排一下', 1003);

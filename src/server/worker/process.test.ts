@@ -521,7 +521,7 @@ describe('在面板上中止', () => {
 
     const [event] = await s.events();
     expect(textOf(event)).toBe(
-      `以下 worker 已在面板上被中止，不会有结论。无需主动告知；有人问起时据此回答，不要自行重新分派。\n\nworker ${refs[0]}\n工作说明：查甲`,
+      `以下 worker 已在面板上被中止，不会有结论。无需主动告知用户；用户问起这些 worker 时据此回答，不要自行重新分派。\n\nworker ${refs[0]}\n工作说明：查甲`,
     );
     expect(event!.metadata!.event).toEqual({ type: 'worker-stopped' });
     expect(s.requests().main).toHaveLength(2);

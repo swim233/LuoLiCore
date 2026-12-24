@@ -65,7 +65,7 @@ describe('等 60 秒', () => {
     });
     const { reply, refs } = await toBackground(s, 1);
     expect(outputsOf(reply)).toEqual([
-      `worker ${refs[0]} 尚未完成，已转为后台执行。请告诉对方稍后会有结果。`,
+      `worker ${refs[0]} 尚未完成，已转为后台执行。请告诉提出要求的用户稍后会有结果。`,
     ]);
     expect(textOf(reply)).toBe('稍后告诉你');
     expect(reply.metadata!.toolUsage).toBeUndefined();
@@ -508,7 +508,7 @@ describe('谁要求的', () => {
 
       const [event] = await s.events();
       expect(textOf(event).split('\n')[1]).toBe(
-        '派出这些 worker 的任务处理方式为自行决定：值得告知时照第一行去做；不值得告知时仅回复 [不回复]，此次回复不会发出，也不会保留在会话中。',
+        '派出这些 worker 的任务处理方式为自行决定：这些 worker 的结论或执行情况值得告知用户时，照正文第一行去做；不值得告知时，仅回复 [不回复]，此次回复不会发出，也不会保留在会话中。',
       );
       expect((await s.list()).at(-1)!.id).toBe(event!.id);
       expect(s.requests().main).toHaveLength(3);

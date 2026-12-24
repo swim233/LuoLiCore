@@ -2840,7 +2840,7 @@ describe('「自行决定」进 Telegram', () => {
 
 describe('定时任务的处理方式', () => {
   /** 自行决定的事件那一行（和监听的相同） */
-  const decideLine = `此任务的处理方式为自行决定：值得告知时照任务内容去做；不值得告知时仅回复 ${discardMarker}，此次回复不会发出，也不会保留在会话中。`;
+  const decideLine = `此任务的处理方式为自行决定：任务的结果值得告知用户时，照任务内容去做；不值得告知时，仅回复 ${discardMarker}，此次回复不会发出，也不会保留在会话中。`;
 
   /** 一个网页会话里 Alice 让建的任务；by 是之后 Bob 在这个会话里说话 */
   async function withTask(s: Awaited<ReturnType<typeof setup>>, input: Record<string, unknown>) {
@@ -2854,7 +2854,7 @@ describe('定时任务的处理方式', () => {
   }
 
   it('发给模型的工具定义：create_task、update_task 多一个可选的 mode；说明里处理方式的几行，装了服务时多说监听任务的处理方式在 monitor 里', async () => {
-    const modeLine = `- mode：定时任务的处理方式，可选，未填写时为 reply。reply 触发你回复一次，照 action 去做，回复一律发出；decide 触发你回复一次，由你判断是否值得告知，不值得时仅回复 ${discardMarker}，此次回复不会发出，也不会保留在会话中。适用于「有货再告诉我」「下雨才提醒我」这类要求，判断标准写进 action，标记无需写进 action。`;
+    const modeLine = `- mode：定时任务的处理方式，可选，未填写时为 reply。reply 触发你回复一次，照 action 去做，回复一律发出；decide 触发你回复一次，由你判断任务触发后得到的结果是否值得告知用户；不值得告知时仅回复 ${discardMarker}，此次回复不会发出，也不会保留在会话中。适用于「有货再告诉我」「下雨才提醒我」这类要求，判断标准写进 action，标记无需写进 action。`;
     for (const monitors of [undefined, await serving('{"list":[]}')]) {
       const model = scripted(answer('好'));
       const s = await setup(model, monitors ? { monitors } : {});

@@ -116,7 +116,7 @@ const resultDue = /下次(?:到点|触发)：\d{4}-(\d{2}-\d{2} \d{2}:\d{2})/;
  * 建任务的说明里讲处理方式的一行，接在「周期任务都要填 time」那一行后面（标记取 rules.ts 的那一处）。
  * 装上了服务时末尾多 createModeMonitorTail
  */
-const createModeLine = `- mode：定时任务的处理方式，可选，未填写时为 reply。reply 触发你回复一次，照 action 去做，回复一律发出；decide 触发你回复一次，由你判断是否值得告知，不值得时仅回复 ${discardMarker}，此次回复不会发出，也不会保留在会话中。适用于「有货再告诉我」「下雨才提醒我」这类要求，判断标准写进 action，标记无需写进 action。`;
+const createModeLine = `- mode：定时任务的处理方式，可选，未填写时为 reply。reply 触发你回复一次，照 action 去做，回复一律发出；decide 触发你回复一次，由你判断任务触发后得到的结果是否值得告知用户；不值得告知时仅回复 ${discardMarker}，此次回复不会发出，也不会保留在会话中。适用于「有货再告诉我」「下雨才提醒我」这类要求，判断标准写进 action，标记无需写进 action。`;
 
 /** 装上了服务时，建任务说明里处理方式那一行末尾多的一句 */
 const createModeMonitorTail = '监听任务的处理方式写在 monitor 里。';
@@ -136,7 +136,7 @@ export const createMonitorResultLine =
 function createDescription(part: MonitorPart): string {
   const monitors = part === 'full';
   return [
-    '此工具用于创建任务：到触发的时间，你会在这个会话里收到一条 <event type="task">，照它去做。有人让你到时候提醒、到时候做某件事、每天几点做什么时使用此工具。',
+    '此工具用于创建任务：到任务触发的时间，你会在此会话中收到一条 <event type="task">，须按事件正文中的任务内容执行。用户要求在某个时间提醒，或在某个时间、按某个周期做某件事时，使用此工具。',
     `- action：触发时要做什么，写成能单独看懂的一句话，写明对谁、做什么，最多 ${maxActionChars} 字。对谁用名字称呼，不写 uid，如「提醒小明交周报」。`,
     '- 时间都按服务器的时区，和 <message> 的 time 相同。kind 选一种：',
     '  - once：一次性，at 填触发的时刻，如 2026-11-10 09:00；不能是已过的时刻，最长为一年后。',

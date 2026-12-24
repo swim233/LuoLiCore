@@ -139,7 +139,7 @@ describe('工具定义（ADR-0025 的原文）', () => {
   it('工具说明的第二段、第四段，参数 render 的说明', () => {
     const paragraphs = fetchTool.description.split('\n');
     expect(paragraphs[1]).toBe(
-      '结果开头几行为元数据（URL、标题、长度等），`---` 之后是正文。正文太长时一次只给一段，头部「长度」一行给出接着读用的参数；offset 按同一个 mode 和 render 计，更换其中任何一个时从 0 读起。',
+      '结果开头几行为元数据（URL、标题、长度等），`---` 之后是正文。正文太长时一次只给一段，头部「长度」一行给出接着读用的参数；offset 按同一个 mode 和 render 计，自行更换其中任何一个时从 0 读起。',
     );
     expect(paragraphs[3]).toBe(
       '部分网页须执行 JavaScript 才显示内容，工具认出时会自动在浏览器中渲染后再读取。结果中只有导航、「加载中」等，没有正文时，可以填写 render: true 再次调用。',

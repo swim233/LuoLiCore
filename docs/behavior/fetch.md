@@ -1,6 +1,6 @@
 # 抓取网页（ADR-0007、ADR-0025）
 
-浏览器渲染的发给模型的字、面板上的字原文在 `.grill/obscura/final.md`，要改先问；obscura 的调研在同目录的 `obscura-facts.md`。
+浏览器渲染的发给模型的字、面板上的字原文在 `.grill/obscura/final.md`，其中 2026-12-23 改过的几句以 `.handoff/manager/prompt-clarity.md` 为准，要改先问；obscura 的调研在同目录的 `obscura-facts.md`。
 
 ## 参数和结果
 
