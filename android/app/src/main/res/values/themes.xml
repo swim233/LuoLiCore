@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 只有深色。界面画出来之前先露出的底色，和列表的底一致，启动时不闪。 -->
+    <style name="Luoli" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:windowSplashScreenBackground">@color/bg</item>
+    </style>
+    <color name="bg">#0E1018</color>
+</resources>

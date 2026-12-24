@@ -1,0 +1,260 @@
+package dev.luoli.app
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertContentDescriptionContains
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.lifecycle.Lifecycle
+import androidx.test.espresso.Espresso
+import dev.luoli.data.Conversation
+import dev.luoli.data.LuoliRepository
+import dev.luoli.data.Phase
+import kotlin.math.abs
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** 两屏之间来回、发一句 */
+class ScreensTest : OnFakes() {
+    @Test fun 点一行进对话_返回回到列表() {
+        show()
+        open("ride")
+        ui.onNodeWithText("以下是新消息").assertIsDisplayed()
+        ui.onNodeWithText("此会话仅可在 Telegram 中发言").assertIsDisplayed()
+        leave()
+        assertTrue(!shown("chat"))
+        row("ride").assertIsDisplayed()
+    }
+
+    @Test fun 走到一半再点就从原地往回_位置不跳() {
+        show()
+        ui.mainClock.autoAdvance = false
+        row("ride").performClick()
+        ui.mainClock.advanceTimeByFrame()
+        ui.mainClock.advanceTimeByFrame()
+        val start = top("face")
+        val going = List(8) { ui.mainClock.advanceTimeByFrame(); top("face") }
+        assertTrue("头像在往标题栏走 $start $going", going.last() < start - 20)
+        assertTrue("已经走得有速度了 $going", going[6] - going[7] > 4)
+
+        ui.onNodeWithTag("chat").performTouchInput { click(center) }
+        val turned = (listOf(top("face")) + List(60) { ui.mainClock.advanceTimeByFrame(); if (shown("face")) top("face") else Float.NaN }).takeWhile { !it.isNaN() }
+        val steps = turned.zipWithNext { a, b -> b - a }
+        val speed = going[6] - going[7]
+        // 掉头后的第一帧还顺着原来的方向走一点，才说明速度接上了；从零起步的话第一帧就往回。
+        assertTrue("没有一下跳开 $steps", steps.all { abs(it) < 1.5f * speed })
+        assertTrue("带着原来的速度 $speed $steps", steps[0] < 0)
+        assertTrue("回到行里 ${turned.last()}", abs(turned.last() - start) < 6)
+
+        ui.mainClock.autoAdvance = true
+        ui.waitForIdle()
+        assertTrue(!shown("chat"))
+    }
+
+    @Test fun 发一句_输入框清空_她回完() {
+        show()
+        open("retry")
+        write("在哪里改等待的时间")
+        ui.onNodeWithText("在哪里改等待的时间").assertIsDisplayed()
+        assertEquals("", ui.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        ui.waitUntil(5_000) { repo.live.value.containsKey("retry") }
+        answered("retry")
+        ui.waitForIdle()
+        ui.onNodeWithText("下午的两班遇上大风可能停航", substring = true).assertIsDisplayed()
+        leave()
+        row("retry").assertContentDescriptionContains("明天上午多云", substring = true)
+    }
+
+    @Test fun 新对话发出第一句后_名字换成标题_列表里多一行() {
+        show()
+        ui.onNodeWithContentDescription("新对话").performClick()
+        ui.waitForIdle()
+        ui.onNodeWithText("尚无消息").assertIsDisplayed()
+        write("明天坐船要注意什么")
+        ui.waitUntil(5_000) { repo.live.value.containsKey("new-1") }
+        answered("new-1")
+        ui.waitForIdle()
+        ui.onNodeWithTag("name", useUnmergedTree = true).assertIsDisplayed()
+        assertTrue(ui.onAllNodesWithText("明天的天气和船票").fetchSemanticsNodes().isNotEmpty())
+        leave()
+        row("new-1").assertIsDisplayed()
+    }
+
+    @Test fun 出错写明原因_重试接着回() {
+        show()
+        open("retry")
+        write("这一句会出错")
+        ui.waitUntil(5_000) { repo.live.value["retry"]?.phase == Phase.FAILED }
+        ui.waitForIdle()
+        ui.onNodeWithText("模型服务响应超时", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("重试").performClick()
+        ui.waitUntil(5_000) { repo.live.value["retry"]?.phase != Phase.FAILED }
+        answered("retry")
+        ui.waitForIdle()
+        assertTrue(ui.onAllNodesWithText("重试").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test fun 长群停在第一条未读_往下看过的才算已读() {
+        show()
+        open("market")
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("以下是新消息").fetchSemanticsNodes().isNotEmpty() }
+        ui.waitForIdle()
+        ui.onNodeWithText("以下是新消息").assertIsDisplayed()
+        val left = unread("market")
+        assertTrue("只看过一屏，还剩 $left", left in 115..127)
+        ui.onNodeWithContentDescription("到底部").performClick()
+        ui.waitUntil(5_000) { unread("market") == 0 }
+        ui.onNode(hasText("所以摊位费是交现金还是转账")).assertIsDisplayed()
+    }
+
+    @Test fun 展开思考_再点收起() {
+        show()
+        open("pocket")
+        val step = ui.onNodeWithText("思考了 2 秒 · 在线搜索 · 创建任务")
+        val place = step.fetchSemanticsNode().positionInRoot.y
+        step.performClick()
+        ui.mainClock.advanceTimeBy(1000)
+        ui.waitForIdle()
+        ui.onNodeWithText("先找附近的面馆，再建一个到民宿时触发的任务。").assertIsDisplayed()
+        assertEquals("往下展开，点的这一行不动", place, step.fetchSemanticsNode().positionInRoot.y, 1f)
+        step.performClick()
+        ui.waitForIdle()
+        assertTrue(ui.onAllNodesWithText("先找附近的面馆，再建一个到民宿时触发的任务。").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test fun 列表晚一点才到_也从点的那一行长出来() {
+        val late = MutableStateFlow<List<Conversation>?>(null)
+        show(object : LuoliRepository by repo { override val conversations = late })
+        late.value = repo.conversations.value
+        ui.waitForIdle()
+        growsFrom("ride")
+    }
+
+    @Test fun 收回去还没停稳_点别的行就开那一个() {
+        show()
+        open("ride")
+        ui.mainClock.autoAdvance = false
+        back()
+        ui.mainClock.advanceTimeBy(350)
+        assertTrue("还没走完", shown("chat"))
+        row("xiaoman").performClick()
+        ui.mainClock.autoAdvance = true
+        ui.waitForIdle()
+        assertTrue(shown("chat"))
+        ui.onNodeWithText("谢啦，帮大忙了").assertIsDisplayed()
+    }
+
+    @Test fun 很快地往右一甩就回列表() {
+        show()
+        open("ride")
+        // 六十毫秒甩 88dp：手指一共没停几下，走得也不远，全靠速度。
+        ui.onNodeWithTag("chat").performTouchInput {
+            down(Offset(width * .4f, height * .4f))
+            repeat(3) { moveBy(Offset(dp(88f) / 3, 0f), delayMillis = 20) }
+            up()
+        }
+        ui.waitForIdle()
+        assertTrue(!shown("chat"))
+    }
+
+    @Test fun 浮在列表上面的钮_边上一点也按得到() {
+        show()
+        // 点在正中往上 [up]dp 的地方。分类看得到的一半高 18dp，返回 22dp，都要多出去一点。
+        fun touch(at: Offset, up: Float) {
+            ui.onRoot().performTouchInput { click(Offset(at.x, at.y - dp(up))) }
+            ui.waitForIdle()
+        }
+        touch(ui.onNodeWithText("私聊").fetchSemanticsNode().boundsInRoot.center, 22f)
+        assertEquals(true, ui.onNodeWithText("私聊").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Selected))
+        open("xiaoman")
+        touch(ui.onNodeWithContentDescription("返回").fetchSemanticsNode().boundsInRoot.center, 23.5f)
+        assertTrue(!shown("chat"))
+    }
+
+    @Test fun 进程被收走再打开_还在那个会话_草稿也在() {
+        val tester = StateRestorationTester(ui)
+        tester.setContent { LuoliApp(deps()) }
+        ui.waitForIdle()
+        open("retry")
+        type("写了一半")
+        // 在后台时又来了两条：没看过，回来要标在它们上面。
+        ui.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        repo.arrive("retry", 2)
+        tester.emulateSavedInstanceStateRestore()
+        ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        ui.waitForIdle()
+        assertTrue(shown("chat"))
+        ui.onNodeWithText("写了一半").assertIsDisplayed()
+        assertTrue(ui.onAllNodesWithText("以下是新消息").fetchSemanticsNodes().isNotEmpty())
+        leave()
+        assertTrue(!shown("chat"))
+        row("retry").assertIsDisplayed()
+    }
+
+    @Test fun 往上翻着时_她接着说也不往下带() {
+        prepare(pace = 1.0)
+        show()
+        open("retry")
+        write("在哪里改等待的时间")
+        ui.waitUntil(20_000) { repo.live.value["retry"]?.text.orEmpty().length in 1..60 }
+        val place = { texts("在哪里改等待的时间").first().positionInRoot.y }
+        val bottom = place()
+        ui.onNodeWithTag("messages").performTouchInput { swipe(center, Offset(center.x, center.y + dp(100f)), 200) }
+        ui.waitForIdle()
+        val held = place()
+        assertTrue("还在说", repo.live.value.containsKey("retry"))
+        answered("retry")
+        ui.waitForIdle()
+        assertTrue("往下拉开了一截，没有又追回去：$bottom → ${place()}", place() > bottom + dp(30f))
+        assertEquals(held, place(), 1f)
+    }
+
+    @Test fun 一屏放得下时往下拖一下_她的回复长出一屏照样跟着() {
+        prepare(pace = 1.0)
+        show()
+        ui.onNodeWithText("网页").performClick()
+        open("menu")
+        write("再加一天")
+        ui.waitUntil(20_000) { repo.live.value.containsKey("menu") }
+        // 键盘升着时放不下，拖一下是真的翻动。收起来才是一屏放得下。
+        Espresso.closeSoftKeyboard()
+        var last = -1f
+        ui.waitUntil(5_000) { Thread.sleep(150); top("draft").let { now -> (now == last && now > dp(600f)).also { last = now } } }
+        val first = { texts("发我一份文件").last().positionInRoot.y }
+        val still = first()
+        ui.onNodeWithTag("messages").performTouchInput { swipe(center, Offset(center.x, center.y + dp(100f)), 200) }
+        assertTrue("还没开口", repo.live.value.getValue("menu").text.isEmpty())
+        assertEquals("拖了一下，内容不动", still, first(), 1f)
+        answered("menu")
+        ui.mainClock.advanceTimeBy(1000)
+        ui.waitForIdle()
+        assertTrue("长出了一屏", ui.onNodeWithTag("messages").fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].let { it.value() > 0f || it.maxValue() > it.value() })
+        val end = texts("下午的两班遇上大风可能停航", substring = true).last()
+        assertTrue("最后一行在输入框上面", end.positionInRoot.y + end.size.height <= top("draft"))
+    }
+
+    /** 点一行，头像的起点就在那一行里 */
+    private fun growsFrom(id: String) {
+        val from = row(id).fetchSemanticsNode().positionInRoot.y
+        ui.mainClock.autoAdvance = false
+        row(id).performClick()
+        ui.mainClock.advanceTimeByFrame()
+        ui.mainClock.advanceTimeByFrame()
+        assertEquals("头像从那一行里出发", from + dp(11f), top("face"), dp(6f))
+        ui.mainClock.autoAdvance = true
+        ui.waitForIdle()
+    }
+}

@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "luoli"
-include(":data")
+include(":app", ":data")

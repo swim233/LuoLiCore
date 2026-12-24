@@ -1,0 +1,285 @@
+package dev.luoli.app.fake
+
+import dev.luoli.data.Conversation
+import dev.luoli.data.Ending
+import dev.luoli.data.Kind
+import dev.luoli.data.Link
+import dev.luoli.data.LiveReply
+import dev.luoli.data.LocalImage
+import dev.luoli.data.LoginResult
+import dev.luoli.data.LuoliRepository
+import dev.luoli.data.Phase
+import dev.luoli.data.Preview
+import dev.luoli.data.Quote
+import dev.luoli.data.RemoteImage
+import dev.luoli.data.Sent
+import dev.luoli.data.Step
+import dev.luoli.data.Thread
+import dev.luoli.data.ThreadItem
+import java.io.File
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import kotlin.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
+import kotlin.time.TimeSource
+import kotlin.time.toKotlinInstant
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+private val TODAY = LocalDate.of(2026, 12, 23)
+private fun at(daysAgo: Int, time: String): Instant {
+    val (h, m) = time.split(':').map(String::toInt)
+    return TODAY.minusDays(daysAgo.toLong()).atTime(LocalTime.of(h, m)).atZone(ZoneId.systemDefault()).toInstant().toKotlinInstant()
+}
+
+/** 从编好的 16:48 开始走的钟 */
+class FakeClock : Clock {
+    private val started = TimeSource.Monotonic.markNow()
+    override fun now() = at(0, "16:48") + started.elapsedNow()
+}
+
+/**
+ * 假的核心服务，只在开发时用，接上真的以后换掉。她照 [SCRIPTS] 依次回；说的话里有「出错」时这次回复会失败，重试就好；
+ * 有「慢」时这一句要过四秒才收下。回复的序号在开始时就留好，途中再说的排在它后面，和核心一样。
+ * [pace] 是快慢：测试里用小一点的数。[quiet] 时不会自己来新消息。
+ */
+class FakeRepository(
+    private val scope: CoroutineScope,
+    private val clock: Clock,
+    private val cache: File? = null,
+    private val pace: Double = 1.0,
+    quiet: Boolean = false,
+) : LuoliRepository {
+    private class Box(val row: Conversation, val items: List<ThreadItem>, val shown: Int, val loading: Boolean = false, val next: Int = items.size + 1)
+
+    private val boxes = MutableStateFlow(fakeConversations().associate { it.id to build(it) })
+    private val rows = MutableStateFlow<List<Conversation>?>(null)
+    override val link = MutableStateFlow<Link>(Link.Online)
+    override val conversations: StateFlow<List<Conversation>?> = rows
+    override val live = MutableStateFlow<Map<String, LiveReply>>(emptyMap())
+    /** 取最新的一批要多久，用例和手工重现时调慢；[Duration.INFINITE] 是一直取不到 */
+    var slow = Duration.ZERO
+    /** 每个会话上次给出去的，也就是界面手上的 */
+    private val held = HashMap<String, Thread>()
+    private val jobs = HashMap<String, Job>()
+    private var turns = 0
+    private var made = 0
+
+    init {
+        publish()
+        if (!quiet) scope.launch {
+            rest(7.seconds)
+            append("regex") { seq -> ThreadItem.Person("regex-$seq", seq, clock.now(), false, "一只橘子", null, "懂了！原来是少了结尾", emptyList()) }
+        }
+    }
+
+    private fun build(c: FakeConversation): Box {
+        val items = c.lines.mapIndexed { i, line ->
+            val id = "${c.id}-${i + 1}"
+            val time = at(c.daysAgo, line.time) + i.milliseconds
+            when (line) {
+                is Says -> ThreadItem.Person(
+                    id, i + 1, time, line.who == "我", line.who ?: "", null, line.text, listOfNotNull(line.picture?.let(::picture)),
+                    line.quotes.map { q -> Quote(q.at != null, q.who, q.text, q.at?.let { at(it.first, it.second) }) },
+                )
+                is Replies -> ThreadItem.Her(id, i + 1, time, line.steps, line.text, emptyList(), line.ending, line.sent)
+                is Event -> ThreadItem.Note(id, i + 1, time, line.text)
+            }
+        }
+        val avatar = c.avatar?.let { "file:///android_asset/fake/av_$it.webp" }
+        return Box(counted(Conversation(c.id, c.kind, c.title, avatar, items.last().at, null, 0, c.read), items), items, PAGE)
+    }
+
+    private fun counted(row: Conversation, items: List<ThreadItem>): Conversation {
+        val last = items.lastOrNull { it !is ThreadItem.Note }
+        return row.copy(
+            lastAt = last?.at ?: row.lastAt,
+            preview = when (last) {
+                is ThreadItem.Person -> Preview(last.author, false, if (last.images.isEmpty()) last.text else "[图片] ${last.text}".trim())
+                is ThreadItem.Her -> Preview(null, true, last.text.take(80))
+                else -> null
+            },
+            unread = items.count { it.seq > row.readSeq && if (row.kind == Kind.WEB) it is ThreadItem.Her else it is ThreadItem.Person && !it.mine && row.kind != Kind.CLI },
+        )
+    }
+
+    /** 断着时列表不动，连上的那一刻换成新的 */
+    private fun publish() {
+        if (rows.value == null || link.value == Link.Online) rows.value = latest()
+    }
+
+    private fun latest() = boxes.value.values.map { it.row }.sortedByDescending { it.lastAt }
+
+    private fun change(id: String, how: (Box) -> Box) {
+        boxes.update { it + (id to how(it.getValue(id))) }
+        publish()
+    }
+
+    /** [at] 是早先占好的序号 */
+    private fun append(id: String, at: Int? = null, make: (Int) -> ThreadItem): Int {
+        var seq = 0
+        change(id) { box ->
+            seq = at ?: box.next
+            val items = (box.items + make(seq)).sortedBy { it.seq }
+            Box(counted(box.row, items), items, box.shown + 1, next = maxOf(box.next, seq + 1))
+        }
+        return seq
+    }
+
+    /** 断开、连上。和真的一样，先换新列表，再说连上了 */
+    fun connect(on: Boolean) {
+        if (on) rows.value = latest()
+        link.value = if (on) Link.Online else Link.Connecting
+    }
+
+    /** 用例和手工重现用：来 [count] 条没看过的。[fresh] 是断开期间漏掉的超过了一批：手上的全部不要，只剩最新的一批 */
+    fun arrive(id: String, count: Int, fresh: Boolean = false) = change(id) { box ->
+        val news = List(count) { i ->
+            val seq = box.next + i
+            if (box.row.kind == Kind.WEB) ThreadItem.Her("$id-$seq", seq, clock.now(), emptyList(), "新来的第 ${i + 1} 条", emptyList(), Ending.DONE)
+            else ThreadItem.Person("$id-$seq", seq, clock.now(), false, "阿岚", null, "新来的第 ${i + 1} 条", emptyList())
+        }
+        val items = box.items + news
+        Box(counted(box.row, items), items, if (fresh) PAGE else box.shown + count, next = box.next + count)
+    }
+
+    /** 先占一个序号 */
+    private fun reserve(id: String): Int {
+        val seq = boxes.value.getValue(id).next
+        change(id) { Box(it.row, it.items, it.shown, it.loading, next = seq + 1) }
+        return seq
+    }
+
+    private suspend fun rest(time: Duration) = delay(time * pace)
+
+    override suspend fun login(password: String): LoginResult = LoginResult.Ok
+    override suspend fun logout() {
+        link.value = Link.SignedOut
+    }
+
+    private fun Box.thread() = Thread(items.takeLast(shown), items.size > shown, loading, null)
+
+    /** 和真的一样：先给手上有的，取到最新的一批再往下给；断着时停在那里，连上以后重新取 */
+    override fun thread(conversationId: String): Flow<Thread> = channelFlow {
+        if (slow > Duration.ZERO) send(held[conversationId] ?: Thread(emptyList(), hasMore = false, loading = true, error = null))
+        else if (link.value != Link.Online) send(held[conversationId] ?: boxes.value.getValue(conversationId).thread())
+        link.map { it == Link.Online }.distinctUntilChanged().collectLatest { on ->
+            if (!on) return@collectLatest
+            delay(slow)
+            boxes.map { it[conversationId] }.filterNotNull().collect { box -> send(box.thread().also { held[conversationId] = it }) }
+        }
+    }
+
+    override suspend fun loadOlder(conversationId: String): Result<Unit> {
+        change(conversationId) { Box(it.row, it.items, it.shown, loading = true, next = it.next) }
+        rest(250.milliseconds)
+        delay(slow.coerceAtMost(30.seconds))
+        if (slow.isInfinite()) {
+            change(conversationId) { Box(it.row, it.items, it.shown, next = it.next) }
+            return Result.failure(IllegalStateException("读取超时"))
+        }
+        change(conversationId) { Box(it.row, it.items, minOf(it.items.size, it.shown + PAGE), next = it.next) }
+        return Result.success(Unit)
+    }
+
+    override suspend fun markRead(conversationId: String, seq: Int) {
+        change(conversationId) { box ->
+            if (seq <= box.row.readSeq) box else Box(counted(box.row.copy(readSeq = seq), box.items), box.items, box.shown, box.loading, box.next)
+        }
+        // 断着时列表不动，自己标的先在手上清掉。
+        if (link.value != Link.Online && seq >= (held[conversationId]?.messages?.lastOrNull()?.seq ?: 0)) {
+            rows.update { all -> all?.map { if (it.id == conversationId) it.copy(readSeq = maxOf(it.readSeq, seq), unread = 0) else it } }
+        }
+    }
+
+    override suspend fun send(conversationId: String?, text: String, images: List<LocalImage>): Result<Sent> {
+        rest(if ("慢" in text) 4.seconds else 120.milliseconds)
+        if (link.value != Link.Online) return Result.failure(IllegalStateException("与核心服务的连接中断"))
+        val id = conversationId ?: "new-${++made}".also { new ->
+            val title = text.ifEmpty { "图片" }.let { if (it.length > 16) it.take(16) + "…" else it }
+            boxes.update { it + (new to Box(Conversation(new, Kind.WEB, title, null, clock.now(), null, 0, 0), emptyList(), PAGE)) }
+        }
+        val stored = images.mapIndexed { i, image ->
+            val file = File(cache, "sent-$id-${clock.now().toEpochMilliseconds()}-$i")
+            file.writeBytes(image.bytes)
+            RemoteImage("file://${file.path}", null, null)
+        }
+        val seq = append(id) { ThreadItem.Person("$id-$it", it, clock.now(), true, "我", null, text, stored) }
+        if (jobs[id]?.isActive == true) edit(id) { it.copy(queued = true) } else jobs[id] = scope.launch { reply(id, fails = "出错" in text) }
+        return Result.success(Sent(id, seq))
+    }
+
+    override suspend fun retry(conversationId: String): Result<Unit> {
+        if (jobs[conversationId]?.isActive != true) jobs[conversationId] = scope.launch { reply(conversationId, fails = false) }
+        return Result.success(Unit)
+    }
+
+    override suspend fun abort(conversationId: String): Result<Unit> {
+        jobs[conversationId]?.cancel()
+        return Result.success(Unit)
+    }
+
+    private fun edit(id: String, how: (LiveReply) -> LiveReply) = live.update { all -> all[id]?.let { all + (id to how(it)) } ?: all }
+
+    private suspend fun reply(id: String, fails: Boolean) {
+        val script = SCRIPTS[turns++ % SCRIPTS.size]
+        val seq = reserve(id)
+        val replyId = "$id-r$turns"
+        live.update { it + (id to LiveReply(replyId, Phase.THINKING, null, clock.now(), emptyList(), "", false, null)) }
+        try {
+            rest(420.milliseconds)
+            edit(id) { it.copy(steps = listOf(Step.Thinking(script.note, null))) }
+            rest(script.think.seconds)
+            edit(id) { it.copy(steps = listOf(Step.Thinking(script.note, script.think.seconds))) }
+            for ((title, about, time) in script.tools) {
+                edit(id) { it.copy(phase = Phase.TOOL, toolTitle = title, steps = it.steps + Step.Tool(title, about, null, null, null)) }
+                rest(time)
+                edit(id) { it.copy(steps = it.steps.dropLast(1) + Step.Tool(title, about, time, true, null)) }
+            }
+            edit(id) { it.copy(phase = Phase.REPLYING, toolTitle = null) }
+            val text = if (fails) script.text.take(script.text.length / 3) else script.text
+            for (piece in Regex("[A-Za-z0-9:.]+|[\\s\\S]{1,3}").findAll(text)) {
+                edit(id) { it.copy(text = it.text + piece.value) }
+                rest(34.milliseconds)
+            }
+            rest(320.milliseconds)
+            finish(id, seq, replyId, if (fails) Ending.FAILED else Ending.DONE)
+        } catch (e: CancellationException) {
+            finish(id, seq, replyId, Ending.ABORTED)
+            throw e
+        }
+    }
+
+    /** 先写进历史、再从进行中拿掉；接着看有没有排着的 */
+    private fun finish(id: String, seq: Int, replyId: String, ending: Ending) {
+        val done = live.value.getValue(id)
+        append(id, seq) { ThreadItem.Her(replyId, it, clock.now(), done.steps.map(::settle), done.text, emptyList(), ending) }
+        live.update { if (ending == Ending.FAILED) it + (id to done.copy(phase = Phase.FAILED, steps = emptyList(), text = "", queued = false, error = "模型服务响应超时")) else it - id }
+        if (ending == Ending.DONE && boxes.value.getValue(id).items.count { it is ThreadItem.Her } == 1) change(id) {
+            Box(it.row.copy(title = if (id.startsWith("new-")) "明天的天气和船票" else it.row.title), it.items, it.shown, next = it.next)
+        }
+        if (done.queued && ending != Ending.ABORTED) jobs[id] = scope.launch { reply(id, fails = false) }
+    }
+
+    private fun settle(step: Step) = if (step is Step.Thinking && step.took == null) step.copy(took = 1.seconds) else step
+
+    private companion object {
+        const val PAGE = 50
+    }
+}
