@@ -237,10 +237,7 @@ export function applyMessage({ conversationId: id, message, edited }: MessageEve
   const info = db.msgInfo.get(id);
   let changed = false;
   if (info?.state === 'loading') info.pending.push(message);
-  else if (info?.state === 'ready') {
-    upsertRow(id, message);
-    changed = true;
-  }
+  else if (info?.state === 'ready') changed = upsertRow(id, message);
   if (!edited) bus.emit('message', { convId: id, row: message, trigger: message.role === 'user' });
   else if (changed) bus.emit('conv:messages', { convId: id });
 }
@@ -385,18 +382,33 @@ function preload(convId: string, rows: MsgRow[], segs: Segment[]) {
   });
 }
 
-/** 按序号放进已取到的消息：同一条（id 相同）就地替换，新的按序号插进去 */
-function upsertRow(convId: string, message: MsgRow) {
+/**
+ * 按序号放进已取到的消息：同一条（id 相同）就地替换，新的按序号插进去。手上的必须是连着的一段：比最早那条还早、
+ * 更早的又没取完的不放（放进去它就成了最早那条，往上翻从它往前取，中间那段就缺了），翻到时取到的就是改过的。
+ * 往上翻的那一批正在路上时，没放的记下：那一批可能是改动前读的。返回放没放进来
+ */
+function upsertRow(convId: string, message: MsgRow): boolean {
+  const info = db.msgInfo.get(convId);
   let rows = db.messages.get(convId);
   if (!rows) db.messages.set(convId, (rows = []));
   const i = rows.findIndex((r) => r.id === message.id);
   if (i >= 0) {
     rows[i] = message;
-    return;
+    return true;
+  }
+  if (info?.hasMore && rows[0] && message.seq < rows[0].seq) {
+    if (info.older === 'loading') info.pending.push(message);
+    return false;
   }
   let pos = rows.length;
   while (pos > 0 && rows[pos - 1].seq > message.seq) pos--;
   rows.splice(pos, 0, message);
+  return true;
+}
+
+/** 在路上时记下的，取到的那一批放好以后逐条放进去 */
+function putPending(convId: string, info: MsgInfo) {
+  for (const m of info.pending.splice(0)) upsertRow(convId, m);
 }
 
 /** 打开一个会话：取最近一批消息和全部段；有未读时一次取到已读位置之后的第一条消息（最多 1000 条）。已经取到或在取就什么也不做 */
@@ -438,19 +450,11 @@ export async function openConversation(convId: string) {
       api.messages(convId, { limit }),
     ]);
     if (myEpoch !== epoch || db.msgInfo.get(convId) !== info) return;
-    const rows = [...page.messages];
-    const have = new Set(rows.map((r) => r.id));
-    for (const m of info.pending) {
-      const i = rows.findIndex((r) => r.id === m.id);
-      if (i >= 0) rows[i] = m;
-      else if (!have.has(m.id)) rows.push(m);
-    }
-    rows.sort((a, b) => a.seq - b.seq);
-    db.messages.set(convId, rows);
+    db.messages.set(convId, [...page.messages]);
     db.segments.set(convId, detail.segments);
     info.hasMore = page.hasMore;
-    info.pending = [];
     info.state = 'ready';
+    putPending(convId, info);
     applyRow(detail.conversation);
   } catch (e) {
     if (myEpoch !== epoch || db.msgInfo.get(convId) !== info) return;
@@ -478,9 +482,12 @@ export async function loadOlder(convId: string, manual = false) {
     db.messages.set(convId, [...page.messages.filter((m) => !have.has(m.id)), ...rows]);
     info.hasMore = page.hasMore;
     info.older = 'idle';
+    putPending(convId, info);
   } catch {
     if (myEpoch !== epoch || db.msgInfo.get(convId) !== info) return;
     info.older = 'error';
+    // 重试时取到的就是新的
+    info.pending = [];
   }
   bus.emit('conv:messages', { convId });
 }

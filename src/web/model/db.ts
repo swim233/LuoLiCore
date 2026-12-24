@@ -15,7 +15,7 @@ export interface MsgInfo {
   hasMore: boolean;
   /** 往上翻时取更早一批的状态 */
   older: 'idle' | 'loading' | 'error';
-  /** 第一批在路上时到的新消息，第一批到了以后并进去 */
+  /** 第一批在路上时到的消息、往上翻的那一批在路上时到的更早的消息：那一批到了以后再放进去 */
   pending: MsgRow[];
   /** 每次重新取就换一个：时间线按它判断是不是「重新打开」 */
   token: number;

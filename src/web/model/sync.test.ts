@@ -3,8 +3,17 @@ import type { ConversationRow } from '../../server/types';
 import type { Api } from './api';
 import { bus } from './bus';
 import { db } from './db';
-import { applyRow, bindApi, markRead, watchRead } from './sync';
+import {
+  applyMessage,
+  applyRow,
+  bindApi,
+  loadOlder,
+  markRead,
+  openConversation,
+  watchRead,
+} from './sync';
 import { tick } from './test-kit';
+import type { MsgRow } from './types';
 
 /* 会话那一行的已读和未读：正看着时来的新消息当场算读过，未读数不先冒出来再没 */
 
@@ -103,5 +112,97 @@ describe('正看着的会话来了新消息', () => {
     applyRow(replied(3, 2));
     expect(db.conv('w')!.unread).toBe(2);
     expect(marked).toEqual([]);
+  });
+});
+
+/* 手上的消息是连着的一段：旧消息改了（编辑、移出上下文），服务推来整条，不能让它插到最前面，否则中间那段往上翻不到 */
+
+const msg = (seq: number, text = `第 ${seq} 条`) =>
+  ({
+    id: `m${seq}`,
+    seq,
+    role: 'user',
+    message: { id: `m${seq}`, role: 'user', parts: [{ type: 'text', text }], metadata: {} },
+  }) as unknown as MsgRow;
+
+describe('还没取到的旧消息有了改动', () => {
+  /** 服务那边的全部消息 */
+  let all: MsgRow[];
+  /** 攒着的回应：调一下才回来，带的是发请求那一刻的内容 */
+  let held: Array<{ ok(): void; fail(): void }> | null;
+  beforeEach(() => {
+    db.reset();
+    all = Array.from({ length: 450 }, (_, i) => msg(i + 1));
+    held = null;
+    bindApi({
+      conversation: async () => ({ conversation: row(), segments: [] }),
+      messages: (_id: string, { before, limit }: { before?: number; limit: number }) => {
+        const older = all.filter((m) => before === undefined || m.seq < before);
+        const messages = older.slice(-limit);
+        const page = { messages, hasMore: older.length > messages.length };
+        if (!held) return Promise.resolve(page);
+        return new Promise((ok, no) =>
+          held!.push({ ok: () => ok(page), fail: () => no(new Error('断了')) }),
+        );
+      },
+    } as unknown as Api);
+    applyRow(row());
+  });
+
+  /** 服务改了一条，推过来 */
+  const edit = (seq: number, text: string) => {
+    all[seq - 1] = msg(seq, text);
+    applyMessage({ conversationId: 'w', message: all[seq - 1]!, edited: true });
+  };
+  const release = async (how: 'ok' | 'fail' = 'ok') => {
+    const waiting = held!;
+    held = null;
+    waiting.forEach((h) => h[how]());
+    await tick();
+  };
+  /** 一直往上翻到头，手上的应当和服务的一样：一条不缺、次序对、是改过的样子 */
+  const expectAllAfterPaging = async () => {
+    while (db.msgInfo.get('w')!.hasMore) await loadOlder('w', true);
+    expect(db.msgs('w')).toEqual(all);
+  };
+
+  it('会话开着：不放进来，翻到那里时取到改过的；手上的就地换，新消息接在最后', async () => {
+    await openConversation('w');
+    edit(10, '改过的');
+    expect(db.msgs('w')[0]!.seq).toBe(251);
+    edit(300, '手上的改了');
+    all.push(msg(451));
+    applyMessage({ conversationId: 'w', message: all[450]!, edited: false });
+    expect(db.msgs('w')).toEqual(all.slice(250));
+    await expectAllAfterPaging();
+  });
+
+  it('第一批在路上时来的改动', async () => {
+    held = [];
+    const opening = openConversation('w');
+    edit(10, '改过的');
+    edit(300, '手上的改了');
+    await release();
+    await opening;
+    expect(db.msgs('w')).toEqual(all.slice(250));
+    await expectAllAfterPaging();
+  });
+
+  it('往上翻的那一批在路上时来的改动：那一批里的换成新的，更早的不放；取失败时记下的不留到重试', async () => {
+    await openConversation('w');
+    held = [];
+    let older = loadOlder('w');
+    edit(100, '第一次改');
+    await release('fail');
+    await older;
+    edit(100, '第二次改');
+    held = [];
+    older = loadOlder('w', true);
+    edit(60, '这一批里的另一条');
+    edit(10, '更早的也改了');
+    await release();
+    await older;
+    expect(db.msgs('w')).toEqual(all.slice(50));
+    await expectAllAfterPaging();
   });
 });
