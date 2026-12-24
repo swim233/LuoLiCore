@@ -25,6 +25,14 @@ function message(fields: Partial<TelegramRaw>): TelegramRaw {
   return { message_id: 7, date: 1793340120, chat: group, from: alice, ...fields };
 }
 
+/** text 里 part 那几个字底下藏着 url */
+const link = (text: string, part: string, url: string) => ({
+  type: 'text_link',
+  offset: text.indexOf(part),
+  length: part.length,
+  url,
+});
+
 const photo = (id: string, width: number, height: number) => ({
   file_id: id,
   width,
@@ -381,6 +389,109 @@ describe('Telegram 消息转成核心的输入', () => {
     ).toEqual({ text: '[语音 0:03]\n听听这个', files: [] });
   });
 
+  it('藏在字底下的链接写成 [文字](网址)：offset 照 UTF-16 数（表情占两个）；字就是网址的只写字；字看不见的写「链接」；别的格式只有字', async () => {
+    const text = '新图😀 来源 | 作者主页';
+    const entities = [
+      { type: 'bold', offset: 0, length: 2 },
+      link(text, '来源', 'https://example.com/p/1?a=1&b=2'),
+      link(text, '作者主页', 'https://example.com/u/7'),
+    ];
+    const written =
+      '新图😀 [来源](https://example.com/p/1?a=1&b=2) | [作者主页](https://example.com/u/7)';
+    expect(await convert(message({ text, entities }))).toEqual({ text: written, files: [] });
+    expect(
+      (
+        await convert(
+          message({ photo: [photo('p', 8, 8)], caption: text, caption_entities: entities }),
+        )
+      )?.text,
+    ).toBe(written);
+
+    const bare = 'https://example.com/x 看看';
+    expect(
+      (
+        await convert(
+          message({
+            text: bare,
+            entities: [
+              { type: 'url', offset: 0, length: 21 },
+              { type: 'text_link', offset: 0, length: 21, url: 'https://example.com/x' },
+            ],
+          }),
+        )
+      )?.text,
+    ).toBe(bare);
+    for (const [hidden, url] of [
+      ['\u200b', 'https://example.com/cover.jpg'],
+      [' ', 'https://example.com/a b'],
+    ] as const) {
+      expect(
+        (
+          await convert(
+            message({ text: `${hidden}今天的新闻`, entities: [link(hidden, hidden, url)] }),
+          )
+        )?.text,
+      ).toBe(`[链接](${url.includes(' ') ? `<${url}>` : url})今天的新闻`);
+    }
+  });
+
+  it('长得不对的 entities：不是整数、越界、没有网址、和前面的重叠的跳过那一个，别的照写', async () => {
+    const good = { type: 'text_link', offset: 2, length: 2, url: 'https://a.com' };
+    const read = async (entities: unknown) =>
+      (await convert(message({ text: '看看来源吧', entities } as Partial<TelegramRaw>)))?.text;
+    expect(
+      await read([
+        { ...good, offset: 4, length: 2 },
+        { ...good, offset: 3, length: 2 },
+        good,
+        { ...good, offset: 1.5 },
+        { ...good, offset: '0' },
+        { ...good, offset: -1 },
+        { ...good, offset: 0, length: 0 },
+        { ...good, offset: 0, length: undefined },
+        { ...good, offset: 0, url: undefined },
+        { ...good, offset: 0, url: '' },
+        null,
+        '不是对象',
+      ]),
+    ).toBe('看看[来源](https://a.com)吧');
+    expect(await read('不是数组')).toBe('看看来源吧');
+    // 说明文字不是字符串：当没有，图照常
+    const photo = [{ file_id: 'p', file_unique_id: 'u', width: 10, height: 10 }];
+    const nothing = await convert(message({ photo, caption: null } as never));
+    expect(nothing).toEqual(await convert(message({ photo } as never)));
+    expect(editedText(message({ text: null } as never))).toBe('[不支持的消息]');
+  });
+
+  it('消息底下带网址的按钮：接在正文后面，一排一行；没有网址的、长得不对的不写；没有正文的、富文本消息也一样', async () => {
+    const reply_markup = {
+      inline_keyboard: [
+        [
+          { text: '来源', url: 'https://example.com/p/1' },
+          { text: '点赞', callback_data: 'like' },
+          { text: '作者', url: 'https://example.com/my page' },
+        ],
+        [{ text: '点赞', callback_data: 'like' }],
+        '不是数组',
+        [null, { url: 'https://a.com' }, { text: '空的', url: '' }],
+      ],
+    };
+    const lines =
+      '[按钮 来源](https://example.com/p/1) [按钮 作者](<https://example.com/my page>)\n[按钮](https://a.com)';
+    expect((await convert(message({ text: '新图', reply_markup })))?.text).toBe(`新图\n${lines}`);
+    expect(
+      (await convert(message({ voice: { file_id: 'v', duration: 3 }, reply_markup })))?.text,
+    ).toBe(`[语音 0:03]\n${lines}`);
+    const rich = { rich_message: { blocks: [{ type: 'paragraph', text: '正文' }] }, reply_markup };
+    expect((await convert(message(rich as unknown as Partial<TelegramRaw>)))?.text).toBe(
+      `正文\n${lines}`,
+    );
+    expect(editedText(message({ text: '改过的', reply_markup }))).toBe(`改过的\n${lines}`);
+    for (const markup of [undefined, null, {}, { inline_keyboard: '不是数组' }]) {
+      expect((await convert(message({ text: '新图', reply_markup: markup })))?.text).toBe('新图');
+    }
+  });
+
   it('服务消息（入群、改群名等）或没有发送者时不记录', async () => {
     expect(await convert(message({ new_chat_title: '新名' }))).toBeUndefined();
     expect(await convert(message({ new_chat_members: [alice] } as never))).toBeUndefined();
@@ -538,6 +649,9 @@ describe('Telegram 消息转成核心的输入', () => {
 
   it('编辑后的正文：占位加新的文字或说明文字，不下载', () => {
     expect(editedText(message({ text: '改过的' }))).toBe('改过的');
+    expect(
+      editedText(message({ text: '看来源', entities: [link('看来源', '来源', 'https://a.com')] })),
+    ).toBe('看[来源](https://a.com)');
     expect(editedText(message({ photo: [photo('p', 800, 600)], caption: '新说明' }))).toBe(
       '新说明',
     );
@@ -796,6 +910,94 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
         createdAt: iso,
         text: '在哪里？',
         platformMessageId: '3',
+      });
+    });
+
+    describe('藏着的链接、按钮：内容里只有字，另给字、网址和位置', () => {
+      const text = '新图 来源 | 来源 | 作者主页';
+      const url = 'https://example.com/p/1';
+      const author = 'https://example.com/u/7';
+      const entities = [
+        { ...link(text, '来源', url), offset: text.lastIndexOf('来源') },
+        link(text, '作者主页', author),
+      ];
+      const reply_markup = { inline_keyboard: [[{ text: '打开', url: 'https://a.com' }]] };
+      const button = { text: '按钮 打开', url: 'https://a.com' };
+      const content = async (replied: Partial<TelegramRaw>, quote?: unknown) => {
+        const { text, links } =
+          (await input(replying({ from: bob, ...replied }, quote ? { quote } : {})))?.replyTo ?? {};
+        // 位置换成那一截字，好看
+        return {
+          text,
+          links: links?.map(({ at, ...rest }) => ({ ...rest, part: at && text?.slice(...at) })),
+        };
+      };
+      const linkOf = (text: string, url: string, part: string | undefined = text) => ({
+        text,
+        url,
+        part,
+      });
+
+      it('正文的、说明文字的（前面有占位）、富文本消息的；按钮没有位置', async () => {
+        const links = [linkOf('来源', url), linkOf('作者主页', author)];
+        const found = await input(replying({ from: bob, text, entities }));
+        expect(found?.replyTo?.links?.[0]?.at).toEqual([8, 10]);
+        expect(await content({ text, entities, reply_markup })).toEqual({
+          text,
+          links: [...links, { ...button, part: undefined }],
+        });
+        expect(
+          await content({
+            photo: [photo('p', 8, 8)],
+            caption: text,
+            caption_entities: entities,
+          }),
+        ).toEqual({ text: `[图片]\n${text}`, links });
+        const rich_message = {
+          blocks: [
+            { type: 'photo', photo: [photo('p', 8, 8)] },
+            { type: 'paragraph', text: ['来源 ', { type: 'url', text: '来源', url }] },
+            { type: 'buttons', buttons: [{ text: '打开', url: 'https://a.com' }] },
+          ],
+        } as unknown as TelegramRaw['rich_message'];
+        expect(await content({ rich_message })).toEqual({
+          text: '[图片]\n\n来源 来源\n\n[按钮 打开]',
+          links: [linkOf('来源', url), { ...button, part: '[按钮 打开]' }],
+        });
+        expect((await content({ text: '没有链接' })).links).toBeUndefined();
+      });
+
+      it('对方引用了一段：只有字在引用里的那几个（从被回复的那条里取）；同样的字有几处时照 position；只引用了半截链接时是那半截', async () => {
+        const quoted = (quote: string, position?: number) =>
+          content({ text, entities, reply_markup }, { text: quote, position });
+        expect(await quoted('来源', 8)).toEqual({ text: '来源', links: [linkOf('来源', url)] });
+        // 前面那个「来源」只是字
+        expect(await quoted('来源', 3)).toEqual({ text: '来源', links: undefined });
+        expect(await quoted('来源 | 作者', 8)).toEqual({
+          text: '来源 | 作者',
+          links: [linkOf('来源', url), linkOf('作者', author)],
+        });
+        // 那条后来改过，引用的那一段找不到了：照字找
+        expect(await quoted('旧图 作者主页')).toEqual({
+          text: '旧图 作者主页',
+          links: [linkOf('作者主页', author)],
+        });
+      });
+
+      it('引用自己带着链接的（富文本）用它的；别的聊天里的也只有这样才有', async () => {
+        const quote = {
+          text: '',
+          position: 0,
+          rich_texts: [['看', { type: 'url', text: '这', url }]],
+        };
+        const links = [linkOf('这', url)];
+        expect(await content({ text: '看这' }, quote)).toEqual({ text: '看这', links });
+        const external = { external_reply: { origin: { type: 'user', date, sender_user: bob } } };
+        expect((await input(message({ text: '查', ...external, quote })))?.replyTo).toMatchObject({
+          text: '看这',
+          links: [{ text: '这', url, at: [1, 2] }],
+          external: true,
+        });
       });
     });
 
@@ -1213,6 +1415,14 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
       expect(
         (await reply({ from: botUser, ...richFrom('上面\n\n---\n\n下面', footer) }))?.replyTo?.text,
       ).toBe('上面\n\n---\n\n下面');
+      const linked = await reply({
+        from: botUser,
+        ...richFrom('新图 [来源](https://example.com/p/1)', footer),
+      });
+      expect(linked?.replyTo).toMatchObject({
+        text: '新图 来源',
+        links: [{ text: '来源', url: 'https://example.com/p/1', at: [3, 5] }],
+      });
       expect(
         (
           await reply({

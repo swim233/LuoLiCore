@@ -69,6 +69,14 @@ describe('触发', () => {
     expect(triggered({ text: 'NORI 在吗' })).toBe(true);
     expect(triggered({ text: '找小诺聊天' })).toBe(true);
     expect(triggered({ text: '今天天气不错' })).toBe(false);
+    // 藏着的链接、按钮的网址里有不算：照原来的文字认
+    const url = 'https://nori.example.com/@nori_bot';
+    const hidden = {
+      entities: [{ type: 'text_link', offset: 0, length: 2, url }],
+      reply_markup: { inline_keyboard: [[{ text: '打开', url }]] },
+    };
+    expect(triggered({ text: '来源在这', ...hidden })).toBe(false);
+    expect(triggered({ text: '来源在这 nori', ...hidden })).toBe(true);
   });
 
   it('图片等的说明文字与文字一样：唤醒词、@bot、text_mention 都触发；私聊与回复 bot 的非文字消息也触发', () => {
@@ -127,6 +135,16 @@ describe('触发', () => {
       expect(triggeredBy(rich(para('@nori_bot_x 你好')))).toBe(false);
       expect(triggeredBy(rich(para([mentionOf(bob), ' 看看'])))).toBe(false);
       expect(triggeredBy(rich({ type: 'anchor', name: 'a' }))).toBe(false);
+    });
+
+    it('链接的网址也算，按钮的网址不算；字看不见的链接不当成写了「链接」', () => {
+      const url = 'https://example.com/小诺';
+      expect(triggeredBy(rich(para({ type: 'url', text: '看', url })))).toBe(true);
+      const button = { text: '打开', url };
+      expect(triggeredBy(rich(para({ type: 'button', button })))).toBe(false);
+      expect(triggeredBy(rich({ type: 'buttons', buttons: [button] }))).toBe(false);
+      const invisible = rich(para({ type: 'url', text: '\u200b', url: 'https://example.com' }));
+      expect(isTriggered(message(invisible), { bot, wakeWords: ['链接'] })).toBe(false);
     });
   });
 

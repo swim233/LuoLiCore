@@ -4,15 +4,19 @@ import {
   isStickerMotion,
   isSupportedImage,
   isSupportedImageType,
+  linkText,
   stickerPlaceholder,
   unreadableImage,
+  withLinks,
   type AppendFile,
   type AppendInput,
   type ForwardOrigin,
   type NewFile,
+  type ReplyLink,
   type ReplyTarget,
 } from '../core/index.js';
 import { withoutPlainFooter } from './footer.js';
+import { linksInQuote, readButtons, readText, type LinkedText } from './links.js';
 import {
   displayName,
   repliesToTopicStart,
@@ -74,23 +78,28 @@ export type LoadedImage = NewFile & {
 };
 
 /**
- * 一条 Telegram 消息的内容：图片、占位文字（不能交给模型的内容）、正文（文字或说明文字）。
+ * 一条 Telegram 消息的内容：图片、占位文字（不能交给模型的内容）、正文（文字或说明文字，和里面的链接）、消息底下带网址的
+ * 按钮（一排一排的）。
  * 富文本消息是 rich：要下载的照片，和按各张照片的占位拼出文字的办法（照片在文字里有自己的位置）；
  * 转换出了错时只有占位「[不支持的消息]」，错误在 richError 里（只给日志）
  */
 export type Item = {
   image?: ImageRef;
   placeholder?: string;
-  body?: string;
+  body?: LinkedText;
+  buttons?: ReplyLink[][];
   rich?: RichItem;
   richError?: { error: unknown };
 };
 
 /**
  * 富文本消息里的照片和文字：images 按照片在文字里出现的顺序，要下载的是前 maxRichPhotos 张有尺寸的，
- * 别的为 undefined；text(i => 占位) 拼出文字
+ * 别的为 undefined；text(i => 占位) 拼出文字，linked 拼出没写上网址的文字和里面的链接
  */
-export type RichItem = { images: Array<ImageRef | undefined>; text: ReceivedRich['text'] };
+export type RichItem = { images: Array<ImageRef | undefined> } & Pick<
+  ReceivedRich,
+  'text' | 'linked'
+>;
 
 // 占位文字。照片、静态贴纸下载到的内容不是图片时记核心的 unreadableImage（「[图片无法读取]」）；富文本消息里照片的占位
 // （交给模型的、没下载的、编辑后的）和被回复的内容里的图片都写核心的 imageMark（「[图片]」），动态、视频贴纸写核心的
@@ -152,9 +161,21 @@ export function isServiceMessage(raw: TelegramRaw): boolean {
 
 /** 一条消息的内容；服务消息返回 undefined */
 function describe(raw: TelegramRaw): Item | undefined {
+  const item = describeMessage(raw);
+  const buttons = item ? readButtons(raw.reply_markup) : [];
+  return buttons.length > 0 ? { ...item, buttons } : item;
+}
+
+/** 一条消息的内容，不带消息底下的按钮 */
+function describeMessage(raw: TelegramRaw): Item | undefined {
   const rich = readRich(raw);
   if (rich) return describeRich(rich);
-  const body = raw.text ?? raw.caption;
+  const body =
+    typeof raw.text === 'string'
+      ? readText(raw.text, raw.entities)
+      : typeof raw.caption === 'string'
+        ? readText(raw.caption, raw.caption_entities)
+        : undefined;
   const content = describeContent(raw);
   if (content === undefined) {
     if (body !== undefined) return { body };
@@ -162,6 +183,14 @@ function describe(raw: TelegramRaw): Item | undefined {
   }
   return { ...content, body };
 }
+
+/** 正文记进历史的写法：链接写上网址 */
+const bodyText = (item: Item | undefined) =>
+  item?.body && withLinks(item.body.text, item.body.links);
+
+/** 消息底下的按钮记进历史的写法，接在正文后面：一排一行，同一排的空格隔开 */
+const buttonLines = (item: Item | undefined) =>
+  (item?.buttons ?? []).map((row) => row.map(({ text, url }) => linkText(text, url)).join(' '));
 
 /**
  * 富文本消息（rich_message）读出来的内容：转成的文字、照片、被提到的人；转换出了错时是 error。
@@ -201,7 +230,7 @@ function describeRich(rich: { content: ReceivedRich } | { error: unknown }): Ite
       fallback: unreadableImage,
     };
   });
-  return { rich: { images, text: content.text } };
+  return { rich: { images, text: content.text, linked: content.linked } };
 }
 
 /** 文字以外的部分：图片或占位；没有文字以外的内容时返回 undefined */
@@ -294,6 +323,7 @@ function selectPhoto(sizes: PhotoSize[]): PhotoSize {
 /**
  * 一条消息（或一组相册）记成核心的输入：占位文字与正文各占一行（占位在前），图片下载后作为附件，
  * 几张图片同时下载，附件照原来的顺序。
+ * 正文里藏着的链接写上网址，消息底下带网址的按钮接在正文后面（见 links.ts）。
  * 相册按原顺序合成一条，正文取有说明文字的那一条，发言人、时间与消息 id 取第一条；每张图另记它来自哪一条
  * （platformMessageId）。
  * 转发的来源取第一条的，被回复的消息取第一条带着回复信息的（见 forwardOf、replyOf；bot 是 bot 自己的
@@ -359,8 +389,9 @@ export async function toAppendInput(
       lines.push(item.rich.text((at) => marks[at] ?? imageMark));
     }
   }
-  const body = items.find((item) => item?.body)?.body;
+  const body = items.map(bodyText).find(Boolean);
   if (body) lines.push(body);
+  lines.push(...items.flatMap(buttonLines));
 
   const forward = forwardOf(first);
   const replying = raws
@@ -513,8 +544,9 @@ function forwardOf(raw: TelegramRaw): ForwardOrigin | undefined {
  * 回复了某条消息：被回复的那一条。
  * - 同一个聊天里（reply_to_message）：被回复者是那条消息的发言人（见 senderOf：代发的群、频道是它的标题和
  *   chat id，否则是发送者的显示名和用户 id），和那条消息记进历史时的一样；是 bot 自己时标成助手自己的
- *   消息。时间取那条消息的 date。内容是对方引用的那一段（见 quoteText），没有时是那条消息记录时会写成的
- *   文字（见 messageText）；bot 自己的消息先去掉用量的尾部（尾部不是她说的话，也不进会话历史）。
+ *   消息。时间取那条消息的 date。内容是对方引用的那一段（见 quoteOf），没有时是那条消息记录时会写成的
+ *   文字（见 contentOf）；bot 自己的消息先去掉用量的尾部（尾部不是她说的话，也不进会话历史）。
+ *   内容里只有字，藏着的链接和按钮另给（links），带不带网址由核心定；引用了一段时只有引用里的那几个。
  *   论坛话题里「回复」话题第一条的不算。
  * - 另一处的消息（external_reply）：被回复者照 origin 取（见 originOf），来源是 bot 自己时标成助手自己的
  *   消息；时间取 origin 的 date；内容只有引用的那一段。在别的聊天里时标明；同一个聊天里别的话题（chat
@@ -525,7 +557,7 @@ function forwardOf(raw: TelegramRaw): ForwardOrigin | undefined {
  * 外部回复不记
  */
 export function replyOf(raw: TelegramRaw, bot: { id?: string }): ReplyTarget | undefined {
-  const quote = quoteText(raw.quote);
+  const quote = quoteOf(raw.quote);
   const replied = raw.reply_to_message;
   if (isRecord(replied)) {
     if (repliesToTopicStart(raw)) return undefined;
@@ -534,7 +566,11 @@ export function replyOf(raw: TelegramRaw, bot: { id?: string }): ReplyTarget | u
     if (!sender?.name.trim()) return undefined;
     const assistant = bot.id !== undefined && sender.id === bot.id;
     const createdAt = isoOf(replied.date);
-    const text = quote ?? (assistant ? ownText(replied) : messageText(replied));
+    const content = quote
+      ? quotedContent(quote, replied)
+      : assistant
+        ? ownContent(replied)
+        : contentOf(replied);
     const id = replied.message_id;
     return {
       name: sender.name,
@@ -543,7 +579,7 @@ export function replyOf(raw: TelegramRaw, bot: { id?: string }): ReplyTarget | u
       ...usernameField(assistant ? undefined : sender.username),
       ...(assistant ? { assistant: true as const } : {}),
       ...(createdAt === undefined ? {} : { createdAt }),
-      ...(text ? { text } : {}),
+      ...contentFields(content),
       ...(typeof id === 'number' && Number.isInteger(id) ? { platformMessageId: String(id) } : {}),
     };
   }
@@ -562,61 +598,109 @@ export function replyOf(raw: TelegramRaw, bot: { id?: string }): ReplyTarget | u
     ...usernameField(assistant ? undefined : origin.username),
     ...(assistant ? { assistant: true as const } : {}),
     createdAt: origin.createdAt,
-    ...(quote ? { text: quote } : {}),
+    ...contentFields(quote),
     ...(sameChat ? {} : { external: true as const }),
   };
 }
+
+/** 被回复的内容：没写上网址的文字，和里面的链接、按钮 */
+type RepliedContent = { text: string; links: ReplyLink[] };
+
+/** 被回复的内容放成 ReplyTarget 的两项，空的不带 */
+function contentFields(content: RepliedContent | undefined): Pick<ReplyTarget, 'text' | 'links'> {
+  return {
+    ...(content?.text ? { text: content.text } : {}),
+    ...(content?.links.length ? { links: content.links } : {}),
+  };
+}
+
+/** 对方引用的那一段，position 是它在被回复的那条里的大概位置 */
+type Quote = LinkedText & { position: unknown };
 
 /**
  * 对方引用的那一段（TextQuote）：text；从富文本消息里选的一段 text 可能是空的，选的那段在 rich_texts 里
  * （Array of RichText），转成文字（见 readRichTexts）。都没有字时没有
  */
-function quoteText(quote: unknown): string | undefined {
+function quoteOf(quote: unknown): Quote | undefined {
   if (!isRecord(quote)) return undefined;
-  if (typeof quote.text === 'string' && quote.text.trim()) return quote.text;
+  const { position } = quote;
+  if (typeof quote.text === 'string' && quote.text.trim()) {
+    return { text: quote.text, links: [], position };
+  }
   try {
     const rich = readRichTexts(quote.rich_texts);
-    return rich.trim() ? rich : undefined;
+    return rich.text.trim() ? { ...rich, position } : undefined;
   } catch {
     // 套得太深等病态的输入：当没有引用
     return undefined;
   }
 }
 
+/** 引用的那一段和它里面的链接：引用自己没带链接时从被回复的那条里取（见 linksInQuote） */
+function quotedContent(quote: Quote, replied: TelegramRaw): RepliedContent {
+  if (quote.links.length > 0) return quote;
+  const item = describeSafely(replied);
+  const source = item?.rich ? item.rich.linked(() => imageMark) : item?.body;
+  return {
+    text: quote.text,
+    links: source ? linksInQuote(source, quote.text, quote.position) : [],
+  };
+}
+
 /**
- * bot 自己发出的一条消息的文字（见 messageText），先去掉挂在末尾的用量尾部：富文本消息去掉 footerBlocks
+ * bot 自己发出的一条消息的内容（见 contentOf），先去掉挂在末尾的用量尾部：富文本消息去掉 footerBlocks
  * 那两块（rich.ts 的 withoutRichFooter），普通消息去掉斜体的那一行（footer.ts 的 withoutPlainFooter）。
  * 认不出尾部时原样；去掉以后什么都不剩（尾部单独成一条）时没有
  */
-function ownText(raw: TelegramRaw): string | undefined {
+function ownContent(raw: TelegramRaw): RepliedContent | undefined {
   const rich: unknown = raw.rich_message;
   if (isRecord(rich) && Array.isArray(rich.blocks)) {
     const blocks = withoutRichFooter(rich.blocks);
     if (blocks.length === 0) return undefined;
-    return messageText({
+    return contentOf({
       ...raw,
       rich_message: { ...rich, blocks } as TelegramRaw['rich_message'],
     });
   }
   if (typeof raw.text === 'string') {
-    return messageText({ ...raw, text: withoutPlainFooter(raw.text, raw.entities) });
+    return contentOf({ ...raw, text: withoutPlainFooter(raw.text, raw.entities) });
   }
-  return messageText(raw);
+  return contentOf(raw);
 }
 
 /**
- * 一条消息记录时会写成的文字，不下载：占位、图片（写「[图片]」，动态、视频贴纸写「[贴纸 😂]」）、正文各占一行；
- * 富文本消息是转出来的文字，照片的位置写「[图片]」。服务消息、读不出来的没有
+ * 一条消息记录时会写成的文字，不下载，不写网址（链接、按钮另给）：占位、图片（写「[图片]」，动态、视频贴纸写
+ * 「[贴纸 😂]」）、正文各占一行；富文本消息是转出来的文字，照片的位置写「[图片]」。服务消息、读不出来的没有
  */
-function messageText(raw: TelegramRaw): string | undefined {
+function contentOf(raw: TelegramRaw): RepliedContent | undefined {
+  const item = describeSafely(raw);
+  if (!item) return undefined;
+  const buttons = item.buttons?.flat() ?? [];
+  if (item.rich) {
+    const { text, links } = item.rich.linked(() => imageMark);
+    return { text, links: [...links, ...buttons] };
+  }
+  const mark = item.image && (item.image.motion ? item.image.fallback : imageMark);
+  const { text, links } = item.body ?? { text: '', links: [] };
+  const front = [item.placeholder, mark].filter(Boolean);
+  const shift = front.map((line) => `${line}\n`).join('').length;
+  return {
+    text: [...front, text].filter(Boolean).join('\n'),
+    links: [
+      ...links.map(({ at: [start, end], ...link }) => ({
+        ...link,
+        at: [start + shift, end + shift] as [number, number],
+      })),
+      ...buttons,
+    ],
+  };
+}
+
+/** 同 describe；外面来的数据长得不对时当没有内容 */
+function describeSafely(raw: TelegramRaw): Item | undefined {
   try {
-    const item = describe(raw);
-    if (!item) return undefined;
-    if (item.rich) return item.rich.text(() => imageMark);
-    const mark = item.image && (item.image.motion ? item.image.fallback : imageMark);
-    return [item.placeholder, mark, item.body].filter(Boolean).join('\n');
+    return describe(raw);
   } catch {
-    // 外面来的数据长得不对：当没有内容
     return undefined;
   }
 }
@@ -710,8 +794,9 @@ async function loadMotion(
 }
 
 /**
- * 编辑后的正文：占位与新的文字或说明文字；图片不变，不重新下载。动态、视频贴纸的占位不在里面（存下的那条可能有图，
- * 见 editedWithoutImages）。富文本消息是新转出来的文字，照片的位置一律写「[图片]」；转换出错的报告给 onRichUnreadable
+ * 编辑后的正文：占位与新的文字或说明文字，链接、按钮的写法同收到时；图片不变，不重新下载。动态、视频贴纸的占位不在
+ * 里面（存下的那条可能有图，见 editedWithoutImages）。富文本消息是新转出来的文字，照片的位置一律写「[图片]」；转换出错的
+ * 报告给 onRichUnreadable
  */
 export function editedText(
   raw: TelegramRaw,
@@ -719,9 +804,9 @@ export function editedText(
 ): string {
   const item = describe(raw);
   if (item?.richError) onRichUnreadable?.(item.richError.error);
-  if (item?.rich) return item.rich.text(() => imageMark);
   const placeholder = editedWithoutImages(raw) === undefined ? item?.placeholder : undefined;
-  return [placeholder, item?.body].filter(Boolean).join('\n');
+  const body = item?.rich ? item.rich.text(() => imageMark) : bodyText(item);
+  return [placeholder, body, ...buttonLines(item)].filter(Boolean).join('\n');
 }
 
 /**

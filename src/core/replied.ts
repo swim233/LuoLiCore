@@ -42,6 +42,15 @@ function imagesOfPlatformMessage(
   });
 }
 
+/** 一条用户消息的平台消息 id：它自己的，和相册里每一张的 */
+export function platformIdsOf(message: Message): Set<string> {
+  const { platformMessageId, albumImages = [] } = message.metadata ?? {};
+  return new Set([
+    ...(platformMessageId === undefined ? [] : [platformMessageId]),
+    ...albumImages.map((image) => image.platformMessageId),
+  ]);
+}
+
 /**
  * history 里按平台消息 id 认消息：每个 id（消息自己的，相册里每一张的）对上哪条消息（核心的 id）、那一条的图
  * （见 imagesOfPlatformMessage）。只看用户消息
@@ -52,13 +61,7 @@ export function platformIndex(
   const index = new Map<string, { messageId: string; images: ReplyImage[] }>();
   for (const message of history) {
     if (message.role !== 'user') continue;
-    const ids = new Set([
-      ...(message.metadata?.platformMessageId === undefined
-        ? []
-        : [message.metadata.platformMessageId]),
-      ...(message.metadata?.albumImages ?? []).map((image) => image.platformMessageId),
-    ]);
-    for (const id of ids) {
+    for (const id of platformIdsOf(message)) {
       index.set(id, { messageId: message.id, images: imagesOfPlatformMessage(message, id)! });
     }
   }

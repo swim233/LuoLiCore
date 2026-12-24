@@ -299,7 +299,7 @@ describe('块', () => {
       );
     });
 
-    it('一排按钮：每个 [按钮 上面的字]，空格隔开，写在一行', () => {
+    it('一排按钮：每个 [按钮 上面的字]，有网址的写成链接，空格隔开，写在一行', () => {
       expect(
         md({
           type: 'buttons',
@@ -316,7 +316,7 @@ describe('块', () => {
             { text: '', callback_data: 'x' },
           ],
         }),
-      ).toBe('[按钮 确定] [按钮 打开 🔗] [按钮]');
+      ).toBe('[按钮 确定] [按钮 打开 🔗](https://a.com) [按钮]');
     });
 
     it('详情块：summary 一段，然后是里面的块', () => {
@@ -464,6 +464,68 @@ describe('行内', () => {
     expect(para({ type: 'url', text: '文件', url: 'https://a.com/my file.pdf' })).toBe(
       '[文件](<https://a.com/my file.pdf>)',
     );
+    // 字看不见的（零宽字符、空的）：写「链接」
+    for (const text of ['\u200b', '\u2060 \ufeff', '']) {
+      expect(para({ type: 'url', text, url: 'https://a.com/' })).toBe('[链接](https://a.com/)');
+    }
+  });
+
+  it('没写上网址的文字和链接的位置：引用、列表、表格、说明里的都对得上；按钮的那一截连着方括号；代码里的、字就是网址的不算', () => {
+    const link = (text: ReceivedRichText, n: number): ReceivedRichText => ({
+      type: 'url',
+      text,
+      url: `https://a.com/${n}`,
+    });
+    const photo = [{ file_id: 'p', width: 1, height: 1 }];
+    const read = readRichMessage({
+      blocks: [
+        { type: 'heading', size: 1, text: ['来源', link([{ type: 'bold', text: '来' }, '源'], 1)] },
+        { type: 'blockquote', blocks: [{ type: 'paragraph', text: link('两\n行', 2) }] },
+        {
+          type: 'list',
+          items: [{ label: '•', blocks: [{ type: 'paragraph', text: link('项', 3) }] }],
+        },
+        { type: 'table', cells: [[{ text: ['a|', link('格', 4)], align: 'left', valign: 'top' }]] },
+        { type: 'photo', photo, caption: { text: link('图', 5), credit: link('出处', 6) } },
+        {
+          type: 'buttons',
+          buttons: [
+            { text: '没有', callback_data: 'x' },
+            { text: '有', url: 'https://a.com/7' },
+          ],
+        },
+        // 外面来的字里有记号：去掉，不影响别的
+        {
+          type: 'paragraph',
+          text: ['\ufdd1\ufdd0', { type: 'code', text: link('码', 8) }, link('尾', 9)],
+        },
+        { type: 'paragraph', text: { type: 'url', text: 'a.com', url: 'https://a.com' } },
+      ],
+    });
+    const { text, links } = read.linked(() => '[图片]');
+    expect(text).toBe(
+      [
+        '# 来源**来**源',
+        '> 两\n> 行',
+        '- 项',
+        '| a\\|格 |\n| --- |',
+        '[图片] 图 —— 出处',
+        '[按钮 没有] [按钮 有]',
+        '`码`尾',
+        'a.com',
+      ].join('\n\n'),
+    );
+    expect(links.map(({ url, at }) => [url.slice(-1), text.slice(...at)])).toEqual([
+      ['1', '**来**源'],
+      ['2', '两\n> 行'],
+      ['3', '项'],
+      ['4', '格'],
+      ['5', '图'],
+      ['6', '出处'],
+      ['7', '[按钮 有]'],
+      ['9', '尾'],
+    ]);
+    expect(links[6]!.text).toBe('按钮 有');
   });
 
   it('自定义 emoji 取替代字；下划线、剧透、上下标、标记、日期、提到人、话题、邮箱等只留字；锚点不记', () => {
@@ -526,6 +588,9 @@ describe('行内', () => {
     // 字是空的
     expect(para(['点', { type: 'button', button: { text: [], callback_data: 'ok' } }])).toBe(
       '点[按钮]',
+    );
+    expect(para({ type: 'button', button: { text: '来源', url: 'https://a.com' } })).toBe(
+      '[按钮 来源](https://a.com)',
     );
   });
 

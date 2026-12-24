@@ -8,7 +8,7 @@ export type BotIdentity = { id?: string; username?: string };
 /**
  * 是否触发回复：私聊；@bot；回复 bot 的消息；文字里含唤醒词（不分大小写）。
  * 图片等消息的说明文字与文字一样看待；富文本消息看转出来的文字（照片的位置是「[图片]」），
- * 和它里面 text_mention 提到的人
+ * 和它里面 text_mention 提到的人。普通消息看原来的文字，藏着的链接的网址不算；按钮的网址都不算
  */
 export function isTriggered(
   raw: TelegramRaw,
@@ -25,7 +25,7 @@ export function isTriggered(
 function readable(raw: TelegramRaw): { text?: string; mentions: string[] } {
   const rich = readRich(raw);
   if (!rich || !('content' in rich)) return { text: raw.text ?? raw.caption, mentions: [] };
-  return { text: rich.content.text(() => imageMark), mentions: rich.content.mentions };
+  return { text: rich.content.triggerText(() => imageMark), mentions: rich.content.mentions };
 }
 
 function mentionsBot(

@@ -46,6 +46,18 @@ describe('认指令（Telegram）', () => {
     }
   });
 
+  it('底下藏着链接、带着按钮的照原来的文字认', () => {
+    const url = 'https://example.com';
+    const hidden = {
+      entities: [{ type: 'text_link', offset: 0, length: 6, url }],
+      reply_markup: { inline_keyboard: [[{ text: '打开', url }]] },
+    };
+    expect(parseCommand(message({ text: '/clear', ...hidden }), bot)).toBe('clear');
+    expect(
+      parsePluginCommand(message({ text: '/hello 世界', ...hidden }), bot, () => true),
+    ).toEqual({ name: 'hello', args: '世界' });
+  });
+
   it('写在图片说明里的、相册、没有发送者的都不是', () => {
     const photo = [{ file_id: 'p', width: 8, height: 8 }];
     expect(parseCommand(message({ photo, caption: '/clear' }), bot)).toBeUndefined();

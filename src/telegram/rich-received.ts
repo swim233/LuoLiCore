@@ -1,4 +1,6 @@
 import type { TelegramMessage, TelegramUser } from '@chat-adapter/telegram';
+import { withLinks } from '../core/index.js';
+import { buttonLabel, sameAsUrl, type LinkedText } from './links.js';
 import {
   audioPlaceholder,
   filePlaceholder,
@@ -50,7 +52,7 @@ export type ReceivedRichText =
   | { type: 'reference'; text: ReceivedRichText; name: string }
   | { type: 'reference_link'; text: ReceivedRichText; reference_name: string };
 
-/** 按钮（RichMessageButton）：只用得到上面的字 */
+/** 按钮（RichMessageButton）：只用得到上面的字和网址 */
 export type RichMessageButton = {
   text: ReceivedRichText;
   style?: string;
@@ -142,8 +144,12 @@ export type RichBlock =
 
 /** 转出来的内容 */
 export type ReceivedRich = {
-  /** 文字；photo(i) 是第 i 张照片（按出现的顺序）在文字里的占位，照片的说明接在它后面 */
+  /** 文字，写上了网址；photo(i) 是第 i 张照片（按出现的顺序）在文字里的占位，照片的说明接在它后面 */
   text(photo: (index: number) => string): string;
+  /** 没写上网址的文字，和里面的链接、带网址的按钮；photo 同上 */
+  linked(photo: (index: number) => string): LinkedText;
+  /** 认唤醒词、@她用的文字：链接带着网址，按钮的网址不带；photo 同上 */
+  triggerText(photo: (index: number) => string): string;
   /** 各张照片的各档尺寸，按在文字里出现的顺序；拿不到尺寸的是空数组 */
   photos: PhotoSize[][];
   /** 被 text_mention 提到的用户 id */
@@ -153,8 +159,53 @@ export type ReceivedRich = {
 /** 一行：prefix 是引用、列表加在行首的记号；有 photo 时 prefix 后面先是那张照片的占位，再是 text */
 type Line = { prefix: string; photo?: number; text: string };
 
-/** 转换途中记下的照片、被提到的人 */
-type Found = { photos: PhotoSize[][]; mentions: string[] };
+/**
+ * 转换途中记下的照片、被提到的人、链接和带网址的按钮（links，次序同它们在文字里的记号，见 marked）；inLink：正在转一个
+ * 链接里面的字，里面再有的不算
+ */
+type Found = {
+  photos: PhotoSize[][];
+  mentions: string[];
+  links: Array<{ url: string; button: boolean }>;
+  inLink: boolean;
+};
+
+const nothingFound = (): Found => ({ photos: [], mentions: [], links: [], inLink: false });
+
+/* 链接在文字里的位置要等整篇拼好才知道（引用、列表、表格都会往里加东西）：转换时先在链接的字两头放记号，拼好以后再
+   换成位置。记号用 Unicode 留给程序内部用的两个非字符，外面来的字里有的先去掉（见 string、inline） */
+const linkStart = '\uFDD0';
+const linkEnd = '\uFDD1';
+const marks = /([\uFDD0\uFDD1])/;
+const withoutMarks = (text: string) => text.replace(/[\uFDD0\uFDD1]/g, '');
+
+/** 一个链接或带网址的按钮：记下网址，字的两头放上记号 */
+function marked(link: Found['links'][number], text: () => string, found: Found): string {
+  found.links.push(link);
+  found.inLink = true;
+  const inner = text();
+  found.inLink = false;
+  return linkStart + inner + linkEnd;
+}
+
+/** 拼好的文字去掉记号，记号换成链接的位置。按钮的那一截连着外面的方括号，写网址时重新写 */
+function unmarked(text: string, links: Found['links']): LinkedText {
+  const out: LinkedText = { text: '', links: [] };
+  let start = 0;
+  for (const piece of text.split(marks)) {
+    if (piece === linkStart) start = out.text.length;
+    else if (piece === linkEnd) {
+      const { url, button } = links[out.links.length]!;
+      const inner = out.text.slice(start);
+      out.links.push({
+        text: button ? inner.slice(1, -1) : inner,
+        url,
+        at: [start, out.text.length],
+      });
+    } else out.text += piece;
+  }
+  return out;
+}
 
 type Dict = Record<string, unknown>;
 
@@ -163,15 +214,29 @@ type Dict = Record<string, unknown>;
  * 别处照常转。只有病态的输入（比如套了几万层）会抛错，调用方兜底
  */
 export function readRichMessage(message: unknown): ReceivedRich {
-  const found: Found = { photos: [], mentions: [] };
+  const found = nothingFound();
   const lines = blockList(field(message, 'blocks'), found);
-  return {
-    text: (photo) =>
+  const linked = (photo: (index: number) => string) =>
+    unmarked(
       lines
         .map(
           (line) => line.prefix + (line.photo === undefined ? '' : photo(line.photo)) + line.text,
         )
         .join('\n'),
+      found.links,
+    );
+  return {
+    text: (photo) => {
+      const { text, links } = linked(photo);
+      return withLinks(text, links);
+    },
+    linked,
+    triggerText: (photo) => {
+      const { text, links } = linked(photo);
+      const shown = links.filter((_, index) => !found.links[index]!.button);
+      // 看不见的字照原样，不写成「链接」：那不是对方说的字
+      return withLinks(text, shown, (label, url) => `[${label}](${url})`);
+    },
     photos: found.photos,
     mentions: found.mentions,
   };
@@ -179,13 +244,13 @@ export function readRichMessage(message: unknown): ReceivedRich {
 
 /**
  * 引用里选的那几段富文本（TextQuote.rich_texts，Array of RichText：对方从富文本消息里选了一段引用时有）
- * 转成文字，写法同正文里的行内富文本，各段之间换行。不是数组时是空的；病态的输入会抛错，调用方兜底
+ * 转成文字（没写上网址，链接另给），写法同正文里的行内富文本，各段之间换行。不是数组时是空的；病态的输入会抛错，调用方
+ * 兜底
  */
-export function readRichTexts(value: unknown): string {
-  const found: Found = { photos: [], mentions: [] };
-  return array(value)
-    .map((text) => inline(text, found))
-    .join('\n');
+export function readRichTexts(value: unknown): LinkedText {
+  const found = nothingFound();
+  const texts = array(value).map((text) => inline(text, found));
+  return unmarked(texts.join('\n'), found.links);
 }
 
 /** 几个块，块之间隔一个空行；什么都没记的块跳过 */
@@ -268,7 +333,7 @@ function blockLines(block: unknown, found: Found): Line[] {
     case 'buttons':
       return textLines(
         array(block.buttons)
-          .map((button) => buttonLabel(button, found))
+          .map((button) => richButton(button, found))
           .filter(Boolean)
           .join(' '),
       );
@@ -402,7 +467,7 @@ function headingSize(size: unknown): number {
  * styled 为 false 时只取字（代码块、行内代码里）
  */
 function inline(value: unknown, found: Found, styled = true): string {
-  if (typeof value === 'string') return value;
+  if (typeof value === 'string') return withoutMarks(value);
   if (Array.isArray(value)) return value.map((item) => inline(item, found, styled)).join('');
   if (!isDict(value)) return '';
   const inner = () => inline(value.text, found, styled);
@@ -422,15 +487,15 @@ function inline(value: unknown, found: Found, styled = true): string {
       return styled && expression ? `$${expression}$` : expression;
     }
     case 'url': {
-      const text = inner();
       const url = string(value.url);
-      if (!styled || !url || sameAsUrl(inline(value.text, found, false), url)) return text;
-      return `[${text}](${/\s/.test(url) ? `<${url}>` : url})`;
+      if (!styled || !url || found.inLink) return inner();
+      if (sameAsUrl(inline(value.text, nothingFound(), false), url)) return inner();
+      return marked({ url, button: false }, inner, found);
     }
     case 'custom_emoji':
       return string(value.alternative_text) ?? '';
     case 'button':
-      return buttonLabel(value.button, found);
+      return richButton(value.button, found, styled);
     case 'text_mention': {
       const id = field(value.user, 'id');
       if (typeof id === 'number' || typeof id === 'string') found.mentions.push(String(id));
@@ -461,17 +526,13 @@ function codeSpan(code: string): string {
   return padded ? `${fence} ${code} ${fence}` : `${fence}${code}${fence}`;
 }
 
-/** 字就是这个网址：两者一样，或者只差开头的 http://、https:// 和末尾的斜杠 */
-function sameAsUrl(text: string, url: string): boolean {
-  const bare = (s: string) => s.replace(/^https?:\/\//i, '').replace(/\/$/, '');
-  return bare(text) === bare(url);
-}
-
-/** 按钮：[按钮 上面的字] */
-function buttonLabel(button: unknown, found: Found): string {
+/** 按钮：[按钮 上面的字]，有网址的记下网址 */
+function richButton(button: unknown, found: Found, styled = true): string {
   if (!isDict(button)) return '';
-  const text = inline(button.text, found);
-  return text ? `[按钮 ${text}]` : '[按钮]';
+  const label = () => `[${buttonLabel(inline(button.text, found))}]`;
+  const url = string(button.url);
+  if (!styled || !url || found.inLink) return label();
+  return marked({ url, button: true }, label, found);
 }
 
 /** 一串字里最长的连续 char 有几个 */
@@ -510,7 +571,7 @@ function field(value: unknown, key: string): unknown {
 
 /** 是字符串时是它，不是时为 undefined */
 function string(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined;
+  return typeof value === 'string' ? withoutMarks(value) : undefined;
 }
 
 /** 是数组时是它，不是时当空数组 */

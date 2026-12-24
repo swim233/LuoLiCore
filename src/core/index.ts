@@ -64,7 +64,7 @@ export {
   type MemoryMergeResult,
   type MemoryMergeSettings,
 } from './memory-merge.js';
-export { imageMark, stickerPlaceholder, unreadableImage } from './message.js';
+export { imageMark, linkText, stickerPlaceholder, unreadableImage, withLinks } from './message.js';
 export type {
   AlbumImage,
   Author,
@@ -75,6 +75,7 @@ export type {
   MessageData,
   MessageMetadata,
   ReplyImage,
+  ReplyLink,
   ReplyTarget,
   StickerMark,
   Trigger,

@@ -1089,7 +1089,14 @@ describe('被回复的旧图', () => {
     const earlier = await conversation.append({
       author: bob,
       text: '这是哪',
-      replyTo: { name: 'Alice', uid: 'u-alice', text: '[图片]\n海边', platformMessageId: '30' },
+      replyTo: {
+        name: 'Alice',
+        uid: 'u-alice',
+        text: '[图片]\n海边',
+        // 她看不到的网址同时写上，和描述互不影响
+        links: [{ text: '海边', url: 'https://example.com/sea', at: [5, 7] }],
+        platformMessageId: '30',
+      },
       createdAt: at(2),
     });
     expect(await repliedOf(store, earlier.id)).toEqual([{ url: sea.url }]);
@@ -1097,7 +1104,10 @@ describe('被回复的旧图', () => {
     await round(conversation, asking);
 
     const users = usersOf(reply.doStreamCalls[0]!);
-    expect(users.map(replyTextOf)).toEqual([`[图片 ${sea.ref}：一片海] 海边`, undefined]);
+    expect(users.map(replyTextOf)).toEqual([
+      `[图片 ${sea.ref}：一片海] [海边](https://example.com/sea)`,
+      undefined,
+    ]);
     expect(users.join('')).not.toContain('«原图');
   });
 

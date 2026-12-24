@@ -83,6 +83,11 @@ export type ReplyTarget = {
    * 一个空格、去掉首尾空白，最多 100 个字（按码点数），截短的以「…」结尾；整理完是空的就没有
    */
   text?: string;
+  /**
+   * text 里没写出来的网址：藏在字底下的链接、按钮，照出现的先后（存的时候核心只留前 10 个）。写不写进 reply_text 由核心
+   * 在拼请求时定，见 reply-links.ts。以前存的没有
+   */
+  links?: ReplyLink[];
   /** 被回复的消息在别的聊天里 */
   external?: true;
   /**
@@ -104,6 +109,48 @@ export type ReplyTarget = {
  * （有时才有）
  */
 export type ReplyImage = { url: string; sticker?: { emoji?: string } };
+
+/**
+ * 被回复的消息里的一个链接或按钮（ReplyTarget 的 links 的一项）：text 是写成链接时方括号里的字，at 是它在内容（text）里
+ * 占的那一截（UTF-16 下标，含头不含尾），写网址时整截换掉；不在内容里的（消息底下的按钮、字被截掉了的）没有 at
+ */
+export type ReplyLink = { text: string; url: string; at?: [start: number, end: number] };
+
+// 看不见的字：空白、零宽字符等
+const invisible = /^[\s\p{Default_Ignorable_Code_Point}\u2800]*$/u;
+
+/**
+ * 只用文字写一个链接：「[文字](网址)」。网址里有空白时用尖括号包着，免得链接断开。字全是看不见的（别的 bot 拿零宽字符
+ * 挂一个网址来显示预览图）时写「链接」，不然是一对空的方括号
+ */
+export function linkText(text: string, url: string): string {
+  return `[${invisible.test(text) ? '链接' : text}](${/\s/.test(url) ? `<${url}>` : url})`;
+}
+
+/**
+ * 把链接写进一段文字：有位置（at）的换在原处，没有的接在最后，空格隔开。links 照位置排好、互不重叠。write 是一个链接的
+ * 写法，默认是 linkText
+ */
+export function withLinks(
+  text: string,
+  links: readonly ReplyLink[],
+  write: (text: string, url: string) => string = linkText,
+): string {
+  let body = '';
+  let from = 0;
+  const rest: string[] = [];
+  for (const link of links) {
+    const written = write(link.text, link.url);
+    if (!link.at) {
+      rest.push(written);
+      continue;
+    }
+    body += text.slice(from, link.at[0]) + written;
+    from = link.at[1];
+  }
+  body += text.slice(from);
+  return [...(body === '' ? [] : [body]), ...rest].join(' ');
+}
 
 /**
  * 平台写消息的文字时，图片所在的位置写它（Telegram 写被回复的消息的内容时，图片写成它）。核心据此把被回复的图的

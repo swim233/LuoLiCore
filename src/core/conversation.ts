@@ -89,6 +89,7 @@ import {
 } from './prompt.js';
 import { PromptFileError, type PromptSource, type PromptTexts } from './prompt-files.js';
 import { findRepliedImages } from './replied.js';
+import { replyLinksOf, tidyReplyText, writeReplyLinks } from './reply-links.js';
 import {
   createSegmenter,
   type ClearOptions,
@@ -221,7 +222,8 @@ export type AppendInput = {
   forward?: ForwardOrigin;
   /**
    * 回复了某条消息：被回复的那一条，存进 metadata（ADR-0020）。内容（text）存的时候整理成一行、
-   * 最多 100 个字，见 ReplyTarget。images 由核心记下（开着图片的描述时，见 ReplyTarget），给了也不用
+   * 最多 100 个字，见 ReplyTarget；links 的位置照给的 text 写，跟着换。images 由核心记下（开着图片的描述时，见
+   * ReplyTarget），给了也不用
    */
   replyTo?: Omit<ReplyTarget, 'images'>;
   /**
@@ -614,24 +616,30 @@ export function createConversation({
   }
 
   /**
-   * 一条历史消息按这一次的样子呈现（图还是文件存储里的地址）：工具结果按声明、标签格式、中途结束的标记（见 presented）。
+   * 历史消息按这一次的样子呈现（图还是文件存储里的地址）：工具结果按声明、标签格式、中途结束的标记（见 presented）。
+   * 被回复的内容里她看不到的网址先写进 reply_text（见 reply-links.ts，和图片的描述开没开无关）。
    * 给了 view（开着图片的描述时）：被回复的那条不在当前段里时 reply_text 里的图先换成描述（见 describeReply），呈现以后
    * 图换成描述（见 describeImages，这一次给原图的每一张调一次 onOriginal）。
-   * 发请求（toModelMessages）和估算上下文（lastStepChars、contextUsage）都经它，估算才和真发出去的一致
+   * history 是当前段从头开始的一截。发请求（toModelMessages）和估算上下文（lastStepChars、contextUsage）都经它，估算才
+   * 和真发出去的一致
    */
   function shown(
-    message: Message,
+    history: readonly Message[],
     logFields: object,
     settings: ConversationSettings,
     view?: ImageView,
     onOriginal?: (messageId: string, url: string) => void,
-  ): Message {
-    if (!view) return presented(message, logFields, settings);
-    return describeImages(
-      presented(describeReply(message, view), logFields, settings),
-      view,
-      onOriginal,
-    );
+  ): Message[] {
+    const links = replyLinksOf(history);
+    return history.map((stored) => {
+      const message = writeReplyLinks(stored, links.get(stored.id));
+      if (!view) return presented(message, logFields, settings);
+      return describeImages(
+        presented(describeReply(message, view), logFields, settings),
+        view,
+        onOriginal,
+      );
+    });
   }
 
   /**
@@ -651,8 +659,8 @@ export function createConversation({
       : undefined;
     const messages = await convertToModelMessages(
       await Promise.all(
-        history.map((message) =>
-          inlineFiles(shown(message, logFields, settings, view, onOriginal), fileStore, onMissing),
+        shown(history, logFields, settings, view, onOriginal).map((message) =>
+          inlineFiles(message, fileStore, onMissing),
         ),
       ),
     );
@@ -1310,10 +1318,7 @@ export function createConversation({
     const earlierSteps: Message = { ...reply, parts: reply.parts.slice(0, Math.max(lastStep, 0)) };
     return requestChars({
       system,
-      history: [
-        ...history.slice(0, index).map((message) => shown(message, logFields, settings, view)),
-        earlierSteps,
-      ],
+      history: [...shown(history.slice(0, index), logFields, settings, view), earlierSteps],
       tail,
       tools,
     });
@@ -1386,9 +1391,7 @@ export function createConversation({
       segment,
       systemOptions(settings, format, captioner),
     );
-    const split = history.map((message) =>
-      messageCharsByKind(shown(message, logFields, settings, view)),
-    );
+    const split = shown(history, logFields, settings, view).map(messageCharsByKind);
     const chars = {
       persona: persona.length,
       builtin:
@@ -2314,25 +2317,12 @@ function stickerEmoji(file: AppendFile): string | undefined {
   return typeof file.sticker.emoji === 'string' ? file.sticker.emoji.trim() : '';
 }
 
-/** 被回复消息的内容最多存多少个字（按码点数），超出的截短、末尾加「…」 */
-const replyTextMaxChars = 100;
-
-/**
- * 存之前整理被回复的消息：内容里的空白（换行等）压成一个空格、去掉首尾空白，超过 replyTextMaxChars
- * 个字时截到这么多个字、末尾加「…」；整理完是空的就去掉这一项。各平台因此是同一个规矩
- */
+/** 存之前整理被回复的消息：内容和里面的链接见 tidyReplyText */
 function tidyReplyTarget(target: Omit<ReplyTarget, 'images'>): ReplyTarget {
-  const { text, ...rest }: ReplyTarget = target;
+  const { text, links, ...rest }: ReplyTarget = target;
   // 被回复的图由核心记下（见 repliedImages），调用方给的不用
   delete rest.images;
-  const tidy = text?.replace(/\s+/g, ' ').trim();
-  if (!tidy) return { ...rest };
-  const chars = Array.from(tidy);
-  return {
-    ...rest,
-    text:
-      chars.length > replyTextMaxChars ? `${chars.slice(0, replyTextMaxChars).join('')}…` : tidy,
-  };
+  return { ...rest, ...tidyReplyText({ text, links }) };
 }
 
 /**
