@@ -109,7 +109,6 @@ async function setup(model: MockLanguageModelV4) {
     chats: new Set([String(group.id)]),
     users: new Set(),
     wakeWords: ['nori'],
-    errorText: '（出了点问题）',
     staleMs: 60 * 60_000,
     rich: false,
     usage: false,
@@ -118,6 +117,7 @@ async function setup(model: MockLanguageModelV4) {
   };
   const frontend = await startTelegramFrontend({
     config: { token, apiUrl: api.url, settings: () => settings },
+    redact: service.secrets.redact,
     sessions: service.sessions!,
     storage: service.observed,
     logger: recordingLogger().logger,

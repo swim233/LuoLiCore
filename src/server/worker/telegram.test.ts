@@ -75,6 +75,7 @@ async function withTelegram(
   });
   const telegram = await startTelegramFrontend({
     config: { token: testToken, apiUrl: api.url, settings: () => settings },
+    redact: service.secrets.redact,
     sessions: service.sessions!,
     storage: service.observed,
     logger,
@@ -289,7 +290,7 @@ describe('在 Telegram 里来说', () => {
     const down = { status: 500, description: 'Internal Server Error' };
     const many = Array.from({ length: 600 }, (_, i) => `段${i + 1}`).join('\n\n');
     it.each<[string, Step[], prepare: (s: Asking) => void, shown: (s: Asking) => unknown[]]>([
-      ['出错了', [refused(500)], () => {}, (s) => [s.settings.errorText]],
+      ['出错了', [refused(500)], () => {}, () => ['（回复失败：模型服务出错（500））']],
       ['没发出去', [say('甲是乙')], (s) => s.api.failRichSends(down), () => []],
       [
         '拆成两条、后一条没发出去',
@@ -468,7 +469,7 @@ describe('在 Telegram 里来说', () => {
     expect((await s.service.storage.callSummary('2000-01-01T00:00:00.000Z')).replies).toBe(1);
   });
 
-  it('做完来说的那次回复出错了：照任务到点那样发一句出错，事件留着，不重来', async () => {
+  it('做完来说的那次回复出错了：照任务到点那样发失败的原因，事件留着，不重来', async () => {
     const slow = held();
     const s = await withTelegram({
       main: [dispatch({ instructions: '查甲' }), say('稍后告诉你'), refused(500)],
@@ -482,7 +483,10 @@ describe('在 Telegram 里来说', () => {
     await s.delivered(2);
     await s.idle();
 
-    expect(s.api.delivered[1]).toMatchObject({ text: s.settings.errorText, replyTo: source });
+    expect(s.api.delivered[1]).toMatchObject({
+      text: '（回复失败：模型服务出错（500））',
+      replyTo: source,
+    });
     expect(await s.events()).toHaveLength(1);
     expect(s.requests().main).toHaveLength(3);
   });

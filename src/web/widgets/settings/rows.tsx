@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, Seg, Spinner, Switch, Tag } from '@luoli/ui/controls';
-import { Input, ListEdit, NumberInput, Textarea } from '@luoli/ui/forms';
+import { Input, ListEdit, NumberInput } from '@luoli/ui/forms';
 import { IconAlert, IconCheck } from '@luoli/ui/icons';
 import { SetRow } from '@luoli/ui/layout';
 import { toast } from '@luoli/ui/overlay';
@@ -27,7 +27,7 @@ import { TOOL_GROUP_FIELDS, fieldOf, inDetailColumn } from './schema';
 import type { FieldDef } from './schema';
 
 /* 设置的行：用库的设置行（SetRow）：名称和说明在左，控件在右；这一行的状态（保存中、已保存）在控件旁边，出错的一句在控件下面。
-   名称是一段字，不能点（能点的是 Telegram 的四项，见 PickRow），改过的（来历是设置文件）名称后面一个点。改一项存一项：开关一拨就存；输入框失焦或回车时存，Esc 放弃这次输入；
+   名称是一段字，不能点（能点的是 Telegram 点开才能改的几项，见 PickRow），改过的（来历是设置文件）名称后面一个点。改一项存一项：开关一拨就存；输入框失焦或回车时存，Esc 放弃这次输入；
    数字框手打的失焦或回车时存，点加减钮的停手一会儿再存；唤醒词删一个马上存，加一个在回车或点「添加」时存；白名单点叉马上存。
    各项的值和保存状态在 model/settings.ts。 */
 
@@ -266,7 +266,7 @@ export function SavedToasts() {
   return null;
 }
 
-/** 中栏里只留概况的行（Telegram 四项）名称后面的记号：这一项正在存、没存进去（原因和「重试」「放弃修改」在右栏里） */
+/** 中栏里只留概况的行（Telegram 点开才能改的几项）名称后面的记号：这一项正在存、没存进去（原因和「重试」「放弃修改」在右栏里） */
 export function RowMark({ name }: { name: string }) {
   const s = useSettings();
   const mark = rowMark(s, name);
@@ -602,7 +602,7 @@ function TokenRow({ f }: { f: FieldDef }) {
   );
 }
 
-/* ---------- 点开才能改的项（Telegram 的四项）：中栏一行概况；编辑控件在右栏 ---------- */
+/* ---------- 点开才能改的项（Telegram 的两个白名单和唤醒词）：中栏一行概况；编辑控件在右栏 ---------- */
 
 /** 中栏的一行：名称和说明在左，右边是概况，整行能点（名称那个按钮的 ::after 盖满整行，样式里写），改过的名称后面一个点 */
 export function PickRow({
@@ -637,44 +637,7 @@ export function PickRow({
   );
 }
 
-/** 出错提示：多行的输入框，失焦或回车时存（文字里不许有换行），Esc 放弃这次输入 */
-function TextAreaCtl({ f, item, id, disabled }: CtlProps) {
-  const s = useSettings();
-  const name = f.name;
-  const c = useLocalCopy<string>((valueOf(s, name) as string | undefined) ?? '', Object.is);
-  return (
-    <Textarea
-      id={id}
-      aria-label={f.label}
-      value={c.local}
-      minRows={3}
-      maxRows={8}
-      disabled={disabled}
-      placeholder={typeof item.default === 'string' ? item.default : undefined}
-      invalid={!!s.errors[name]}
-      spellCheck={false}
-      onChange={(e) => c.edit(e.target.value.replace(/[\r\n]+/g, ' '))}
-      onFocus={() => (c.inside.current = true)}
-      onBlur={() => {
-        c.inside.current = false;
-        const v = c.take();
-        if (v !== undefined) void commit(name, v);
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          e.currentTarget.blur();
-        } else if (e.key === 'Escape' && (c.dirty.current || name in s.pending)) {
-          e.stopPropagation();
-          c.reset(String(item.value ?? ''));
-          revert(name);
-        }
-      }}
-    />
-  );
-}
-
-/** 右栏里的编辑控件（Telegram 的四项）：说明、控件、出错的一句（存的时候的转圈在栏头里，存好的提示在底部，见 DetailSpin、SavedToasts） */
+/** 右栏里的编辑控件（唤醒词）：说明、控件、出错的一句（存的时候的转圈在栏头里，存好的提示在底部，见 DetailSpin、SavedToasts） */
 export function DetailControl({ f }: { f: FieldDef }) {
   const s = useSettings();
   const disabled = useLinkPhase() === 'down';
@@ -685,11 +648,7 @@ export function DetailControl({ f }: { f: FieldDef }) {
   return (
     <div className="st-dctl" data-key={f.name}>
       {f.desc && <p className="set-about-desc">{f.desc}</p>}
-      {item.kind === 'text' ? (
-        <TextAreaCtl f={f} item={item} id={id} disabled={disabled} />
-      ) : (
-        <Control f={f} item={item} id={id} disabled={disabled} />
-      )}
+      <Control f={f} item={item} id={id} disabled={disabled} />
       {problem && (
         <ErrLine>
           {problemText(problem, f.label)}

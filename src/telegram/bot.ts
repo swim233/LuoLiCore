@@ -3,6 +3,7 @@ import {
   decideRound,
   DuplicateMessageError,
   editMessage,
+  failureNotice,
   sumUsage,
   type Author,
   type ClearOutcome,
@@ -12,6 +13,7 @@ import {
   type ContextUsage,
   type Conversation,
   type DismissOutcome,
+  type FailureNotice,
   type Logger,
   type Message,
   type MessageChunk,
@@ -65,6 +67,7 @@ import {
   senderOf,
   type TelegramRaw,
 } from './message.js';
+import { replyFailureText } from './reply-failure.js';
 import { richMessage, RichMessageError, type InputRichMessage } from './rich.js';
 import { splitMessage, splitRich, telegramMessageLimit, type RichPiece } from './split.js';
 import { isTriggered, type BotIdentity } from './trigger.js';
@@ -89,6 +92,8 @@ export type Sender = {
     replyTo?: number,
     entities?: readonly MessageEntity[],
   ): Promise<number | void>;
+  /** 发一条普通消息，文字原样、不带链接预览（回复失败的原因，里面可能有对方写的网址）。引用的规则、返回同 send */
+  sendNotice(target: ChatTarget, text: string, replyTo?: number): Promise<number | void>;
   /**
    * 发一条富文本消息（sendRichMessage），引用的规则同 send。服务端不认识这个接口、Telegram 拒收
    * 这一条时抛 RichMessageError（unsupported、rejected），由调用方改发普通消息；别的失败原样抛出。
@@ -275,7 +280,7 @@ type ReplyState = {
   ended: boolean;
   /** 有一条文字或一组文件没发出去 */
   unsent: boolean;
-  /** 发出去的每一条消息的 id：文字、文件、出错提示 */
+  /** 发出去的每一条消息的 id：文字、文件、写着出错原因的那条 */
   sent: number[];
 };
 
@@ -410,7 +415,7 @@ export function createTelegramBot({
   now = () => performance.now(),
   typingIntervalMs = 4000,
   onRound,
-  redact = (text) => text,
+  redact,
   avatars,
   commands,
 }: {
@@ -437,7 +442,7 @@ export function createTelegramBot({
   /** 读 bot 当前的身份（启动后由 getMe 补上） */
   bot: () => BotIdentity;
   /**
-   * 此刻的设置（白名单、owner、唤醒词、出错提示、过期时限、富文本、用量尾部、等待合并，见 TelegramSettings）：
+   * 此刻的设置（白名单、owner、唤醒词、过期时限、富文本、用量尾部、等待合并，见 TelegramSettings）：
    * 运行中能改（ADR-0016），用到时现取
    */
   settings: () => TelegramSettings;
@@ -448,10 +453,10 @@ export function createTelegramBot({
   /** 一轮回复里的几件事（见 RoundNotice）；出错只记日志，不影响 Telegram */
   onRound?: (notice: RoundNotice) => void;
   /**
-   * 抹掉秘密（bot token）：telegram.send_failed 里底层错误的说法要截短，截短之前先抹（见 failure.ts）。
-   * 日志那一层另外整行再抹一遍
+   * 抹掉此刻知道的全部秘密（API key、bot token 等）。回复失败时发出去的原因、telegram.send_failed 里底层错误的说法都要
+   * 截短，截短之前先抹（见 reply-failure.ts、failure.ts）。日志那一层另外整行再抹一遍
    */
-  redact?: (text: string) => string;
+  redact: (text: string) => string;
   /**
    * 头像（面板用，见 avatars.ts）：白名单内的新消息（不含编辑）到了，报告见到了哪个群、谁，群换了、删了头像。
    * 只是报告一声，马上返回；取不取由核心服务定。没有时（关着网页服务）不报告
@@ -834,13 +839,13 @@ export function createTelegramBot({
    *   不带尾部，这是兜底。流结束了都没有 finish 的也不发。
    * 没有文字的步不发；最后一步没有文字时没有地方挂尾部，这次就不显示。一步的文字拆成几条时，
    * 第一条引用 quote（没有时不引用），后面的不引用。流中途重试只清掉这一步还没发出的文字；失败时
-   * 失败那一步的文字不发，之前发出的保留，再发失败提示。群里看到的正好是核心写进历史的那些完成的步。
-   * 一步的文字怎么拆成几条见 piecesOf，每条怎么发见 deliver；尾部挂在最后一条。失败提示总是普通
+   * 失败那一步的文字不发，之前发出的保留，再发失败的原因（见 reply-failure.ts）。群里看到的正好是核心写进历史的那些完成的步。
+   * 一步的文字怎么拆成几条见 piecesOf，每条怎么发见 deliver；尾部挂在最后一条。失败的原因总是普通
    * 消息，不解析、不带尾部。用时从调用 reply() 之前量到 finish 段到达，不含等待合并、不含发最后一条。
    * 触发者交给核心（工具据此知道是谁让做的），到点的任务交给会话管理（「此刻」标出）。
    * 「自行决定」的回复（见 decideRound）：本来要发的每一条先按先后攒着（「正在输入」照常），流结束时
    * 再看：回了约定的标记（finish 段带 discarded）就一条都不发；否则攒下的照原样发出（出错时之后再发
-   * 失败提示），和普通回复发出的内容、先后一样，只是都在最后才发。
+   * 失败的原因），和普通回复发出的内容、先后一样，只是都在最后才发。
    * 发文件（ADR-0024，见 deliverFiles）：文字和文件排在同一个发送队列里。读到一个工具调用的头一个段时，先把
    * 它之前的话排进队列，再记下读到了这个调用；这个调用的投递等到它被读到才排进队列，所以文件一定在那些话
    * 后面发出。「自行决定」的回复里文件和文字一样按先后攒着。
@@ -894,6 +899,8 @@ export function createTelegramBot({
     // 这一步出现过工具段：finish-step 时直接发，不留
     let toolInStep = false;
     let failed = false;
+    // 失败的原因。核心给它的时候，前面几步的段可能还在流里没读到：失败了没有只看流里的 error 段
+    let failure: FailureNotice | undefined;
     // 这次回复在历史里的 id
     let replyId: string | undefined;
     const sendNow = async (text: string, footer?: string) => {
@@ -930,6 +937,7 @@ export function createTelegramBot({
         triggers,
         ...(tasks.length > 0 ? { tasks } : {}),
         onEnd: (reach) => (round.read = reach?.said ? reach.seq : undefined),
+        onFailure: (notice) => (failure = notice),
       });
       for await (const chunk of stream) {
         if (chunk.type === 'start') replyId = chunk.messageId;
@@ -959,6 +967,8 @@ export function createTelegramBot({
           toolInStep = false;
         } else if (chunk.type === 'error') {
           failed = true;
+          // 核心先给原因再给这一段；没给过的不是核心报的错
+          failure ??= failureNotice(new Error(chunk.errorText));
           pending = '';
         } else if (startsToolCall(chunk)) {
           toolInStep = true;
@@ -1001,11 +1011,9 @@ export function createTelegramBot({
           }
         }
       }
-      // 错误详情由核心记进日志；群里只发固定提示
-      if (failed) {
-        await state.enqueue(() =>
-          send(target, current().errorText, quote, fields, undefined, state.sent),
-        );
+      if (failed && failure) {
+        const notice = failure;
+        await state.enqueue(() => sendFailure(state, notice));
       }
     } finally {
       endReply(state);
@@ -1013,6 +1021,24 @@ export function createTelegramBot({
       if (state.unsent) round.read = undefined;
       if (round.current === state) round.current = undefined;
       if (replyId !== undefined) await recordSent(session, replyId, state);
+    }
+  }
+
+  /** 发失败的原因。对方的说明只有 owner 在自己的私聊里看得到，照发出这一刻的设置 */
+  async function sendFailure(
+    { target, quote, sent, fields }: ReplyState,
+    notice: FailureNotice,
+  ): Promise<void> {
+    const withDetail = String(target.chatId) === current().owner;
+    try {
+      const id = await sender.sendNotice(
+        target,
+        replyFailureText(notice, { withDetail, redact }),
+        quote,
+      );
+      if (typeof id === 'number') sent.push(id);
+    } catch (error) {
+      sendFailed('sendMessage', error, fields);
     }
   }
 

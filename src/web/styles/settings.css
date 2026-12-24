@@ -165,7 +165,7 @@
   color: var(--ll-danger);
 }
 
-/* 整行能点（Telegram 的四项：右边只是一句概况）：名称那个按钮的 ::after 盖满整行，概况不接鼠标 */
+/* 整行能点（Telegram 的两个白名单和唤醒词：右边只是一句概况）：名称那个按钮的 ::after 盖满整行，概况不接鼠标 */
 .set-pickrow .ll-setname::after {
   content: '';
   position: absolute;

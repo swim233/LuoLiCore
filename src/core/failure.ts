@@ -5,6 +5,7 @@ import {
   JSONParseError,
   RetryError,
   StreamProviderError,
+  ToolChoiceViolationError,
   TypeValidationError,
 } from 'ai';
 import { bodyError } from './errors.js';
@@ -21,7 +22,7 @@ import { bodyError } from './errors.js';
  * - server：服务出错（5xx）；
  * - unreachable：连不上，请求没拿到回应；
  * - timeout：核心自己的超时；
- * - interrupted：开始返回以后出错，又不属于上面任何一种；
+ * - interrupted：开始返回以后出错，又不属于上面任何一种；不许调用工具时模型仍调用了也算；
  * - other：别的，包括不是模型服务的错（提示词文件有误、读写库出错等）
  */
 export type FailureKind =
@@ -102,11 +103,12 @@ function restOf(error: unknown, streaming: boolean): FailureKind {
 const isServiceError = (error: unknown): error is APICallError | StreamProviderError =>
   APICallError.isInstance(error) || StreamProviderError.isInstance(error);
 
-/** 输出读不懂、没说完就结束了：SDK 读模型的流时给出的几种 */
+/** 输出读不懂、没说完就结束了、不许调用工具时仍调用了：SDK 读模型的流时给出的几种 */
 const isBrokenOutput = (error: unknown): boolean =>
   JSONParseError.isInstance(error) ||
   TypeValidationError.isInstance(error) ||
-  InvalidResponseDataError.isInstance(error);
+  InvalidResponseDataError.isInstance(error) ||
+  ToolChoiceViolationError.isInstance(error);
 
 /**
  * 对方说了什么：说明、小写的 code 和 type、出错的状态码。请求阶段的取响应体里的；流里报的取错误对象上的，状态码可能写在
@@ -136,6 +138,25 @@ function saidBy(error: unknown): {
   return { message, code: label(body?.code), type: label(body?.type), statusCode };
 }
 
+// 每一种失败的说法（用户定的字）只写在这里；没有列的几种（超时、输出中断、别的）见下面两个函数
+const phrases: Partial<Record<FailureKind, string>> = {
+  'content-filter': '内容被模型服务拒绝',
+  balance: '模型服务余额不足',
+  auth: 'API key 无效或无权限',
+  'not-found': '接口地址或模型有误',
+  'rate-limit': '请求过于频繁',
+  server: '模型服务出错',
+  unreachable: '无法连接模型服务',
+};
+const requestFailed = '请求失败';
+const outputBroken = '模型输出中断';
+
+const withStatus = (phrase: string, statusCode: number | undefined): string =>
+  statusCode === undefined ? phrase : `${phrase}（${statusCode}）`;
+
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
 /**
  * 回复失败时给人看的一句话（用户定的字）。不是模型服务的错写它自己的说明；对方的说明只取第一行，里面可能有密钥，
  * 由核心服务抹掉
@@ -143,30 +164,66 @@ function saidBy(error: unknown): {
 export function failureText(error: unknown): string {
   if (RetryError.isInstance(error)) return failureText(error.lastError);
   const { kind, statusCode } = failureOf(error);
-  switch (kind) {
-    case 'content-filter':
-      return '内容被模型服务拒绝';
-    case 'balance':
-      return '模型服务余额不足';
-    case 'auth':
-      return 'API key 无效或无权限';
-    case 'not-found':
-      return '接口地址或模型有误';
-    case 'rate-limit':
-      return '请求过于频繁';
-    case 'server':
-      return `模型服务出错（${statusCode}）`;
-    case 'unreachable':
-      return '无法连接模型服务';
-    case 'timeout':
-    case 'interrupted':
-    case 'other': {
-      if (!isServiceError(error)) return error instanceof Error ? error.message : String(error);
-      const line = saidBy(error).message.trim().split(/\r?\n/, 1)[0]!.trim();
-      if (statusCode === undefined) return line;
-      return `请求失败（${statusCode}）${line && `：${line}`}`;
-    }
+  const phrase = phrases[kind];
+  if (phrase !== undefined) return kind === 'server' ? withStatus(phrase, statusCode) : phrase;
+  if (!isServiceError(error)) return messageOf(error);
+  const line = saidBy(error).message.trim().split(/\r?\n/, 1)[0]!.trim();
+  if (statusCode === undefined) return line;
+  return `${withStatus(requestFailed, statusCode)}${line && `：${line}`}`;
+}
+
+/** 回复失败的原因分成两半，给要分开写的前端（Telegram）用 */
+export type FailureNotice = {
+  /** 哪一种失败，只有我们自己的说法：谁都可以看 */
+  reason: string;
+  /**
+   * 对方的说明，连不上时系统给的原因，或者错误自己的文字。原样的：没抹过密钥、没截短，可能有好几行，可能带着地址、
+   * 文件名。没有时不带
+   */
+  detail?: string;
+};
+
+export function failureNotice(error: unknown): FailureNotice {
+  if (RetryError.isInstance(error)) return failureNotice(error.lastError);
+  const { kind, statusCode } = failureOf(error);
+  // 超时的说明是核心自己写的，本身就是原因
+  if (kind === 'timeout') return { reason: messageOf(error) };
+  let reason: string;
+  let detail: string;
+  if (isServiceError(error)) {
+    const phrase =
+      phrases[kind] ??
+      (kind === 'interrupted' && statusCode === undefined ? outputBroken : undefined);
+    // 不在 400 到 599 里的状态码（如 302）failureOf 不给，取错误上的
+    reason =
+      phrase === undefined
+        ? withStatus(requestFailed, statusCode ?? error.statusCode)
+        : withStatus(phrase, statusCode);
+    const lost =
+      APICallError.isInstance(error) && (kind === 'unreachable' || kind === 'interrupted');
+    detail = (lost && systemReason(error)) || saidBy(error).message;
+  } else {
+    reason = kind === 'interrupted' ? outputBroken : '内部错误';
+    detail = messageOf(error);
   }
+  return { reason, ...(detail.trim() === '' ? {} : { detail }) };
+}
+
+/**
+ * 连不上、说到一半断开的原因：SDK 和 fetch 包在外面的几层（「Cannot connect to API: 」「Failed to process successful
+ * response」「terminated」）看不出是什么，取最里面有文字的一层，是系统给的（「connect ECONNREFUSED …」「other side
+ * closed」）。主机名有几个地址（localhost）、都连不上时，那一层是没有文字的 AggregateError，取第一个地址的。
+ * 底下没有文字时为空
+ */
+function systemReason(error: APICallError): string {
+  let reason = '';
+  let layer = error.cause;
+  // 防 cause 绕成圈
+  for (let depth = 0; layer instanceof Error && depth < 5; depth++) {
+    if (layer.message.trim() !== '') reason = layer.message;
+    layer = layer instanceof AggregateError ? layer.errors[0] : layer.cause;
+  }
+  return reason;
 }
 
 /**

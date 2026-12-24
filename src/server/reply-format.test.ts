@@ -134,6 +134,7 @@ async function setup({ telegram = false } = {}) {
   if (api && parsed.config.telegram) {
     const frontend = await startTelegramFrontend({
       config: parsed.config.telegram,
+      redact: service.secrets.redact,
       sessions: service.sessions!,
       storage: service.observed,
       logger: recordingLogger().logger,

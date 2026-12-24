@@ -1,21 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { SettingItem } from '../../server/types';
-import { rowMark, storedValue, tgSummary } from './about-rules';
+import { rowMark, storedValue, wakeWordsSummary } from './about-rules';
 
-/* Telegram 四项在中栏上的概况和记号 */
+/* 唤醒词在中栏上的概况，点开才能改的几行的记号 */
 
 const base = { group: 'telegram', required: false } as const;
 
-describe('tgSummary', () => {
-  it('唤醒词用顿号连，一个都没有写未设置', () => {
-    expect(tgSummary('LUOLI_WAKE_WORDS', ['nori', '洛璃'])).toBe('nori、洛璃');
-    expect(tgSummary('LUOLI_WAKE_WORDS', [])).toBe('未设置');
-  });
-
-  it('出错提示写当前的文字，没有写未设置', () => {
-    expect(tgSummary('LUOLI_TELEGRAM_ERROR_TEXT', '出错了，稍后再试。')).toBe('出错了，稍后再试。');
-    expect(tgSummary('LUOLI_TELEGRAM_ERROR_TEXT', '')).toBe('未设置');
-    expect(tgSummary('LUOLI_TELEGRAM_ERROR_TEXT', undefined)).toBe('未设置');
+describe('wakeWordsSummary', () => {
+  it('用顿号连，一个都没有、没有这一项时写未设置', () => {
+    expect(wakeWordsSummary(['nori', '洛璃'])).toBe('nori、洛璃');
+    expect(wakeWordsSummary([])).toBe('未设置');
+    expect(wakeWordsSummary(undefined)).toBe('未设置');
   });
 });
 
@@ -38,7 +33,7 @@ describe('storedValue', () => {
 });
 
 describe('rowMark', () => {
-  const name = 'LUOLI_TELEGRAM_ERROR_TEXT';
+  const name = 'LUOLI_WAKE_WORDS';
 
   it('平时没有记号', () => {
     expect(rowMark({ busy: {}, errors: {} }, name)).toBeNull();

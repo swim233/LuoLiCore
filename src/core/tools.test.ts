@@ -684,7 +684,12 @@ describe('上限与收尾', () => {
 
     expect(model.doStreamCalls).toHaveLength(2);
     expect(dice.received).toHaveLength(1);
-    expect(chunks.filter((chunk) => chunk.type === 'error')).toHaveLength(1);
+    expect(chunks.filter((chunk) => chunk.type === 'error')).toEqual([
+      {
+        type: 'error',
+        errorText: 'Model response contained a tool call even though tool choice was none.',
+      },
+    ]);
     // 收尾步也收到了 finish-step，但它出了错，不算完成；它的文字与调用都不写
     const reply = (await conversation.messages())[1];
     expect(reply?.metadata?.failed).toBe(true);
@@ -694,6 +699,7 @@ describe('上限与收尾', () => {
     ]);
     expect(reply?.parts).toHaveLength(2);
     expect(logsOf(entries, 'reply.failed')[0]?.fields).toMatchObject({
+      failure: 'interrupted',
       error: { type: 'AI_ToolChoiceViolationError' },
       saved: true,
       steps: 2,

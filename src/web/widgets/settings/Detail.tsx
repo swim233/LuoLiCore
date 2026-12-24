@@ -10,7 +10,7 @@ import { DetailControl, DetailSpin } from './rows';
 import { fieldOf } from './schema';
 
 /* 右栏：选中项的详情，一直在（没有选中时有的分组写一句提示，在 Settings.tsx）。栏头是名称（可带小标签）、右边是组或服务的开关、最右一个关闭钮；
-   下面自己滚，最下面可以有一条操作条（服务的「放弃 · 保存」）。这个文件里有 Telegram 四项的详情：编辑控件。
+   下面自己滚，最下面可以有一条操作条（服务的「放弃 · 保存」）。这个文件里有唤醒词的详情：编辑控件（两个白名单的在 UserPicker.tsx、ChatPicker.tsx）。
    选中的状态在 model/settings-nav.ts。 */
 
 export function DetailShell({
@@ -82,9 +82,7 @@ export function DetailBar({
 /** 小节：小节标题加下面的内容 */
 export const DSection = SecBlock;
 
-/* ---------- Telegram 点开才能改的四项 ---------- */
-
-/** 编辑控件（唤醒词、出错提示） */
+/** Telegram 里点开才能改、不是选人选群的（唤醒词）：编辑控件 */
 export function TgDetail({ name }: { name: string }) {
   const s = useSettings();
   const hit = fieldOf(name);

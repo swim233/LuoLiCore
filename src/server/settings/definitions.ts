@@ -250,8 +250,8 @@ export const settingDefinitions = [
   // Telegram：不管设没设 Bot token 都解析、检查（面板里总能看、能改）
   { name: 'LUOLI_TELEGRAM_CHATS', group: 'telegram', kind: 'ids', default: [] },
   { name: 'LUOLI_TELEGRAM_USERS', group: 'telegram', kind: 'ids', default: [] },
-  // owner：群里的 /compact、/clear、/dismiss 和插件标明仅限 owner 的指令只有这个用户能用；未设置时谁都不能用。不要求在
-  // LUOLI_TELEGRAM_USERS 里
+  // owner：群里的 /compact、/clear、/dismiss 和插件标明仅限 owner 的指令只有这个用户能用，回复失败时对方的说明只发到
+  // 这个用户的私聊；未设置时谁都不是。不要求在 LUOLI_TELEGRAM_USERS 里
   { name: 'LUOLI_TELEGRAM_OWNER', group: 'telegram', kind: 'text', format: 'user-id' },
   { name: 'LUOLI_WAKE_WORDS', group: 'telegram', kind: 'words', default: ['nori'] },
   // 等待合并：触发后这么久内没有新消息才开始生成；最长等待：从第一条触发算起最多等这么久
@@ -283,13 +283,6 @@ export const settingDefinitions = [
   },
   { name: 'LUOLI_TELEGRAM_RICH', group: 'telegram', kind: 'switch', default: true },
   { name: 'LUOLI_TELEGRAM_USAGE', group: 'telegram', kind: 'switch', default: true },
-  {
-    name: 'LUOLI_TELEGRAM_ERROR_TEXT',
-    group: 'telegram',
-    kind: 'text',
-    default: '（出了点问题，稍后再试）',
-    maxChars: 1000,
-  },
   // 账号：登录通知（ADR-0034）发给哪个 Telegram 用户（私聊）；未设置时不发。修改时须在 LUOLI_TELEGRAM_USERS 里
   // （见 settings.ts 的修改），启动时、以后从白名单里删掉不查
   { name: 'LUOLI_LOGIN_NOTIFY', group: 'account', kind: 'text', format: 'private-user' },

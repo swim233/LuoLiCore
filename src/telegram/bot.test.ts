@@ -184,7 +184,6 @@ function setup({
   const settings = testTelegramSettings({
     chats: new Set(chats.map((chat) => String(chat.id))),
     users: new Set(users),
-    errorText: '（出错了）',
     rich,
     usage,
     waitMs: wait.idleMs,
@@ -236,6 +235,10 @@ function setup({
           ...(entities ? { entities } : {}),
         });
       },
+      sendNotice: async (target, text, replyTo) => {
+        calls.plain++;
+        sent.push({ kind: 'plain', target, text, replyTo });
+      },
       sendRich: async (target, message, replyTo) => {
         const call = calls.rich++;
         if (sendDelayMs) await sleep(sendDelayMs);
@@ -265,6 +268,7 @@ function setup({
     typingIntervalMs,
     onRound,
     inFlight,
+    redact: (text) => text,
   });
   cleanups.push(() => bot.close(0));
   return { bot, sent, calls, typing, entries, storage, conversations, opened, settings };
@@ -660,7 +664,7 @@ describe('等待合并与合并回复', () => {
     expect(typing.length).toBe(count);
   });
 
-  it('失败提示发出后，期间又被触发的同样再回一次', async () => {
+  it('失败的原因发出后，期间又被触发的同样再回一次', async () => {
     let call = 0;
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
@@ -684,7 +688,7 @@ describe('等待合并与合并回复', () => {
     await bot.idle();
 
     expect(sent.map(({ text, replyTo }) => ({ text, replyTo }))).toEqual([
-      { text: '（出错了）', replyTo: first.message_id },
+      { text: '（回复失败：内部错误）', replyTo: first.message_id },
       { text: '恢复了', replyTo: second.message_id },
     ]);
   });
@@ -1441,7 +1445,7 @@ describe('分条发送（装了工具时）', () => {
     expect(quoted(sent)).toEqual([{ text: '查到了', replyTo: trigger.message_id }]);
   });
 
-  it('第 2 步失败：第 1 步的文字已发，第 2 步的半截不发，随后引用触发消息发失败提示', async () => {
+  it('第 2 步失败：第 1 步的文字已发，第 2 步的半截不发，随后引用触发消息发失败的原因', async () => {
     const { bot, sent } = setupWithTool(
       steps(callsTool('我查一下'), failsAfter('结果'), failsAfter('结果'), failsAfter('结果')),
     );
@@ -1452,8 +1456,26 @@ describe('分条发送（装了工具时）', () => {
 
     expect(quoted(sent)).toEqual([
       { text: '我查一下', replyTo: trigger.message_id },
-      { text: '（出错了）', replyTo: trigger.message_id },
+      { text: '（回复失败：模型输出中断）', replyTo: trigger.message_id },
     ]);
+  });
+
+  it('前一句还在发、下一步就失败了：调完工具又说的那句照样发出', async () => {
+    const first = steps([...text('我查一下'), ...call(), ...text('等等'), finish('tool-calls')]);
+    const model = new MockLanguageModelV4({
+      doStream: async (options) => {
+        if (first.doStreamCalls.length > 0) throw new Error('模型坏了');
+        return first.doStream(options);
+      },
+    });
+    const { bot, sent } = setupWithTool(model, undefined, {
+      onSendRich: async () => void (await sleep(100)),
+    });
+
+    await bot.handle(message({ text: 'nori 查一下' }));
+    await bot.idle();
+
+    expect(sent.map((s) => s.text)).toEqual(['我查一下', '等等', '（回复失败：内部错误）']);
   });
 
   it('第 2 步流中途重试：第 1 步的文字只发一次，第 2 步只发重新生成后的文字', async () => {
@@ -1543,7 +1565,7 @@ describe('分条发送（装了工具时）', () => {
     ]);
   });
 
-  it('执行过工具、最后一步没有文字：不发失败提示，之前发出的保留；没有尾部，也不为它另发一条', async () => {
+  it('执行过工具、最后一步没有文字：不算失败，之前发出的保留；没有尾部，也不为它另发一条', async () => {
     const { bot, sent } = setupWithTool(steps(callsTool('我查一下'), answer('')));
 
     await bot.handle(message({ text: 'nori 查一下' }));
@@ -3199,7 +3221,7 @@ describe('回复的尾部', () => {
     expect(sent).toEqual([]);
   });
 
-  it('一步结束后出错：这一步的文字照原样发出（不带尾部），再发固定的提示', async () => {
+  it('一步结束后出错：这一步的文字照原样发出（不带尾部），再发失败的原因', async () => {
     const { bot, sent } = setup({
       model: replying(),
       replyStream: scripted([...finishedStep, { type: 'error', errorText: '出错了' }]),
@@ -3210,7 +3232,7 @@ describe('回复的尾部', () => {
 
     expect(sent.map(({ kind, text, footer }) => ({ kind, text, footer }))).toEqual([
       { kind: 'rich', text: '说完了', footer: undefined },
-      { kind: 'plain', text: '（出错了）', footer: undefined },
+      { kind: 'plain', text: '（回复失败：内部错误）', footer: undefined },
     ]);
   });
 

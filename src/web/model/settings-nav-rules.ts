@@ -4,7 +4,7 @@ import type { SettingItem } from '../../server/types';
    不碰界面；状态在 settings-nav.ts。选中的只留在页面的状态里，不进浏览器的存储。 */
 
 /**
- * 右栏里选中的项：提示词（主栏换成编辑器，右栏是它的说明和变量）、Telegram 里点开才能改的四项、
+ * 右栏里选中的项：提示词（主栏换成编辑器，右栏是它的说明和变量）、Telegram 里点开才能改的几项、
  * 「工具与服务」里的一组工具（组的 id）、一个服务（服务名）、一个插件（插件清单里的 id，如 repo/fetch）、设置文件里留着的设置（只有一处）、
  * 「日志」里的一行、「模型」里的一个来源、「新来源」表单
  */
@@ -112,7 +112,7 @@ const PICKABLE_LAYOUTS: readonly string[] = ['prompts', 'tools'];
 
 /**
  * 分组的主栏里有没有名称能点（带箭头、点了在右栏看详情）的行：自己有版面的看版面是哪一种；一节节的行里看有没有 picks 里的字段
- * （Telegram 四项那样点开才能改的），或有模型来源那一节。没有的分组，右栏没有选中时不写提示
+ * （Telegram 的白名单那样点开才能改的），或有模型来源那一节。没有的分组，右栏没有选中时不写提示
  */
 export function groupHasPick(g: PickGroup, picks: ReadonlySet<string>): boolean {
   if (g.custom !== undefined) return PICKABLE_LAYOUTS.includes(g.custom);

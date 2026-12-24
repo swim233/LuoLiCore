@@ -4,15 +4,19 @@ import { join } from 'node:path';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import {
   createConversation,
   createMemoryFileStore,
+  defineTool,
   editMessage,
+  installTools,
   openFileStore,
   openSqliteStorage,
   type Conversation,
   type ConversationStore,
   type FileStore,
+  type InstalledTool,
   type MessageChunk,
 } from './index.js';
 import { withUnreadable } from './image-fallback.js';
@@ -27,6 +31,8 @@ import {
   contentFiltered,
   filteredInStream,
   outOfQuota,
+  finish,
+  toolCall,
   type StreamPart,
 } from './test-kit.js';
 import { createMemoryStore } from './storage/memory.js';
@@ -118,6 +124,8 @@ function setup({
   maxRetries = 2,
   timeouts,
   segments,
+  tools,
+  maxSteps,
 }: {
   model: MockLanguageModelV4;
   store?: ConversationStore;
@@ -125,14 +133,17 @@ function setup({
   maxRetries?: number;
   timeouts?: { firstChunkMs?: number; chunkMs?: number };
   segments?: Parameters<typeof fixedSettings>[0]['segments'];
+  tools?: InstalledTool[];
+  maxSteps?: number;
 }) {
   const { logger, entries } = recordingLogger();
   const conversation = createConversation({
-    settings: fixedSettings({ model, maxRetries, timeouts, segments }),
+    settings: fixedSettings({ model, maxRetries, timeouts, segments, maxSteps }),
     prompts: testPrompts('你是测试助手'),
     store,
     fileStore,
     logger,
+    ...(tools ? { tools } : {}),
   });
   opened.push(conversation);
   return { conversation, store, fileStore, entries };
@@ -580,6 +591,34 @@ describe('模型拒收图片时恢复', () => {
 
       expect(errorsOf(await readAll(conversation.reply()))).toHaveLength(1);
       expect(model.doStreamCalls).toHaveLength(1);
+    });
+
+    it('不许调用工具时模型仍调用了', async () => {
+      const alpha = defineTool({
+        name: 'alpha',
+        description: '查',
+        input: z.object({}),
+        execute: () => '不该执行',
+      });
+      const model = rejecting({
+        status: () => undefined,
+        replies: [[...toolCall('alpha', {}, 'c1'), finish('tool-calls')]],
+      });
+      // 第一步就是收尾步
+      const { conversation, store, entries } = setup({
+        model,
+        tools: installTools([alpha], {}).tools,
+        maxSteps: 1,
+      });
+      await conversation.append({ author: alice, text: '看图', files: [broken] });
+
+      expect(errorsOf(await readAll(conversation.reply()))).toHaveLength(1);
+      expect(model.doStreamCalls).toHaveLength(1);
+      expect((await store.list())[0]?.metadata).not.toHaveProperty('unreadableFiles');
+      expect(entries.find((e) => e.msg === 'reply.failed')?.fields).toMatchObject({
+        failure: 'interrupted',
+        error: { type: 'AI_ToolChoiceViolationError' },
+      });
     });
 
     it('已经输出过内容之后流中出错（即使是 400）：不恢复', async () => {

@@ -1319,6 +1319,28 @@ describe('断了接着做', () => {
     });
   });
 
+  it('收尾步里模型硬要调用工具：直接失败，不接着做', async () => {
+    const alpha = tool('alpha', () => {
+      vi.setSystemTime(now.getTime() + 10 * minute);
+      return '很慢的结果';
+    });
+    const model = scripted(calls(toolCall('alpha')), calls(toolCall('alpha')), answer('不该请求'));
+    const { worker, entries } = await setup({ model, tools: [alpha.definition], maxRetries: 2 });
+
+    expect(await worker).toEqual({
+      workerId: 'worker-1',
+      outcome: 'failed',
+      reason: '请求模型失败',
+    });
+    expect(model.doStreamCalls).toHaveLength(2);
+    expect(alpha.received).toHaveLength(1);
+    expect(logsOf(entries, 'worker.interrupted')).toHaveLength(0);
+    expect(logsOf(entries, 'worker.failed')[0]!.fields).toMatchObject({
+      failure: 'interrupted',
+      errorType: 'ToolChoiceViolationError',
+    });
+  });
+
   it('等输出时被中止：不接着做', async () => {
     const controller = new AbortController();
     const model = scripted(calls(toolCall('alpha')), 'hang', answer('不该请求'));

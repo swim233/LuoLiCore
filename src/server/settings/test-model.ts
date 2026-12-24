@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
-import { installTools, type ToolDefinition } from '../../core/index.js';
+import { installTools, type Storage, type ToolDefinition } from '../../core/index.js';
 import { serve } from '../../net/test-server.js';
 import type { Env } from '../../shared/config.js';
 import { parseServerConfig } from '../config.js';
@@ -334,6 +334,8 @@ export async function modelService({
   memoryTools = false,
   captions = false,
   originalImages = false,
+  storage,
+  prompts,
 }: {
   env?: Env;
   /** 启动时设置文件的内容；不给时没有这个文件 */
@@ -351,6 +353,9 @@ export async function modelService({
   captions?: boolean;
   /** 装上查看原图（见 testService 的 originalImages） */
   originalImages?: boolean;
+  /** 会话存在哪里、提示词从哪里读：照 testService 的 */
+  storage?: Storage;
+  prompts?: { dir: string; overrideDir: string };
 }) {
   const dir = mkdtempSync(join(tmpdir(), 'luoli-settings-model-'));
   const settingsDir = join(dir, 'settings');
@@ -374,6 +379,8 @@ export async function modelService({
     memoryTools,
     captions,
     originalImages,
+    ...(storage ? { storage } : {}),
+    ...(prompts ? { prompts } : {}),
     settings: {
       current: parsed.settings,
       endpoint: endpoint ?? endpoints.fetch,

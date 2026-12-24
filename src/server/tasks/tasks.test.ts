@@ -1885,7 +1885,6 @@ async function withTelegram(
     // 私聊只允许 Alice
     users: new Set([String(aliceUser.id)]),
     wakeWords: ['nori'],
-    errorText: '（出了点问题）',
     staleMs: 60 * 60_000,
     rich: true,
     usage: true,
@@ -1894,6 +1893,7 @@ async function withTelegram(
   };
   const telegram = await startTelegramFrontend({
     config: { token, apiUrl: api.url, settings: () => settings },
+    redact: s.secrets.redact,
     sessions: s.sessions!,
     storage: s.observed,
     logger,
@@ -2776,7 +2776,7 @@ describe('「自行决定」进 Telegram', () => {
     expect(ends()[0]).not.toHaveProperty('discarded');
   });
 
-  it('出错：攒下的（做完的那几步）先发出，再发固定的提示', async () => {
+  it('出错：攒下的（做完的那几步）先发出，再发失败的原因', async () => {
     const model = scripted(
       [...text('我查一下。'), ...call('probe', {})],
       [...text('写到一半'), { type: 'error', error: { message: '服务端过载' } }],
@@ -2788,7 +2788,10 @@ describe('「自行决定」进 Telegram', () => {
     await waitUntil(() => t.api.delivered.length === 2, '两条发出');
     await t.telegram.bot.idle();
 
-    expect(t.api.delivered.map(({ text }) => text)).toEqual(['我查一下。', '（出了点问题）']);
+    expect(t.api.delivered.map(({ text }) => text)).toEqual([
+      '我查一下。',
+      '（回复失败：模型输出中断）',
+    ]);
     expect(await kinds(s, id)).toEqual(['user', 'monitor', 'assistant']);
     expect((await s.messages(id))[2]?.metadata).toMatchObject({ failed: true });
   });

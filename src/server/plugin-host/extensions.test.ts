@@ -889,7 +889,6 @@ describe('Telegram 的消息', () => {
       chats: new Set([String(group.id)]),
       users: new Set(['11']),
       wakeWords: ['nori'],
-      errorText: '（出了点问题）',
       staleMs: 60 * 60_000,
       rich: true,
       usage: true,
@@ -898,6 +897,7 @@ describe('Telegram 的消息', () => {
     };
     const telegram = await startTelegramFrontend({
       config: { token, apiUrl: api.url, settings: () => settings },
+      redact: s.service.secrets.redact,
       sessions: s.service.sessions!,
       storage: s.service.observed,
       logger: recordingLogger().logger,

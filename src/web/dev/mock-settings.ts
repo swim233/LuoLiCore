@@ -534,12 +534,6 @@ const DEFS: Def[] = [
   { name: 'LUOLI_TELEGRAM_STALE_MINUTES', group: 'telegram', kind: 'int', default: 60, min: 1 },
   { name: 'LUOLI_TELEGRAM_RICH', group: 'telegram', kind: 'switch', default: true },
   { name: 'LUOLI_TELEGRAM_USAGE', group: 'telegram', kind: 'switch', default: true },
-  {
-    name: 'LUOLI_TELEGRAM_ERROR_TEXT',
-    group: 'telegram',
-    kind: 'text',
-    default: '（出了点问题，稍后再试）',
-  },
   // ---------- 插件的项（ADR-0023），照插件清单的先后：高德地图、抓取网页、在线搜索、和风天气 ----------
   {
     name: 'AMAP_KEY',

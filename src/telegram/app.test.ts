@@ -464,7 +464,7 @@ describe('Telegram 前端（本地假 Bot API）', () => {
     expect(await storage.listConversations('telegram')).toEqual([]);
   });
 
-  it('模型调用失败：引用触发消息发固定提示，是普通消息（富文本开着也一样）；不写入助手消息', async () => {
+  it('模型调用失败：引用触发消息发失败的原因，是普通消息（富文本开着也一样）、不带链接预览；不写入助手消息', async () => {
     const { api, app, storage } = await start(replying(unauthorized()));
 
     const [id] = api.push({ chat: group, from: alice, text: 'nori 在吗' });
@@ -476,7 +476,8 @@ describe('Telegram 前端（本地假 Bot API）', () => {
         'sendMessage',
         {
           chat_id: String(group.id),
-          text: '（出了点问题）',
+          text: '（回复失败：API key 无效或无权限（401））',
+          link_preview_options: { is_disabled: true },
           reply_parameters: { message_id: id, allow_sending_without_reply: true },
         },
       ],
@@ -2338,17 +2339,6 @@ describe('设置在运行中改了（ADR-0016）：用到时现取', () => {
 
     expect(api.delivered.map((message) => message.replyTo)).toEqual([first]);
     expect(model.doStreamCalls).toHaveLength(1);
-  });
-
-  it('出错提示：发的是出错那一刻的', async () => {
-    const { api, app, settings } = await start(replying(unauthorized()));
-
-    settings.errorText = '（稍后再试）';
-    api.push({ chat: group, from: alice, text: 'nori 在吗' });
-    await delivered(api);
-    await app.bot.idle();
-
-    expect(shown(api)).toMatchObject([{ kind: 'plain', text: '（稍后再试）' }]);
   });
 
   it('用量尾部：关了以后的回复没有尾部，再开又有', async () => {

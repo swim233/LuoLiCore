@@ -20,10 +20,10 @@ function check(name: SettingName, raw: string) {
 }
 
 describe('设置的定义表', () => {
-  it('44 项，名字不重复，分组照通用、模型、回复、Telegram、账号的次序', () => {
+  it('43 项，名字不重复，分组照通用、模型、回复、Telegram、账号的次序', () => {
     const names = settingDefinitions.map((definition) => definition.name);
-    expect(names).toHaveLength(44);
-    expect(new Set(names).size).toBe(44);
+    expect(names).toHaveLength(43);
+    expect(new Set(names).size).toBe(43);
     const groups = settingDefinitions.map((definition) => definition.group);
     expect([...new Set(groups)]).toEqual(['general', 'model', 'reply', 'telegram', 'account']);
   });
@@ -73,7 +73,6 @@ describe('设置的定义表', () => {
       ['LUOLI_TELEGRAM_STALE_MINUTES', 'telegram', 'int', 60, 1],
       ['LUOLI_TELEGRAM_RICH', 'telegram', 'switch', true],
       ['LUOLI_TELEGRAM_USAGE', 'telegram', 'switch', true],
-      ['LUOLI_TELEGRAM_ERROR_TEXT', 'telegram', 'text', '（出了点问题，稍后再试）'],
       ['LUOLI_LOGIN_NOTIFY', 'account', 'text', undefined],
     ];
     expect(
@@ -121,15 +120,12 @@ describe('每种类型的值', () => {
     }
   });
 
-  it('文字、密钥：照原样（去掉首尾空白）；名称最多 100 个字符，出错提示最多 1000 个，别的最多 4000 个', () => {
+  it('文字、密钥：照原样（去掉首尾空白）；名称最多 100 个字符，别的最多 4000 个', () => {
     expect(check('LUOLI_NAME', '  小 璃  ')).toEqual({ value: '小 璃' });
     expect(check('LUOLI_API_KEY', ' sk-abc ')).toEqual({ value: 'sk-abc' });
     expect(check('LUOLI_NAME', '璃'.repeat(100))).toEqual({ value: '璃'.repeat(100) });
     expect(check('LUOLI_NAME', '璃'.repeat(101))).toEqual({ problem: '不可超过 100 个字符' });
     expect(check('LUOLI_WEB_NAME', 'a'.repeat(101))).toEqual({ problem: '不可超过 100 个字符' });
-    expect(check('LUOLI_TELEGRAM_ERROR_TEXT', 'a'.repeat(1001))).toEqual({
-      problem: '不可超过 1000 个字符',
-    });
     expect(check('LUOLI_MODEL', 'm'.repeat(maxValueChars))).toEqual({
       value: 'm'.repeat(maxValueChars),
     });

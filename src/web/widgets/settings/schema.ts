@@ -336,11 +336,6 @@ export const GROUPS: GroupDef[] = [
             label: '用量尾部',
             desc: '回复的最后一条消息下方显示 token 用量与用时。',
           },
-          {
-            name: 'LUOLI_TELEGRAM_ERROR_TEXT',
-            label: '出错提示',
-            desc: '回复失败时发送的固定文字。',
-          },
         ],
       },
     ],
@@ -449,7 +444,6 @@ export const TG_PICK = new Set([
   'LUOLI_TELEGRAM_OWNER',
   'LUOLI_LOGIN_NOTIFY',
   'LUOLI_WAKE_WORDS',
-  'LUOLI_TELEGRAM_ERROR_TEXT',
 ]);
 
 /**

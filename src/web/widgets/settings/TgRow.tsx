@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { SetRow } from '@luoli/ui/layout';
-import { storedValue, tgSummary } from '../../model/about-rules';
+import { storedValue, wakeWordsSummary } from '../../model/about-rules';
 import { groupChats, knownChats, listChats } from '../../model/chats-rules';
 import { db } from '../../model/db';
 import { useBusRev } from '../../model/rev';
@@ -40,14 +40,14 @@ export function TgRow({ f }: { f: FieldDef }) {
   return (
     <PickRow
       label={f.label}
-      desc={f.name === 'LUOLI_TELEGRAM_ERROR_TEXT' ? undefined : f.desc}
+      desc={f.desc}
       summary={
         f.name === CHATS ? (
           <ChatSummary />
         ) : USER_PICK.has(f.name) ? (
           <UserSummary name={f.name} />
         ) : (
-          tgSummary(f.name, storedValue(s.items, f.name))
+          wakeWordsSummary(storedValue(s.items, f.name))
         )
       }
       state={<RowMark name={f.name} />}

@@ -65,6 +65,7 @@ export async function startTelegram({
   signal,
   onStartRetry,
   startPause,
+  redact: redactAll,
 }: {
   config: TelegramConfig;
   /** 按会话 id 取核心的会话对象，见 createTelegramBot */
@@ -119,6 +120,11 @@ export async function startTelegram({
   onStartRetry?: (retry: StartRetry) => void;
   /** 重试之前怎么等；测试里换成可控的 */
   startPause?: (ms: number, signal: AbortSignal | undefined) => Promise<unknown>;
+  /**
+   * 抹掉此刻知道的全部秘密（API key、附加请求头、地址里的密码等）：回复失败的原因会发到 Telegram 上，里面有对方写的说明。
+   * bot token 在这里另外再抹一遍
+   */
+  redact: (text: string) => string;
 }) {
   // 在路上的更新（ADR-0020）：适配器照先后处理，bot 等触发者在路上的消息
   const arrivals = createArrivals({
@@ -128,8 +134,8 @@ export async function startTelegram({
     onTimeout: ({ chatId, waitedMs }) =>
       logger.warn({ chatId, waitedMs }, 'telegram.order_timeout'),
   });
-  // 底层错误的说法截短之前先抹掉 token（见 failure.ts）
-  const redact = createRedactor([config.token]);
+  const redactToken = createRedactor([config.token]);
+  const redact = (text: string) => redactToken(redactAll(text));
   let startAttempts = 0;
   let reportAvatar: AvatarReport | undefined;
   const adapter = new LuoliTelegramAdapter(
@@ -214,6 +220,14 @@ export async function startTelegram({
             : await adapter.reply(threadId(target), quoted, text);
         return sent.raw.message_id;
       },
+      sendNotice: (target, text, replyTo) =>
+        adapter.postTextMessage(
+          threadId(target),
+          text,
+          undefined,
+          replyTo === undefined ? undefined : String(replyTo),
+          { linkPreview: false },
+        ),
       sendRich: (target, message, replyTo) =>
         adapter.postRichMessage(
           threadId(target),
@@ -241,7 +255,7 @@ export async function startTelegram({
     inFlight: arrivals,
     logger,
     bot: () => ({ id: adapter.botUserId, username: username() }),
-    // 十样设置运行中能改（ADR-0016）：用到时现取
+    // 设置运行中能改（ADR-0016）：用到时现取
     settings: config.settings,
     now,
     typingIntervalMs,

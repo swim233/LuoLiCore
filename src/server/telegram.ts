@@ -68,6 +68,7 @@ export async function startTelegramFrontend({
   | 'fileStore'
   | 'signal'
   | 'onStartRetry'
+  | 'redact'
 >) {
   let started = false;
   const announce = () => events?.broadcast('status', status.status());

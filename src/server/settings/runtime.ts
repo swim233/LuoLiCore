@@ -366,7 +366,7 @@ export function replyFormats(
 }
 
 /**
- * 交给 Telegram 前端的设置（ADR-0016）：每次调用取当前设置里的十样（秒、分钟换成毫秒，列表换成集合）。
+ * 交给 Telegram 前端的设置（ADR-0016）：每次调用取当前设置里的这几项（秒、分钟换成毫秒，列表换成集合）。
  * 设置没变时（values() 还是同一份）给同一个对象，不为每条消息重建集合
  */
 export function telegramSettings(settings: Pick<Settings, 'values'>): () => TelegramSettings {
@@ -383,7 +383,6 @@ export function telegramSettings(settings: Pick<Settings, 'values'>): () => Tele
             ? {}
             : { owner: values.LUOLI_TELEGRAM_OWNER }),
           wakeWords: [...values.LUOLI_WAKE_WORDS],
-          errorText: values.LUOLI_TELEGRAM_ERROR_TEXT,
           staleMs: values.LUOLI_TELEGRAM_STALE_MINUTES * unitMs.minutes,
           rich: values.LUOLI_TELEGRAM_RICH,
           usage: values.LUOLI_TELEGRAM_USAGE,

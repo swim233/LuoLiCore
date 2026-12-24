@@ -450,19 +450,21 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
 
   /**
    * 发一条普通消息（sendMessage），文字原样，entities 是格式标记（offset、length 对着这段文字算，
-   * UTF-16 码元）。引用的规则同 postRichMessage。失败原样抛出（和 postMessage 一样）
+   * UTF-16 码元）。引用的规则同 postRichMessage。linkPreview 为 false 时不带链接预览。失败原样抛出（和 postMessage 一样）
    */
   async postTextMessage(
     threadId: string,
     text: string,
-    entities: readonly MessageEntity[],
+    entities: readonly MessageEntity[] | undefined,
     replyTo?: string,
+    { linkPreview = true }: { linkPreview?: boolean } = {},
   ): Promise<number | undefined> {
     const thread = this.resolveThreadId(threadId);
     const sent = await this.telegramFetch<{ message_id?: number }>('sendMessage', {
       ...this.buildChatTargetParams(thread),
       text,
       entities,
+      ...(linkPreview ? {} : { link_preview_options: { is_disabled: true } }),
       reply_parameters: this.buildReplyParameters(replyTo, thread.chatId),
     });
     return messageIdOf(sent);

@@ -33,7 +33,13 @@ import {
 } from './context-size.js';
 import { createContextReader, type ContextHistory, type MeasuredReply } from './dismissed.js';
 import { errorKind, summarizeError } from './errors.js';
-import { failureOf, failureText, isContentFilter } from './failure.js';
+import {
+  failureNotice,
+  failureOf,
+  failureText,
+  isContentFilter,
+  type FailureNotice,
+} from './failure.js';
 import type { FileUploads } from './file-refs.js';
 import {
   assertImage,
@@ -331,6 +337,11 @@ export type ReplyOptions = {
    * 还没读历史就被中止时不调用。不要抛错
    */
   onHistoryRead?: (seq: number) => void;
+  /**
+   * 回复失败时调用一次，在流给出 error 段之前。说明没有抹过密钥，所以只在进程里交给调用方，不放进流里：流的段会原样
+   * 转给网页、插件等。不要抛错
+   */
+  onFailure?: (notice: FailureNotice) => void;
 };
 
 /**
@@ -1634,6 +1645,7 @@ export function createConversation({
       prepare,
       toolUsage: spentBefore,
       onHistoryRead,
+      onFailure,
     }: ReplyOptions = {}) {
       if (replying) throw new Error('上一个回复还没结束');
       // 这次回复用的设置：在这里同步地取一份（建重试计数器之前），这次回复从头到尾用它，
@@ -1698,7 +1710,10 @@ export function createConversation({
       // 流式重试成功时 SDK 不向下游发 error 部分，这里不会被误置
       let failure: { error: unknown } | undefined;
       const describeError = (error: unknown) => {
-        failure ??= { error };
+        if (!failure) {
+          failure = { error };
+          onFailure?.(failureNotice(error));
+        }
         return failureText(error);
       };
       // 工具的错误（执行出错、超时、参数不合结构、不存在的工具）也经过 UI 流的 onError，
