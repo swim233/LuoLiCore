@@ -559,7 +559,10 @@ describe('conversations', () => {
     // 移出了上下文的不给，也不占条数：最近两条移除了，要两条时给它们前面的两条
     const dismissed = { at: '2026-11-09T14:00:00.000Z', by: { name: 'Alice' } };
     const dismiss = (message: Message) =>
-      store.update({ ...message, metadata: { ...message.metadata!, dismissed } });
+      store.update(message.id, (stored) => ({
+        ...stored,
+        metadata: { ...stored.metadata!, dismissed },
+      }));
     const newest = (await store.page({ limit: 4 })).entries;
     for (const { message } of newest.slice(-2)) await dismiss(message);
     const seen = await ctx().conversations.messages(id, { limit: 2 });

@@ -11,7 +11,8 @@ import {
   type CaptionImage,
   type MissingImage,
 } from './index.js';
-import { answer, fixedSettings, promptOf, readAll } from './test-kit.js';
+import { fillImage, fillStickerMotion } from './fill.js';
+import { afterTicks, answer, fixedSettings, lags, promptOf, readAll } from './test-kit.js';
 import { testPrompts } from './test-prompts.js';
 
 // 补上记下消息时没拿到的图（append 的 missing）：每一条都和「当时就拿到了」记下的那条逐项比
@@ -230,6 +231,94 @@ describe('补上当时没拿到的图', () => {
     ).toBeUndefined();
     expect(await stored()).toEqual(before);
     expect(described).toEqual([]);
+  });
+
+  // 谁先开始都试：先开始的、后开始的各晚 0 到 39 个微任务
+  const starts = lags.flatMap((lag) => [
+    { fill: 0, other: lag },
+    { fill: lag, other: 0 },
+  ]);
+  const image = { part: { type: 'file', mediaType: 'image/png', url: 'luoli-file:p' } } as const;
+
+  it('补图、补原文件的同时移出上下文：标记总在；先移除成了的什么都不补，否则补上的也在', async () => {
+    const seen = new Set<boolean>();
+    for (const start of starts) {
+      const { store, conversation, append } = await setup();
+      await append({
+        text: '[没下到]',
+        files: [picture('s', { sticker: { emoji: '😂' } })],
+        missing: [{ at: 1, placeholder: '[没下到]', offset: 0 }],
+      });
+      const target = { platformMessageId: '7' };
+      const [filled, moved] = await Promise.all([
+        afterTicks(start.fill).then(() => fillImage(store, { ...target, at: 1, image })),
+        afterTicks(start.fill).then(() =>
+          fillStickerMotion(store, { ...target, motion: 'luoli-file:m' }),
+        ),
+        afterTicks(start.other).then(() => conversation.dismiss({ ...target, by: alice })),
+      ]);
+      const { metadata, parts } = (await store.findByPlatformMessageId('7'))!;
+      const urls = parts.flatMap((part) => (part.type === 'file' ? [part.url] : []));
+      expect({
+        start,
+        marked: metadata?.dismissed !== undefined,
+        image: urls.includes('luoli-file:p'),
+        motion: metadata?.stickers?.[0]?.motion !== undefined,
+      }).toEqual({
+        start,
+        marked: true,
+        image: filled !== undefined,
+        motion: moved !== undefined,
+      });
+      seen.add(filled !== undefined);
+    }
+    // 两种先后都碰到了
+    expect(seen).toEqual(new Set([true, false]));
+  });
+
+  it('刚补上、还没排描述时移出了上下文：不写描述', async () => {
+    const { store, conversation, append, described } = await setup();
+    await append({ text: '[没下到]', missing: [{ at: 0, placeholder: '[没下到]', offset: 0 }] });
+    const currentSegment = store.currentSegment.bind(store);
+    // 图写进历史以后头一次看当前段时，移除赶在前面做完
+    vi.spyOn(store, 'currentSegment').mockImplementationOnce(async () => {
+      expect(await conversation.dismiss({ platformMessageId: '7', by: alice })).toMatchObject({
+        result: 'dismissed',
+      });
+      return currentSegment();
+    });
+    const fill = { platformMessageId: '7', at: 0, file: picture('p') };
+    expect((await conversation.fillImage(fill))?.parts).toHaveLength(1);
+    expect(described).toEqual([]);
+  });
+
+  it('补图的同时编辑：图和新的正文都在', async () => {
+    for (const start of starts) {
+      const { store, append } = await setup();
+      await append({
+        text: '[没下到]\n旧的说明',
+        missing: [{ at: 0, placeholder: '[没下到]', offset: 0 }],
+      });
+      const edit = { platformMessageId: '7', text: '新的说明', editedAt: '编辑' };
+      await Promise.all([
+        afterTicks(start.fill).then(() =>
+          fillImage(store, { platformMessageId: '7', at: 0, image }),
+        ),
+        afterTicks(start.other).then(() => editMessage(store, edit)),
+      ]);
+      const { metadata, parts } = (await store.findByPlatformMessageId('7'))!;
+      expect({
+        start,
+        editedAt: metadata?.editedAt,
+        missing: metadata?.missingImages,
+        parts,
+      }).toEqual({
+        start,
+        editedAt: '编辑',
+        missing: undefined,
+        parts: [{ type: 'text', text: '新的说明' }, image.part],
+      });
+    }
   });
 
   it('在当前段里的写描述（只写补上的那张）；清空以后补到的不写，之后的请求逐字节不变', async () => {

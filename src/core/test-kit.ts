@@ -168,6 +168,15 @@ export async function readAll(stream: ReadableStream<MessageChunk>): Promise<Mes
 
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * 两件事同时改一条消息时，两边都是几个微任务里做完的，谁先读、谁先写全看差几拍：后开始的晚 0 到 39 个微任务各试一次
+ * （等 afterTicks(lag)）
+ */
+export const lags = Array.from({ length: 40 }, (_, lag) => lag);
+export async function afterTicks(lag: number): Promise<void> {
+  for (let i = 0; i < lag; i++) await Promise.resolve();
+}
+
 /** 用真实时间轮询，直到 check 成立；超过 timeoutMs 毫秒抛错 */
 export async function until(
   check: () => boolean | Promise<boolean>,

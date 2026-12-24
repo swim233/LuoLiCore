@@ -538,7 +538,7 @@ describe('Telegram 消息转成核心的输入', () => {
     ]);
   });
 
-  it('相册合成一条：附件按原顺序，说明文字取有说明的那一条，发言人、时间与消息 id 取第一条；每张图记下来自哪一条', async () => {
+  it('相册合成一条：附件按原顺序，说明文字取有说明的那一条，发言人、时间与消息 id 取第一条；每张图记下来自哪一条，各条的 id（没有图的也在）都记下', async () => {
     const { options } = downloader({ types: { p2: 'image/png' } });
     const album = [
       message({ message_id: 31, date: 1793340120, photo: [photo('p1', 800, 600)] }),
@@ -559,6 +559,7 @@ describe('Telegram 消息转成核心的输入', () => {
       text: '[视频 0:12]\n旅行照片',
       createdAt: new Date(1793340120 * 1000).toISOString(),
       platformMessageId: '31',
+      albumMessageIds: ['31', '32', '33', '34'],
     });
     expect(
       input?.files?.map((file) => [file.mediaType, tagOf(file.data), file.platformMessageId]),
@@ -570,6 +571,7 @@ describe('Telegram 消息转成核心的输入', () => {
     // 不是相册的不记
     const single = await toAppendInput([message({ photo: [photo('p1', 800, 600)] })], options);
     expect(single?.files?.[0]).not.toHaveProperty('platformMessageId');
+    expect(single).not.toHaveProperty('albumMessageIds');
   });
 
   it('相册的几张图片同时下载：3 张同时在下载；附件、占位照原来的顺序（先下完的不排到前面）', async () => {

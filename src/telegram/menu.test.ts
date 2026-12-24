@@ -115,13 +115,17 @@ async function start({
 }
 
 const members = 'usage hello';
-const privates = 'compact clear usage hello';
-const everything = 'compact clear usage hello restart';
+const privates = 'compact clear dismiss usage hello';
+const everything = 'compact clear dismiss usage hello restart';
 
 describe('谁看到什么', () => {
   it('群里的成员、能私聊的人、每个群里的 owner、和她私聊的 owner 各一份；内置的在前，说明压成一行、最多 256 个字，一份最多 100 条', async () => {
     const compact = { command: 'compact', description: '压缩上下文：之前的对话并成摘要' };
     const clear = { command: 'clear', description: '清空上下文：忘掉之前的对话，不能撤销' };
+    const dismiss = {
+      command: 'dismiss',
+      description: '移除消息：将被回复的消息移出上下文，不能撤销',
+    };
     const usage = { command: 'usage', description: '查看上下文的占用情况' };
     const weather = { name: 'weather', description: '查天气\n（和风天气）', ownerOnly: false };
     const long = { name: 'long', description: '长'.repeat(300), ownerOnly: true };
@@ -129,11 +133,18 @@ describe('谁看到什么', () => {
     await app.commandsRegistered;
 
     const open = { command: 'weather', description: '查天气 （和风天气）' };
-    const all = [compact, clear, usage, open, { command: 'long', description: '长'.repeat(256) }];
+    const all = [
+      compact,
+      clear,
+      dismiss,
+      usage,
+      open,
+      { command: 'long', description: '长'.repeat(256) },
+    ];
     expect(calls()).toEqual(
       [
         { commands: [usage, open], scope: { type: 'default' } },
-        { commands: [compact, clear, usage, open], scope: { type: 'all_private_chats' } },
+        { commands: [compact, clear, dismiss, usage, open], scope: { type: 'all_private_chats' } },
         { commands: all, scope: { type: 'chat_member', chat_id: -1001, user_id: 11 } },
         { commands: all, scope: { type: 'chat_member', chat_id: -1002, user_id: 11 } },
         { commands: all, scope: { type: 'chat', chat_id: 11 } },
@@ -222,9 +233,9 @@ describe('变了才重新登记，只动变了的那几份', () => {
     await changePlugins([restart]);
     expect(sent()).toEqual([
       '登记 | default | usage',
-      '登记 | all_private_chats | compact clear usage',
-      '登记 | chat_member -1001 11 | compact clear usage restart',
-      '登记 | chat 11 | compact clear usage restart',
+      '登记 | all_private_chats | compact clear dismiss usage',
+      '登记 | chat_member -1001 11 | compact clear dismiss usage restart',
+      '登记 | chat 11 | compact clear dismiss usage restart',
     ]);
     const count = calls().length;
     await changePlugins([restart]);

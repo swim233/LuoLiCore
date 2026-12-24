@@ -18,20 +18,19 @@ export async function editMessage(
     editedAt,
   }: { platformMessageId: string; text: string; textWithoutImages?: string; editedAt: string },
 ): Promise<Message | undefined> {
-  // 先读、改、再写回。现在不会和别处（如给消息标「图片无法读取」）互相盖掉，是因为读和写之间没有 I/O：
-  // node:sqlite 是同步的，只有一个进程写库。换成真正异步的存储时，要在存储上加一个原子的「按 id 改一条消息」
-  const message = await store.findByPlatformMessageId(platformMessageId);
-  if (!message) return undefined;
-  const others = message.parts.filter((part) => part.type !== 'text');
-  const body = text || (others.length === 0 ? textWithoutImages : '');
-  const edited: Message = {
-    ...message,
-    metadata: message.metadata && { ...message.metadata, editedAt },
-    parts: [
-      ...(body || others.length === 0 ? [{ type: 'text' as const, text: body }] : []),
-      ...others,
-    ],
-  };
-  await store.update(edited);
-  return edited;
+  const found = await store.findByPlatformMessageId(platformMessageId);
+  if (!found) return undefined;
+  // 找到以后可能又被别处改过（如移出上下文），所以只用它的 id，改的是此刻存着的那条
+  return store.update(found.id, (message) => {
+    const others = message.parts.filter((part) => part.type !== 'text');
+    const body = text || (others.length === 0 ? textWithoutImages : '');
+    return {
+      ...message,
+      metadata: message.metadata && { ...message.metadata, editedAt },
+      parts: [
+        ...(body || others.length === 0 ? [{ type: 'text' as const, text: body }] : []),
+        ...others,
+      ],
+    };
+  });
 }

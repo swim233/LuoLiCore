@@ -15,8 +15,10 @@ import { createContextReader } from './dismissed.js';
 import { createMemoryStore } from './storage/memory.js';
 import {
   advance,
+  afterTicks,
   calls,
   gate,
+  lags,
   logsOf,
   promptOf,
   readAll,
@@ -164,19 +166,21 @@ describe('移除一条用户消息、一个相册', () => {
     ]);
   });
 
+  // 22 是视频：没有图，只在全部各条的 id 里有。以前存的相册没有记全部各条的
+  const album = { albumMessageIds: ['20', '21', '22'] };
   it.each([
-    ['第一条', '20'],
-    ['中间一条', '21'],
-    ['没有图的一条', '22'],
-  ])('相册按%s的 id：整个相册连同说明文字都移除', async (_name, id) => {
+    ['第一条', '20', album],
+    ['中间一条', '21', album],
+    ['没有图的一条', '22', album],
+    ['中间一条（以前存的相册）', '21', {}],
+  ])('相册按%s的 id：整个相册连同说明文字都移除', async (_name, id, recorded) => {
     const { model, say, reply, dismiss } = setup({ turns: ['答1'] });
     await say('相册的说明', '20', {
       files: [
         { ...png(1), platformMessageId: '20' },
         { ...png(2), platformMessageId: '21' },
       ],
-      // 22 是视频：没有图，只在这里有
-      albumMessageIds: ['20', '21', '22'],
+      ...recorded,
     });
 
     expect(await dismiss(id)).toEqual({ result: 'dismissed', kind: 'album' });
@@ -453,21 +457,46 @@ describe('别的消息回复了移除的那条', () => {
   });
 });
 
-describe('移除和补记同时进行', () => {
-  it('两个都写进去，谁也不盖掉谁', async () => {
-    const store = createMemoryStore();
-    const metadata = { createdAt: start, sentMessageIds: ['31'] };
-    await store.add({ id: 'a1', role: 'assistant', metadata, parts: [] });
-    const context = createContextReader(store);
-    // 先查过库，两边从读那一条起步调一致
-    expect(await context.isDismissed('31')).toBe(false);
+describe('移除的同时，别处也在改这一条', () => {
+  it('编辑：不管差几拍，标记和新的正文都在', async () => {
+    const outcomes = [];
+    for (const lag of lags) {
+      const { store, say, dismiss } = setup({ turns: [] });
+      const { id } = await say('原来的', '11');
+      const edit = { platformMessageId: '11', text: '改过的', editedAt: start };
+      const [{ result }] = await Promise.all([
+        dismiss('11'),
+        afterTicks(lag).then(() => editMessage(store, edit)),
+      ]);
+      const saved = await store.get(id);
+      const marked = saved?.metadata?.dismissed !== undefined;
+      outcomes.push({ lag, result, marked, parts: saved?.parts });
+    }
+    const parts = [{ type: 'text', text: '改过的' }];
+    expect(outcomes).toEqual(
+      lags.map((lag) => ({ lag, result: 'dismissed', marked: true, parts })),
+    );
+  });
 
-    const dismissed = { at: start, by: carol };
-    await Promise.all([context.dismiss('a1', dismissed), context.recordSent('a1', ['32'])]);
-
-    const saved = await store.get('a1');
-    expect(saved?.metadata).toEqual({ ...metadata, sentMessageIds: ['31', '32'], dismissed });
-    expect(await context.isDismissed('32')).toBe(true);
+  it('补记发出的 id：不管差几拍，标记和 id 都在，补上的 id 也算移除了的', async () => {
+    const outcomes = [];
+    for (const lag of lags) {
+      const store = createMemoryStore();
+      const metadata = { createdAt: start, sentMessageIds: ['31'] };
+      await store.add({ id: 'a1', role: 'assistant', metadata, parts: [] });
+      const context = createContextReader(store);
+      await Promise.all([
+        context.dismiss('a1', { at: start, by: carol }),
+        afterTicks(lag).then(() => context.recordSent('a1', ['32'])),
+      ]);
+      const saved = (await store.get('a1'))?.metadata;
+      const marked = saved?.dismissed !== undefined;
+      const known = await context.isDismissed('32');
+      outcomes.push({ lag, marked, ids: saved?.sentMessageIds, known });
+    }
+    expect(outcomes).toEqual(
+      lags.map((lag) => ({ lag, marked: true, ids: ['31', '32'], known: true })),
+    );
   });
 });
 
@@ -584,6 +613,17 @@ describe('进行中的自动摘要', () => {
       'first',
       'manual',
     ]);
+  });
+
+  it('连着移除两条，后面没有别的操作：空闲切段只重做一次，切成了，两条都不在里面', async () => {
+    const { model, store, dismiss } = await summarizing(['新的摘要']);
+
+    await Promise.all([dismiss('11'), dismiss('12')]);
+
+    await until(async () => (await store.currentSegment()).startReason === 'idle');
+    expect(await store.currentSegment()).toMatchObject({ startSeq: 4, priorSummary: '新的摘要' });
+    expect(model.doStreamCalls).toHaveLength(3);
+    expect(messageTextsOf(model, 2)).toEqual(['答1', summaryInstruction(wholeSegmentScope, 1500)]);
   });
 
   it('没有东西要移除（没有记录、不在当前段、早已移除过）：不打断它', async () => {

@@ -519,7 +519,7 @@ const DEFS: Def[] = [
     // 前两个发过言，700000008 只有私聊会话、没发过言，700000009 什么记录都没有
     initial: { value: ['700000001', '700000002', '700000008', '700000009'], source: 'env' },
   },
-  // owner：能用群里的 /compact、/clear 的用户 id，不要求在私聊白名单里；没填写时谁都不能用
+  // owner：能用群里的 /compact、/clear、/dismiss 的用户 id，不要求在私聊白名单里；没填写时谁都不能用
   {
     name: 'LUOLI_TELEGRAM_OWNER',
     group: 'telegram',

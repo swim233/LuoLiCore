@@ -127,7 +127,7 @@ describe('写入转成 SSE 事件', () => {
 
     await store.add(failed);
     const added = await take(2);
-    await store.update(failed);
+    await store.update(failed.id, (stored) => stored);
     const updated = await take(2);
 
     for (const [events, edited] of [
@@ -236,6 +236,13 @@ describe('写入转成 SSE 事件', () => {
       edited: true,
       message: { seq: 1, message: { metadata: { editedAt: '2026-11-08T01:00:00.000Z' } } },
     });
+
+    // 没有要改的、没有这一条：没有写，不推；下一次收到的就是后面的改名
+    const store = await observed.openConversation(id);
+    expect(await store.update(userMessage.message.message.id, () => undefined)).toBeUndefined();
+    expect(await store.update('没有这一条', (stored) => stored)).toBeUndefined();
+    await observed.updateTitle(id, '又改了名');
+    expect(row((await take(1))[0]!)).toMatchObject({ id, title: '又改了名' });
   });
 
   it('写入出错时不通知，错误照样抛出', async () => {

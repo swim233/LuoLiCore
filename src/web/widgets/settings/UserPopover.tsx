@@ -51,7 +51,7 @@ function OwnerConfirm({
     const body =
       (ask.id
         ? `${was.current ? `当前为 ${was.current}。` : ''}更改后，${ask.who} 拥有最高权限，允许执行所有操作。`
-        : '撤销后，群内的 /compact、/clear 与仅限所有者的指令无人可用。') +
+        : '撤销后，群内的 /compact、/clear、/dismiss 与仅限所有者的指令无人可用。') +
       ownerLeaveNote(sharing, was.current, ask.id ? ask.who : '');
     text.current = { body, names: [was.current, ask.who] };
   }

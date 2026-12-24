@@ -37,10 +37,11 @@ const defaultTiming: Readonly<MenuTiming> = Object.freeze({
 /** 一份最多重试几次 */
 const maxRetries = 2;
 
-/** 内置的三条，插件的接在后面 */
+/** 内置的几条，插件的接在后面 */
 const builtinMenu: ReadonlyArray<{ command: TelegramCommand; description: string }> = [
   { command: 'compact', description: '压缩上下文：之前的对话并成摘要' },
   { command: 'clear', description: '清空上下文：忘掉之前的对话，不能撤销' },
+  { command: 'dismiss', description: '移除消息：将被回复的消息移出上下文，不能撤销' },
   { command: 'usage', description: '查看上下文的占用情况' },
 ];
 

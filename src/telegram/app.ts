@@ -253,8 +253,8 @@ export async function startTelegram({
 
   // 不订阅任何线程：私聊进 onDirectMessage，@bot 进 onNewMention，其余进不带模式的
   // onNewMessage，每条消息恰好到其中一个。/命令 由适配器单独派发（开头是 bot_command 实体、没有
-  // @ 或 @ 的是本 bot 时只走 onSlashCommand，不再进上面三个），同样交给 handle：/compact、/clear
-  // 由 bot 认成指令（插件的指令也由 bot 认，见 parsePluginCommand），其余照普通消息处理
+  // @ 或 @ 的是本 bot 时只走 onSlashCommand，不再进上面三个），同样交给 handle：内置的指令
+  // 由 bot 认（见 parseCommand，插件的也是，见 parsePluginCommand），其余照普通消息处理
   const handle = (raw: unknown) => bot.handle(raw as TelegramRaw);
   chat.onDirectMessage((_thread, message) => handle(message.raw));
   chat.onNewMention((_thread, message) => handle(message.raw));

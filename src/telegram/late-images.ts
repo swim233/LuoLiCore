@@ -36,9 +36,9 @@ const concurrency = 2;
 /** 库读不了、写不了时，停这么久再接着，免得同一个一直重来 */
 const brokenPauseMs = 60_000;
 
-/** 不再试的原因：下载的、内容不对的，消息不在了，会话不在白名单里了，别的错误 */
+/** 不再试的原因：下载的、内容不对的，消息不在了、移出了上下文，会话不在白名单里了，别的错误 */
 type GiveUpReason =
-  DownloadFailure['reason'] | 'mismatch' | 'message-gone' | 'not-allowed' | 'error';
+  DownloadFailure['reason'] | 'mismatch' | 'message-gone' | 'dismissed' | 'not-allowed' | 'error';
 
 type Failure = Omit<DownloadFailure, 'reason'> & { reason: GiveUpReason };
 
@@ -173,7 +173,9 @@ export function createLateImages({
     const info = await storage.findConversation('telegram', chatId);
     const store = info && (await storage.openConversation(info.id));
     const message = await store?.findByPlatformMessageId(messageId);
-    return info && message ? { conversationId: info.id } : { refused: 'message-gone' };
+    if (!info || !message) return { refused: 'message-gone' };
+    if (message.metadata?.dismissed) return { refused: 'dismissed' };
+    return { conversationId: info.id };
   }
 
   async function fillImage(

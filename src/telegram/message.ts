@@ -26,6 +26,14 @@ export function repliesToTopicStart(raw: TelegramRaw): boolean {
   );
 }
 
+/**
+ * 回复的是这个聊天里的哪一条（message_id）：没有回复、只是话题的第一条、回复的在别处（external_reply，那时没有
+ * reply_to_message）时没有
+ */
+export function repliedMessageId(raw: TelegramRaw): number | undefined {
+  return repliesToTopicStart(raw) ? undefined : raw.reply_to_message?.message_id;
+}
+
 /** 显示名：名 + 空格 + 姓，没有姓时只有名 */
 export function displayName(user: Pick<TelegramUser, 'first_name' | 'last_name'>): string {
   return [user.first_name, user.last_name].filter(Boolean).join(' ');

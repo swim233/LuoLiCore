@@ -283,10 +283,10 @@ describe('取回原图', () => {
     const [part] = message.parts;
     if (part?.type !== 'file') throw new Error('消息里没有图');
     const store = await service.storage.openConversation(conversationId);
-    await store.update({
-      ...message,
-      metadata: { ...message.metadata!, unreadableFiles: [part.url] },
-    });
+    await store.update(message.id, (stored) => ({
+      ...stored,
+      metadata: { ...stored.metadata!, unreadableFiles: [part.url] },
+    }));
     const url = await fileStore.save(unreadable);
     await append([unreadable]);
     await service.storage.putImageCaption({
@@ -332,6 +332,7 @@ describe('移出了上下文的', () => {
     const photo = png(1);
     const fetched = png(2);
     const shared = png(3);
+    const late = png(4);
     const fetchPage = defineTool({
       name: 'fetch_page',
       description: '抓取网页',
@@ -343,15 +344,31 @@ describe('移出了上下文的', () => {
       calls({ tool: 'fetch_page', input: {} }),
       answerParts('抓好了'),
       all,
+      // 单独看这一张：请求里没有相册里的图，照样要认出它回复的是移除了的
+      view(refOf(late)),
       answerParts('好'),
     );
     const { open, append, round } = await setup(model, { extra: [fetchPage], captions: true });
     const conversation = await open();
-    const said = { author: alice, platformMessageId: '11' };
-    await conversation.append({ ...said, files: [photo, shared] });
-    const replyTo = { name: 'Alice', text: '[图片]', platformMessageId: '11' };
-    const replying = await conversation.append({ author: alice, text: '这张', replyTo });
-    expect(replying.metadata?.replyTo?.images).toHaveLength(2);
+    await conversation.append({
+      author: alice,
+      platformMessageId: '11',
+      files: [
+        { ...photo, platformMessageId: '11' },
+        { ...shared, platformMessageId: '12' },
+      ],
+      albumMessageIds: ['11', '12', '13'],
+    });
+    // 13 当时没有下载到：回复它的时候现下载
+    for (const platformMessageId of ['11', '13']) {
+      const replying = await conversation.append({
+        author: alice,
+        text: '这张',
+        replyTo: { name: 'Alice', text: '[图片]', platformMessageId },
+        downloadReplied: async () => [late],
+      });
+      expect(replying.metadata?.replyTo?.images).toHaveLength(1);
+    }
     await append([shared]);
     await round('抓一下');
     const reply = (await conversation.messages()).at(-1)!;
@@ -366,6 +383,7 @@ describe('移出了上下文的', () => {
         `${refOf(photo)} 不是本会话中的图片`,
         `${refOf(fetched)} 不是本会话中的图片`,
       ].join('\n'),
+      { error: `${refOf(late)} 不是本会话中的图片` },
     ]);
   });
 });

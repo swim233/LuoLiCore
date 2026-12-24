@@ -268,7 +268,7 @@ export type PluginCommand = {
 export interface CommandRegistry {
   /**
    * 名字：小写字母、数字、下划线，字母开头，最多 32 个字符；不合规时抛错，这个插件安装失败。和内置的指令
-   * （compact、clear、usage、exit）、别的插件已注册的指令重名时，只有这一条不生效（插件照常安装，核心服务的终端
+   * （compact、clear、dismiss、usage、exit）、别的插件已注册的指令重名时，只有这一条不生效（插件照常安装，核心服务的终端
    * 打一行）。返回撤销的函数（卸载时自动撤销）
    */
   register(name: string, command: PluginCommand): () => void;

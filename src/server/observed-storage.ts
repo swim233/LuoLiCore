@@ -71,9 +71,10 @@ export function observeStorage(
       await store.add(message, seq);
       notify({ type: 'message', conversationId, messageId: message.id, edited: false });
     },
-    async update(message) {
-      await store.update(message);
-      notify({ type: 'message', conversationId, messageId: message.id, edited: true });
+    async update(id, change) {
+      const updated = await store.update(id, change);
+      if (updated) notify({ type: 'message', conversationId, messageId: id, edited: true });
+      return updated;
     },
     async addSegment(segment) {
       const added = await store.addSegment(segment);

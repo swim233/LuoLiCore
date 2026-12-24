@@ -11,6 +11,7 @@ import {
   type CompactResult,
   type ContextUsage,
   type Conversation,
+  type DismissOutcome,
   type Logger,
   type Message,
   type MessageChunk,
@@ -60,6 +61,7 @@ import {
   conversationTitle,
   isAllowed,
   isAllowedChat,
+  repliedMessageId,
   senderOf,
   type TelegramRaw,
 } from './message.js';
@@ -102,13 +104,13 @@ export type Sender = {
   /**
    * 发一组文件（ADR-0024）：一个是单独的一条，两个以上是相册；caption 是纯文字的说明（单独一条时写在它上面，
    * 相册写在第一项上），引用的规则同 send。Telegram 返回错误、连不上时抛 FileSendError；被中止（signal）时原样
-   * 抛出中止的错误
+   * 抛出中止的错误。返回发出的每一条消息的 id（相册有几条）
    */
   sendFiles(
     target: ChatTarget,
     files: readonly TelegramUpload[],
     options: { caption?: string; replyTo?: number; signal?: AbortSignal },
-  ): Promise<void>;
+  ): Promise<number[]>;
 };
 
 /** 一组文件发没发出（ADR-0024）：没发出时是原因（Telegram 返回的状态码，或连不上） */
@@ -273,6 +275,8 @@ type ReplyState = {
   ended: boolean;
   /** 有一条文字或一组文件没发出去 */
   unsent: boolean;
+  /** 发出去的每一条消息的 id：文字、文件、出错提示 */
+  sent: number[];
 };
 
 /** 「自行决定」的回复攒着的一条：文字（连同尾部），或者一次投递的文件 */
@@ -281,10 +285,11 @@ type Kept =
   | { kind: 'files'; groups: ReadonlyArray<readonly TelegramUpload[]>; caption?: string };
 
 /**
- * 指令的结果：压缩、清空是核心给的；/usage 是 shown（估算的，见 ContextUsage）、no-reply（当前段还没有回复）；
+ * 指令的结果：压缩、清空、移除是核心给的；/usage 是 shown（估算的，见 ContextUsage）、no-reply（当前段还没有回复）；
  * 或者失败
  */
-type CommandOutcome = CompactResult | ClearResult | 'shown' | 'no-reply' | 'failed';
+type CommandOutcome =
+  CompactResult | ClearResult | DismissOutcome['result'] | 'shown' | 'no-reply' | 'failed';
 
 /**
  * 压缩、清空在群里看到的提示；被中止（服务退出）时不发。成功时，用量尾部开着就改发画出上下文前后大小的那一条
@@ -299,10 +304,34 @@ const commandReplies: Record<Exclude<CompactResult | ClearResult, 'aborted'>, st
 const failedReplies: Record<TelegramCommand, string> = {
   compact: '压缩失败',
   clear: '清空失败',
+  dismiss: '移除失败',
   usage: '上下文用量读取失败',
 };
 
-/** 排在会话里的一条指令（压缩、清空、看上下文的占用） */
+/** /dismiss 没有回复要移除的那条时回的 */
+const noTargetText = '请回复需要移除的消息，再发送 /dismiss';
+
+/** /dismiss 的提示 */
+function dismissReply(outcome: DismissOutcome): string {
+  switch (outcome.result) {
+    case 'dismissed':
+      return {
+        message: '已将此消息移出上下文',
+        album: '已将此相册移出上下文',
+        reply: '已将此次回复移出上下文',
+      }[outcome.kind];
+    case 'already-dismissed':
+      return '此消息此前已移出上下文';
+    case 'not-in-context':
+      return outcome.summary
+        ? '此消息不在当前上下文中，其内容可能已写入摘要'
+        : '此消息不在当前上下文中';
+    case 'not-found':
+      return '未找到此消息的记录';
+  }
+}
+
+/** 排在会话里的一条指令（压缩、清空、移除消息、看上下文的占用） */
 type QueuedCommand = {
   kind: TelegramCommand;
   /** 指令那条消息：提示引用它，发到它所在的聊天（与话题） */
@@ -430,7 +459,7 @@ export function createTelegramBot({
   avatars?: AvatarReport;
   /**
    * 插件的指令（见 parsePluginCommand）：认得的不记录、不触发、不排队，马上执行，执行完引用指令那条消息回一句。
-   * 没有时只认内置的三条
+   * 没有时只认内置的几条
    */
   commands?: TelegramPluginCommands;
 }) {
@@ -814,7 +843,8 @@ export function createTelegramBot({
    * 失败提示），和普通回复发出的内容、先后一样，只是都在最后才发。
    * 发文件（ADR-0024，见 deliverFiles）：文字和文件排在同一个发送队列里。读到一个工具调用的头一个段时，先把
    * 它之前的话排进队列，再记下读到了这个调用；这个调用的投递等到它被读到才排进队列，所以文件一定在那些话
-   * 后面发出。「自行决定」的回复里文件和文字一样按先后攒着
+   * 后面发出。「自行决定」的回复里文件和文字一样按先后攒着。
+   * 发出去的每一条的 id 都收着，不管怎么结束，返回之前交给核心记下（见 recordSent）
    */
   async function reply(
     session: Session,
@@ -849,6 +879,7 @@ export function createTelegramBot({
       kept: [],
       ended: false,
       unsent: false,
+      sent: [],
     };
     round.current = state;
     // 「自行决定」的回复攒着的几条（文字、尾部、文件），流结束时再决定发不发
@@ -863,6 +894,8 @@ export function createTelegramBot({
     // 这一步出现过工具段：finish-step 时直接发，不留
     let toolInStep = false;
     let failed = false;
+    // 这次回复在历史里的 id
+    let replyId: string | undefined;
     const sendNow = async (text: string, footer?: string) => {
       // 关闭时被中止的回复不再发出；全是空白的不发
       if (stopping.signal.aborted || !text.trim()) return;
@@ -874,6 +907,7 @@ export function createTelegramBot({
           replyTo: index === 0 ? quote : undefined,
           footer: last ? footer : undefined,
           fields,
+          ids: state.sent,
         });
         if (!sent) {
           state.unsent = true;
@@ -898,6 +932,7 @@ export function createTelegramBot({
         onEnd: (reach) => (round.read = reach?.said ? reach.seq : undefined),
       });
       for await (const chunk of stream) {
+        if (chunk.type === 'start') replyId = chunk.messageId;
         // 正常完成：「自行决定」的回复回了约定的标记时 finish 段带着 discarded
         if (chunk.type === 'finish') discarded = chunk.messageMetadata?.discarded === true;
         if (chunk.type === 'abort') aborted = true;
@@ -967,12 +1002,31 @@ export function createTelegramBot({
         }
       }
       // 错误详情由核心记进日志；群里只发固定提示
-      if (failed) await state.enqueue(() => send(target, current().errorText, quote, fields));
+      if (failed) {
+        await state.enqueue(() =>
+          send(target, current().errorText, quote, fields, undefined, state.sent),
+        );
+      }
     } finally {
       endReply(state);
       // 群里没看全：不算说过，排着的照常再说
       if (state.unsent) round.read = undefined;
       if (round.current === state) round.current = undefined;
+      if (replyId !== undefined) await recordSent(session, replyId, state);
+    }
+  }
+
+  /**
+   * 告诉核心这次回复发出了哪几条，之后回复其中任何一条发 /dismiss 都认得出是它。流读完（回复已经写进历史）以后才调，
+   * 早了核心找不到它；还在发的（被中止的那次投递）等它有结果。排着的指令、补的回复都在这之后。没记成只记日志
+   */
+  async function recordSent(session: Session, replyId: string, state: ReplyState): Promise<void> {
+    await state.enqueue(async () => {});
+    if (state.sent.length === 0) return;
+    try {
+      await session.conversation.recordSent(replyId, state.sent.map(String));
+    } catch (error) {
+      logger.error({ ...state.fields, error: describe(error) }, 'telegram.record_sent_failed');
     }
   }
 
@@ -1040,11 +1094,12 @@ export function createTelegramBot({
       const release = activity.show(uploadAction(group));
       const startedAt = Date.now();
       try {
-        await sender.sendFiles(state.target, group, {
+        const ids = await sender.sendFiles(state.target, group, {
           ...(index === 0 && caption !== undefined ? { caption } : {}),
           ...(state.quote === undefined ? {} : { replyTo: state.quote }),
           signal: stopped,
         });
+        state.sent.push(...ids);
         logger.info(
           {
             ...state.fields,
@@ -1081,12 +1136,12 @@ export function createTelegramBot({
   /**
    * 指令结束（或不执行）时记一行 telegram.command：会话 id（还没有会话时是 chat id）、哪条指令、
    * 执行人的 id、结果、等了多久；开始执行过的还有执行了多久（到核心给出结果为止）；压缩、清空成功、
-   * 核心给了上下文的大小时还有前后的 token（contextBefore、contextAfter，对估算准不准用）；/usage 估算的
-   * 还有总数和阈值（total、threshold）。不记正文，不记名字
+   * 核心给了上下文的大小时还有前后的 token（contextBefore、contextAfter，对估算准不准用）；/dismiss 的结果连同细分的
+   * （见 DismissOutcome 的 kind、summary）；/usage 估算的还有总数和阈值（total、threshold）。不记正文，不记名字
    */
   function logCommand(
     command: { kind: TelegramCommand; by: Author; receivedAt: number; startedAt?: number },
-    result: CommandOutcome | 'denied' | 'stale' | 'closing',
+    result: CommandOutcome | 'denied' | 'no-target' | 'stale' | 'closing',
     fields: object,
     endedAt = Date.now(),
   ): void {
@@ -1179,10 +1234,17 @@ export function createTelegramBot({
     if (index >= 0) session.commands.splice(index, 1);
   }
 
+  /** 一条指令执行完了：看下一条能不能开始 */
+  function commandDone(session: Session, command: QueuedCommand): void {
+    session.running = undefined;
+    dequeue(session, command);
+    runCommands(session);
+  }
+
   /**
-   * 收到一条指令（已过白名单、不是编辑）：过期的、正在关闭时的不执行，只记日志；群里的压缩、清空不是 owner
-   * 发的不执行，不排队，马上回一句；这个聊天还没有会话时不建会话，直接回提示；有会话时排进它的指令队列。
-   * 不等执行完就返回
+   * 收到一条指令（已过白名单、不是编辑）：过期的、正在关闭时的不执行，只记日志；群里的压缩、清空、移除不是 owner
+   * 发的，和没有回复哪一条的 /dismiss，不排队，马上回一句；这个聊天还没有会话时不建会话，直接回提示；有会话时排进它
+   * 的指令队列。不等执行完就返回
    */
   async function onCommand(kind: TelegramCommand, raw: TelegramRaw): Promise<void> {
     const chatId = String(raw.chat.id);
@@ -1199,16 +1261,22 @@ export function createTelegramBot({
       return;
     }
     if (closing) return logCommand(command, 'closing', { chatId });
-    // 照收到时的设置：排着的时候换了 owner 不影响它
-    if (raw.chat.type !== 'private' && ownerCommandsInGroups.has(kind) && !isOwner(command.by)) {
+    // 当场就回的。照收到时的设置：排着的时候换了 owner 不影响它
+    const refused =
+      raw.chat.type !== 'private' && ownerCommandsInGroups.has(kind) && !isOwner(command.by)
+        ? ({ result: 'denied', text: commandDeniedText } as const)
+        : kind === 'dismiss' && repliedMessageId(raw) === undefined
+          ? ({ result: 'no-target', text: noTargetText } as const)
+          : undefined;
+    if (refused) {
       const found = await storage.findConversation('telegram', chatId);
       const fields = found ? { conversationId: found.id } : { chatId };
       if (closing) return logCommand(command, 'closing', fields);
       track(
         (async () => {
-          await send(targetOf(raw), commandDeniedText, raw.message_id, fields);
+          await send(targetOf(raw), refused.text, raw.message_id, fields);
           // 没有等：等了多久是 0
-          logCommand(command, 'denied', fields, command.receivedAt);
+          logCommand(command, refused.result, fields, command.receivedAt);
         })(),
       );
       return;
@@ -1228,10 +1296,13 @@ export function createTelegramBot({
         );
         return;
       }
-      const result = kind === 'clear' ? 'already-empty' : 'nothing-to-compact';
+      const result = (
+        { compact: 'nothing-to-compact', clear: 'already-empty', dismiss: 'not-found' } as const
+      )[kind];
+      const text = result === 'not-found' ? dismissReply({ result }) : commandReplies[result];
       track(
         (async () => {
-          await send(targetOf(raw), commandReplies[result], raw.message_id, { chatId });
+          await send(targetOf(raw), text, raw.message_id, { chatId });
           logCommand(done, result, { chatId }, done.startedAt);
         })(),
       );
@@ -1263,6 +1334,7 @@ export function createTelegramBot({
    */
   function execute(session: Session, command: QueuedCommand): void {
     if (command.kind === 'usage') return executeUsage(session, command);
+    if (command.kind === 'dismiss') return executeDismiss(session, command);
     command.startedAt = Date.now();
     // 提示里的用时：从这里量到核心给出结果（用量尾部的那个时钟）
     const ranFrom = now();
@@ -1292,13 +1364,7 @@ export function createTelegramBot({
         } catch (error) {
           outcome = 'failed';
           if (command.kind === 'clear') failure = { error: describe(error) };
-          // 正忙：按排队的规矩不该发生（一轮回复还没结束时指令只会等着）
-          if (error instanceof ConversationBusyError) {
-            logger.error(
-              { ...fields, command: command.kind, reason: error.reason },
-              'telegram.command_busy',
-            );
-          }
+          reportBusy(error, command, fields);
         } finally {
           typing?.stop();
         }
@@ -1323,9 +1389,54 @@ export function createTelegramBot({
         };
         logCommand(command, outcome, { ...fields, ...failure, ...context }, endedAt);
       } finally {
-        session.running = undefined;
-        dequeue(session, command);
-        runCommands(session);
+        commandDone(session, command);
+      }
+    })();
+  }
+
+  /** 正忙：按排队的规矩不该发生（一轮回复还没结束时指令只会等着），另记一行 */
+  function reportBusy(error: unknown, command: QueuedCommand, fields: object): void {
+    if (!(error instanceof ConversationBusyError)) return;
+    logger.error(
+      { ...fields, command: command.kind, reason: error.reason },
+      'telegram.command_busy',
+    );
+  }
+
+  /**
+   * 执行 /dismiss：把被回复的那条移出上下文，引用指令那条消息回一句（见 dismissReply）；核心出错时回「移除失败」，
+   * 详情只进日志。不显示「正在输入」；正在关闭时不发。结束后看下一条能不能开始
+   */
+  function executeDismiss(session: Session, command: QueuedCommand): void {
+    command.startedAt = Date.now();
+    const fields = { conversationId: session.conversationId };
+    session.running = (async () => {
+      try {
+        let outcome: DismissOutcome | undefined;
+        let failure: object = {};
+        try {
+          outcome = await session.conversation.dismiss({
+            // 没有回复哪一条的，收到时已经回掉了
+            platformMessageId: String(repliedMessageId(command.raw)),
+            by: command.by,
+          });
+        } catch (error) {
+          failure = { error: describe(error) };
+          reportBusy(error, command, fields);
+        }
+        const endedAt = Date.now();
+        if (!closing) {
+          const text = outcome ? dismissReply(outcome) : failedReplies.dismiss;
+          await send(targetOf(command.raw), text, command.raw.message_id, fields);
+        }
+        logCommand(
+          command,
+          outcome?.result ?? 'failed',
+          { ...fields, ...failure, ...outcome },
+          endedAt,
+        );
+      } finally {
+        commandDone(session, command);
       }
     })();
   }
@@ -1365,9 +1476,7 @@ export function createTelegramBot({
             : {};
         logCommand(command, outcome, { ...fields, ...failure, ...totals }, endedAt);
       } finally {
-        session.running = undefined;
-        dequeue(session, command);
-        runCommands(session);
+        commandDone(session, command);
       }
     })();
   }
@@ -1614,11 +1723,11 @@ export function createTelegramBot({
       }
       const withFooter = plainWithFooter(chunk, footer);
       if (withFooter.text.length <= telegramMessageLimit) {
-        return send(target, withFooter.text, quoted, fields, withFooter.entities);
+        return send(target, withFooter.text, quoted, fields, withFooter.entities, ids);
       }
-      if (!(await send(target, chunk, quoted, fields))) return false;
+      if (!(await send(target, chunk, quoted, fields, undefined, ids))) return false;
       const alone = plainWithFooter('', footer);
-      return send(target, alone.text, undefined, fields, alone.entities);
+      return send(target, alone.text, undefined, fields, alone.entities, ids);
     }
     return true;
   }
@@ -1656,10 +1765,10 @@ export function createTelegramBot({
     /**
      * 处理一条原始消息（相册由适配器攒齐后只派发一条，各条由 albumOf 取回）。
      * 等到记录完成才返回，等待与回复在后台进行；从不抛错。
-     * 指令（`/compact`、`/clear`、`/usage`，见 parseCommand）不记录：等这个会话一整轮回复（等待合并、
+     * 指令（`/compact`、`/clear`、`/dismiss`、`/usage`，见 parseCommand）不记录：等这个会话一整轮回复（等待合并、
      * 回复中、补回复）结束再执行，同一个会话的按先后一个个执行，结束后引用指令发一句提示。
      * 排进队列就返回，不等执行完（适配器按聊天排队处理，压缩期间这个群的消息照常记录）。群里的 `/compact`、
-     * `/clear` 只有 owner 能用，别人发的不排队，马上回一句（见 onCommand）。
+     * `/clear`、`/dismiss` 只有 owner 能用，别人发的不排队，马上回一句（见 onCommand）。
      * 插件的指令（见 parsePluginCommand）同样不记录、不触发，不排队，在后台马上执行（见 onPluginCommand）
      */
     async handle(raw: TelegramRaw): Promise<void> {

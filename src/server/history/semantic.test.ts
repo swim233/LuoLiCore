@@ -802,7 +802,10 @@ describe('缓存', () => {
 
     // 13–15 改得不沾户外：最像的换成 7–9
     for (const message of entries.slice(17, 20) as Message[]) {
-      await t.store.update({ ...message, parts: [{ type: 'text', text: '吃饭' }] });
+      await t.store.update(message.id, (stored) => ({
+        ...stored,
+        parts: [{ type: 'text', text: '吃饭' }],
+      }));
     }
     await t.index.settled();
     await t.index.vectors.idle();

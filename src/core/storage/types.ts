@@ -300,8 +300,15 @@ export type ConversationStore = {
    * 存储的地址找图（再看原图的工具），不用把整个会话读出来
    */
   findContaining(texts: readonly string[]): Promise<Message[]>;
-  /** 按 id 换掉已写入的消息（如编辑后的正文）。序号与查询用的副本列不变；没有这条时抛错 */
-  update(message: Message): Promise<void>;
+  /**
+   * 按 id 改一条已写入的消息（如编辑后的正文）：change 拿到此刻存着的那条，返回改好的，不用改时返回 undefined。
+   * 读、改、写在同一次同步调用里做完，别处的改动插不进来，所以 change 是同步的，并且只在拿到的那条上改，不拿先前读到的
+   * 盖回去。序号与查询用的副本列不变。写了时返回写下的那条；没有这一条、不用改时什么都不写，为 undefined
+   */
+  update(
+    id: string,
+    change: (message: Message) => Message | undefined,
+  ): Promise<Message | undefined>;
   /** 预留一个序号。之后写入的消息排在它后面；预留了没写入时序号空着 */
   reserve(): Promise<number>;
   /**

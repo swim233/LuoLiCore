@@ -1611,10 +1611,10 @@ export function createConversation({
       const image = await storeImage(found.file);
       const filled = await fillImage(store, { platformMessageId, at, image });
       if (!filled || !captions) return filled;
-      // 照规矩写描述；之后的回复看不到这条了（进了摘要、清空了）就不写
-      const stored = await store.entry(filled.id);
+      // 照规矩写描述；之后的回复看不到这条了（进了摘要、清空了，或者刚补上就被移出了上下文）就不写。最后才读这一条
       const { startSeq } = await store.currentSegment();
-      if (stored && stored.seq >= startSeq) {
+      const stored = await store.entry(filled.id);
+      if (stored && stored.seq >= startSeq && !stored.message.metadata?.dismissed) {
         const images = captionImagesOf(filled).filter(({ url }) => url === image.part.url);
         captions.request(images, captionTarget);
       }
@@ -1948,19 +1948,14 @@ export function createConversation({
 
       /**
        * 拒收图片后的重试没有失败：把换掉的图片标记写进那些消息，之后的请求都用占位。
-       * 以存储里的最新版本为基础（生成期间可能被编辑过），只加标记。出错只记日志
+       * 改的是此刻存着的那条（生成期间可能被编辑过），只加标记。出错只记日志
        */
       async function markUnreadable(): Promise<{ markedUnreadable?: number }> {
         if (!fallback) return {};
         try {
           let marked = 0;
           for (const [id, urls] of fallback) {
-            // 先读、改、再写回。现在不会和别处（如编辑）互相盖掉，是因为读和写之间没有 I/O：node:sqlite
-            // 是同步的，只有一个进程写库。换成真正异步的存储时，要在存储上加一个原子的「按 id 改一条消息」
-            const latest = await store.get(id);
-            if (!latest) continue;
-            await store.update(withUnreadable(latest, urls));
-            marked++;
+            if (await store.update(id, (latest) => withUnreadable(latest, urls))) marked++;
           }
           return { markedUnreadable: marked };
         } catch (error) {

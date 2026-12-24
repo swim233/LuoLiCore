@@ -357,7 +357,7 @@ describe('存储接口', () => {
     expect(await store.findContaining(['luoli-file:5e1d0c44'])).toEqual([third]);
   });
 
-  it('按平台消息 id 找消息；update 按 id 换掉整条，序号不变、副本列不变；只在本会话里找', async () => {
+  it('按平台消息 id 找消息；update 按 id 改一条，序号不变、副本列不变；只在本会话里找', async () => {
     const storage = await open();
     const store = await storage.openConversation(
       await storage.createConversation({ platform: 'telegram' }),
@@ -380,7 +380,7 @@ describe('存储接口', () => {
       metadata: { ...first.metadata!, editedAt: '2026-10-30T12:01:00.000Z' },
       parts: [{ type: 'text', text: '一（改）' }],
     };
-    await store.update(edited);
+    expect(await store.update(first.id, () => edited)).toEqual(edited);
 
     expect(await store.list()).toEqual([edited, second]);
     expect(await store.findByPlatformMessageId('100')).toEqual(edited);
@@ -412,13 +412,53 @@ describe('存储接口', () => {
     expect(await store.get(saved.id)).toEqual(saved);
   });
 
-  it('update 一条不存在的消息时报错', async () => {
+  it('update 没有要改的、没有这一条（别的会话的也算）时什么都不写，返回 undefined；改的时候出错，原样抛出、不写', async () => {
+    const storage = await open();
+    const newStore = async () =>
+      storage.openConversation(await storage.createConversation({ platform: 'cli' }));
+    const store = await newStore();
+    const saved = message('user', '你好');
+    await store.add(saved);
+
+    const seen: Message[] = [];
+    const unchanged = await store.update(saved.id, (stored) => {
+      seen.push(structuredClone(stored));
+      stored.parts = [];
+      return undefined;
+    });
+    expect(unchanged).toBeUndefined();
+    expect(seen).toEqual([saved]);
+
+    const never = () => {
+      throw new Error('没有这一条，不该来问');
+    };
+    expect(await store.update('没有这一条', never)).toBeUndefined();
+    expect(await (await newStore()).update(saved.id, never)).toBeUndefined();
+
+    const failing = store.update(saved.id, () => {
+      throw new Error('改到一半');
+    });
+    await expect(failing).rejects.toThrow('改到一半');
+    expect(await store.list()).toEqual([saved]);
+  });
+
+  it('几处同时 update 同一条：各自拿到的都是前一个改完的，谁的都不丢', async () => {
     const storage = await open();
     const store = await storage.openConversation(
       await storage.createConversation({ platform: 'cli' }),
     );
+    const saved = message('assistant', '一');
+    await store.add(saved);
 
-    await expect(store.update(message('user', '不存在'))).rejects.toThrow();
+    const add = (text: string) =>
+      store.update(saved.id, (stored) => ({
+        ...stored,
+        parts: [...stored.parts, { type: 'text', text }],
+      }));
+    await Promise.all([add('二'), add('三'), add('四')]);
+
+    const parts = ['一', '二', '三', '四'].map((text) => ({ type: 'text', text }));
+    expect(await store.get(saved.id)).toEqual({ ...saved, parts });
   });
 
   it('没有 id 的发言人原样往返', async () => {

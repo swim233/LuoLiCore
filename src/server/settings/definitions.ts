@@ -250,7 +250,7 @@ export const settingDefinitions = [
   // Telegram：不管设没设 Bot token 都解析、检查（面板里总能看、能改）
   { name: 'LUOLI_TELEGRAM_CHATS', group: 'telegram', kind: 'ids', default: [] },
   { name: 'LUOLI_TELEGRAM_USERS', group: 'telegram', kind: 'ids', default: [] },
-  // owner：群里的 /compact、/clear 和插件标明仅限 owner 的指令只有这个用户能用；未设置时谁都不能用。不要求在
+  // owner：群里的 /compact、/clear、/dismiss 和插件标明仅限 owner 的指令只有这个用户能用；未设置时谁都不能用。不要求在
   // LUOLI_TELEGRAM_USERS 里
   { name: 'LUOLI_TELEGRAM_OWNER', group: 'telegram', kind: 'text', format: 'user-id' },
   { name: 'LUOLI_WAKE_WORDS', group: 'telegram', kind: 'words', default: ['nori'] },

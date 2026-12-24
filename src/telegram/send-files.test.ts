@@ -529,6 +529,31 @@ describe('等这个工具调用被读到的时候出了岔子', () => {
     expect(api.calls.filter((item) => item.uploads)).toEqual([]);
     expect(timeline(api)).toEqual(['文字：先说一句。', '文字：好。']);
   });
+
+  it('回复的流读完时文件还在传（投递的信号没有中止）：这一轮等它传完才结束，它也记进这次回复发出的几条', async () => {
+    const model = scripted(
+      [
+        ...text('先说一句。'),
+        call({ groups: [['photo', 'photo2']], ownSignal: true }),
+        finish('tool-calls'),
+      ],
+      // 没有别的话要排在文件后面
+      [finish()],
+    );
+    const { api, app, storage, results, entries } = await start(model, { toolTimeoutMs: 100 });
+    const release = api.holdFileSends();
+
+    api.push({ chat: group, from: alice, text: 'nori 发' });
+    await waitUntil(() => entries.some(({ msg }) => msg === 'reply.end'));
+    release();
+    await app.bot.idle();
+
+    expect(results).toEqual([[{ sent: true }]]);
+    const [said, album] = api.delivered.map(({ messageId }) => messageId);
+    const info = await storage.findConversation('telegram', String(group.id));
+    const reply = (await (await storage.openConversation(info!.id)).list()).at(-1)!;
+    expect(reply.metadata?.sentMessageIds).toEqual([said, album, album! + 1].map(String));
+  });
 });
 
 describe('「自行决定」的回复', () => {

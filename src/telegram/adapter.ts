@@ -485,13 +485,13 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
    * 发一组文件（ADR-0024；请求的方法、字段、上传的文件见 files.ts 的 fileRequest）到 threadId 那个聊天（论坛群里
    * 连同话题），一律 multipart 上传。replyTo 是被引用消息的 id，带 allow_sending_without_reply。signal 交给
    * 请求：中止时不等上传完，原样抛出中止的错误。Telegram 返回错误（error_code）时抛 FileSendError（rejected，
-   * 带状态码），网络错误等拿不到状态码的抛 FileSendError（network）
+   * 带状态码），网络错误等拿不到状态码的抛 FileSendError（network）。返回发出的每一条消息的 id（相册有几条）
    */
   async postFiles(
     threadId: string,
     request: FileRequest,
     { replyTo, signal }: { replyTo?: string; signal?: AbortSignal } = {},
-  ): Promise<void> {
+  ): Promise<number[]> {
     const thread = this.resolveThreadId(threadId);
     // 聊天和话题照基类写进一个 FormData，再取出来；文件的字节不复制，原样编进 multipart
     const target = new FormData();
@@ -513,7 +513,13 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
     }
     try {
       // 上传看进展：停住时以 UploadStalledError 中止（换成 NetworkError），算连不上
-      await this.call(request.method, encodeMultipart(parts), { kind: 'upload' }, signal);
+      const sent = await this.call<unknown>(
+        request.method,
+        encodeMultipart(parts),
+        { kind: 'upload' },
+        signal,
+      );
+      return [sent].flat().flatMap((message) => messageIdOf(message) ?? []);
     } catch (error) {
       if (signal?.aborted) throw signal.reason ?? error;
       if (this.isAbortError(error)) throw error;

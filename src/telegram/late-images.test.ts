@@ -375,7 +375,7 @@ describe('什么时候再试', () => {
     expect(JSON.stringify(entries)).not.toContain('没有的');
   });
 
-  it('会话不在白名单里了、消息已经不在了：不下载，删掉这一条', async () => {
+  it('会话不在白名单里了、消息已经不在了、移出了上下文：不下载，删掉这一条', async () => {
     const test = await setup();
     test.late.start();
     test.allowed.chats.clear();
@@ -386,10 +386,14 @@ describe('什么时候再试', () => {
     const attempts = { failures: 1, firstFailedAt: test.begin, nextAt: test.begin };
     test.late.add({ chatId, messageId: '404' }, [{ file, attempts }]);
     await test.pass(0);
+    await missingPhoto(test, { messageId: '8', nextAt: second });
+    await test.conversation.dismiss({ platformMessageId: '8', by: { name: 'Alice' } });
+    await test.pass(second);
     expect(test.started).toEqual([]);
     expect(test.logged('telegram.late_image_given_up').map(({ reason }) => reason)).toEqual([
       'not-allowed',
       'message-gone',
+      'dismissed',
     ]);
     expect(test.db.late()).toEqual([]);
   });

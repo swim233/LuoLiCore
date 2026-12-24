@@ -2,15 +2,20 @@ import type { TelegramRaw } from './message.js';
 import type { BotIdentity } from './trigger.js';
 
 /**
- * Telegram 里的三条指令：compact 是手动压缩，clear 是清空上下文，usage 是看上下文的占用（ADR-0026）。
+ * Telegram 里的四条指令：compact 是手动压缩，clear 是清空上下文，dismiss 是把被回复的消息移出上下文，usage 是看上下文的
+ * 占用（ADR-0026）。
  * 认指令（parseCommand）照这一份，指令菜单里只能写这几个；核心服务的插件宿主照这一份拦插件的同名指令
  */
-export const telegramCommands = ['compact', 'clear', 'usage'] as const;
+export const telegramCommands = ['compact', 'clear', 'dismiss', 'usage'] as const;
 
 export type TelegramCommand = (typeof telegramCommands)[number];
 
 /** 操作类的指令：在群里只有 owner 能用（私聊里只影响自己的对话，能私聊的人都能用） */
-export const ownerCommandsInGroups: ReadonlySet<TelegramCommand> = new Set(['compact', 'clear']);
+export const ownerCommandsInGroups: ReadonlySet<TelegramCommand> = new Set([
+  'compact',
+  'clear',
+  'dismiss',
+]);
 
 /** 不是 owner 的人发了仅限 owner 的指令时回的那一句：内置的和插件标明 ownerOnly 的共用 */
 export const commandDeniedText = '没有足够的权限这么做';
@@ -20,7 +25,7 @@ const pattern = new RegExp(`^/(${telegramCommands.join('|')})(?:@([A-Za-z0-9_]+)
 
 /**
  * 一条消息是不是指令：有发送者的文字消息，整条文字去掉前后空白后不分大小写等于 `/compact`、
- * `/clear`、`/usage`，或者后面紧跟本 bot 的 `@用户名`（不分大小写）。带了别的 bot 的用户名、或者还不知道
+ * `/clear`、`/dismiss`、`/usage`，或者后面紧跟本 bot 的 `@用户名`（不分大小写）。带了别的 bot 的用户名、或者还不知道
  * 自己的用户名（getMe 还没成功过）时不算。后面跟了字的、写在图片说明里的、相册、别的 `/` 开头的
  * （`/start` 等）都不是，照普通消息处理。群里不带 @ 的也算
  */
@@ -42,7 +47,7 @@ const pluginPattern = /^\/([A-Za-z][A-Za-z0-9_]{0,31})(?:@([A-Za-z0-9_]+))?(?:\s
 /**
  * 一条消息是不是插件的指令（ADR-0030）：有发送者的文字消息（不是图片说明、不是相册），去掉首尾空白后以 `/名字`
  * 开头，名字不分大小写、是此刻注册着的插件指令（has），可以紧跟本 bot 的 `@用户名`（带了别的 bot 的、还不知道
- * 自己的用户名时不算），名字后面要么没有字、要么隔着空白是参数。内置的三条照 parseCommand 先认；内置的带了参数
+ * 自己的用户名时不算），名字后面要么没有字、要么隔着空白是参数。内置的几条照 parseCommand 先认；内置的带了参数
  * 的，has 认不得（插件不能用内置的名字），照普通消息处理
  */
 export function parsePluginCommand(

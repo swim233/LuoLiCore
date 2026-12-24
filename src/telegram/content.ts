@@ -302,7 +302,7 @@ export type ReceivedInput = Omit<AppendInput, 'files'> & {
  * 几张图片同时下载，附件照原来的顺序。
  * 正文里藏着的链接写上网址，消息底下带网址的按钮接在正文后面（见 links.ts）。
  * 相册按原顺序合成一条，正文取有说明文字的那一条，发言人、时间与消息 id 取第一条；每张图另记它来自哪一条
- * （platformMessageId）。
+ * （platformMessageId），全部各条的 id 记在 albumMessageIds（没有图的几条也在）。
  * 转发的来源取第一条的，被回复的消息取第一条带着回复信息的（见 forwardOf、replyOf；bot 是 bot 自己的
  * 身份，认出回复的是不是它的消息）。被回复的是别人的照片、贴纸时，另给核心一个现下载它的办法
  * （downloadReplied，核心在会话里找不到那条时才用，见 repliedDownload）。
@@ -414,6 +414,9 @@ export async function toAppendInput(
     files,
     createdAt: new Date(first.date * 1000).toISOString(),
     platformMessageId: String(first.message_id),
+    ...(raws.length > 1
+      ? { albumMessageIds: raws.map(({ message_id }) => String(message_id)) }
+      : {}),
     ...(forward ? { forward } : {}),
     ...(replyTo ? { replyTo } : {}),
     ...(downloadReplied ? { downloadReplied } : {}),

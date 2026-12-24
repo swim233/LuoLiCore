@@ -3,7 +3,8 @@ import type { ConversationStore } from './storage/types.js';
 
 // 记下消息的时候平台没拿到的图，过后拿到了，补进那条消息里（见 AppendInput 的 missing）。结果和当时就拿到了一样，只是
 // 另外记着哪几张是补的（metadata 的 filledImages）。
-// 改的是历史本身，之后的请求从这条起前缀变了。先读、改、再写回，中间没有 I/O，理由同 edit.ts
+// 改的是历史本身，之后的请求从这条起前缀变了。图在调用之前就存好了：该不该补、补成什么样都照写的那一刻存着的那条算
+// （见 ConversationStore 的 update），同时在做的移除、编辑不会被盖掉
 
 /** 存好的一张图：消息里的那一段，和要在 metadata 里另记的 */
 export type StoredImage = {
@@ -25,10 +26,19 @@ export async function fillImage(
     ...found
   }: { platformMessageId: string; at: number } & ({ image: StoredImage } | { text: string }),
 ): Promise<Message | undefined> {
-  const message = await store.findByPlatformMessageId(platformMessageId);
-  const { missingImages = [], ...metadata } = message?.metadata ?? {};
+  const target = await store.findByPlatformMessageId(platformMessageId);
+  return target && store.update(target.id, (message) => withImage(message, at, found));
+}
+
+/** 补上第 at 张以后的那条消息；移出了上下文、不缺这一张时为 undefined */
+function withImage(
+  message: Message,
+  at: number,
+  found: { image: StoredImage } | { text: string },
+): Message | undefined {
+  const { missingImages = [], ...metadata } = message.metadata ?? {};
   const missing = missingImages.find((one) => one.at === at);
-  if (!message || message.metadata?.dismissed || !missing) return undefined;
+  if (message.metadata?.dismissed || !missing) return undefined;
 
   const { offset, placeholder } = missing;
   const before = message.parts.map((part) => (part.type === 'text' ? part.text : '')).join('');
@@ -61,7 +71,7 @@ export async function fillImage(
     if (sticker) stickers = [...stickers, sticker];
     if (album) albumImages = albumImages.toSpliced(place, 0, album);
   }
-  const filled: Message = {
+  return {
     ...message,
     metadata: {
       ...(metadata as NonNullable<Message['metadata']>),
@@ -72,8 +82,6 @@ export async function fillImage(
     },
     parts: [...(text || files.length === 0 ? [{ type: 'text' as const, text }] : []), ...files],
   };
-  await store.update(filled);
-  return filled;
 }
 
 /**
@@ -84,14 +92,18 @@ export async function fillStickerMotion(
   store: ConversationStore,
   { platformMessageId, motion }: { platformMessageId: string; motion: string },
 ): Promise<Message | undefined> {
-  const message = await store.findByPlatformMessageId(platformMessageId);
-  const stickers = message?.metadata?.stickers ?? [];
-  const at = stickers.findIndex((sticker) => sticker.motion === undefined);
-  if (!message?.metadata || message.metadata.dismissed || at === -1) return undefined;
-  const filled: Message = {
-    ...message,
-    metadata: { ...message.metadata, stickers: stickers.with(at, { ...stickers[at]!, motion }) },
-  };
-  await store.update(filled);
-  return filled;
+  const target = await store.findByPlatformMessageId(platformMessageId);
+  return (
+    target &&
+    store.update(target.id, (message) => {
+      const { metadata } = message;
+      const stickers = metadata?.stickers ?? [];
+      const at = stickers.findIndex((sticker) => sticker.motion === undefined);
+      if (!metadata || metadata.dismissed || at === -1) return undefined;
+      return {
+        ...message,
+        metadata: { ...metadata, stickers: stickers.with(at, { ...stickers[at]!, motion }) },
+      };
+    })
+  );
 }

@@ -936,9 +936,12 @@ function openDatabase(
         .all(conversationId, ...texts)
         .map((row) => JSON.parse(String(row.ui_message)) as Message);
     },
-    async update(message) {
-      const { changes } = updateMessage.run(JSON.stringify(message), conversationId, message.id);
-      if (Number(changes) === 0) throw new Error(`消息 ${message.id} 不存在`);
+    async update(id, change) {
+      // 从读到写不能有 await：隔一个微任务，同时在改这一条的就可能插进来，后写的盖掉先写的
+      const row = messageById.get(conversationId, id);
+      const changed = row && change(JSON.parse(String(row.ui_message)) as Message);
+      if (changed) updateMessage.run(JSON.stringify(changed), conversationId, id);
+      return changed;
     },
     async last() {
       const row = lastMessage.get(conversationId);

@@ -453,7 +453,10 @@ describe('什么时候算', () => {
 
     const store = await kit.observed.openConversation(id);
     const edited = messages[1]!; // 第 2 条，只在第一块里
-    await store.update({ ...edited, parts: [{ type: 'text', text: '改过的话' }] });
+    await store.update(edited.id, (stored) => ({
+      ...stored,
+      parts: [{ type: 'text', text: '改过的话' }],
+    }));
     await kit.settle();
 
     const after = server.calls.slice(before).flatMap((call) => call.input);
@@ -465,7 +468,10 @@ describe('什么时候算', () => {
     ]);
     expect(kit.index.vectors.status()?.vectors).toEqual({ state: 'ready', total: 2 });
 
-    await store.update({ ...current, parts: [{ type: 'text', text: '改过的现在' }] });
+    await store.update(current.id, (stored) => ({
+      ...stored,
+      parts: [{ type: 'text', text: '改过的现在' }],
+    }));
     await kit.settle();
     expect(server.calls.slice(before).flatMap((call) => call.input)).toHaveLength(1);
   });
@@ -489,7 +495,10 @@ describe('什么时候算', () => {
 
     broken = true;
     const store = await kit.observed.openConversation(id);
-    await store.update({ ...messages[0]!, parts: [{ type: 'text', text: '改过的话' }] });
+    await store.update(messages[0]!.id, (stored) => ({
+      ...stored,
+      parts: [{ type: 'text', text: '改过的话' }],
+    }));
     await kit.settle();
     expect(kit.loggedAt('search.sync_failed')).toHaveLength(1);
     expect(server.inputs().at(-1)).toContain('改过的话');
@@ -506,7 +515,7 @@ describe('什么时候算', () => {
 
     // 第一条改成空的：不进表，块变成第 2、3 两条
     const store = await kit.observed.openConversation(id);
-    await store.update({ ...messages[0]!, parts: [] });
+    await store.update(messages[0]!.id, (stored) => ({ ...stored, parts: [] }));
     await kit.settle();
     expect(chunkRanges(kit.db, id)).toEqual([[2, 3, false]]);
     expect(kit.db.vectors.counts(configOf(server.baseURL, 'eg2').fingerprint)).toEqual({
@@ -910,7 +919,10 @@ describe('切失败', () => {
     text: string,
   ) => {
     const store = await kit.observed.openConversation(conversationId);
-    await store.update({ ...target, parts: text === '' ? [] : [{ type: 'text', text }] });
+    await store.update(target.id, (stored) => ({
+      ...stored,
+      parts: text === '' ? [] : [{ type: 'text', text }],
+    }));
   };
 
   it('编辑以后重新切时出错：旧的片段和向量还在，照样搜得到；状态是不可用、带抹了密钥的原因；到时间自己补上', async () => {
@@ -1430,7 +1442,10 @@ describe('服务拒了内容', () => {
     expect(kit.index.vectors.status()?.vectors).toEqual({ state: 'ready', total: 1, skipped: 1 });
 
     const store = await kit.observed.openConversation(id);
-    await store.update({ ...long, parts: [{ type: 'text', text: '短的回复' }] });
+    await store.update(long.id, (stored) => ({
+      ...stored,
+      parts: [{ type: 'text', text: '短的回复' }],
+    }));
     await kit.settle();
     expect(kit.index.vectors.status()?.vectors).toEqual({ state: 'ready', total: 2 });
     expect(server.inputs().at(-1)).toBe('title: none | text: 你：短的回复');

@@ -114,12 +114,18 @@ describe('检索历史消息的索引：同步', () => {
     ]);
     expect(db.row(id, 1)?.author).toEqual({ name: '小明', uid: '小明' });
 
-    await store.update({ ...first, parts: [{ type: 'text', text: '周日去香山吗' }] });
+    await store.update(first.id, (stored) => ({
+      ...stored,
+      parts: [{ type: 'text', text: '周日去香山吗' }],
+    }));
     await index.settled();
     expect(found(db, id, '香山', 5)).toEqual([1]);
     expect(found(db, id, '爬山', 5)).toEqual([]);
 
-    await store.update({ ...first, parts: [{ type: 'text', text: '   ' }] });
+    await store.update(first.id, (stored) => ({
+      ...stored,
+      parts: [{ type: 'text', text: '   ' }],
+    }));
     await index.settled();
     expect(texts(db, id)).toEqual([[3, '去哪座？']]);
     expect(db.indexed(id)).toBe(1);
@@ -146,18 +152,27 @@ describe('检索历史消息的索引：同步', () => {
     await index.settled();
     expect(writes).toBe(2);
 
-    const sent = { ...answer, metadata: { ...answer.metadata!, sentMessageIds: ['31', '32'] } };
-    await store.update(sent);
+    const sentMessageIds = ['31', '32'];
+    await store.update(answer.id, (stored) => ({
+      ...stored,
+      metadata: { ...stored.metadata!, sentMessageIds },
+    }));
     await index.settled();
     expect(writes).toBe(2);
     expect(texts(db, id)).toHaveLength(2);
 
     const dismissed = { at: '2026-12-03T14:00:00.000Z', by: { name: '小明' } };
-    await store.update({ ...question, metadata: { ...question.metadata!, dismissed } });
+    await store.update(question.id, (stored) => ({
+      ...stored,
+      metadata: { ...stored.metadata!, dismissed },
+    }));
     await index.settled();
     expect(texts(db, id)).toEqual([[2, '去哪座？']]);
     // 助手的回复也一样
-    await store.update({ ...sent, metadata: { ...sent.metadata, dismissed } });
+    await store.update(answer.id, (stored) => ({
+      ...stored,
+      metadata: { ...stored.metadata!, dismissed },
+    }));
     await index.settled();
     expect(texts(db, id)).toEqual([]);
     // 没经过通知的，启动时的对账删掉
@@ -174,7 +189,10 @@ describe('检索历史消息的索引：同步', () => {
     const m = said('小红', '第一版');
     await store.add(m);
     for (const version of ['第二版', '', '第四版', '第五版']) {
-      await store.update({ ...m, parts: version ? [{ type: 'text', text: version }] : [] });
+      await store.update(m.id, (stored) => ({
+        ...stored,
+        parts: version ? [{ type: 'text', text: version }] : [],
+      }));
     }
     await index.settled();
     expect(texts(db, id)).toEqual([[1, '第五版']]);
@@ -263,7 +281,7 @@ describe('检索历史消息的索引：启动时对账', () => {
     expect(reconciled(entries)[1]).toMatchObject({ messages: 2, added: 0, updated: 0, deleted: 0 });
 
     // 直接改存储（不经通知）：下次对账删掉
-    await c.store.update({ ...m, parts: [] });
+    await c.store.update(m.id, (stored) => ({ ...stored, parts: [] }));
     await index.reconcile();
     expect(reconciled(entries)[2]).toMatchObject({ added: 0, updated: 0, deleted: 1 });
     expect(texts(db, c.id)).toEqual([[2, '留着']]);
@@ -454,7 +472,10 @@ describe('检索历史消息的索引：对账和同步交错', () => {
           () => c.id,
           async () => {
             const store = await s.observed.openConversation(c.id);
-            await store.update({ ...m, parts: [{ type: 'text', text: '新的' }] });
+            await store.update(m.id, (stored) => ({
+              ...stored,
+              parts: [{ type: 'text', text: '新的' }],
+            }));
             await store.add(said('阿杰', '对账期间的新消息'));
             if (synced) await s.index.settled();
           },

@@ -183,7 +183,7 @@ export type ContextReader = {
 export function createContextReader(
   store: Pick<
     ConversationStore,
-    'entries' | 'findContaining' | 'findByPlatformMessageId' | 'get' | 'entry' | 'update'
+    'entries' | 'findContaining' | 'findByPlatformMessageId' | 'entry' | 'update'
   >,
 ): ContextReader {
   let loaded: Promise<Map<string, string>> | undefined;
@@ -197,14 +197,6 @@ export function createContextReader(
       });
     }
     return loaded;
-  }
-
-  // 移除、补记都是先读那一条、改、再写回。回复一结束，两个可能同时开始：排着一个个做，不然后写回的会盖掉先写回的
-  let writing: Promise<unknown> = Promise.resolve();
-  function inTurn(write: () => Promise<void>): Promise<void> {
-    const done = writing.then(write);
-    writing = done.catch(() => {});
-    return done;
   }
 
   return {
@@ -222,29 +214,29 @@ export function createContextReader(
       return message && store.entry(message.id);
     },
 
-    dismiss: (messageId, mark) =>
-      inTurn(async () => {
-        const gone = await dismissals();
-        // 和编辑不会互相盖掉，原因同 editMessage
-        const message = await store.get(messageId);
-        if (!message) throw new Error(`消息 ${messageId} 不存在`);
-        await store.update({ ...message, metadata: { ...message.metadata!, dismissed: mark } });
-        for (const id of platformIdsOf(message)) gone.set(id, mark.at);
-      }),
+    async dismiss(messageId, mark) {
+      const gone = await dismissals();
+      const dismissed = await store.update(messageId, (message) => ({
+        ...message,
+        metadata: { ...message.metadata!, dismissed: mark },
+      }));
+      if (!dismissed) throw new Error(`消息 ${messageId} 不存在`);
+      for (const id of platformIdsOf(dismissed)) gone.set(id, mark.at);
+    },
 
-    recordSent: (replyId, platformMessageIds) =>
-      inTurn(async () => {
-        const message = await store.get(replyId);
-        if (message?.role !== 'assistant') return;
+    async recordSent(replyId, platformMessageIds) {
+      const recorded = await store.update(replyId, (message) => {
+        if (message.role !== 'assistant') return undefined;
         const before = message.metadata?.sentMessageIds ?? [];
         const sentMessageIds = [...new Set([...before, ...platformMessageIds])];
-        if (sentMessageIds.length === before.length) return;
-        await store.update({ ...message, metadata: { ...message.metadata!, sentMessageIds } });
-        // 前几条的 id 先记下、回复已经移除了，后几条的才补上：它们也算移除了的
-        const at = message.metadata?.dismissed?.at;
-        if (at === undefined) return;
-        const gone = await dismissals();
-        for (const id of platformMessageIds) gone.set(id, at);
-      }),
+        if (sentMessageIds.length === before.length) return undefined;
+        return { ...message, metadata: { ...message.metadata!, sentMessageIds } };
+      });
+      // 前几条的 id 先记下、回复已经移除了，后几条的才补上：它们也算移除了的
+      const at = recorded?.metadata?.dismissed?.at;
+      if (at === undefined) return;
+      const gone = await dismissals();
+      for (const id of platformMessageIds) gone.set(id, at);
+    },
   };
 }

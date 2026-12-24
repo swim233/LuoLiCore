@@ -243,7 +243,7 @@ function setup({
         sent.push({ kind: 'rich', target, ...richParts(message), replyTo, message });
       },
       // 发文件、发送的状态、插件的编辑和删除经假的 Bot API 测（send-files.test.ts、app.test.ts），这里用不到
-      sendFiles: async () => {},
+      sendFiles: async () => [],
       chatAction: async () => {},
       editText: async () => {},
       remove: async () => {},

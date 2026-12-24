@@ -144,7 +144,7 @@ describe('重名', () => {
     const { reported, host, commands } = await setup(
       {
         a: plugin('clash', (ctx) => {
-          for (const name of ['compact', 'clear', 'usage', 'exit', 'mine']) {
+          for (const name of ['compact', 'clear', 'dismiss', 'usage', 'exit', 'mine']) {
             ctx.commands.register(name, { description: name, run: () => name });
           }
         }),
@@ -154,13 +154,13 @@ describe('重名', () => {
 
     expect(host.running()).toEqual(['clash']);
     expect(reported).toEqual(
-      ['compact', 'clear', 'usage', 'exit'].map(
+      ['compact', 'clear', 'dismiss', 'usage', 'exit'].map(
         (name) => `插件 clash 的指令 /${name} 与内置指令冲突，已忽略`,
       ),
     );
     expect(commands.list().map(({ name }) => name)).toEqual(['mine']);
     expect(commands.has('compact')).toBe(false);
-    expect(entries.filter((entry) => entry.msg === 'plugins.command_ignored')).toHaveLength(4);
+    expect(entries.filter((entry) => entry.msg === 'plugins.command_ignored')).toHaveLength(5);
   });
 
   it('和别的插件的重名：先注册的有效；它撤掉以后后来那条不自动补上，后来那个插件重新安装才补上', async () => {
