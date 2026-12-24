@@ -18,6 +18,7 @@ import { createRequester, type Requester } from '../net/index.js';
 import { dataPluginsDirOf } from '../shared/config.js';
 import { createLogger, logFile } from '../shared/logger.js';
 import { openRequestLogging, type RequestLogging } from '../shared/request-log.js';
+import { openTelegramDb, type TelegramDb } from '../telegram/telegram-db.js';
 import { createApp } from './app.js';
 import { newToken, writeCliToken } from './auth/cli-token.js';
 import { createLoginNotifier } from './auth/notify.js';
@@ -591,6 +592,26 @@ if (config.web) {
   }
 }
 
+// Telegram 前端的 telegram.db：没下载到、等着补的图片，存过的贴纸。没启动 Telegram 时不打开；打不开时退出
+let telegramDb: TelegramDb | undefined;
+if (config.telegram) {
+  const { telegramDbPath } = config;
+  try {
+    mkdirSync(dirname(telegramDbPath), { recursive: true });
+    telegramDb = openTelegramDb(telegramDbPath);
+  } catch (error) {
+    console.error(`打开 telegram.db 失败（${telegramDbPath}）：${(error as Error).message}`);
+    console.error(
+      '可将该文件（连同 -wal、-shm）移至他处后重新启动，不影响历史消息：其中仅有等待重新下载的图片和贴纸的下载记录',
+    );
+    locationDb?.close();
+    webState?.close();
+    await requestLogging.close();
+    storage.close();
+    process.exit(1);
+  }
+}
+
 // Telegram 前端，连上以后才有（见下面的 connectTelegram）；connecting 中止还没连上的，connected 在有了结果以后兑现
 let telegram: Awaited<ReturnType<typeof startTelegramFrontend>> | undefined;
 const connecting = new AbortController();
@@ -946,6 +967,7 @@ async function fail(message: string, web?: { events: Events; listener: Listener 
   webState?.close();
   location?.stop();
   locationDb?.close();
+  telegramDb?.close();
   await closeServices();
   await requestLogging.close();
   storage.close();
@@ -1194,6 +1216,7 @@ const stop = async (exitCode = 0) => {
   webState?.close();
   location?.stop();
   locationDb?.close();
+  telegramDb?.close();
   // 插件：会话都关了，不会再有工具调用；不再重新加载，卸载全部插件（关掉它们的请求器等）
   pluginWatcher?.close();
   await host.dispose();
@@ -1219,6 +1242,8 @@ async function connectTelegram(telegramConfig: NonNullable<typeof config.telegra
       config: telegramConfig,
       sessions,
       storage: observed,
+      ...(telegramDb ? { db: telegramDb } : {}),
+      fileStore,
       logger,
       live,
       status,

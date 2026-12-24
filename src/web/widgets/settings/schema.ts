@@ -644,6 +644,7 @@ export const STARTUP_LABELS: Record<string, string> = {
   LUOLI_WORKERS_DB: 'worker 库',
   LUOLI_LOCATION_DB: '位置库',
   LUOLI_SEARCH_DB: '历史检索库',
+  LUOLI_TELEGRAM_DB: 'Telegram 库',
   LUOLI_TELEGRAM_API_URL: 'Bot API 地址',
 };
 

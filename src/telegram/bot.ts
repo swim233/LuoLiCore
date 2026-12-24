@@ -12,6 +12,7 @@ import {
   type ContextUsage,
   type Conversation,
   type Logger,
+  type Message,
   type MessageChunk,
   type ReplyOptions,
   type Storage,
@@ -28,7 +29,13 @@ import {
   type TelegramCommand,
 } from './command.js';
 import type { TelegramSettings } from './config.js';
-import { editedText, editedWithoutImages, toAppendInput } from './content.js';
+import {
+  editedText,
+  editedWithoutImages,
+  stickerOf,
+  toAppendInput,
+  type ReceivedInput,
+} from './content.js';
 import {
   FileSendError,
   fileMethod,
@@ -41,6 +48,13 @@ import { contextNoticePlain, contextNoticeRich, type ContextNotice } from './con
 import { emptyUsage, usageNoticePlain, usageNoticeRich } from './usage-notice.js';
 import { describeFailure } from './failure.js';
 import { plainWithFooter, usageFooter, type MessageEntity } from './footer.js';
+import {
+  defaultTiming,
+  type Download,
+  type DownloadHealth,
+  type DownloadTiming,
+} from './images.js';
+import type { LateImages } from './late-images.js';
 import { markdownBlocks } from './markdown.js';
 import {
   conversationTitle,
@@ -356,7 +370,9 @@ export function createTelegramBot({
   open,
   sender,
   download,
-  downloadLimitMs,
+  downloadHealth = {},
+  downloadTiming,
+  lateImages,
   albumOf = (raw) => [raw],
   inFlight,
   logger,
@@ -374,9 +390,13 @@ export function createTelegramBot({
   open: OpenConversation;
   sender: Sender;
   /** 按 Telegram 的 file_id 下载文件 */
-  download: (fileId: string) => Promise<Uint8Array>;
-  /** 一张图片的下载最多等多久（毫秒），默认见 content.ts 的 downloadLimitMs；测试里调小 */
-  downloadLimitMs?: number;
+  download: Download;
+  /** 最近下载得怎么样，和后台补图共用 */
+  downloadHealth?: DownloadHealth;
+  /** 下载图片时怎么试，没给的照默认（见 images.ts）；测试里调小 */
+  downloadTiming?: Partial<DownloadTiming>;
+  /** 记下消息时没下载到的图交给它在后台接着试；存过的贴纸也从它那里取（见 late-images.ts） */
+  lateImages: Pick<LateImages, 'add' | 'stored' | 'rememberSticker'>;
   /** 相册（带 media_group_id）的全部条目，按原顺序；适配器攒齐后只派发其中一条 */
   albumOf?: (raw: TelegramRaw) => TelegramRaw[];
   /**
@@ -568,6 +588,29 @@ export function createTelegramBot({
       return;
     }
     logger.info({ conversationId: info.id, messageId }, 'telegram.edited');
+  }
+
+  /**
+   * 图最晚下载到什么时候：等着这条消息的那一轮从收到算起只等到上限（见 arrivals.ts），过了就先回了，图记下以后又回一次。
+   * 所以赶在上限之前收尾。最坏的是相册：确认收齐最多 12 秒，攒齐最多再 2 秒，剩 5 秒下载、1 秒记下
+   */
+  function downloadUntil(raw: TelegramRaw): { until?: number } {
+    if (!inFlight) return {};
+    const { reserveMs, leastMs } = { ...defaultTiming, ...downloadTiming };
+    const left = inFlight.leftFor(String(raw.chat.id), raw.message_id);
+    return { until: Date.now() + Math.max(left - reserveMs, leastMs) };
+  }
+
+  /** 一条消息记进历史以后：贴纸存在哪里记下来，没下载到的图交给后台。出错只记日志，照常触发、回复 */
+  function keepImages(raw: TelegramRaw, message: Message, late: ReceivedInput['late']): void {
+    const chatId = String(raw.chat.id);
+    try {
+      const sticker = stickerOf(raw);
+      if (sticker) lateImages.rememberSticker(sticker, message);
+      if (late) lateImages.add({ chatId, messageId: String(raw.message_id) }, late);
+    } catch (error) {
+      logger.error({ chatId, error: describe(error) }, 'telegram.late_image_failed');
+    }
   }
 
   /**
@@ -1657,24 +1700,34 @@ export function createTelegramBot({
         const session = await sessionFor(raw);
         await syncTitle(session, raw);
         const fields = { conversationId: session.conversationId };
-        const input = await toAppendInput(raws, {
+        const received = await toAppendInput(raws, {
           download,
-          downloadLimitMs,
-          // 只记文件种类与大小（过了时限的标出来）：文件地址含 token
-          onDownloadFailed: (image, { timedOut }) =>
+          stored: lateImages.stored,
+          health: downloadHealth,
+          timing: downloadTiming,
+          ...downloadUntil(raw),
+          // 只记文件种类、大小和失败的原因：文件地址含 token
+          onDownloadFailed: (image, failure) =>
             logger.warn(
-              { ...fields, kind: image.kind, size: image.size, ...(timedOut ? { timedOut } : {}) },
+              {
+                ...fields,
+                kind: image.kind,
+                size: image.size,
+                ...(failure.reason === 'timeout' ? { timedOut: true } : {}),
+                ...failure,
+              },
               'telegram.download_failed',
             ),
           onImageRejected: (image, size) =>
             logger.warn({ ...fields, kind: image.kind, size }, 'telegram.image_rejected'),
-          onMotionFailed: ({ reason, size }) =>
-            logger.warn({ ...fields, reason, size }, 'telegram.sticker_motion_failed'),
+          onMotionFailed: (failure) =>
+            logger.warn({ ...fields, ...failure }, 'telegram.sticker_motion_failed'),
           onRichUnreadable: (error) => richUnreadable(fields, raw, error),
           // 认出被回复的是不是洛璃自己的消息
           bot: bot(),
         });
-        if (!input) return;
+        if (!received) return;
+        const { late, ...input } = received;
         let message: Awaited<ReturnType<BotConversation['append']>>;
         try {
           message = await session.conversation.append(input);
@@ -1686,6 +1739,7 @@ export function createTelegramBot({
         }
         // 相册任一条触发即整条触发，回复引用相册的第一条
         const [first] = raws as [TelegramRaw, ...TelegramRaw[]];
+        keepImages(first, message, late);
         noteLate(session, first, input.author.id);
         // 唤醒词、过期时限照判断这一刻的
         const { wakeWords, staleMs } = current();

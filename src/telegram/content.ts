@@ -1,8 +1,5 @@
 import {
-  fileTypesMatching,
   imageMark,
-  isStickerMotion,
-  isSupportedImage,
   isSupportedImageType,
   linkText,
   stickerPlaceholder,
@@ -11,11 +8,21 @@ import {
   type AppendFile,
   type AppendInput,
   type ForwardOrigin,
-  type NewFile,
+  type MissingImage,
   type ReplyLink,
   type ReplyTarget,
 } from '../core/index.js';
 import { withoutPlainFooter } from './footer.js';
+import {
+  load,
+  loadReceived,
+  type Attempts,
+  type FailedImage,
+  type ImageRef,
+  type LateFile,
+  type LoadedImage,
+  type Loader,
+} from './images.js';
 import { linksInQuote, readButtons, readText, type LinkedText } from './links.js';
 import {
   displayName,
@@ -36,46 +43,6 @@ import {
 } from './placeholder.js';
 
 type PhotoSize = NonNullable<TelegramRaw['photo']>[number];
-
-/** 要下载后作为图片交给模型的文件 */
-export type ImageRef = {
-  kind: 'photo' | 'sticker' | 'document';
-  fileId: string;
-  /** 声明的类型，下载到的内容要对得上；没有时（贴纸的缩略图）按下载到的内容认 */
-  mediaType?: string;
-  /** 字节数，Telegram 给出时才有 */
-  size?: number;
-  /** 下载到的内容不是这种图片（伪造或损坏）时记的占位 */
-  fallback: string;
-  /** 贴纸自带的 emoji（Telegram 给了才有） */
-  emoji?: string;
-  /**
-   * 动态、视频贴纸才有：贴纸的原文件。模型看不了它，这张图是它的静态缩略图；原文件另外存下来给面板播放。没有图可用时
-   * 照旧当它是一张看不了的贴纸：下载失败也记 fallback（「[贴纸 😂]」），被回复时内容里写的也是它
-   */
-  motion?: MotionRef;
-};
-
-/** 动态贴纸（.tgs）、视频贴纸（.webm）的原文件 */
-type MotionRef = { fileId: string; mediaType: string; size?: number };
-
-/**
- * 贴纸的原文件没存的原因：下载失败、过了时限、超过 maxMotionBytes、内容不是这种文件。size 是字节数（下载到了的是
- * 实际的，否则是 Telegram 说的，有时没有）
- */
-export type MotionFailure = {
-  reason: 'download' | 'timeout' | 'too-large' | 'mismatch';
-  size?: number;
-};
-
-/**
- * 下载好的一张图：贴纸带上 sticker（连同自带的 emoji、动态和视频贴纸的原文件），交给核心时标明是贴纸；相册里的
- * 带上 platformMessageId（它来自哪一条），核心据此认出别人回复的是相册里的哪一张
- */
-export type LoadedImage = NewFile & {
-  sticker?: { emoji?: string; motion?: NewFile };
-  platformMessageId?: string;
-};
 
 /**
  * 一条 Telegram 消息的内容：图片、占位文字（不能交给模型的内容）、正文（文字或说明文字，和里面的链接）、消息底下带网址的
@@ -105,7 +72,6 @@ export type RichItem = { images: Array<ImageRef | undefined> } & Pick<
 // （交给模型的、没下载的、编辑后的）和被回复的内容里的图片都写核心的 imageMark（「[图片]」），动态、视频贴纸写核心的
 // stickerPlaceholder（「[贴纸 😂]」）：核心按它们把被回复的图的描述换到那里
 const unsupported = '[不支持的消息]';
-const downloadFailed = '[图片下载失败]';
 
 /** 一条富文本消息里最多交给模型看几张照片，多出来的只记占位 */
 const maxRichPhotos = 10;
@@ -114,15 +80,6 @@ const maxRichPhotos = 10;
 const maxPhotoSide = 1280;
 /** 图片文件（document）超过它就只记占位 */
 export const maxImageDocumentBytes = 10 * 1024 * 1024;
-/** 动态、视频贴纸的原文件超过它就不存 */
-export const maxMotionBytes = 1024 * 1024;
-
-/**
- * 下载一张图片（取文件地址加下载，整个算一次）最多等多久（毫秒）。到时照下载失败记「[图片下载失败]」：
- * 没有时限的话卡住时最坏要等五分多钟，这期间这个聊天后到的消息和轮询都等着。几张图同时下载，各算各的
- */
-export const downloadLimitMs = 30_000;
-
 // 入群、退群、置顶等服务消息：不记录（改群名由前端另行处理）
 const serviceKeys = [
   'new_chat_members',
@@ -255,6 +212,7 @@ function describeContent(raw: TelegramRaw): Omit<Item, 'body'> | undefined {
         image: {
           kind: 'sticker',
           fileId: sticker.file_id,
+          ...uniqueIdOf(sticker.file_unique_id),
           mediaType: 'image/webp',
           size: sticker.file_size,
           fallback: unreadableImage,
@@ -268,6 +226,7 @@ function describeContent(raw: TelegramRaw): Omit<Item, 'body'> | undefined {
     if (!thumbnail) return { placeholder };
     const motion = {
       fileId: sticker.file_id,
+      ...uniqueIdOf(sticker.file_unique_id),
       mediaType: sticker.is_video ? 'video/webm' : 'application/x-tgsticker',
       size: sticker.file_size,
     };
@@ -306,11 +265,23 @@ function describeContent(raw: TelegramRaw): Omit<Item, 'body'> | undefined {
 }
 
 /** 贴纸的缩略图（PhotoSize，外面来的数据）：文件和大小；没有、长得不对时没有 */
-function thumbnailOf(thumbnail: unknown): Pick<ImageRef, 'fileId' | 'size'> | undefined {
+function thumbnailOf(
+  thumbnail: unknown,
+): Pick<ImageRef, 'fileId' | 'uniqueId' | 'size'> | undefined {
   if (!isRecord(thumbnail)) return undefined;
-  const { file_id: fileId, file_size: size } = thumbnail;
+  const { file_id: fileId, file_unique_id: uniqueId, file_size: size } = thumbnail;
   if (typeof fileId !== 'string' || !fileId) return undefined;
-  return { fileId, ...(typeof size === 'number' ? { size } : {}) };
+  return { fileId, ...uniqueIdOf(uniqueId), ...(typeof size === 'number' ? { size } : {}) };
+}
+
+/** file_unique_id 放成一项，没有时是空的 */
+function uniqueIdOf(value: unknown): { uniqueId?: string } {
+  return typeof value === 'string' && value ? { uniqueId: value } : {};
+}
+
+/** 一张贴纸要下载的（连同原文件）；不是贴纸、没有能用的缩略图时没有 */
+export function stickerOf(raw: TelegramRaw): ImageRef | undefined {
+  return raw.sticker && describeContent(raw)?.image;
 }
 
 /** 长边不超过 maxPhotoSide 的最大一档；都超过时取最小的一档 */
@@ -319,6 +290,12 @@ function selectPhoto(sizes: PhotoSize[]): PhotoSize {
   const bySide = [...sizes].sort((a, b) => side(a) - side(b));
   return bySide.filter((size) => side(size) <= maxPhotoSide).at(-1) ?? bySide[0]!;
 }
+
+/** 核心的输入，和没下载到、后台接着试的几个文件 */
+export type ReceivedInput = Omit<AppendInput, 'files'> & {
+  files: LoadedImage[];
+  late?: Array<{ file: LateFile; attempts: Attempts }>;
+};
 
 /**
  * 一条消息（或一组相册）记成核心的输入：占位文字与正文各占一行（占位在前），图片下载后作为附件，
@@ -333,6 +310,7 @@ function selectPhoto(sizes: PhotoSize[]): PhotoSize {
  * 记成它的 fallback 占位。动态、视频贴纸用静态的缩略图，两种失败都记「[贴纸 😂]」。贴纸的附件标明是贴纸，连同它
  * 自带的 emoji（有时才有）、动态和视频贴纸的原文件（下载到了才有，没有时图照收）。富文本消息是转出来的文字，照片在
  * 文字里自己的位置上，失败的照片那里换成对应的占位；转换出错的报告给 onRichUnreadable。
+ * 下载失败、再试可能会好的，missing 告诉核心缺的是第几张、占位在哪里，late 是后台要接着下载的（见 images.ts）。
  * 全是服务消息或没有发送者时返回 undefined
  */
 export async function toAppendInput(
@@ -343,7 +321,7 @@ export async function toAppendInput(
     /** bot 自己的身份（id 拿到之前为空）：认出被回复的是不是它的消息 */
     bot?: { id?: string };
   },
-): Promise<(Omit<AppendInput, 'files'> & { files: LoadedImage[] }) | undefined> {
+): Promise<ReceivedInput | undefined> {
   const [first] = raws;
   // 发言人取第一条的（见 senderOf：代发的群、频道是它自己）；没有发送者（from）时照旧不记录
   const author = first?.from && senderOf(first);
@@ -354,7 +332,7 @@ export async function toAppendInput(
   // 几张图片同时下载（ADR-0020）；附件和占位照原来的顺序排
   const loading = items.map((item) => ({
     image: item?.image && loadReceived(item.image, loader),
-    rich: item?.rich?.images.map((image) => image && load(image, loader)),
+    rich: item?.rich?.images.map((image) => image && load(image, loader, { late: true })),
   }));
   const loaded = await Promise.all(
     loading.map(async ({ image, rich }) => ({
@@ -365,28 +343,59 @@ export async function toAppendInput(
 
   const lines: string[] = [];
   const files: LoadedImage[] = [];
+  const missing: MissingImage[] = [];
+  const late: NonNullable<ReceivedInput['late']> = [];
+  /** 下一行从正文的哪里起 */
+  const lineStart = () => lines.map((line) => `${line}\n`).join('').length;
   for (const [index, item] of items.entries()) {
     const { image, rich } = loaded[index]!;
     if (item?.richError) loader.onRichUnreadable?.(item.richError.error);
     if (item?.placeholder) lines.push(item.placeholder);
     // 相册：每张图记下它来自哪一条
     const source = raws.length > 1 ? { platformMessageId: String(raws[index]!.message_id) } : {};
-    if (image !== undefined) {
-      if (typeof image === 'string') lines.push(image);
-      else files.push({ ...image, ...source });
-    }
-    if (item?.rich && rich) {
-      // 附件的顺序和文字里占位的顺序一致（照片在文字里出现的顺序）
-      const marks: string[] = [];
-      for (const one of rich) {
-        if (one === undefined || typeof one === 'string') {
-          marks.push(one ?? imageMark);
-        } else {
-          files.push({ ...one, ...source });
-          marks.push(imageMark);
+    /** 没下载到、后台接着试的：下载到的、要补的都算在内，它是第几张 */
+    const later = (
+      ref: ImageRef,
+      { placeholder, attempts }: FailedImage,
+      where: Pick<MissingImage, 'offset' | 'mark'>,
+    ) => {
+      if (!attempts) return;
+      const at = files.length + missing.length;
+      missing.push({ at, placeholder, ...where });
+      late.push({ file: { kind: 'image', at, image: ref, ...source }, attempts });
+    };
+    if (item?.image && image) {
+      const { image: got, motionAttempts } = image;
+      if ('placeholder' in got) {
+        later(item.image, got, { offset: lineStart() });
+        lines.push(got.placeholder);
+      } else {
+        files.push({ ...got, ...source });
+        const { motion } = item.image;
+        if (motion && motionAttempts) {
+          late.push({ file: { kind: 'motion', motion }, attempts: motionAttempts });
         }
       }
-      lines.push(item.rich.text((at) => marks[at] ?? imageMark));
+    }
+    if (item?.rich && rich) {
+      const { images, text } = item.rich;
+      // 附件的顺序和文字里占位的顺序一致（照片在文字里出现的顺序）
+      const marks = rich.map((one) => (one && 'placeholder' in one ? one.placeholder : imageMark));
+      const write = (all: string[]) => text((at) => all[at] ?? imageMark);
+      const written = write(marks);
+      for (const [at, one] of rich.entries()) {
+        if (!one) continue;
+        if (!('placeholder' in one)) {
+          files.push({ ...one, ...source });
+          continue;
+        }
+        // 占位从哪里起：换成正文里不会有的字再拼一遍，从哪里开始不一样就是哪里
+        const probe = write(marks.with(at, '\0'));
+        let offset = 0;
+        while (written[offset] === probe[offset]) offset += 1;
+        later(images[at]!, one, { offset: lineStart() + offset, mark: imageMark });
+      }
+      lines.push(written);
     }
   }
   const body = items.map(bodyText).find(Boolean);
@@ -408,14 +417,16 @@ export async function toAppendInput(
     ...(forward ? { forward } : {}),
     ...(replyTo ? { replyTo } : {}),
     ...(downloadReplied ? { downloadReplied } : {}),
+    ...(missing.length > 0 ? { missing } : {}),
+    ...(late.length > 0 ? { late } : {}),
   };
 }
 
 /**
  * 现下载被回复的图（交给核心的 downloadReplied）：同一个聊天里的、别人的消息（不是 bot 自己的）带着照片（取长边不超过
  * maxPhotoSide 的那一档）或贴纸（连同 emoji；动态、视频贴纸是缩略图）时才有；图片文件、富文本消息里的照片、没有
- * 缩略图的贴纸不管。下载照收图片的时限和做法（失败、不是图片时报告给 loader），失败时给空的。贴纸的原文件不下载：
- * 面板不显示被回复的图
+ * 缩略图的贴纸不管。下载照收图片的时限和做法（失败、不是图片时报告给 loader），失败时给空的，后台也不补：它不在会话里，
+ * 没有地方放。贴纸的原文件不下载：面板不显示被回复的图
  */
 function repliedDownload(
   raw: TelegramRaw,
@@ -435,8 +446,8 @@ function repliedDownload(
   if (!image || image.kind === 'document') return undefined;
   const found = image;
   return async () => {
-    const loaded = await load(found, loader);
-    return typeof loaded === 'string' ? [] : [loaded];
+    const loaded = await load(found, loader, { late: false });
+    return 'placeholder' in loaded ? [] : [loaded];
   };
 }
 
@@ -703,94 +714,6 @@ function describeSafely(raw: TelegramRaw): Item | undefined {
   } catch {
     return undefined;
   }
-}
-
-/** 下载图片要用的：下载，下载失败、内容不是图片时报告 */
-type Loader = {
-  download: (fileId: string) => Promise<Uint8Array>;
-  /** 下载失败；timedOut：是过了时限（downloadLimitMs）还没下完 */
-  onDownloadFailed: (image: ImageRef, failure: { timedOut: boolean }) => void;
-  /** 下载到的内容不是声明的图片；bytes 为实际字节数 */
-  onImageRejected: (image: ImageRef, bytes: number) => void;
-  /** 缩略图收下了、贴纸的原文件没存 */
-  onMotionFailed: (failure: MotionFailure) => void;
-  /** 一个文件的下载最多等多久（毫秒），默认 downloadLimitMs；测试里调小 */
-  downloadLimitMs?: number;
-};
-
-/** 下载过了时限 */
-class DownloadTimeout extends Error {}
-
-/**
- * 等 promise，最多等 ms 毫秒，到时以 DownloadTimeout 结束。不中止下载（SDK 的下载不收中止信号）：
- * 后台的那次请求自己结束，结果不要了
- */
-async function within<T>(promise: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new DownloadTimeout()), ms);
-  });
-  try {
-    return await Promise.race([promise, timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/**
- * 下载一张图片、按内容核对格式：成了是附件，贴纸标明是贴纸、带着自带的 emoji；下载失败、过了时限是
- * 「[图片下载失败]」（动态、视频贴纸的缩略图是它的 fallback），不是这种图片是它的 fallback
- */
-async function load(image: ImageRef, loader: Loader): Promise<LoadedImage | string> {
-  let data: Uint8Array;
-  try {
-    data = await within(loader.download(image.fileId), loader.downloadLimitMs ?? downloadLimitMs);
-  } catch (error) {
-    loader.onDownloadFailed(image, { timedOut: error instanceof DownloadTimeout });
-    return image.motion ? image.fallback : downloadFailed;
-  }
-  const mediaType =
-    image.mediaType ??
-    fileTypesMatching(data).find(({ category }) => category === 'image')?.mediaType;
-  if (mediaType === undefined || !isSupportedImage({ data, mediaType })) {
-    loader.onImageRejected(image, data.length);
-    return image.fallback;
-  }
-  if (image.kind !== 'sticker') return { data, mediaType };
-  return { data, mediaType, sticker: image.emoji === undefined ? {} : { emoji: image.emoji } };
-}
-
-/**
- * 下载收到的消息里的一张图（见 load）。动态、视频贴纸同时下载原文件，一起交给核心存；原文件没拿到时报告给
- * onMotionFailed，图照收。图没拿到时原文件也不要，不等它
- */
-async function loadReceived(image: ImageRef, loader: Loader): Promise<LoadedImage | string> {
-  const downloading = image.motion && loadMotion(image.motion, loader);
-  const loaded = await load(image, loader);
-  if (typeof loaded === 'string' || !downloading) return loaded;
-  const motion = await downloading;
-  if ('reason' in motion) {
-    loader.onMotionFailed(motion);
-    return loaded;
-  }
-  return { ...loaded, sticker: { ...loaded.sticker, motion } };
-}
-
-/** 下载贴纸的原文件，时限同图片；不能存时是原因。不抛错 */
-async function loadMotion(
-  { fileId, mediaType, size }: MotionRef,
-  loader: Loader,
-): Promise<NewFile | MotionFailure> {
-  if (size !== undefined && size > maxMotionBytes) return { reason: 'too-large', size };
-  let data: Uint8Array;
-  try {
-    data = await within(loader.download(fileId), loader.downloadLimitMs ?? downloadLimitMs);
-  } catch (error) {
-    return { reason: error instanceof DownloadTimeout ? 'timeout' : 'download', size };
-  }
-  if (data.length > maxMotionBytes) return { reason: 'too-large', size: data.length };
-  if (!isStickerMotion({ data, mediaType })) return { reason: 'mismatch', size: data.length };
-  return { data, mediaType };
 }
 
 /**

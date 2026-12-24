@@ -4,6 +4,7 @@ import { describe, it, type TestContext } from 'vitest';
 import type { TelegramChat, TelegramUser } from '@chat-adapter/telegram';
 import { createMemoryStorage, type Storage } from '../core/index.js';
 import { imageBytes, type FakeTelegram } from './fake-api.js';
+import type { DownloadTiming } from './images.js';
 import type { TelegramRaw } from './message.js';
 import {
   historyOf,
@@ -67,12 +68,15 @@ async function start(
     backlog,
     pollSeconds,
     timeouts,
+    downloadTiming,
   }: {
     storage?: Storage;
     wait?: { idleMs: number; maxMs: number };
     /** 长轮询等多久（秒）；要数第几次拉取时给长一点，免得中间自己返回 */
     pollSeconds?: number;
     timeouts?: Partial<TelegramTimeouts>;
+    /** 下载图片时怎么试；没给时照 startTestTelegram 的默认 */
+    downloadTiming?: Partial<DownloadTiming>;
     /** 在路上的更新最多算多久；默认是正式的 20 秒 */
     arrivalLimit?: number;
     /** 相册最多等多久来确认收齐了；默认是正式的 12 秒 */
@@ -114,6 +118,7 @@ async function start(
     albumLimit,
     ...(pollSeconds === undefined ? {} : { pollTimeoutSeconds: pollSeconds }),
     ...(timeouts ? { timeouts } : {}),
+    ...(downloadTiming ? { downloadTiming } : {}),
     onConnectionChange: () => note('link'),
   });
   context.onTestFinished(async () => {
@@ -667,12 +672,95 @@ describe.concurrent('上限', () => {
     expect(logged(entries, 'telegram.round_held').map((e) => e.fields.result)).toEqual(['limit']);
   });
 
+  it('评论加相册，图一直下载不到：下载赶在上限之前收尾，相册记着占位，只回复一次', async (context) => {
+    const { expect } = context;
+    const { model } = timedReplying('没看到图', '不该出现');
+    const { api, app, storage, entries, events } = await start(context, model, {
+      wait: { idleMs: 100, maxMs: 1000 },
+      arrivalLimit: 5000,
+      downloadTiming: { waitMs: 200, reserveMs: 500, leastMs: 500 },
+    });
+    await app.caughtUp;
+    for (const id of ['n1', 'n2']) api.holdFile(id);
+    const pushedAt = Date.now();
+    api.push(
+      { chat: privateChat, from: alice, text: '你看看这个' },
+      albumItem(api, { fileId: 'n1', caption: '两张' }),
+      albumItem(api, { fileId: 'n2' }),
+    );
+    await waitUntil(() => api.delivered.length === 1, 10_000);
+
+    const recordedAfter = when(events, 'append [图片下载失败]')! - pushedAt;
+    expect(recordedAfter).toBeGreaterThanOrEqual(4000);
+    expect(recordedAfter).toBeLessThan(5000);
+    await app.bot.idle();
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect(await texts(storage, alice.id)).toEqual([
+      '你看看这个',
+      '[图片下载失败]\n[图片下载失败]\n两张',
+      '没看到图',
+    ]);
+    expect(logged(entries, 'telegram.download_failed').map(({ fields }) => fields)).toEqual(
+      Array(2).fill({
+        conversationId: expect.any(String),
+        kind: 'photo',
+        size: undefined,
+        timedOut: true,
+        reason: 'timeout',
+        attempts: 1,
+        retrying: true,
+      }),
+    );
+  }, 20_000);
+
+  it('分开发的几张图都卡住：第一张等满，接着的只等一小会儿；Telegram 说取不了的不算；后台补到以后恢复', async (context) => {
+    const { expect } = context;
+    const { api, app, entries, events } = await start(context, timedReplying().model, {
+      downloadTiming: { waitMs: 1000, receiveMs: 1500, leastMs: 200 },
+    });
+    await app.caughtUp;
+    const photo = (fileId: string) => ({
+      chat: group,
+      from: alice,
+      photo: [{ file_id: fileId, width: 8, height: 8 }],
+      caption: fileId,
+    });
+    const hold = (fileId: string) => {
+      api.addFile(fileId, imageBytes('image/jpeg', fileId));
+      return api.holdFile(fileId);
+    };
+    const release = [hold('n1'), hold('n2')];
+    hold('n3');
+    const recordedAt = async (fileId: string) => {
+      const what = `append [图片下载失败]\n${fileId}`;
+      await waitUntil(() => when(events, what) !== undefined, 5000);
+      return when(events, what)!;
+    };
+    // 假接口不认识「gone」，getFile 回 400
+    api.push(photo('gone'), photo('n1'), photo('n2'));
+    const [gone, n1, n2] = [
+      await recordedAt('gone'),
+      await recordedAt('n1'),
+      await recordedAt('n2'),
+    ];
+    expect(n1 - gone).toBeGreaterThanOrEqual(1400);
+    expect(n2 - n1).toBeLessThan(1000);
+
+    for (const go of release) go();
+    await waitUntil(() => logged(entries, 'telegram.late_image_filled').length === 2, 5000);
+    const pushedAt = Date.now();
+    api.push(photo('n3'));
+    expect((await recordedAt('n3')) - pushedAt).toBeGreaterThanOrEqual(1400);
+  }, 15_000);
+
   it('触发者的相册一直下载不完：这一轮在上限到时开始回复，记 telegram.round_held（limit）；之后相册记进去时照现在的规矩再回复', async (context) => {
     const { expect } = context;
     const { model, calledAt } = timedReplying('先回评论', '再回相册', '不该出现');
     const { api, app, storage, entries } = await start(context, model, {
       wait: { idleMs: 100, maxMs: 5000 },
       arrivalLimit: 3000,
+      // 上限快到了才开始下载的，也还有这么久
+      downloadTiming: { leastMs: 15_000 },
     });
     const release = api.holdFile('j1');
 
@@ -712,6 +800,8 @@ describe.concurrent('上限', () => {
     const { api, app, storage, entries } = await start(context, model, {
       wait: { idleMs: 100, maxMs: 5000 },
       arrivalLimit: 3000,
+      // 上限快到了才开始下载的，也还有这么久
+      downloadTiming: { leastMs: 15_000 },
     });
     const release = api.holdFile('k1');
 

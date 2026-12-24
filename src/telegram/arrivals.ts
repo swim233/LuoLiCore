@@ -13,7 +13,10 @@
 /** 在路上的更新从收到算起最多算多久（等它的先后、等它开始回复都是），过了就当它不在路上 */
 export const arrivalLimitMs = 20_000;
 
-/** 相册从第一条收到算起，最多等这么久来确认后面没有了，过了就处理手上的几张。比上面的短，给攒齐、下载图片留时间 */
+/**
+ * 相册从第一条收到算起，最多等这么久来确认后面没有了，过了就处理手上的几张。比上面的短：之后攒齐最多还要 2 秒，剩下的
+ * 用来下载图片（见 leftFor）
+ */
 export const albumLimitMs = 12_000;
 
 /** 时钟：现在的时刻（毫秒），过一会儿调用一个函数（返回取消的函数） */
@@ -40,6 +43,8 @@ export type ArrivalInfo = {
    * 消息只看新消息
    */
   userId?: string;
+  /** 新消息的 message_id（编辑没有）：处理它时据此问还剩多久（leftFor） */
+  messageId?: number;
   /** 轮询要晚一会儿才交出来（相册、相册里某一条的编辑）：等它最多等到上限 */
   deferred?: boolean;
 };
@@ -58,6 +63,8 @@ type Arrival = {
   key: string;
   chatId: string;
   userId?: string;
+  /** 是哪几条新消息（相册的各条） */
+  messageIds: Set<number>;
   deferred: boolean;
   receivedAt: number;
   /** 还没处理完的几条（相册是各条，别的只有它自己） */
@@ -77,8 +84,11 @@ type Arrival = {
 
 export type Arrivals = ReturnType<typeof createArrivals>;
 
-/** bot 看的那一部分：谁的消息还在路上、谁的还没确认，变了时通知 */
-export type InFlight = Pick<Arrivals, 'heldFor' | 'unconfirmedFor' | 'onLeave' | 'onConfirm'>;
+/** bot 看的那一部分：谁的消息还在路上、谁的还没确认，变了时通知；正在处理的这条还剩多久 */
+export type InFlight = Pick<
+  Arrivals,
+  'heldFor' | 'unconfirmedFor' | 'leftFor' | 'onLeave' | 'onConfirm'
+>;
 
 export function createArrivals({
   limitMs = arrivalLimitMs,
@@ -144,9 +154,11 @@ export function createArrivals({
      * 位置和收到的时刻照第一条的
      */
     receive(key: string, info: ArrivalInfo, part = key): void {
+      const messageIds = info.messageId === undefined ? [] : [info.messageId];
       const found = byKey.get(key);
       if (found) {
         found.parts.add(part);
+        for (const id of messageIds) found.messageIds.add(id);
         return;
       }
       let resolveDone!: () => void;
@@ -155,6 +167,7 @@ export function createArrivals({
         key,
         chatId: info.chatId,
         userId: info.userId,
+        messageIds: new Set(messageIds),
         deferred: info.deferred ?? false,
         receivedAt: clock.now(),
         parts: new Set([part]),
@@ -216,6 +229,15 @@ export function createArrivals({
         if (end > now) until = Math.max(until ?? end, end);
       }
       return until === undefined ? undefined : until - now;
+    },
+
+    /**
+     * 这个聊天里的这条新消息（相册算在一起）从收到算起，离上限还有多久（毫秒）；过了上限、不在账里的是 0。处理它的
+     * 赶在这之前记下，等着它的那一轮才等得到
+     */
+    leftFor(chatId: string, messageId: number): number {
+      const found = byChat.get(chatId)?.find(({ messageIds }) => messageIds.has(messageId));
+      return found ? Math.max(0, found.receivedAt + limitMs - clock.now()) : 0;
     },
 
     /** 一条更新离开时调用（停止时的清理不调）；返回取消的函数 */

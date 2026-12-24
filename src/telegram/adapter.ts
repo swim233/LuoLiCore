@@ -76,7 +76,7 @@ import {
  *   throwTelegramApiError，没有 result 是「Telegram API 方法 returned no result」。适配器的错误类在
  *   @chat-adapter/shared 里，不是我们直接声明的依赖：NetworkError、ResourceNotFoundError 的类照基类
  *   throwTelegramApiError 对 500、404 抛出的那一个取到（adapterError）。下载收到的文件（downloadFile）
- *   同样接管：getFile 再 GET 文件，最多 25 MB（基类的 TELEGRAM_FILE_LIMIT），出错的说法照基类。
+ *   同样接管：getFile 再 GET 文件，最多 25 MB（基类的 TELEGRAM_FILE_LIMIT），能中止，出错的说法照基类。
  *   依赖 4.43.0 的 telegramFetch、downloadFile 的写法，apiBaseUrl、staticBotToken、resolveBotToken、
  *   throwTelegramApiError、isAbortError，以及 throwTelegramApiError 对 500、404 抛的类，升级前要核对。
  * - 启动（initialize）：getMe、deleteWebhook 在基类的 initialize 之前自己发（见 prepare），由 start 决定没连上时
@@ -545,9 +545,12 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
     }
   }
 
-  /** 按 file_id 下载文件（getFile 再取文件；地址含 token，出错时的消息里只有 file_id） */
-  async download(fileId: string): Promise<Uint8Array> {
-    return new Uint8Array(await this.downloadFile(fileId));
+  /**
+   * 按 file_id 下载文件（getFile 再取文件；地址含 token，出错时的消息里只有 file_id）。signal 中止时马上以出错结束。
+   * 怎么失败的见 downloadFailure
+   */
+  async download(fileId: string, signal?: AbortSignal): Promise<Uint8Array> {
+    return new Uint8Array(await this.downloadFile(fileId, signal));
   }
 
   /**
@@ -579,22 +582,33 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
    * 下载收到的文件（照基类，见文件开头）：getFile 拿到路径，再经连接池 GET 文件，整个最多 requestMs，
    * 最多 25 MB。没有路径是 ResourceNotFoundError，下载出错、状态码不对、太大是 NetworkError，说法照基类
    */
-  protected override async downloadFile(fileId: string): Promise<Buffer> {
-    const file = await this.telegramFetch<{ file_path?: string }>('getFile', { file_id: fileId });
-    if (!file.file_path) throw this.adapterError(404, 'telegram', 'file', fileId);
+  protected override async downloadFile(fileId: string, signal?: AbortSignal): Promise<Buffer> {
+    const file = await this.telegramFetch<{ file_path?: string }>(
+      'getFile',
+      { file_id: fileId },
+      { signal },
+    );
+    if (!file.file_path) {
+      const error = this.adapterError(404, 'telegram', 'file', fileId);
+      throw failedDownload(error, { reason: 'status', status: 404, retry: false });
+    }
     const token = this.staticBotToken ?? (await this.resolveBotToken());
     const url = `${this.apiBaseUrl}/file/bot${token}/${file.file_path}`;
     let result: Awaited<ReturnType<TelegramTransport['get']>>;
     try {
-      result = await this.transport.get(url, telegramFileLimit);
+      result = await this.transport.get(url, telegramFileLimit, signal);
     } catch (error) {
       throw this.networkError(`Failed to download Telegram file ${fileId}`, error);
     }
+    const { status } = result;
     if (result.tooLarge) {
-      throw this.networkError(`Telegram file ${fileId} exceeds the download limit`);
+      const error = this.networkError(`Telegram file ${fileId} exceeds the download limit`);
+      throw failedDownload(error, { reason: 'too-large', retry: false });
     }
     if (!result.data) {
-      throw this.networkError(`Failed to download Telegram file ${fileId}: ${result.status}`);
+      const error = this.networkError(`Failed to download Telegram file ${fileId}: ${status}`);
+      // 404 也再试：地址会过期，再试时重新取
+      throw failedDownload(error, { reason: 'status', status, retry: true });
     }
     return result.data;
   }
@@ -771,6 +785,50 @@ const adapterErrorClasses = new Map<number, AdapterErrorClass>();
 const errorCodes = new WeakMap<Error, number>();
 
 /**
+ * 下载一个文件失败：超时、连不上、状态码不对、太大；retry 是过一会儿再试可能会好，Telegram 说了要等多久时带上
+ * retryAfterMs
+ */
+export type DownloadFailure = {
+  reason: 'timeout' | 'network' | 'status' | 'too-large';
+  status?: number;
+  retry: boolean;
+  retryAfterMs?: number;
+};
+
+/** 拿到地址以后（或者没给地址）的失败，另在错误上记下是哪一种 */
+const downloadFailures = new WeakMap<Error, DownloadFailure>();
+
+function failedDownload(error: Error, failure: DownloadFailure): Error {
+  downloadFailures.set(error, failure);
+  return error;
+}
+
+/** Telegram 说这个文件取不了：file_id 不对、没有权限、找不到。再试也一样 */
+const refusedStatuses: ReadonlySet<number> = new Set([400, 401, 403, 404]);
+
+/** 下载（见 download）是怎么失败的。拿不到状态码的都算连不上 */
+export function downloadFailure(error: unknown): DownloadFailure {
+  if (!(error instanceof Error)) return { reason: 'network', retry: true };
+  const known = downloadFailures.get(error);
+  if (known) return known;
+  const refused = errorCodes.get(error);
+  if (refused !== undefined) {
+    const { retryAfterMs } = transientFailure(error) ?? {};
+    return {
+      reason: 'status',
+      status: refused,
+      retry: !refusedStatuses.has(refused),
+      ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+    };
+  }
+  // 不是 Telegram 说的（中间的网关回的网页）：状态码只用来记日志
+  const { originalError } = error as { originalError?: unknown };
+  return originalError instanceof UnparsableResponseError
+    ? { reason: 'status', status: originalError.status, retry: true }
+    : { reason: 'network', retry: true };
+}
+
+/**
  * 一条更新在在路上的账里记成什么（见 arrivals.ts）：消息与编辑才记，按聊天排。相册的各条合成一个
  * （键是聊天和 media_group_id，各条是 part）；别的按 update_id。新消息记下发言人。轮询攒着的
  * （带 media_group_id 的消息与编辑，照 Chat SDK 的 pollingGroup）是 deferred
@@ -788,7 +846,8 @@ function arrivalOf(
   const key = update.message?.media_group_id
     ? `album:${chatId}:${update.message.media_group_id}`
     : part;
-  return { key, part, info: { chatId, userId, deferred } };
+  const messageId = update.message?.message_id;
+  return { key, part, info: { chatId, userId, messageId, deferred } };
 }
 
 /**

@@ -14,6 +14,7 @@ import {
 import { fixedSettings } from '../core/test-kit.js';
 import { testPrompts } from '../core/test-prompts.js';
 import { startTelegram } from './app.js';
+import type { Clock } from './arrivals.js';
 import type { BotConversation } from './bot.js';
 import type { TelegramConfig, TelegramSettings } from './config.js';
 import { startFakeTelegram, type FakeTelegram } from './fake-api.js';
@@ -98,6 +99,44 @@ export function replying(
   });
 }
 
+/** 假时钟：advance 拨过去，到点的计时依次调用（期间新排的、也到点了的照样调用） */
+export function fakeClock(start = 1_000_000) {
+  let now = start;
+  let timers: Array<{ at: number; fn: () => void }> = [];
+  const clock: Clock = {
+    now: () => now,
+    later(fn, ms) {
+      const timer = { at: now + ms, fn };
+      timers.push(timer);
+      return () => {
+        timers = timers.filter((other) => other !== timer);
+      };
+    },
+  };
+  return {
+    clock,
+    advance(ms: number) {
+      const end = now + ms;
+      for (;;) {
+        const next = timers.filter((timer) => timer.at <= end).sort((a, b) => a.at - b.at)[0];
+        if (!next) break;
+        timers = timers.filter((timer) => timer !== next);
+        now = next.at;
+        next.fn();
+      }
+      now = end;
+    },
+    /** 最近的计时还有多久（毫秒）；没有排着的时没有 */
+    get next(): number | undefined {
+      return timers.length > 0 ? Math.min(...timers.map(({ at }) => at)) - now : undefined;
+    },
+    /** 还排着的计时 */
+    get timers() {
+      return timers.length;
+    },
+  };
+}
+
 /** 每 10 毫秒看一次 check，成立了就返回；过了 timeoutMs 还不成立就抛错 */
 export async function waitUntil(check: () => boolean | Promise<boolean>, timeoutMs = 3000) {
   const deadline = Date.now() + timeoutMs;
@@ -123,7 +162,7 @@ type StartOptions = Parameters<typeof startTelegram>[0];
 /**
  * 经本地假的 Bot API 启动 Telegram 前端（真的适配器、真的 bot）。会话由 createConversation 现建：模型是 model，
  * 不重试，提示词是测试用的，带上 tools、captions（给了的话）；wrap 给了时交给前端的是它包过的会话对象。
- * settings 是运行中的设置：测试改它的字段就是改设置。backlog 在启动前往假接口里放更新（相当于停机期间积压的）；
+ * 图片下载失败时默认只试一次，后台一分钟以后才接着试（downloadTiming）。settings 是运行中的设置：测试改它的字段就是改设置。backlog 在启动前往假接口里放更新（相当于停机期间积压的）；
  * 别的选项原样交给 startTelegram。
  * 返回的 stop() 停下前端（只停一次）；close() 停下前端、再关掉假接口，由调用方在测试结束时调
  */
@@ -139,6 +178,7 @@ export async function startTestTelegram(
     wrap,
     backlog,
     watch,
+    downloadTiming = { waitMs: 60_000 },
     ...options
   }: {
     settings: TelegramSettings;
@@ -179,7 +219,9 @@ export async function startTestTelegram(
         return wrap ? wrap(conversation) : conversation;
       },
       storage,
+      fileStore,
       logger,
+      downloadTiming,
       pollTimeoutSeconds: 1,
       ...options,
     });

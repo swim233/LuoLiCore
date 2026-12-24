@@ -179,6 +179,14 @@ export const missingImage = '[图片已丢失]';
  */
 export type AlbumImage = { url: string; platformMessageId: string };
 
+/**
+ * 记下消息时平台没拿到、过后可能补上的一张图（见 AppendInput 的 missing 和 fill.ts）：
+ * - at：它是这条消息的第几张图（从 0 起，没拿到的也算在内）；
+ * - placeholder：正文里替它写的占位，offset 是从哪里起（UTF-16 下标）；
+ * - mark：图补上以后占位的地方写什么（图在正文里有自己的位置时，如「[图片]」）；没有时占位那一行去掉
+ */
+export type MissingImage = { at: number; placeholder: string; offset: number; mark?: string };
+
 export type MessageMetadata = {
   /** 用户消息的发言人。事件没有 */
   author?: Author;
@@ -199,6 +207,13 @@ export type MessageMetadata = {
    * 别人回复相册里的某一张时，按它认出这条消息和那一张图（见 replied.ts）
    */
   albumImages?: AlbumImage[];
+  /** 用户消息里还缺着的图，照 at 的先后。补上一张去掉一项；一直没补上的留着，不影响发给模型的 */
+  missingImages?: MissingImage[];
+  /**
+   * 用户消息里过后补上的图（`luoli-file:` 地址）。补的时候后面可能已经有回复了，但那次没有发过它，所以模型服务拒收时
+   * 它总是可疑的（见 suspectImages）
+   */
+  filledImages?: string[];
   /**
    * 模型服务拒收过的图片（`luoli-file:` 地址）：用户消息里的图片，或助手消息里工具结果的图片。
    * 文件与 parts 不变，发给模型时换成「[图片无法读取]」

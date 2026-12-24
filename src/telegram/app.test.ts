@@ -18,10 +18,12 @@ import {
 import { testPrompts } from '../core/test-prompts.js';
 import { fakeBot, imageBytes, tagOf, type FakeTelegram } from './fake-api.js';
 import { depthProbes } from './fake-rich.js';
+import type { DownloadTiming } from './images.js';
 import { markdownBlocks } from './markdown.js';
 import type { TelegramRaw } from './message.js';
 import type { RichBlock } from './rich-received.js';
 import { RichMessageError, type InputRichBlock, type RichText } from './rich.js';
+import { openTelegramDb, type TelegramDb } from './telegram-db.js';
 import {
   historyOf,
   recordingLogger,
@@ -75,6 +77,8 @@ async function start(
     usage = true,
     clock = { ms: 0 },
     timeouts,
+    downloadTiming,
+    db,
     captions,
   }: {
     storage?: Storage;
@@ -91,6 +95,10 @@ async function start(
     backlog?: (api: FakeTelegram) => void;
     /** 到 Telegram 的请求的时限（见 transport.ts）；没给的照默认 */
     timeouts?: Partial<TelegramTimeouts>;
+    /** 下载图片时怎么试；没给时照 startTestTelegram 的默认 */
+    downloadTiming?: Partial<DownloadTiming>;
+    /** 等着补的图和存过的贴纸；默认是空的 */
+    db?: TelegramDb;
     /** 图片的描述（核心的 captions.ts）：给了时会话带上描述的队列（开关开着），写描述用这个模型 */
     captions?: MockLanguageModelV4;
   } = {},
@@ -132,6 +140,8 @@ async function start(
     state,
     now: () => clock.ms,
     ...(timeouts ? { timeouts } : {}),
+    ...(downloadTiming ? { downloadTiming } : {}),
+    ...(db ? { db } : {}),
   });
   running.push(close);
   return { api, app, storage, fileStore, entries, settings, changed };
@@ -1415,7 +1425,7 @@ describe('Telegram 前端（本地假 Bot API）', () => {
       on.stickers.map(({ url, emoji }) => (emoji === undefined ? { url } : { url, emoji })),
     );
     expect(off.failed).toEqual([
-      { level: 'warn', reason: 'download' },
+      { level: 'warn', reason: 'status' },
       { level: 'warn', reason: 'mismatch' },
     ]);
     expect(on.prompts).toHaveLength(1);
@@ -1817,12 +1827,89 @@ describe('Telegram 前端（本地假 Bot API）', () => {
       {
         level: 'warn',
         msg: 'telegram.download_failed',
-        fields: { conversationId: expect.any(String), kind: 'photo', size: 1234 },
+        fields: {
+          conversationId: expect.any(String),
+          kind: 'photo',
+          size: 1234,
+          reason: 'status',
+          status: 500,
+          attempts: 1,
+          retrying: true,
+        },
       },
     ]);
     const logged = JSON.stringify(entries);
     expect(logged).not.toContain(testToken);
     expect(logged).not.toContain('/file/');
+    expect(logged).not.toContain('broken');
+  });
+
+  it('下载失败的图后来补到了：历史里换成图、交给后面的回复，不另外回复，什么都不发；消息不算编辑过', async () => {
+    const model = replying('图没看到', '看到了');
+    const { api, app, storage, entries } = await start(model, {
+      downloadTiming: { waitMs: 200, receiveMs: 150 },
+    });
+    await app.caughtUp;
+    api.addFile('later', imageBytes('image/jpeg', 'later'), { failing: true });
+    const [messageId] = api.push({
+      chat: privateWith(alice),
+      from: alice,
+      photo: [{ file_id: 'later', width: 8, height: 8 }],
+      caption: '看这张',
+    });
+    await delivered(api);
+    expect(await filesOf(storage, alice.id)).toEqual([0, 0]);
+    const sent = api.calls.length;
+
+    api.addFile('later', imageBytes('image/jpeg', 'later'));
+    const filled = () => entries.filter(({ msg }) => msg === 'telegram.late_image_filled');
+    await waitUntil(() => filled().length === 1);
+    expect(filled()[0]!.fields).toMatchObject({
+      chatId: String(alice.id),
+      messageId: String(messageId),
+      kind: 'photo',
+    });
+    const info = await storage.findConversation('telegram', String(alice.id));
+    const [message] = await (await storage.openConversation(info!.id)).list();
+    expect(message!.parts.map((part) => part.type)).toEqual(['text', 'file']);
+    expect(message!.parts[0]).toEqual({ type: 'text', text: '看这张' });
+    expect(message!.metadata).not.toHaveProperty('editedAt');
+    await app.bot.idle();
+    const later = api.calls.slice(sent).map(({ method }) => method);
+    expect(new Set(later)).toEqual(new Set(['getFile']));
+    expect(model.doStreamCalls).toHaveLength(1);
+
+    api.push({ chat: privateWith(alice), from: alice, text: '现在呢' });
+    await delivered(api, 2);
+    expect(promptFiles(model, 1)).toEqual(['image/jpeg']);
+  });
+
+  it('同一张贴纸再来一次不下载，从文件存储取；照片不算', async () => {
+    const { api, storage } = await start(replying());
+    const sticker = {
+      file_id: 'st',
+      file_unique_id: 'same',
+      emoji: '😂',
+    };
+    api.addFile('st', imageBytes('image/webp', 'st'));
+    api.addFile('st-again', imageBytes('image/webp', '不该下载'));
+    api.addFile('ph', imageBytes('image/jpeg', 'ph'));
+    const photo = [{ file_id: 'ph', file_unique_id: 'ph-u', width: 8, height: 8 }];
+    for (const [index, content] of [
+      { sticker },
+      // 同一张贴纸，file_id 每次可能不同
+      { sticker: { ...sticker, file_id: 'st-again' } },
+      { photo },
+      { photo },
+    ].entries()) {
+      api.push({ chat: group, from: alice, ...content });
+      await waitUntil(async () => (await historyOf(storage, group.id)).length === index + 1);
+    }
+    expect(api.downloads).toEqual(['files/st', 'files/ph', 'files/ph']);
+    const info = await storage.findConversation('telegram', String(group.id));
+    const [first, second] = await (await storage.openConversation(info!.id)).list();
+    expect(second!.parts).toEqual(first!.parts);
+    expect(second!.metadata?.stickers).toEqual(first!.metadata?.stickers);
   });
 
   describe('停机后重启的空闲补做', () => {
@@ -1884,13 +1971,28 @@ describe('Telegram 前端（本地假 Bot API）', () => {
       expect(entries.find((e) => e.msg === 'telegram.caught_up')?.fields).toEqual({ opened: 0 });
     });
 
-    it('积压里只有相册：等相册攒齐、记录之后才补做，不按现在的时间多切一段（观察 G）', async () => {
+    it('积压里只有相册：等相册攒齐、记录之后才补做，不按现在的时间多切一段（观察 G）；上次没下载到的图也等到这时才接着试', async () => {
       const storage = await storageWithOldMessage();
+      const db = openTelegramDb(':memory:');
+      const image = {
+        kind: 'photo',
+        fileId: 'before',
+        mediaType: 'image/jpeg',
+        fallback: '',
+      } as const;
+      db.addLate({ chatId: String(group.id), messageId: '1' }, [
+        {
+          file: { kind: 'image', at: 0, image },
+          attempts: { failures: 1, firstFailedAt: Date.now(), nextAt: 0 },
+        },
+      ]);
       const model = replying('不该有摘要');
       const date = Math.floor(hoursAgo(5 - 10 / 60).getTime() / 1000);
-      const { app, entries } = await start(model, {
+      const { api, app, entries } = await start(model, {
         storage,
+        db,
         backlog: (api) => {
+          api.addFile('before', imageBytes('image/jpeg', 'before'));
           api.addFile('g1', imageBytes('image/jpeg', 'g1'));
           api.addFile('g2', imageBytes('image/jpeg', 'g2'));
           api.push(
@@ -1934,6 +2036,8 @@ describe('Telegram 前端（本地假 Bot API）', () => {
       expect(await segmentOf(storage)).toMatchObject({ startSeq: 1, startReason: 'first' });
       expect(entries.find((e) => e.msg === 'telegram.caught_up')?.fields).toEqual({ opened: 0 });
       expect(entries.map((e) => e.msg)).toContain('telegram.edit_missing');
+      await waitUntil(() => api.downloads.length === 3);
+      expect(api.downloads.at(-1)).toBe('files/before');
     }, 10_000);
 
     it('没有积压：启动后照常按现在的时间补做空闲切段', async () => {

@@ -222,6 +222,40 @@ describe('模型拒收图片时恢复', () => {
     expect(marks).toEqual([0, 0, 1, 1, 0]);
   });
 
+  it('过后补上的图不管在哪一条都可疑：补的时候后面已经有回复，那次没有发过它。换成占位，标记写上，之后的回复、压缩都正常', async () => {
+    const model = rejecting();
+    const { conversation, store } = setup({ model });
+    await conversation.append({ author: alice, text: '第一张', files: [fine] });
+    await conversation.append({
+      author: alice,
+      text: '[没下到]\n第二张',
+      files: [fine],
+      platformMessageId: '2',
+      missing: [{ at: 0, placeholder: '[没下到]', offset: 0 }],
+    });
+    await readAll(conversation.reply());
+    await conversation.fillImage({ platformMessageId: '2', at: 0, file: broken });
+    await conversation.append({ author: alice, text: '看到了吗' });
+
+    expect(errorsOf(await readAll(conversation.reply()))).toEqual([]);
+    expect(model.doStreamCalls).toHaveLength(3);
+    // 上一条回复之前就在的照常发，和补的那张在同一条里的也是
+    expect(shapeOf(model, 2).slice(0, 2)).toEqual([
+      expect.stringContaining('第一张|<图片 fine>|'),
+      expect.stringMatching(/第二张\|\[图片无法读取\]\|<图片 fine>\|<\/message>$/),
+    ]);
+    const marks = (await store.list()).map((m) => m.metadata?.unreadableFiles?.length ?? 0);
+    expect(marks).toEqual([0, 1, 0, 0, 0]);
+
+    await conversation.append({ author: alice, text: '再说一句' });
+    expect(errorsOf(await readAll(conversation.reply()))).toEqual([]);
+    expect(await conversation.compact({ by: alice })).toMatchObject({ result: 'compacted' });
+    await conversation.append({ author: alice, text: '压缩以后' });
+    expect(errorsOf(await readAll(conversation.reply()))).toEqual([]);
+    // 每次都是一个请求，没有再被拒收
+    expect(model.doStreamCalls).toHaveLength(6);
+  });
+
   it('被中止但有文字的助手回复也算上一条回复：它之前的图片不可疑', async () => {
     const model = rejecting();
     const { conversation, store } = setup({ model });

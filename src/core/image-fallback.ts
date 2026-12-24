@@ -25,7 +25,8 @@ export function isRejectedRequest(error: unknown): boolean {
 
 /**
  * 可疑图片：最后一条助手消息之后的用户消息里、还没被标记的 `luoli-file:` 图片，按消息 id 分组；
- * 没有助手消息时整段都算。读不到的文件、不是图片的地址不算（发给模型的是「[图片已丢失]」，见 inlineFiles）。
+ * 没有助手消息时整段都算。过后补上的（metadata 的 filledImages）不管在哪一条都算：后面的回复可能是补上之前的，
+ * 那次没有发过它。读不到的文件、不是图片的地址不算（发给模型的是「[图片已丢失]」，见 inlineFiles）。
  * 给了 sent（开着图片的描述时：这一次真的以原图发出去的图，按消息 id，见 caption-view.ts 的 describeImages）时只看
  * 它，不管在最后一条助手消息前后；描述是文字，不算。读不到的同样不算
  */
@@ -44,11 +45,13 @@ export async function suspectImages(
     return suspects;
   }
   const lastReply = history.findLastIndex((message) => message.role === 'assistant');
-  for (const message of history.slice(lastReply + 1)) {
+  for (const [index, message] of history.entries()) {
     if (message.role !== 'user') continue;
+    const filled = message.metadata?.filledImages ?? [];
     const urls: string[] = [];
     for (const part of message.parts) {
       if (part.type !== 'file' || imageMediaTypeOf(part.url) === undefined) continue;
+      if (index < lastReply && !filled.includes(part.url)) continue;
       if (message.metadata?.unreadableFiles?.includes(part.url)) continue;
       if (await readable(part.url)) urls.push(part.url);
     }

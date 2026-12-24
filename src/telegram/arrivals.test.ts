@@ -1,45 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import {
-  albumLimitMs,
-  createArrivals,
-  type ArrivalInfo,
-  type Clock,
-  type Departure,
-} from './arrivals.js';
-
-/** 假时钟：advance 拨过去，到点的计时依次调用（期间新排的、也到点了的照样调用） */
-function fakeClock() {
-  let now = 1_000_000;
-  let timers: Array<{ at: number; fn: () => void }> = [];
-  const clock: Clock = {
-    now: () => now,
-    later(fn, ms) {
-      const timer = { at: now + ms, fn };
-      timers.push(timer);
-      return () => {
-        timers = timers.filter((other) => other !== timer);
-      };
-    },
-  };
-  return {
-    clock,
-    advance(ms: number) {
-      const end = now + ms;
-      for (;;) {
-        const next = timers.filter((timer) => timer.at <= end).sort((a, b) => a.at - b.at)[0];
-        if (!next) break;
-        timers = timers.filter((timer) => timer !== next);
-        now = next.at;
-        next.fn();
-      }
-      now = end;
-    },
-    /** 还排着的计时 */
-    get timers() {
-      return timers.length;
-    },
-  };
-}
+import { albumLimitMs, createArrivals, type ArrivalInfo, type Departure } from './arrivals.js';
+import { fakeClock } from './test-kit.js';
 
 /** 等 promise 都跑完一轮 */
 const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -215,6 +176,28 @@ describe('谁的消息还在路上（heldFor）', () => {
     expect(arrivals.heldFor('a', ['11'])).toBe(1);
     time.advance(1);
     expect(arrivals.heldFor('a', ['11'])).toBeUndefined();
+  });
+});
+
+describe('正在处理的这条离上限还有多久（leftFor）', () => {
+  it('相册的每一条都从第一条收到算起；过了上限、不在账里的是 0', () => {
+    const { time, arrivals } = setup();
+    arrivals.receive('album', { chatId: 'a', messageId: 1, deferred: true }, 'p1');
+    time.advance(3_000);
+    arrivals.receive('album', { chatId: 'a', messageId: 2, deferred: true }, 'p2');
+    arrivals.receive('one', { chatId: 'a', messageId: 3 });
+    time.advance(1_000);
+
+    expect([1, 2, 3].map((id) => arrivals.leftFor('a', id))).toEqual([
+      limitMs - 4_000,
+      limitMs - 4_000,
+      limitMs - 1_000,
+    ]);
+    expect(arrivals.leftFor('a', 4)).toBe(0);
+    expect(arrivals.leftFor('b', 3)).toBe(0);
+    time.advance(limitMs);
+    expect(arrivals.leftFor('a', 1)).toBe(0);
+    expect(arrivals.leftFor('a', 3)).toBe(0);
   });
 });
 

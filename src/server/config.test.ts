@@ -117,6 +117,7 @@ describe('洛璃服务的配置', () => {
       workersDbPath: 'data/workers.db',
       workerFilesDir: 'data/worker-files',
       searchDbPath: 'data/search.db',
+      telegramDbPath: 'data/telegram.db',
     });
     expect(modelOf(result)).toEqual({
       baseURL: 'https://api.example.com/v1',
@@ -164,6 +165,18 @@ describe('洛璃服务的配置', () => {
     expect(pathOf({ LUOLI_DB: '/srv/luoli/luoli.db' })).toBe('/srv/luoli/search.db');
     expect(pathOf({ LUOLI_SEARCH_DB: '/tmp/search.db' })).toBe('/tmp/search.db');
     expect(pathOf({ LUOLI_SEARCH_DB: '' })).toBe('data/search.db');
+  });
+
+  it('LUOLI_TELEGRAM_DB：Telegram 前端的 telegram.db 的路径，默认在数据库所在目录下；空的按没设；没启动 Telegram 时启动项里不列', () => {
+    const pathOf = (env: Record<string, string>) => {
+      const result = parse(env);
+      return result.ok ? result.config.telegramDbPath : undefined;
+    };
+    expect(pathOf({ LUOLI_DB: '/srv/luoli/luoli.db' })).toBe('/srv/luoli/telegram.db');
+    expect(pathOf({ LUOLI_TELEGRAM_DB: '/tmp/telegram.db' })).toBe('/tmp/telegram.db');
+    expect(pathOf({ LUOLI_TELEGRAM_DB: '' })).toBe('data/telegram.db');
+    const off = parse({ LUOLI_TELEGRAM_DB: '/tmp/telegram.db' });
+    expect(off.ok && off.startup.map(({ name }) => name)).not.toContain('LUOLI_TELEGRAM_DB');
   });
 
   it('LUOLI_WEB_NAME：网页会话里发言人的名字，去掉首尾空白；没设或只有空白时取系统用户名', () => {
@@ -812,6 +825,7 @@ describe('启动时读设置文件', () => {
       { name: 'LUOLI_WORKERS_DB', value: join(dir, 'workers.db') },
       { name: 'LUOLI_LOCATION_DB', value: join(dir, 'location.db') },
       { name: 'LUOLI_SEARCH_DB', value: join(dir, 'search.db') },
+      { name: 'LUOLI_TELEGRAM_DB', value: join(dir, 'telegram.db') },
       { name: 'LUOLI_SETTINGS_FILE', value: join(dir, 'settings.json') },
     ]);
     expect(JSON.stringify(result.ok && result.startup)).not.toContain('ABC-def');

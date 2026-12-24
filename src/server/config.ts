@@ -106,6 +106,11 @@ export type ServerConfig = {
    * 所在目录下的 search.db。打不开时照常启动，这次运行没有索引
    */
   searchDbPath: string;
+  /**
+   * Telegram 前端的库（telegram.db）：没下载到、等着补的图片，存过的贴纸。LUOLI_TELEGRAM_DB，默认为数据库所在目录下的
+   * telegram.db。启动 Telegram 时才打开
+   */
+  telegramDbPath: string;
 };
 
 export type ParsedServerConfig =
@@ -294,6 +299,7 @@ export function parseServerConfig(
   const workersDbPath = workersDbPathOf(env);
   const locationDbPath = locationDbPathOf(env);
   const searchDbPath = env.LUOLI_SEARCH_DB || join(dirname(dbPath), 'search.db');
+  const telegramDbPath = env.LUOLI_TELEGRAM_DB || join(dirname(dbPath), 'telegram.db');
   const config: ServerConfig = {
     dbPath,
     filesDir,
@@ -314,6 +320,7 @@ export function parseServerConfig(
     workersDbPath,
     workerFilesDir: workerFilesDirOf(env),
     searchDbPath,
+    telegramDbPath,
   };
 
   const startup: StartupItem[] = [
@@ -336,6 +343,7 @@ export function parseServerConfig(
     { name: 'LUOLI_WORKERS_DB', value: resolve(workersDbPath) },
     ...(config.web ? [{ name: 'LUOLI_LOCATION_DB', value: resolve(locationDbPath) }] : []),
     { name: 'LUOLI_SEARCH_DB', value: resolve(searchDbPath) },
+    ...(telegram ? [{ name: 'LUOLI_TELEGRAM_DB', value: resolve(telegramDbPath) }] : []),
     { name: 'LUOLI_SETTINGS_FILE', value: resolve(settingsPath) },
   ];
 
@@ -365,6 +373,7 @@ export const startupItemNames: readonly string[] = [
   'LUOLI_WORKERS_DB',
   'LUOLI_LOCATION_DB',
   'LUOLI_SEARCH_DB',
+  'LUOLI_TELEGRAM_DB',
   'LUOLI_SETTINGS_FILE',
 ];
 

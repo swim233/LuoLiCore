@@ -79,6 +79,9 @@ export type RequestKind =
 
 export type TelegramTransport = ReturnType<typeof createTelegramTransport>;
 
+/** GET 的结果：状态码，成功时是响应体，太大时没有 */
+type Fetched = { status: number; data?: Buffer; tooLarge?: true };
+
 /** 交请求体时一次交出去多少字节（上传时进展的粒度） */
 const sliceBytes = 64 * 1024;
 
@@ -87,7 +90,7 @@ const sliceBytes = 64 * 1024;
  * - post：POST 一个请求、读完响应（状态码和文字）。时限照种类：长轮询等响应头 waitSeconds 秒加 pollGraceMs；
  *   确认的那次拉取从头到尾 confirmMs，启动时的两个从头到尾 startMs；别的等响应头、读响应体各 requestMs；上传见
  *   upload。超时、出错时 undici 销毁那条连接，下一个请求用新的连接；
- * - get：GET 一个地址（下载收到的文件），整个最多 requestMs，响应体最多读 maxBytes；
+ * - get：GET 一个地址（下载收到的文件），整个最多 requestMs，可以更早中止，响应体最多读 maxBytes；
  * - close：关掉连接池（进行中的请求以出错结束）。
  * post、get 读完响应以后让出一轮（nextTurn）再返回：响应刚收完时那条连接还被算作忙着，马上发下一个请求（取完文件信息
  * 就下载）会另建一条。
@@ -208,16 +211,15 @@ export function createTelegramTransport(timeouts: Partial<TelegramTimeouts> = {}
     }
   }
 
-  /** GET 一个地址：状态码和响应体（超过 maxBytes 时 tooLarge，不再读）；整个最多 requestMs */
-  async function get(
-    url: string,
-    maxBytes: number,
-  ): Promise<{ status: number; data?: Buffer; tooLarge?: true }> {
-    const response = await request(url, {
-      dispatcher: agent,
-      method: 'GET',
-      signal: AbortSignal.timeout(limits.requestMs),
-    });
+  /** GET 一个地址：状态码和响应体（超过 maxBytes 时 tooLarge，不再读）；整个最多 requestMs，signal 可以更早中止 */
+  function get(url: string, maxBytes: number, signal?: AbortSignal): Promise<Fetched> {
+    const deadline = AbortSignal.timeout(limits.requestMs);
+    const ending = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    return untilAborted(fetchFile(url, maxBytes, ending), ending);
+  }
+
+  async function fetchFile(url: string, maxBytes: number, signal: AbortSignal): Promise<Fetched> {
+    const response = await request(url, { dispatcher: agent, method: 'GET', signal });
     if (response.statusCode < 200 || response.statusCode >= 300) {
       await response.body.dump();
       return { status: response.statusCode };
@@ -260,7 +262,7 @@ export function createTelegramTransport(timeouts: Partial<TelegramTimeouts> = {}
  * 等 task，signal 一中止就以它的原因结束，不管 task。undici 在建立连接期间不理会中止，要等连接建好或者建不成
  * （connectMs）才结束
  */
-function untilAborted<T>(task: Promise<T>, signal: AbortSignal): Promise<T> {
+export function untilAborted<T>(task: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => reject(signal.reason);
     if (signal.aborted) onAbort();

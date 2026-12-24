@@ -82,6 +82,9 @@ export type CallFailure =
 /** 一次 getUpdates 出的毛病：过这么久（毫秒）才回应（slow），或者过这么久断开、不回应（drop） */
 export type PollFault = { kind: 'slow' | 'drop'; ms: number };
 
+/** 下载文件出的毛病：回这个状态码，断开连接（drop），不回应也不断开（hang） */
+export type DownloadFault = number | 'drop' | 'hang';
+
 /** getChat 的 photo（ChatPhoto） */
 type ChatPhotoIds = {
   small_file_id: string;
@@ -135,6 +138,8 @@ export async function startFakeTelegram() {
   // 可下载的文件：file_id → 内容；在 failingFiles 里的下载时返回 500
   const files = new Map<string, Uint8Array>();
   const failingFiles = new Set<string>();
+  // 下载依次这样失败，按 file_id；空了就照上面的
+  const downloadFaults = new Map<string, DownloadFault[]>();
   // 下载要等这么久才回应（毫秒），按 file_id
   const fileDelays = new Map<string, number>();
   // 下载等它放行才回应，按 file_id；关闭时都放行
@@ -492,6 +497,10 @@ export async function startFakeTelegram() {
     await fileHolds.get(fileId)?.gate;
     const delay = fileDelays.get(fileId);
     if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    const fault = downloadFaults.get(fileId)?.shift();
+    if (fault === 'hang') return;
+    if (fault === 'drop') return void response.destroy();
+    if (fault !== undefined) return void response.writeHead(fault).end();
     const data = files.get(fileId);
     if (!data || failingFiles.has(fileId)) {
       response.writeHead(data ? 500 : 404);
@@ -591,12 +600,19 @@ export async function startFakeTelegram() {
     deleteMessage(chatId: number, messageId: number) {
       existing.get(String(chatId))?.delete(messageId);
     },
+    /** 之后下载这个文件依次这样失败（getFile 照样成功；getFile 的失败用 failCalls） */
+    failDownloads(fileId: string, ...faults: DownloadFault[]) {
+      downloadFaults.set(fileId, [...(downloadFaults.get(fileId) ?? []), ...faults]);
+    },
     /**
-     * 登记一个可下载的文件；failing 时 getFile 成功、下载返回 500；delayMs 时下载要等这么久才回应
+     * 登记一个可下载的文件；failing 时 getFile 成功、下载返回 500。再登记一次就好了，failDownloads 安排的也不算了；
+     * delayMs 时下载要等这么久才回应
      */
     addFile(fileId: string, data: Uint8Array, { failing = false, delayMs = 0 } = {}) {
       files.set(fileId, data);
+      downloadFaults.delete(fileId);
       if (failing) failingFiles.add(fileId);
+      else failingFiles.delete(fileId);
       if (delayMs) fileDelays.set(fileId, delayMs);
     },
     /**

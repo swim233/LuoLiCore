@@ -23,6 +23,7 @@ import { createArrivals, type Arrivals, type InFlight } from './arrivals.js';
 import { createTelegramBot, type ChatTarget, type RoundNotice } from './bot.js';
 import { imageBytes, plainParts, richParts } from './fake-api.js';
 import type { MessageEntity } from './footer.js';
+import type { DownloadTiming } from './images.js';
 import type { TelegramRaw } from './message.js';
 import type { ReceivedRichText, RichBlock } from './rich-received.js';
 import { RichMessageError, type InputRichMessage } from './rich.js';
@@ -131,7 +132,7 @@ function setup({
   wait = { idleMs: 5, maxMs: 50 },
   albums = [],
   stuckDownloads = [],
-  downloadLimitMs,
+  downloadTiming,
   tools = [],
   sendDelayMs = 0,
   users = [],
@@ -156,8 +157,8 @@ function setup({
   albums?: TelegramRaw[][];
   /** 这些下载卡住（2 秒后才下完） */
   stuckDownloads?: string[];
-  /** 一张图片的下载最多等多久（毫秒）；不给时用默认的 */
-  downloadLimitMs?: number;
+  /** 下载图片时怎么试；不给时用默认的 */
+  downloadTiming?: Partial<DownloadTiming>;
   tools?: InstalledTool[];
   /** 每次发送要等这么久才发出（像真的网络请求） */
   sendDelayMs?: number;
@@ -251,7 +252,9 @@ function setup({
       if (stuckDownloads.includes(fileId)) await sleep(2000);
       return imageBytes('image/jpeg', fileId);
     },
-    ...(downloadLimitMs !== undefined ? { downloadLimitMs } : {}),
+    ...(downloadTiming ? { downloadTiming } : {}),
+    // 后台补图见 late-images.test.ts
+    lateImages: { add: () => {}, stored: async () => undefined, rememberSticker: () => {} },
     albumOf: (raw) =>
       albums.find((album) => album.some((item) => item.message_id === raw.message_id)) ?? [raw],
     logger,
@@ -1283,7 +1286,7 @@ describe('非文字消息', () => {
     const { bot, storage, entries } = setup({
       model: replying(),
       stuckDownloads: ['stuck'],
-      downloadLimitMs: 100,
+      downloadTiming: { receiveMs: 100 },
     });
     const started = Date.now();
 
@@ -1297,7 +1300,15 @@ describe('非文字消息', () => {
       {
         level: 'warn',
         msg: 'telegram.download_failed',
-        fields: { conversationId: expect.any(String), kind: 'photo', size: 64, timedOut: true },
+        fields: {
+          conversationId: expect.any(String),
+          kind: 'photo',
+          size: 64,
+          timedOut: true,
+          reason: 'timeout',
+          attempts: 1,
+          retrying: true,
+        },
       },
     ]);
   });

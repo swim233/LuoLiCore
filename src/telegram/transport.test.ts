@@ -252,6 +252,12 @@ describe('普通的请求', () => {
         await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
         expect(Date.now() - started).toBeLessThan(2000);
       }
+      // 下载同样
+      const started = Date.now();
+      await expect(client.get(url, 100, AbortSignal.timeout(50))).rejects.toMatchObject({
+        name: 'TimeoutError',
+      });
+      expect(Date.now() - started).toBeLessThan(2000);
     }
   });
 });

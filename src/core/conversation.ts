@@ -42,6 +42,7 @@ import {
   type FileStore,
   type NewFile,
 } from './files.js';
+import { fillImage, fillStickerMotion, type StoredImage } from './fill.js';
 import {
   isRejectedRequest,
   suspectImages,
@@ -61,16 +62,15 @@ import {
   type ToolLoop,
 } from './model-call.js';
 import type {
-  AlbumImage,
   Author,
   ConversationEvent,
   ForwardOrigin,
   Message,
   MessageChunk,
   MessageMetadata,
+  MissingImage,
   ReplyImage,
   ReplyTarget,
-  StickerMark,
   Trigger,
   Usage,
 } from './message.js';
@@ -128,6 +128,19 @@ export type Conversation = {
    * metadata 的 event 带类型与任务 id（给了编号时连同编号），只有文字；写入前的空闲检查同上
    */
   append(input: AppendInput | EventInput): Promise<Message>;
+  /**
+   * 补上一张记下消息时没拿到的图（append 的 missing 里的第 at 张），结果和当时就拿到了一样（见 fill.ts）。给 text 时
+   * 没有图可放，只把占位换成它。不产生回复，不算编辑（不写 editedAt），也不算会话有了新动静。
+   * 消息不在了、不缺这一张时返回 undefined，什么都不改
+   */
+  fillImage(
+    fill: { platformMessageId: string; at: number } & ({ file: AppendFile } | { text: string }),
+  ): Promise<Message | undefined>;
+  /** 补上一张贴纸的原文件。消息不在了、贴纸已经有原文件时返回 undefined */
+  fillStickerMotion(fill: {
+    platformMessageId: string;
+    motion: NewFile;
+  }): Promise<Message | undefined>;
   /**
    * 根据当前历史生成回复。错误以 error chunk 出现在流中，不会抛出；
    * 每次重试前流中出现一个 transient 的 `data-retry` 段；流中途重新生成时随后还有
@@ -214,6 +227,8 @@ export type AppendInput = {
    * 存进 metadata 的 stickers
    */
   files?: AppendFile[];
+  /** 平台没拿到、过后可能用 fillImage 补上的图：text 里有它们的占位，files 里没有它们。存进 metadata */
+  missing?: readonly MissingImage[];
   /** 消息发出的时间（ISO），平台给出时用它；默认为写入时间 */
   createdAt?: string;
   /** 平台里的消息 id，存进 metadata 与 platform_message_id 列 */
@@ -1460,56 +1475,49 @@ export function createConversation({
   }
 
   /**
-   * 一条用户消息。先存文件，再写消息：消息里的地址总能找到文件。已经存好的直接用它的地址。回复了某条消息时记下
-   * 被回复的图（见 repliedImages）
+   * 用户消息附带的一张图存进文件存储（已经存好的直接用它的地址），给出写进消息里的样子。只收图片：文件存储也收别的类型，
+   * 用户消息里的文件只能是图片，不是时报错，说明同文件存储
+   */
+  async function storeImage(file: AppendFile): Promise<StoredImage> {
+    if (!('url' in file)) assertImage(file);
+    const url = 'url' in file ? file.url : await fileStore.save(file);
+    const emoji = stickerEmoji(file);
+    const motion = file.sticker?.motion && (await storeMotion(file.sticker.motion));
+    return {
+      part: { type: 'file', mediaType: file.mediaType, url },
+      // 平台标明的贴纸：按地址记下，连同贴纸自带的 emoji、原文件的地址
+      ...(emoji === undefined
+        ? {}
+        : { sticker: { url, ...(emoji ? { emoji } : {}), ...(motion ? { motion } : {}) } }),
+      ...(typeof file.platformMessageId === 'string'
+        ? { album: { url, platformMessageId: file.platformMessageId } }
+        : {}),
+    };
+  }
+
+  /** 动态、视频贴纸的原文件存进文件存储，给出地址。只有这两种类型，不是时报错 */
+  async function storeMotion(motion: NewFile): Promise<string> {
+    if (!isStickerMotion(motion)) throw new Error(`不是贴纸的原文件：${motion.mediaType}`);
+    return fileStore.save(motion);
+  }
+
+  /**
+   * 一条用户消息。先存文件，再写消息：消息里的地址总能找到文件。回复了某条消息时记下被回复的图（见 repliedImages）
    */
   async function userMessage({
     author,
     text,
     files = [],
+    missing = [],
     createdAt,
     platformMessageId,
     forward,
     replyTo,
     downloadReplied,
   }: AppendInput): Promise<Message> {
-    // 只收图片：文件存储也收别的类型，用户消息里的文件照旧只能是图片（不是时报错，说明同文件存储）
-    const urls = await Promise.all(
-      files.map((file) => {
-        if ('url' in file) return file.url;
-        assertImage(file);
-        return fileStore.save(file);
-      }),
-    );
-    // 动态、视频贴纸的原文件：只有这两种类型，不是时同样报错
-    const motions = await Promise.all(
-      files.map(({ sticker }) => {
-        if (!sticker?.motion) return undefined;
-        if (!isStickerMotion(sticker.motion)) {
-          throw new Error(`不是贴纸的原文件：${sticker.motion.mediaType}`);
-        }
-        return fileStore.save(sticker.motion);
-      }),
-    );
-    // 平台标明的贴纸：按地址记下，连同贴纸自带的 emoji、原文件的地址
-    const stickers = files.flatMap((file, index): StickerMark[] => {
-      const emoji = stickerEmoji(file);
-      if (emoji === undefined) return [];
-      const motion = motions[index];
-      return [
-        {
-          url: urls[index]!,
-          ...(emoji ? { emoji } : {}),
-          ...(motion === undefined ? {} : { motion }),
-        },
-      ];
-    });
-    // 相册：每张图来自哪一条平台消息
-    const albumImages = files.flatMap((file, index): AlbumImage[] =>
-      typeof file.platformMessageId === 'string'
-        ? [{ url: urls[index]!, platformMessageId: file.platformMessageId }]
-        : [],
-    );
+    const images = await Promise.all(files.map(storeImage));
+    const stickers = images.flatMap(({ sticker }) => sticker ?? []);
+    const albumImages = images.flatMap(({ album }) => album ?? []);
     const replyImages = replyTo && (await repliedImages(replyTo, downloadReplied));
     return {
       id: generateId(),
@@ -1529,15 +1537,12 @@ export function createConversation({
             }),
         ...(stickers.length > 0 ? { stickers } : {}),
         ...(albumImages.length > 0 ? { albumImages } : {}),
+        ...(missing.length > 0 ? { missingImages: [...missing] } : {}),
       },
       parts: [
         // 有图片时文字可以省略；只有文字时照旧（空文字也写一个 text part）
         ...(text || files.length === 0 ? [{ type: 'text' as const, text: text ?? '' }] : []),
-        ...files.map((file, index) => ({
-          type: 'file' as const,
-          mediaType: file.mediaType,
-          url: urls[index]!,
-        })),
+        ...images.map(({ part }) => part),
       ],
     };
   }
@@ -1580,6 +1585,25 @@ export function createConversation({
         if (images.length > 0) captions.request(images, captionTarget);
       }
       return message;
+    },
+
+    async fillImage({ platformMessageId, at, ...found }) {
+      if ('text' in found) return fillImage(store, { platformMessageId, at, text: found.text });
+      const image = await storeImage(found.file);
+      const filled = await fillImage(store, { platformMessageId, at, image });
+      if (!filled || !captions) return filled;
+      // 照规矩写描述；之后的回复看不到这条了（进了摘要、清空了）就不写
+      const stored = await store.entry(filled.id);
+      const { startSeq } = await store.currentSegment();
+      if (stored && stored.seq >= startSeq) {
+        const images = captionImagesOf(filled).filter(({ url }) => url === image.part.url);
+        captions.request(images, captionTarget);
+      }
+      return filled;
+    },
+
+    async fillStickerMotion({ platformMessageId, motion }) {
+      return fillStickerMotion(store, { platformMessageId, motion: await storeMotion(motion) });
     },
 
     reply({

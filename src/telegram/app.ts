@@ -1,8 +1,8 @@
 import { createMemoryState } from '@chat-adapter/state-memory';
 import { Chat, type StateAdapter } from 'chat';
-import { createRedactor, type Logger, type Storage } from '../core/index.js';
+import { createRedactor, type FileStore, type Logger, type Storage } from '../core/index.js';
 import { LuoliTelegramAdapter, sdkLogger } from './adapter.js';
-import { albumLimitMs, arrivalLimitMs, createArrivals } from './arrivals.js';
+import { albumLimitMs, arrivalLimitMs, createArrivals, type Clock } from './arrivals.js';
 import type { AvatarHookup, AvatarReport } from './avatars.js';
 import {
   createTelegramBot,
@@ -14,9 +14,12 @@ import {
 import type { TelegramConfig } from './config.js';
 import { contactEvents, type ContactReport } from './contacts.js';
 import { fileRequest } from './files.js';
+import type { DownloadHealth, DownloadTiming } from './images.js';
+import { createLateImages } from './late-images.js';
 import { createCommandMenus, type MenuPluginCommand, type MenuTiming } from './menu.js';
 import type { TelegramRaw } from './message.js';
 import { untilConnected, type StartRetry } from './start.js';
+import { openTelegramDb, type TelegramDb } from './telegram-db.js';
 import { createTelegramTransport, type TelegramTimeouts } from './transport.js';
 
 /** 和 Telegram 的连接（洛璃服务的状态里用） */
@@ -41,6 +44,8 @@ export async function startTelegram({
   config,
   open,
   storage,
+  db = openTelegramDb(':memory:'),
+  fileStore,
   logger,
   pollTimeoutSeconds = 30,
   typingIntervalMs,
@@ -50,6 +55,8 @@ export async function startTelegram({
   onConnectionChange,
   arrivalLimit = arrivalLimitMs,
   albumLimit = albumLimitMs,
+  downloadTiming,
+  lateClock,
   timeouts,
   avatars,
   contacts,
@@ -64,6 +71,10 @@ export async function startTelegram({
   open: OpenConversation;
   /** 找会话、建会话、改标题、编辑消息用 */
   storage: Storage;
+  /** 没下载到、等着补的图和存过的贴纸（见 telegram-db.ts），默认放内存。停下以后由调用方关掉 */
+  db?: TelegramDb;
+  /** 取存过的贴纸；没有时每次都下载 */
+  fileStore?: Pick<FileStore, 'read'>;
   logger: Logger;
   /** getUpdates 的长轮询时长（秒）；测试里调小 */
   pollTimeoutSeconds?: number;
@@ -80,6 +91,10 @@ export async function startTelegram({
   arrivalLimit?: number;
   /** 相册最多等多久来确认收齐了（毫秒，见 arrivals.ts）；测试里调小 */
   albumLimit?: number;
+  /** 下载图片时怎么试，没给的照默认（见 images.ts）；测试里调小 */
+  downloadTiming?: Partial<DownloadTiming>;
+  /** 后台补图用的时钟；测试里换成假的 */
+  lateClock?: Clock;
   /** 到 Telegram 的各种请求的时限（见 transport.ts），没给的照默认；测试里调小 */
   timeouts?: Partial<TelegramTimeouts>;
   /**
@@ -145,7 +160,26 @@ export async function startTelegram({
       },
     },
   );
-  adapter.onConnectionChange = onConnectionChange && (() => onConnectionChange());
+  // 记下消息时没下载到的图，在后台接着试
+  const download = (fileId: string, signal: AbortSignal) => adapter.download(fileId, signal);
+  const downloadHealth: DownloadHealth = {};
+  const lateImages = createLateImages({
+    db,
+    storage,
+    ...(fileStore ? { fileStore } : {}),
+    open,
+    download,
+    health: downloadHealth,
+    settings: config.settings,
+    connected: () => adapter.connected,
+    logger,
+    ...(lateClock ? { clock: lateClock } : {}),
+    ...(downloadTiming ? { timing: downloadTiming } : {}),
+  });
+  adapter.onConnectionChange = () => {
+    lateImages.connectionChanged();
+    onConnectionChange?.();
+  };
   adapter.onUpdates =
     contacts &&
     ((updates) =>
@@ -199,7 +233,10 @@ export async function startTelegram({
           ? adapter.startTyping(threadId(target))
           : adapter.chatAction(threadId(target), action),
     },
-    download: (fileId) => adapter.download(fileId),
+    download,
+    downloadHealth,
+    ...(downloadTiming ? { downloadTiming } : {}),
+    lateImages,
     albumOf: (raw) => adapter.takeAlbum(raw),
     inFlight: arrivals,
     logger,
@@ -265,7 +302,9 @@ export async function startTelegram({
         { error: error instanceof Error ? error.message : String(error) },
         'telegram.catch_up_failed',
       );
-    });
+    })
+    // 不和积压、打开会话争
+    .then(() => lateImages.start());
 
   return {
     bot,
@@ -287,7 +326,7 @@ export async function startTelegram({
     },
     async stop(): Promise<void> {
       unwatch?.();
-      await menus.stop();
+      await Promise.all([menus.stop(), lateImages.stop()]);
       await chat.shutdown();
       await bot.close();
       // 回复都收尾了：关掉连接池（还在路上的以出错结束）

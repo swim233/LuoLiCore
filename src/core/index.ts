@@ -74,6 +74,7 @@ export type {
   MessageChunk,
   MessageData,
   MessageMetadata,
+  MissingImage,
   ReplyImage,
   ReplyLink,
   ReplyTarget,

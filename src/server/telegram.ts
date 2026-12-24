@@ -61,7 +61,13 @@ export async function startTelegramFrontend({
   commands?: Pick<PluginCommands, 'has' | 'run' | 'list'>;
 } & Pick<
   Parameters<typeof startTelegram>[0],
-  'pollTimeoutSeconds' | 'typingIntervalMs' | 'state' | 'signal' | 'onStartRetry'
+  | 'pollTimeoutSeconds'
+  | 'typingIntervalMs'
+  | 'state'
+  | 'db'
+  | 'fileStore'
+  | 'signal'
+  | 'onStartRetry'
 >) {
   let started = false;
   const announce = () => events?.broadcast('status', status.status());

@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { TelegramChat, TelegramUpdate, TelegramUser } from '@chat-adapter/telegram';
 import { silentLogger } from '../core/index.js';
-import { LuoliTelegramAdapter, sdkLogger } from './adapter.js';
+import { downloadFailure, LuoliTelegramAdapter, sdkLogger } from './adapter.js';
+import { startFakeTelegram } from './fake-api.js';
 import type { TelegramRaw } from './message.js';
-import type { RequestKind, TelegramTransport } from './transport.js';
+import { createTelegramTransport, type RequestKind, type TelegramTransport } from './transport.js';
 
 const group: TelegramChat = { id: -1001, type: 'supergroup', title: '读书会' };
 const alice: TelegramUser = { id: 11, is_bot: false, first_name: 'Alice' };
@@ -139,6 +140,61 @@ describe('拉取更新：等多久、时限', () => {
     expect(await pull([], aborted)).toEqual([1, 'confirm']);
     expect(await pull([], aborted)).toEqual([30, 'poll', 'AbortError']);
     expect(instance.connected).toBe(true);
+  });
+});
+
+describe('下载收到的文件', () => {
+  it('怎么失败的：Telegram 说取不了的不用再试；429 带上要等多久；连不上、网关和取文件那一步的失败都能再试', async () => {
+    const api = await startFakeTelegram();
+    const create = (get?: TelegramTransport['get']) => {
+      const transport = createTelegramTransport();
+      return new LuoliTelegramAdapter(
+        {
+          botToken: '424242:FAKE-token_for_tests',
+          apiUrl: api.url,
+          mode: 'polling',
+          allowedUserIds: [],
+          logger: sdkLogger(silentLogger),
+        },
+        { transport: get ? { ...transport, get } : transport },
+      );
+    };
+    const failed = (instance = create(), signal?: AbortSignal) =>
+      instance.download('f', signal).then(() => undefined, downloadFailure);
+    try {
+      api.addFile('f', new Uint8Array([1, 2, 3]));
+      expect(await create().download('f')).toEqual(new Uint8Array([1, 2, 3]));
+
+      const refused = [400, 401, 403, 404].map((status) => ({ status, description: '不行' }));
+      api.failCalls('getFile', ...refused);
+      for (const { status } of refused) {
+        expect(await failed()).toEqual({ reason: 'status', status, retry: false });
+      }
+      api.failCalls('getFile', { status: 429, description: 'Too Many Requests', retryAfter: 7 });
+      expect(await failed()).toEqual({
+        reason: 'status',
+        status: 429,
+        retry: true,
+        retryAfterMs: 7000,
+      });
+      api.failCalls('getFile', { status: 500, description: 'Internal Server Error' });
+      expect(await failed()).toEqual({ reason: 'status', status: 500, retry: true });
+
+      // 地址会过期：取文件时的 404 再试一次，重新取地址
+      api.failDownloads('f', 404, 502, 'drop', 'hang');
+      expect(await failed()).toEqual({ reason: 'status', status: 404, retry: true });
+      expect(await failed()).toEqual({ reason: 'status', status: 502, retry: true });
+      expect(await failed()).toEqual({ reason: 'network', retry: true });
+      const started = Date.now();
+      expect(await failed(create(), AbortSignal.timeout(50))).toBeDefined();
+      expect(Date.now() - started).toBeLessThan(2000);
+
+      const huge = create(async () => ({ status: 200, tooLarge: true }));
+      expect(await failed(huge)).toEqual({ reason: 'too-large', retry: false });
+    } finally {
+      await api.close();
+    }
+    expect(await failed()).toEqual({ reason: 'network', retry: true });
   });
 });
 

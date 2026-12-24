@@ -1,17 +1,15 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { TelegramChat, TelegramUser } from '@chat-adapter/telegram';
 import {
   editedText,
   editedWithoutImages,
   maxImageDocumentBytes,
-  maxMotionBytes,
   toAppendInput,
-  type ImageRef,
-  type MotionFailure,
 } from './content.js';
 import type { NewFile } from '../core/index.js';
 import { imageBytes, tagOf } from './fake-api.js';
 import { plainWithFooter, usageFooter } from './footer.js';
+import { maxMotionBytes, type FailureReport, type ImageRef, type MotionFailure } from './images.js';
 import { markdownBlocks } from './markdown.js';
 import type { TelegramRaw } from './message.js';
 import { duration } from './placeholder.js';
@@ -43,7 +41,8 @@ const photo = (id: string, width: number, height: number) => ({
 /**
  * 假下载：内容是 types 里这个 file_id 的类型（默认 jpeg）的图片，带着 file_id；
  * failing 里的下载失败；delays 里的要等这么久（毫秒）。active.max 是最多同时有几个在下载；
- * timedOut 是报告失败时标了过了时限的 file_id。limitMs 是下载的时限，不给时用默认的
+ * timedOut 是报告失败时原因是过了时限的 file_id。limitMs 是下载的时限，不给时用默认的。失败了不再试（重试见
+ * images.test.ts）
  */
 function downloader({
   failing = [],
@@ -70,7 +69,7 @@ function downloader({
     motionFailures,
     active,
     options: {
-      ...(limitMs !== undefined ? { downloadLimitMs: limitMs } : {}),
+      timing: { waitMs: 60_000, ...(limitMs !== undefined ? { receiveMs: limitMs } : {}) },
       download: async (fileId: string) => {
         downloads.push(fileId);
         active.now += 1;
@@ -85,9 +84,9 @@ function downloader({
         const type = types[fileId] ?? 'image/jpeg';
         return typeof type === 'string' ? imageBytes(type, fileId) : type;
       },
-      onDownloadFailed: (image: ImageRef, failure: { timedOut: boolean }) => {
+      onDownloadFailed: (image: ImageRef, failure: FailureReport) => {
         failures.push(image);
-        if (failure.timedOut) timedOut.push(image.fileId);
+        if (failure.reason === 'timeout') timedOut.push(image.fileId);
       },
       onImageRejected: (image: ImageRef, bytes: number) => rejected.push({ image, bytes }),
       onMotionFailed: (failure: MotionFailure) => motionFailures.push(failure),
@@ -107,11 +106,6 @@ async function convert(
     }
   );
 }
-
-// 用了假时钟的测试（下载的时限）出错、超时时也换回真时钟，不影响后面的
-afterEach(() => {
-  vi.useRealTimers();
-});
 
 describe('Telegram 消息转成核心的输入', () => {
   it('文字消息：发言人 id 与显示名、Telegram 的发送时间、消息 id', async () => {
@@ -230,8 +224,8 @@ describe('Telegram 消息转成核心的输入', () => {
     expect(loader.motionFailures).toEqual([
       { reason: 'too-large', size: maxMotionBytes + 1 },
       { reason: 'too-large', size: maxMotionBytes + 1 },
-      { reason: 'download', size: 9 },
-      { reason: 'timeout', size: 9 },
+      { reason: 'network', attempts: 1, retrying: true, size: 9 },
+      { reason: 'timeout', attempts: 1, retrying: true, size: 9 },
       { reason: 'mismatch', size: imageBytes('video/webm', 'webm').length },
     ]);
     // 图片的两种报告是缩略图的，这里都没有
@@ -632,18 +626,6 @@ describe('Telegram 消息转成核心的输入', () => {
     expect(input?.text).toBe('[图片下载失败]\n[图片下载失败]\n四张');
     expect(input?.files.map((file) => tagOf(file.data))).toEqual(['slow1', 'slow2']);
     expect(failures.map((image) => image.fileId)).toEqual(['broken', 'stuck']);
-    expect(timedOut).toEqual(['stuck']);
-  });
-
-  it('下载的时限默认是 30 秒', async () => {
-    // 换回真时钟在 afterEach 里：这条等到超时也照样换回，不漏到下一条
-    vi.useFakeTimers();
-    const { options, timedOut } = downloader({ delays: { stuck: 60_000 } });
-    const converting = toAppendInput([message({ photo: [photo('stuck', 8, 8)] })], options);
-    await vi.advanceTimersByTimeAsync(29_999);
-    expect(timedOut).toEqual([]);
-    await vi.advanceTimersByTimeAsync(1);
-    expect((await converting)?.text).toBe('[图片下载失败]');
     expect(timedOut).toEqual(['stuck']);
   });
 

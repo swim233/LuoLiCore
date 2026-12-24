@@ -73,6 +73,7 @@ describe('备份', () => {
     // 别的不拷
     liveDatabase(join(data, 'requests.db'), 'requests');
     liveDatabase(join(data, 'search.db'), 'search');
+    liveDatabase(join(data, 'telegram.db'), 'telegram');
     mkdirSync(join(data, 'files'));
     writeFileSync(join(data, 'cli-token'), 'token');
 
