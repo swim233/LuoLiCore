@@ -1,8 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import type { Api } from './api';
 import { bus } from './bus';
 import { db } from './db';
 import { nowModel } from './nowModel';
 import { status } from './status';
+import { bindApi } from './sync';
+import { tick } from './test-kit';
 import type { Conversation, MsgRow } from './types';
 
 /* 「此刻」的会话：被拿掉（别的会话回复结束时清理）的会话，已有的行留着，同一个会话再回复时接着往下写 */
@@ -161,6 +164,31 @@ describe('nowModel：结束后被拿掉的会话保留已有的行', () => {
     const lines = nowModel.get('a')!.lines;
     expect(lines).toHaveLength(140);
     expect(lines.at(-1)!.kind).toBe('stats');
+  });
+});
+
+describe('nowModel：流到一半重新生成', () => {
+  beforeEach(() => nowModel.reset());
+
+  it('只作废这一次回复里作废了的行：以前几次回复的思考、工具、文字行都留着', () => {
+    /** 一次回复的前三段：想一想、调一个工具、说一句 */
+    const three = (replyId: string, text: string) => {
+      bus.emit('reply:think', { convId: 'a', replyId, part: 0 });
+      bus.emit('reply:thinkEnd', { convId: 'a', replyId, sec: 1, text: text + '的思考' });
+      bus.emit('tool:start', { convId: 'a', replyId, callId: replyId, name: 'fetch', part: 1 });
+      bus.emit('tool:end', { convId: 'a', replyId, callId: replyId, ok: true, ms: 5 });
+      bus.emit('reply:delta', { convId: 'a', replyId, text, part: 2 });
+    };
+    bus.emit('reply:start', { convId: 'a', replyId: 'r1' });
+    three('r1', '第一次');
+    bus.emit('reply:end', { convId: 'a', replyId: 'r1', ms: 100, usage: {} });
+    const first = texts('a');
+    bus.emit('reply:start', { convId: 'a', replyId: 'r2' });
+    three('r2', '第二次');
+    bus.emit('reply:reset', { convId: 'a', replyId: 'r2', keep: 1 });
+    expect(texts('a')).toEqual([...first, '第二次的思考']);
+    bus.emit('reply:reset', { convId: 'a', replyId: 'r2', keep: 0 });
+    expect(texts('a')).toEqual(first);
   });
 });
 
@@ -341,5 +369,218 @@ describe('nowModel：这次回复的步数、结果、用量（「此刻」全�
     const ids = nowModel.all().map((s) => s.convId);
     expect(ids.sort()).toEqual(['a', 'b', 'c']);
     expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+describe('nowModel：重连以后按现场和服务里的消息对一遍', () => {
+  /** 服务那边各会话的消息 */
+  let server: Record<string, MsgRow[]>;
+  /** 攒着的回应：调一下才回来，带的是发请求那一刻的内容 */
+  let held: Array<() => void> | null;
+  let failing = false;
+  beforeEach(() => {
+    db.reset();
+    nowModel.reset();
+    server = {};
+    held = null;
+    failing = false;
+    bindApi({
+      messages: (id: string, { limit }: { limit: number }) => {
+        if (failing) return Promise.reject(new Error('断了'));
+        const messages = (server[id] ?? []).slice(-limit);
+        const page = { messages, hasMore: (server[id] ?? []).length > messages.length };
+        if (!held) return Promise.resolve(page);
+        return new Promise((ok) => held!.push(() => ok(page)));
+      },
+    } as unknown as Api);
+  });
+
+  /** 服务里的一条消息（不推事件）；洛璃的回复给回复 id */
+  const stored = (convId: string, text: string, replyId?: string) => {
+    const list = (server[convId] ??= []);
+    const id = replyId ?? `${convId}-${list.length + 1}`;
+    const role = replyId ? 'assistant' : 'user';
+    const row = {
+      seq: list.length + 1,
+      id,
+      role,
+      createdAt: new Date().toISOString(),
+      message: {
+        id,
+        role,
+        parts: [{ type: 'text', text }],
+        metadata: role === 'user' ? { author: { id: '1001', name: '小明' } } : {},
+      },
+      tools: {},
+      images: {},
+    } as unknown as MsgRow;
+    list.push(row);
+    return row;
+  };
+  /** 页面看着这个会话问了一句、回了一次，回复写进了历史 */
+  const answered = async (convId: string) => {
+    stored(convId, '提问');
+    reply(convId, '回答一');
+    stored(convId, '回答一', `r-${convId}-回答一`);
+    await tick();
+  };
+  const reconnect = async () => {
+    nowModel.rebuild(new Set(), () => {});
+    await tick();
+  };
+  const release = async () => {
+    const waiting = held!;
+    held = null;
+    waiting.forEach((ok) => ok());
+    await tick();
+  };
+  const listed = (convId: string) => nowModel.all().filter((s) => s.convId === convId);
+
+  it('已经结束的会话：断开期间没有新内容，什么都不动；有，换成和刚刷新一样的', async () => {
+    await answered('a');
+    const before = nowModel.get('a')!;
+    const lines = [...before.lines];
+    nowModel.setView(
+      'a',
+      lines.find((l) => l.kind === 'think')!,
+      { open: true },
+    );
+    await reconnect();
+    expect(nowModel.get('a')).toBe(before);
+    expect(before.lines).toEqual(lines);
+    stored('a', '断开期间说的话');
+    stored('a', '断开期间回的', 'r-missed');
+    await reconnect();
+    expect(nowModel.get('a')).not.toBe(before);
+    expect(texts('a')).toEqual(['提问', '回答一', '断开期间说的话', '断开期间回的']);
+    expect(nowModel.get('a')!.result).toBeUndefined();
+    expect(listed('a')).toEqual([nowModel.get('a')]);
+  });
+
+  it('取消息失败时留着原来的，下次重连再对', async () => {
+    await answered('a');
+    const lines = texts('a');
+    stored('a', '断开期间说的话');
+    failing = true;
+    await reconnect();
+    expect(texts('a')).toEqual(lines);
+    failing = false;
+    await reconnect();
+    expect(texts('a')).toContain('断开期间说的话');
+  });
+
+  it('取的途中来了新消息、又开始回复：缺的补上，不丢、不重，回复接着往下写', async () => {
+    await answered('a');
+    stored('a', '断开期间说的话');
+    held = [];
+    await reconnect();
+    say('a', '重连后说的', stored('a', '重连后说的').id);
+    bus.emit('reply:start', { convId: 'a', replyId: 'r3' });
+    bus.emit('reply:delta', { convId: 'a', replyId: 'r3', text: '回', part: 0 });
+    await release();
+    bus.emit('reply:delta', { convId: 'a', replyId: 'r3', text: '答二', part: 0 });
+    expect(texts('a')).toEqual(['提问', '回答一', '断开期间说的话', '重连后说的', '回答二']);
+    expect(nowModel.get('a')!.active).toBe(true);
+    bus.emit('reply:end', { convId: 'a', replyId: 'r3', ms: 100, usage: {} });
+    expect(
+      nowModel
+        .get('a')!
+        .lines.map((l) => l.kind)
+        .slice(-2),
+    ).toEqual(['luoli', 'stats']);
+    expect(nowModel.get('a')!.result?.kind).toBe('end');
+  });
+
+  it('取的途中又回复了、而断开期间什么都没有：还是原来的会话对象', async () => {
+    await answered('a');
+    const before = nowModel.get('a')!;
+    held = [];
+    await reconnect();
+    reply('a', '回答二');
+    stored('a', '回答二', 'r-a-回答二');
+    await release();
+    expect(nowModel.get('a')).toBe(before);
+  });
+
+  it('连着重连两次：只认后一次取到的', async () => {
+    await answered('a');
+    stored('a', '第一次断开期间');
+    held = [];
+    await reconnect();
+    stored('a', '第二次断开期间');
+    await reconnect();
+    await release();
+    expect(texts('a')).toEqual(['提问', '回答一', '第一次断开期间', '第二次断开期间']);
+  });
+
+  it('取的途中别的会话回复结束、它被拿掉了：照样换上', async () => {
+    await answered('a');
+    stored('a', '断开期间说的话');
+    held = [];
+    await reconnect();
+    reply('b', '别的会话');
+    await release();
+    expect(nowModel.get('a')).toBeUndefined();
+    expect(listed('a')).toHaveLength(1);
+    expect(listed('a')[0]!.lines.map((l) => l.text)).toContain('断开期间说的话');
+  });
+
+  it('只按服务说的上次回复列着、页面里没见过它回复的会话：一样对一遍', async () => {
+    db.setConversations([conv('first')]);
+    status.setLastReply('first', 1000);
+    stored('first', '早先的话');
+    const shown = nowModel.last!;
+    await tick();
+    await reconnect();
+    expect(nowModel.last).toBe(shown);
+    stored('first', '断开期间说的话');
+    await reconnect();
+    expect(nowModel.last!.lines.map((l) => l.text)).toEqual(['早先的话', '断开期间说的话']);
+    expect(listed('first')).toEqual([nowModel.last]);
+    expect(nowModel.get('first')).toBeUndefined();
+  });
+
+  /** 时间线里打开过这个会话：手上有它断开前的消息，补取还没回来 */
+  const cache = (convId: string) => {
+    db.messages.set(convId, [...server[convId]!]);
+    db.msgInfo.set(convId, {
+      state: 'ready',
+      hasMore: false,
+      older: 'idle',
+      pending: [],
+      token: 1,
+    });
+  };
+
+  it('重连后才按上次回复列出来的：手上缓存的消息缺断开期间的，向服务对过补上', async () => {
+    db.setConversations([conv('first')]);
+    stored('first', '早先的话');
+    cache('first');
+    stored('first', '断开期间说的话');
+    status.setLastReply('first', 1000);
+    // 缓存的马上就有
+    expect(nowModel.last!.lines.map((l) => l.text)).toEqual(['早先的话']);
+    await tick();
+    expect(nowModel.last!.lines.map((l) => l.text)).toEqual(['早先的话', '断开期间说的话']);
+  });
+
+  it('回复途中重连，这个会话是上次回复的那一个：这一轮只出现一次，没有停在进行中的旧行，断开期间的话也在', async () => {
+    await answered('a');
+    cache('a');
+    const start = () => {
+      bus.emit('reply:start', { convId: 'a', replyId: 'r2' });
+      bus.emit('reply:delta', { convId: 'a', replyId: 'r2', text: '上半句', part: 0 });
+      bus.emit('tool:start', { convId: 'a', replyId: 'r2', callId: 'c1', name: 'fetch', part: 1 });
+    };
+    start();
+    stored('a', '断开期间说的话');
+    nowModel.rebuild(new Set(['a']), start);
+    await tick();
+    bus.emit('tool:end', { convId: 'a', replyId: 'r2', callId: 'c1', ok: true, ms: 5 });
+    bus.emit('reply:end', { convId: 'a', replyId: 'r2', ms: 100, usage: {} });
+    const lines = nowModel.get('a')!.lines;
+    expect(lines.filter((l) => l.text === '上半句')).toHaveLength(1);
+    expect(lines.filter((l) => l.kind === 'tool').map((l) => l.done)).toEqual([true]);
+    expect(texts('a').slice(0, 4)).toEqual(['提问', '回答一', '断开期间说的话', '上半句']);
   });
 });

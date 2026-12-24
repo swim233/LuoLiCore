@@ -17,7 +17,7 @@ import {
 } from './parts';
 import { quoteMetaOf } from './quote';
 import type { QuoteMeta } from './quote';
-import { cachedRecentMessages, recentMessages } from './sync';
+import { cachedRecentMessages, fetchRecentMessages, recentMessages } from './sync';
 import { status } from './status';
 import type { EndKind } from './status';
 import type { ImageInfo, MsgRow } from './types';
@@ -43,8 +43,9 @@ export interface Line {
   lingerUntil?: number;
   /** luoli：回复正常完成时这是它的最后一行（reply:end）。中止、出错没有。逐字放完最后一个字时据此放星尘 */
   completed?: boolean;
+  /** luoli、think、tool：这一行是哪一次回复的 */
   replyId?: string;
-  /** luoli、think、tool：这一行是回复里的第几段（服务事件里的 part）。重新生成时按它去掉作废的行 */
+  /** luoli、think、tool：这一行是回复里的第几段（服务事件里的 part，每次回复从 0 数起）。重新生成时按它去掉作废的行 */
   part?: number;
   /** tool：显示的名字（服务给的显示名，没有时是工具名，ADR-0019），和参数的前一截 */
   toolName?: string;
@@ -278,6 +279,67 @@ function seed(s: Session, fresh = false) {
     if (placeSeed(s, rows)) emit('seed', s.convId);
   });
 }
+/** 重连以后缓存的消息还没补齐（补取在会话列表取回来以后）：手上有缓存的照样马上放，再向服务对一遍 */
+function seedChecked(s: Session) {
+  const cached = cachedRecentMessages(s.convId, SEED_MESSAGES) !== null;
+  seed(s);
+  if (cached) void recheck(s);
+}
+/** 每次按现场重建加一：之前发出去的核对回来时不用了，以后一次的为准 */
+let rebuildGen = 0;
+/**
+ * 重连以后向服务对一遍：这个会话有没有手上没见过的内容（断开期间别人说的话、整次的回复）。有就换成和刚刷新页面一样的
+ * （换一个会话对象，终端跟着重建；行按服务里最近的消息重放）；没有、取不到，什么都不动。
+ * 取的途中来的话、开始的回复接在后面：它们的行和这次回复的状态带到新的对象上，历史里对应的那几条不再放
+ */
+async function recheck(s: Session) {
+  const gen = rebuildGen;
+  const { result } = s;
+  const had = new Set(s.lines);
+  const known = new Set(s.rows);
+  const recent = await fetchRecentMessages(s.convId, SEED_MESSAGES);
+  if (!recent || gen !== rebuildGen) return;
+  /* 进行中的回复正逐行显示着：服务里已经写好了也不算没见过 */
+  const running = s.active ? s.replyId : undefined;
+  const missed = recent.filter(
+    (r) => r.id !== running && !s.rows.has(r.id) && linesFromRow(r).length,
+  );
+  if (!missed.length) return;
+  const next = newSession(s.convId, false);
+  next.started = s.started;
+  const repliedAt = missed
+    .filter((r) => r.role === 'assistant')
+    .map((r) => Date.parse(r.createdAt));
+  next.endedAt = Math.max(s.endedAt ?? 0, ...repliedAt) || undefined;
+  next.lines = s.lines.filter((l) => !had.has(l));
+  /* 取的途中才见到的（实时来的话、结束了的回复）已经在接着的那些行里 */
+  placeSeed(
+    next,
+    recent.filter((r) => r.id !== running && (known.has(r.id) || !s.rows.has(r.id))),
+  );
+  for (const id of s.rows) next.rows.add(id);
+  /* 取的途中回复过、或正在回复：这次回复的状态照旧 */
+  if (s.active || s.result !== result) {
+    const { active, replyId, replyAt, requestAt, cur, think, tools, steps, seedReply } = s;
+    Object.assign(next, {
+      active,
+      replyId,
+      replyAt,
+      requestAt,
+      cur,
+      think,
+      tools,
+      steps,
+      seedReply,
+      result: s.result,
+    });
+  }
+  if (sessions.get(s.convId) === s) sessions.set(s.convId, next);
+  else if (retained.get(s.convId) === s) retained.set(s.convId, next);
+  else if (last !== s) return;
+  if (last === s) last = next;
+  emit('sessions');
+}
 /** 一个会话最近有动静的时间：结束的时间，没有就是最后一行的时间，再没有就是它开始被记下的时间 */
 export function lastActivity(s: Pick<Session, 'endedAt' | 'lines' | 'started'>): number {
   return s.endedAt ?? s.lines[s.lines.length - 1]?.at ?? s.started;
@@ -329,7 +391,8 @@ function ensure(convId: string) {
     } else {
       s = newSession(convId, true);
       sessions.set(convId, s);
-      seed(s);
+      if (replaying) seedChecked(s);
+      else seed(s);
     }
     emit('sessions');
   } else if (!s.active) {
@@ -391,6 +454,8 @@ function noteResult(s: Session, kind: EndKind, ms?: number, usage?: ReplyUsage) 
   };
 }
 function finish(s: Session) {
+  /* 这次回复逐行显示过了：它写进历史的那条消息算见过（回复 id 就是消息 id） */
+  if (s.replyId) s.rows.add(s.replyId);
   if (replying.has(s.convId)) return;
   s.active = false;
   s.endedAt = Date.now();
@@ -409,7 +474,7 @@ function lastFromServer(): Session | null {
   if (!id || !db.conv(id)) return null;
   const s = newSession(id, false);
   s.endedAt = status.lastReplyAt || undefined;
-  seed(s);
+  seedChecked(s);
   return s;
 }
 /* 正在回复的会话：reply:wait、reply:start 加进来，reply:end / abort / error / cancel 先拿掉再收尾。
@@ -466,11 +531,11 @@ bus.on('reply:cancel', ({ convId }) => {
   push(s, { kind: 'status', text: '等待结束，未回复' });
   finish(s);
 });
-bus.on('reply:think', ({ convId, part, at, step }) => {
+bus.on('reply:think', ({ convId, replyId, part, at, step }) => {
   const s = get(convId) || ensure(convId);
   noteStep(s, step);
   endCur(s);
-  s.think = push(s, { kind: 'think', done: false, live: true, text: '', part, at });
+  s.think = push(s, { kind: 'think', done: false, live: true, text: '', replyId, part, at });
 });
 bus.on('reply:thinkDelta', ({ convId, part, text }) => {
   const s = get(convId);
@@ -485,7 +550,7 @@ bus.on('reply:thinkEnd', ({ convId, sec, text }) => {
   emit('update', convId, s.think);
   s.think = null;
 });
-bus.on('tool:start', ({ convId, name, title, label, input, part, at, callId, step }) => {
+bus.on('tool:start', ({ convId, replyId, name, title, label, input, part, at, callId, step }) => {
   const s = get(convId) || ensure(convId);
   noteStep(s, step);
   endCur(s);
@@ -498,6 +563,7 @@ bus.on('tool:start', ({ convId, name, title, label, input, part, at, callId, ste
       label,
       input,
       live: true,
+      replyId,
       part,
       done: false,
       at,
@@ -540,11 +606,12 @@ bus.on('reply:retry', ({ convId, attempt, max, status: code, phase, at }) => {
       : `${code ? `请求失败（${code}）` : '请求失败'}，重试中（${attempt}/${max}）`;
   push(s, { kind: 'status', retry: true, text, at });
 });
-/* 流中途出错、重新生成：这一步已经显示的内容作废，只留前 keep 段（part 比 keep 小的）。没有 part 的行（用户消息、状态行）不动 */
-bus.on('reply:reset', ({ convId, keep }) => {
+/* 流中途出错、重新生成：这一步已经显示的内容作废，这次回复的行只留前 keep 段（part 比 keep 小的）。
+   以前几次回复的行、没有 part 的行（用户消息、状态行）不动 */
+bus.on('reply:reset', ({ convId, replyId, keep }) => {
   const s = get(convId);
   if (!s) return;
-  const dead = (l: Line) => l.part !== undefined && l.part >= keep;
+  const dead = (l: Line) => l.replyId === replyId && l.part !== undefined && l.part >= keep;
   if (s.cur && dead(s.cur)) s.cur = null;
   if (s.think && dead(s.think)) s.think = null;
   s.tools.forEach((l, k) => dead(l) && s.tools.delete(k));
@@ -676,7 +743,10 @@ export const nowModel = {
 function rebuildNow(ids: Set<string>, replay: () => void) {
   /* 重连：断开期间的消息、回复这边没收到，被拿掉的会话留着的行可能缺了一段。和刷新页面一样，都不要了，
        这些会话再回复时按新建的来，开头向服务取最近的消息 */
+  rebuildGen++;
   retained.clear();
+  /* 已经结束、还列着的：断开期间可能有新内容，重建完向服务对一遍 */
+  const ended: Session[] = [];
   for (const s of [...sessions.values()]) {
     if (ids.has(s.convId)) {
       sessions.delete(s.convId);
@@ -690,8 +760,11 @@ function rebuildNow(ids: Set<string>, replay: () => void) {
       sessions.set(s.convId, fresh);
       last = fresh;
       seed(fresh, true);
-    }
+    } else ended.push(s);
   }
+  /* 上次回复所在的会话正在回复：原来的对象（断开前的行）不能让补发的事件接着写 */
+  if (last && ids.has(last.convId)) last = null;
+  else if (last && !sessions.has(last.convId)) ended.push(last);
   for (const k of [...status.conv.keys()]) if (!ids.has(k)) status.clear(k);
   for (const id of ids) status.conv.delete(id);
   replaying = true;
@@ -701,4 +774,5 @@ function rebuildNow(ids: Set<string>, replay: () => void) {
     replaying = false;
   }
   emit('sessions');
+  for (const s of ended) void recheck(s);
 }

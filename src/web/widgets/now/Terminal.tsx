@@ -20,7 +20,7 @@ import { pushAmount } from './push';
 import { ThinkBody, ToolBody } from './TermDetail';
 import type { Host, OnRowStep, OnView } from './TermDetail';
 import { PUSH_MS, UNSETTLED } from './grow';
-import { memoryToKeep } from './term-memory';
+import { memoryToKeep, usableMemory } from './term-memory';
 import type { TermMemory } from './term-memory';
 import { withDays } from './term-days';
 import { stardustAt } from './stardust';
@@ -203,22 +203,23 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
   /* 提交的序号，和每一行第一次画出来是第几次提交（见下面的上推） */
   const commitNo = useRef(0);
   const bornAt = useRef(new Map<string, number>());
-  /* 滚动：停在底部（新内容贴底）还是往上翻着；视野里第一行的位置（行 id 和它离视口顶边多远，保持它不动）；
-     「到底部」的平滑滚动由库的滑动（@luoli/ui/slide）做，滑的途中 isSliding 为真 */
-  const saved = useRef(termMemory.get(session.convId));
-  const stick = useRef(!saved.current);
-  const anchor = useRef<{ id: string; off: number } | null>(
-    saved.current ? saved.current.anchor : null,
-  );
-  const lastTop = useRef(0);
-  const userAt = useRef(-1e9);
-  const pressed = useRef(false);
   /* 全屏里不写最后那行统计（用时、输入、输出）：栏头和右栏已经写了；小窗没有它们，留着 */
   const lines = host === 'col' ? session.lines.filter((l) => l.kind !== 'stats') : session.lines;
   /* 过了零点才变的「现在」：换日的分隔里「今天」「昨天」靠它 */
   const dayNow = useDayNow();
   /* 虚拟列表里排的是项：行，加行与行之间换日的分隔（每次提交重排一遍，最多 140 行）。最后一项总是一行 */
   const items = withDays(lines, dayNow);
+  /* 滚动：停在底部（新内容贴底）还是往上翻着；视野里第一行的位置（行 id 和它离视口顶边多远，保持它不动）；
+     「到底部」的平滑滚动由库的滑动（@luoli/ui/slide）做，滑的途中 isSliding 为真。
+     记下过的位置认不认，按全部的行算（小窗里记下的可能是全屏不写的统计行），换日的分隔也算 */
+  const [saved] = useState(() =>
+    usableMemory(termMemory.get(session.convId), [...items, ...session.lines]),
+  );
+  const stick = useRef(!saved);
+  const anchor = useRef<{ id: string; off: number } | null>(saved ? saved.anchor : null);
+  const lastTop = useRef(0);
+  const userAt = useRef(-1e9);
+  const pressed = useRef(false);
   /* 离底超过可见高度的三分之一：「到底部」的钮出现（jump-rules.ts） */
   const [far, setFar] = useState(false);
   const [pane, setPane] = useState<HTMLElement | null>(null);

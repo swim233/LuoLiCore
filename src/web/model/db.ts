@@ -17,6 +17,8 @@ export interface MsgInfo {
   older: 'idle' | 'loading' | 'error';
   /** 第一批在路上时到的消息、往上翻的那一批在路上时到的更早的消息：那一批到了以后再放进去 */
   pending: MsgRow[];
+  /** 连上以后还没补上的：断开那一刻手上最后一条的序号。每次连上换一个对象，补取时认得出取的途中有没有又断过 */
+  gap?: { from: number };
   /** 每次重新取就换一个：时间线按它判断是不是「重新打开」 */
   token: number;
   error?: string;

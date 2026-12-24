@@ -175,7 +175,23 @@ const sameRow = (a: Conversation, b: ConversationRow) =>
   a.readSeq === b.readSeq &&
   a.memories === b.memories &&
   a.sharedMemory === b.sharedMemory &&
-  a.last?.seq === b.last?.seq;
+  a.last?.seq === b.last?.seq &&
+  // 最后一条没换、它的样子变了（编辑过、事件的标题生成好了），或换了头像
+  a.last?.text === b.last?.text &&
+  a.last?.author === b.last?.author &&
+  a.last?.title === b.last?.title &&
+  a.avatar === b.avatar;
+
+/**
+ * 连上了（每次 hello，这时这条连接的实时事件一个还没处理）：记下取到过消息的各个会话手上最后一条的序号，补取按它算缺多少。
+ * 之后实时推来的消息接在末尾，补取那一刻的最后一条已经在缺的那一段后面了。上一次还没补上的，仍按上一次的算
+ */
+export function markGaps() {
+  for (const [convId, info] of db.msgInfo) {
+    if (info.state !== 'ready') continue;
+    info.gap = { from: info.gap?.from ?? db.msgs(convId).at(-1)?.seq ?? 0 };
+  }
+}
 
 /**
  * 断线后重新连上：会话列表与数据统计换成服务现在的，但已经取到的消息、段和打开着的时间线都留着（阅读位置不丢）：
@@ -215,7 +231,8 @@ async function catchUp(convId: string) {
     return;
   }
   if (info.state !== 'ready') return;
-  const lastKnown = db.msgs(convId).at(-1)?.seq ?? 0;
+  const { gap } = info;
+  const lastKnown = gap?.from ?? db.msgs(convId).at(-1)?.seq ?? 0;
   const need = (conv.last?.seq ?? 0) - lastKnown;
   if (need > maxPage) {
     dropMessages(convId);
@@ -226,6 +243,7 @@ async function catchUp(convId: string) {
     const page = await api.messages(convId, { limit: Math.max(200, need) });
     if (myEpoch !== epoch || db.msgInfo.get(convId) !== info) return;
     for (const m of page.messages) upsertRow(convId, m);
+    if (info.gap === gap) delete info.gap;
     bus.emit('conv:messages', { convId });
   } catch {
     /* 下次重连再补；已取到的照常显示 */
@@ -555,11 +573,16 @@ export function cachedRecentMessages(convId: string, n: number): MsgRow[] | null
 export async function recentMessages(convId: string, n: number, fresh = false): Promise<MsgRow[]> {
   const cached = cachedRecentMessages(convId, n);
   if (cached && !fresh) return cached;
-  if (!api) return cached ?? [];
+  return (await fetchRecentMessages(convId, n)) ?? cached ?? [];
+}
+
+/** 向服务取这个会话最近的 n 条消息；取不到是 null */
+export async function fetchRecentMessages(convId: string, n: number): Promise<MsgRow[] | null> {
+  if (!api) return null;
   try {
     return (await api.messages(convId, { limit: n })).messages;
   } catch {
-    return cached ?? [];
+    return null;
   }
 }
 
