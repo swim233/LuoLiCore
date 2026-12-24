@@ -86,6 +86,7 @@ export type {
 export { createModel, sumUsage, type ModelOptions } from './model.js';
 export { withUserAgent } from './user-agent.js';
 export { failureNotice, failureOf, failureText, type FailureNotice } from './failure.js';
+export { errorIdSource, requestIdOf, type RequestIdSource } from './request-id.js';
 export { createFileUploads, type FileUploads, type UploadImage } from './file-refs.js';
 export {
   digestParagraphs,

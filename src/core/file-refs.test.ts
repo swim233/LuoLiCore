@@ -63,7 +63,7 @@ type UploadFailure = number | 'hang' | 'network' | 'no-id';
  * 假的模型服务。uploadFails(n) 决定第 n 次上传（从 0 数）怎么失败，undefined 是成功（id 为 file-api-1、2…）。
  * 对话的请求：嵌套写法的 file 400；格式不对的 id（不是 file-api- 开头）422；不存在的 id（expire 以后的、别的账号的）
  * 400；数据里有 unreadable 里的图时 400（拒收）；否则先调一次 tools 里的工具（有时），看到工具结果以后回答「好」。
- * chatFails(n) 给了状态码时第 n 次对话请求（从 0 数）先照它失败（retry-after-ms 为 0）
+ * chatFails(n) 给了状态码时第 n 次对话请求（从 0 数）先照它失败（retry-after-ms 为 0）。上传的回应带着请求 id：upload-1、2…
  */
 function fakeService({
   uploadFails = () => undefined,
@@ -107,11 +107,17 @@ function fakeService({
           init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason)),
         );
       }
-      if (failure === 'no-id') return Response.json({ object: 'file' });
-      if (failure !== undefined) return json(failure, `HTTP ${failure}`);
+      const answered = (response: Response) => {
+        response.headers.set('x-request-id', `upload-${uploads.length}`);
+        return response;
+      };
+      if (failure === 'no-id') return answered(Response.json({ object: 'file' }));
+      if (failure !== undefined) return answered(json(failure, `HTTP ${failure}`));
       const id = `file-api-${++ids}`;
       live.add(id);
-      return Response.json({ id, object: 'file', purpose: 'user_data', bytes: file.size });
+      return answered(
+        Response.json({ id, object: 'file', purpose: 'user_data', bytes: file.size }),
+      );
     }
     const text = String(init?.body);
     raw.push(text);
@@ -311,7 +317,14 @@ describe('上传', () => {
       fileId: 'file-api-1',
       expiresAt: new Date(Date.parse('2026-12-01T00:00:00Z') + 7 * day).toISOString(),
     });
-    expect(logsOf(entries, 'files.uploaded')).toHaveLength(1);
+    expect(logsOf(entries, 'files.uploaded').map((entry) => entry.fields)).toEqual([
+      {
+        image: hashOf(cat).slice(0, 8),
+        bytes: cat.data.length,
+        ms: expect.any(Number),
+        requestId: 'upload-1',
+      },
+    ]);
 
     now += 6 * day;
     expect(await uploads.idOf({ hash: hashOf(cat), ...cat })).toBe('file-api-1');
@@ -409,11 +422,11 @@ describe('上传', () => {
     expect(results).toEqual(failures.map(() => undefined));
     expect(await storage.fileUpload(uploads.account, image.hash)).toBeUndefined();
     expect(logsOf(entries, 'files.upload_failed').map((entry) => entry.fields)).toEqual([
-      { image: image.hash.slice(0, 8), status: 500 },
-      { image: image.hash.slice(0, 8), status: 404 },
+      { image: image.hash.slice(0, 8), status: 500, requestId: 'upload-1' },
+      { image: image.hash.slice(0, 8), status: 404, requestId: 'upload-2' },
       { image: image.hash.slice(0, 8), errorType: 'TimeoutError' },
       { image: image.hash.slice(0, 8), errorType: 'TypeError' },
-      { image: image.hash.slice(0, 8), status: 200 },
+      { image: image.hash.slice(0, 8), status: 200, requestId: 'upload-5' },
     ]);
 
     expect(await uploads.idOf(image)).toBe('file-api-1');

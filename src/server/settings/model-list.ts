@@ -1,6 +1,12 @@
 import { STATUS_CODES } from 'node:http';
 import { APICallError } from 'ai';
-import { failureOf, failureText, withUserAgent, type Secrets } from '../../core/index.js';
+import {
+  failureOf,
+  failureText,
+  requestIdOf,
+  withUserAgent,
+  type Secrets,
+} from '../../core/index.js';
 import { shortLine } from '../error-line.js';
 import type { ListedModel, ModelListResponse } from '../types.js';
 import { urlSecretsOf } from './mask-url.js';
@@ -25,6 +31,7 @@ export type ModelListOutcome = {
   statusCode?: number;
   /** 失败的种类：核心的 FailureKind，或 aborted */
   failure?: string;
+  requestId?: string;
 };
 
 export type ModelList = (request: {
@@ -51,6 +58,7 @@ export function createModelList({
       secrets.add(secret);
     }
     const startedAt = Date.now();
+    let requestId: { requestId?: string } = {};
     const done = (
       response: ModelListResponse,
       logged: { statusCode?: number; failure?: string },
@@ -58,6 +66,7 @@ export function createModelList({
       response,
       durationMs: Date.now() - startedAt,
       ...logged,
+      ...requestId,
     });
     const failed = (error: string, logged: { statusCode?: number; failure: string }) =>
       done({ result: 'failed', error: shortLine(secrets.redact(error)) }, logged);
@@ -76,7 +85,11 @@ export function createModelList({
         },
       );
       statusCode = response.status;
+      requestId = requestIdOf({ headers: response.headers });
       text = await textIn(response);
+      if (!response.ok) {
+        requestId = requestIdOf({ headers: response.headers, errorBody: text });
+      }
     } catch (error) {
       if (signal.aborted) return failed('已中止', { failure: 'aborted' });
       if (timeout.aborted) return failed(`${timeoutMs / 1000} 秒内未完成`, { failure: 'timeout' });

@@ -3,6 +3,7 @@ import { APICallError, type LanguageModelMiddleware } from 'ai';
 import { fileTypeOf, imageUrlOf } from './files.js';
 import type { Logger } from './logger.js';
 import { providerName } from './model.js';
+import { requestIdOf } from './request-id.js';
 import type { FileRefImage } from './request-log/body.js';
 import { withFileRefs } from './request-log/capture.js';
 import type { FileUpload, Storage } from './storage/types.js';
@@ -83,8 +84,8 @@ export function createFileUploads({
   // 正在上传的，按图的内容哈希：同一张图同时只传一次
   const uploading = new Map<string, Promise<string | undefined>>();
 
-  /** 上传一张图，返回文件 id；失败时抛错 */
-  async function upload(image: UploadImage): Promise<string> {
+  /** 发出上传一张图的请求 */
+  function post(image: UploadImage): Promise<Response> {
     const form = new FormData();
     // 有效期两项一起给（都不给时文件永久有效）；过期时间照自己算的（见 fresh），不读回应里的 expires_at
     form.append('purpose', 'user_data');
@@ -96,12 +97,16 @@ export function createFileUploads({
       new Blob([image.data as Uint8Array<ArrayBuffer>], { type: image.mediaType }),
       `${image.hash}.${extension}`,
     );
-    const response = await send(url, {
+    return send(url, {
       method: 'POST',
       headers: { ...headers, ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
       body: form,
       signal: AbortSignal.timeout(timeoutMs),
     });
+  }
+
+  /** 上传的回应里的文件 id；失败时抛错 */
+  async function fileIdIn(response: Response): Promise<string> {
     if (!response.ok) {
       await response.body?.cancel();
       throw new UploadError(response.status);
@@ -116,8 +121,11 @@ export function createFileUploads({
     if (stored && Date.parse(stored.expiresAt) - now() > expiryMarginMs) return stored.fileId;
     // 过期时间从开始上传算：不晚于模型服务那边的
     const startedAt = now();
+    let requestId: { requestId?: string } = {};
     try {
-      const fileId = await upload(image);
+      const response = await post(image);
+      requestId = requestIdOf({ headers: response.headers });
+      const fileId = await fileIdIn(response);
       const row: FileUpload = {
         account,
         hash: image.hash,
@@ -126,7 +134,12 @@ export function createFileUploads({
       };
       await storage.putFileUpload(row);
       logger.info(
-        { image: image.hash.slice(0, 8), bytes: image.data.length, ms: now() - startedAt },
+        {
+          image: image.hash.slice(0, 8),
+          bytes: image.data.length,
+          ms: now() - startedAt,
+          ...requestId,
+        },
         'files.uploaded',
       );
       return fileId;
@@ -137,6 +150,7 @@ export function createFileUploads({
           ...(error instanceof UploadError
             ? { status: error.status }
             : { errorType: error instanceof Error ? error.name : typeof error }),
+          ...requestId,
         },
         'files.upload_failed',
       );

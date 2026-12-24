@@ -321,32 +321,46 @@ describe('不保存任何东西', () => {
     expect(events.received.slice(seen)).toEqual([]);
   });
 
-  it('日志记一行 settings.test：通没通、用时、状态码或错误的类别；没有地址、模型、值', async () => {
+  it('日志记一行 settings.test：通没通、用时、状态码或错误的类别、请求 id；没有地址、模型、值；请求 id 不交给面板', async () => {
+    const withId = (response: Response, id: string) => {
+      response.headers.set('x-request-id', id);
+      return response;
+    };
     const { testConnection, logs } = await setup({
       routes: {
-        'b.test': (call) => answer(call, 'pong'),
-        'c.test': () => httpError(401, '{"error":{"message":"nope"}}'),
+        'a.test': (call) => withId(hanging(call), 'req-3'),
+        'b.test': (call) => withId(answer(call, 'pong'), 'req-1'),
+        'c.test': () => httpError(401, '{"error":{"message":"nope","request_id":"req-2"}}'),
+        'd.test': (call) => answer(call, 'pong'),
       },
       connectionTimeoutMs: 50,
     });
 
-    await testConnection({ baseURL: 'http://b.test/v1', model: 'model-b' });
+    const passed = await testConnection({ baseURL: 'http://b.test/v1', model: 'model-b' });
     await testConnection({
       baseURL: 'http://c.test/v1',
       model: 'model-c',
       apiKey: keyB,
     });
+    await testConnection({});
+    await testConnection({ baseURL: 'http://d.test/v1' });
 
     const lines = logs('settings.test').map((entry) => entry.fields);
     expect(lines).toEqual([
-      { ok: true, durationMs: expect.any(Number) },
+      { ok: true, durationMs: expect.any(Number), requestId: 'req-1' },
       {
         ok: false,
         durationMs: expect.any(Number),
         statusCode: 401,
         errorType: 'APICallError 401',
+        requestId: 'req-2',
       },
+      // 响应头到了才超时的也有
+      { ok: false, durationMs: expect.any(Number), errorType: 'timeout', requestId: 'req-3' },
+      // 服务没给：不写 SDK 自己编的
+      { ok: true, durationMs: expect.any(Number) },
     ]);
+    expect(passed.body).not.toHaveProperty('requestId');
     const text = JSON.stringify(lines);
     for (const value of ['b.test', 'c.test', 'model-b', 'model-c', keyA, keyB, 'nope']) {
       expect(text).not.toContain(value);

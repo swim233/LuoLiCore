@@ -1,5 +1,11 @@
-import { APICallError, RetryError, streamText } from 'ai';
-import { errorKind, type Secrets } from '../../core/index.js';
+import { APICallError, RetryError, streamText, wrapLanguageModel } from 'ai';
+import {
+  errorIdSource,
+  errorKind,
+  requestIdOf,
+  type RequestIdSource,
+  type Secrets,
+} from '../../core/index.js';
 import { errorLine } from '../error-line.js';
 import { urlSecretsOf } from './mask-url.js';
 import { modelSecretsOf, type Model, type ModelOptions } from './runtime.js';
@@ -11,17 +17,18 @@ const connectionTestMs = 30_000;
 const pingText = 'ping';
 
 /**
- * 测试连接的结果。不通时 error 是给人看的一句话；statusCode、errorType 只记日志（状态码、错误的类别），
- * 不交给面板
+ * 测试连接的结果。不通时 error 是给人看的一句话；statusCode、errorType（状态码、错误的类别）和 requestId
+ * （见 core/request-id.ts）只记日志，不交给面板
  */
 export type ConnectionTestResult =
-  | { ok: true; model: string; durationMs: number }
+  | { ok: true; model: string; durationMs: number; requestId?: string }
   | {
       ok: false;
       durationMs: number;
       error: string;
       statusCode?: number;
       errorType: string;
+      requestId?: string;
     };
 
 export type ConnectionTest = (
@@ -62,9 +69,20 @@ export function createConnectionTest({
     let failure: { error: unknown } | undefined;
     let finished = false;
     let answered: string | undefined;
+    // 响应开始以后从这里取请求 id：finish-step 里的不能用，服务没给时是 SDK 自己编的，超时的也等不到它
+    let idSource: RequestIdSource = {};
     try {
       const result = streamText({
-        model: createModel({ baseURL, apiKey, modelId, ...(headers ? { headers } : {}) }),
+        model: wrapLanguageModel({
+          model: createModel({ baseURL, apiKey, modelId, ...(headers ? { headers } : {}) }),
+          middleware: {
+            wrapStream: async ({ doStream }) => {
+              const response = await doStream();
+              idSource = { headers: response.response?.headers };
+              return response;
+            },
+          },
+        }),
         messages: [{ role: 'user', content: pingText }],
         maxOutputTokens: 16,
         maxRetries: 0,
@@ -83,19 +101,22 @@ export function createConnectionTest({
     } finally {
       clearTimeout(timer);
     }
-    const durationMs = Date.now() - startedAt;
-    if (finished && !failure) return { ok: true, model: answered || modelId, durationMs };
-    if (signal.aborted) return { ok: false, durationMs, error: '已中止', errorType: 'aborted' };
+    const error = failure?.error;
+    const measured = {
+      durationMs: Date.now() - startedAt,
+      ...requestIdOf({ ...errorIdSource(error), ...idSource }),
+    };
+    if (finished && !failure) return { ok: true, model: answered || modelId, ...measured };
+    if (signal.aborted) return { ok: false, ...measured, error: '已中止', errorType: 'aborted' };
     if (timeout.signal.aborted) {
       return {
         ok: false,
-        durationMs,
+        ...measured,
         error: `${timeoutMs / 1000} 秒内未完成`,
         errorType: 'timeout',
       };
     }
-    const error = failure?.error;
-    return { ok: false, durationMs, ...describeFailure(error, secrets.redact) };
+    return { ok: false, ...measured, ...describeFailure(error, secrets.redact) };
   };
 }
 

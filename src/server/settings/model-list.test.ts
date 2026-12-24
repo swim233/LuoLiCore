@@ -209,10 +209,14 @@ describe('没有列表', () => {
 });
 
 describe('失败', () => {
-  it('原因同回复失败的那几句，只请求一次；日志记状态码和种类', async () => {
+  it('原因同回复失败的那几句，只请求一次；日志记状态码、种类和请求 id', async () => {
     let status = 401;
     const { fetchModels, logged, server } = await setup((_request, response) =>
-      json(response, { error: { message: `bad key ${keyA} for ${team}` } }, status),
+      json(
+        response,
+        { error: { message: `bad key ${keyA} for ${team}`, request_id: `req-${status}` } },
+        status,
+      ),
     );
     const errorOf = async (next: number) => {
       status = next;
@@ -231,12 +235,14 @@ describe('失败', () => {
     expect(refused).not.toContain(team);
 
     expect(server.requests).toHaveLength(5);
-    expect(logged().map(({ statusCode, failure }) => [statusCode, failure])).toEqual([
-      [401, 'auth'],
-      [403, 'auth'],
-      [402, 'balance'],
-      [429, 'rate-limit'],
-      [400, 'other'],
+    expect(
+      logged().map(({ statusCode, failure, requestId }) => [statusCode, failure, requestId]),
+    ).toEqual([
+      [401, 'auth', 'req-401'],
+      [403, 'auth', 'req-403'],
+      [402, 'balance', 'req-402'],
+      [429, 'rate-limit', 'req-429'],
+      [400, 'other', 'req-400'],
     ]);
   });
 
@@ -264,15 +270,15 @@ describe('失败', () => {
     expect((await fetchModels({ baseURL: 'http://127.0.0.1:1/v1' })).body).toEqual(unreachable);
     // 开始回了、一直没回完也算超时
     respond = (_request, response) => {
-      response.writeHead(200);
+      response.writeHead(200, { 'x-request-id': 'req-1' });
       response.write('{"data":[');
     };
     expect((await fetchModels()).body).toEqual({ result: 'failed', error: '0.2 秒内未完成' });
 
-    expect(logged().map(({ failure }) => failure)).toEqual([
-      'unreachable',
-      'unreachable',
-      'timeout',
+    expect(logged().map(({ failure, requestId }) => [failure, requestId])).toEqual([
+      ['unreachable', undefined],
+      ['unreachable', undefined],
+      ['timeout', 'req-1'],
     ]);
   });
 

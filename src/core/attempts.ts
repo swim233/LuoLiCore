@@ -1,6 +1,7 @@
 import { APICallError, type LanguageModelMiddleware } from 'ai';
 import { failureOf, withRetryRule } from './failure.js';
 import type { Logger } from './logger.js';
+import { errorIdSource, requestIdOf, type RequestIdSource } from './request-id.js';
 import { withRequestContext, type RequestContext } from './request-log/capture.js';
 import type { MessageChunk, MessageData } from './message.js';
 
@@ -154,11 +155,14 @@ export function trackAttempts({
       attemptFailed = false;
       retrying = false;
       const startedAt = Date.now();
+      // 从哪里取这次请求的 id：响应还没到时是空的
+      let idSource: RequestIdSource = {};
       const fields = () => ({
         ...logFields,
         attempt,
         step: step + 1,
         durationMs: Date.now() - startedAt,
+        ...requestIdOf(idSource),
       });
       // 这次请求是怎么被中止的：用户中止，或超时（SDK 合并进 params.abortSignal 的超时、
       // 以及下面的首段计时都会中止它，而用户的信号不变）
@@ -211,6 +215,7 @@ export function trackAttempts({
       } catch (caught) {
         clearFirstChunkTimer();
         attemptFailed = true;
+        idSource = errorIdSource(caught);
         if (abortedBy()) {
           logAborted('request');
           throw caught;
@@ -248,6 +253,7 @@ export function trackAttempts({
         throw error;
       }
       requestFailures = 0;
+      idSource = { headers: result.response?.headers };
 
       let logged = false;
       // 收尾步（toolChoice 为 none）里 SDK 不放出工具段，也不因它们缓冲之后的段
@@ -259,6 +265,7 @@ export function trackAttempts({
       let failed = false;
       const stream = observe(result.stream, {
         onPart(part) {
+          if (part.type === 'response-metadata') idSource.id = part.id;
           const visible = !(withholdsTools && part.type.startsWith('tool-'));
           if (visible && part.type.startsWith('tool-')) buffering = true;
           if (visible && modelStarts.has(part.type)) {

@@ -46,8 +46,8 @@ type Body = Record<string, unknown>;
  * 模型来源的接口（挂在 /api 下，经过访问控制），各个的请求和结果见 types.ts 的 ModelSourcesResponse、SettingsTestRequest、
  * ModelListRequest。日志里都不记名称、地址、模型名和值：
  * - 改成了记一行 settings.sources_changed：哪个来源（id）的哪几项；没存下来同改设置
- * - 测试连接记一行 settings.test：通没通、用了多久、状态码或错误的类别
- * - 获取模型列表记一行 settings.fetch_models：结果、几个、用了多久、状态码、失败的种类
+ * - 测试连接记一行 settings.test：通没通、用了多久、状态码或错误的类别、请求 id
+ * - 获取模型列表记一行 settings.fetch_models：结果、几个、用了多久、状态码、失败的种类、请求 id
  */
 export function modelSourceRoutes(
   { settings, test, listModels, closing }: ModelSourcesApi,
@@ -127,7 +127,7 @@ export function modelSourceRoutes(
         const { endpoint, model } = draft;
         // 会话请求头开着时带一个现生成的 session id
         const sessionHeaders = sessionHeadersOf(endpoint);
-        const result = await test({
+        const { requestId, ...result } = await test({
           ...modelOptionsOf(endpoint, model!),
           ...(endpoint.headers === undefined ? {} : { headersText: endpoint.headers }),
           ...(sessionHeaders ? { requestHeaders: sessionHeaders(randomUUID()) } : {}),
@@ -135,11 +135,11 @@ export function modelSourceRoutes(
         });
         const { durationMs } = result;
         if (result.ok) {
-          logger.info({ ok: true, durationMs }, 'settings.test');
+          logger.info({ ok: true, durationMs, requestId }, 'settings.test');
           return c.json<SettingsTestResponse>(result);
         }
         const { error, statusCode, errorType } = result;
-        logger.info({ ok: false, durationMs, statusCode, errorType }, 'settings.test');
+        logger.info({ ok: false, durationMs, statusCode, errorType, requestId }, 'settings.test');
         return c.json<SettingsTestResponse>({ ok: false, durationMs, error });
       }),
     )
