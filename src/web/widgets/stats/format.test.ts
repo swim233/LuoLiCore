@@ -59,6 +59,10 @@ describe('sharesOf：占比', () => {
 });
 
 describe('cacheRatio、failRatio', () => {
+  it('命中缓存报得比输入多：最多算到输入，比例不超过 100%', () => {
+    expect(cacheRatio(240, 200)).toBe(1);
+    expect(cacheRatio(5, 0)).toBe(0);
+  });
   it('缓存命中是命中 ÷ 输入，失败率是失败 ÷（回复 + 失败）；分母是 0 时是 0', () => {
     expect(cacheRatio(150, 200)).toBe(0.75);
     expect(cacheRatio(0, 0)).toBe(0);

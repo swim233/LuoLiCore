@@ -27,7 +27,8 @@ function StatsFull({ handle }: ViewProps) {
   const stats = useStats(t, now);
   const { range, state } = stats;
   const clock = useEntrance(handle, 'full', view === 'data' && state === 'ready');
-  const line = view === 'data' ? rangeLine(range, stats.span, stats.t.timeZone) : '';
+  const line =
+    view === 'data' ? rangeLine(range, stats.span, stats.t.timeZone, state === 'ready') : '';
   return (
     <AnimCtx.Provider value={clock}>
       <Col side="main" aria-label={RANGE_HEADS[range]}>

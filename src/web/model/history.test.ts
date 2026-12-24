@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from './api';
+import { bus } from './bus';
 import { db } from './db';
-import { applyReset, applyToday, bindApi, loadHistory } from './sync';
+import { applyReset, applyResync, applyToday, bindApi, loadHistory } from './sync';
 import type { StatsHistory, TodaySummary } from './types';
 
 /* 过去各天的汇总什么时候取 */
-const today = (callsBeforeToday: number, date = '2026-12-22') =>
-  ({ date, timeZone: 'UTC', callsBeforeToday }) as TodaySummary;
+const today = (callsBeforeToday: number, date = '2026-12-22', timeZone = 'UTC') =>
+  ({ date, timeZone, callsBeforeToday }) as TodaySummary;
 const history = (t: TodaySummary) =>
   ({
     date: t.date,
@@ -20,6 +21,14 @@ const statsHistory = vi.fn<Api['statsHistory']>();
 /** 让请求的回调跑完 */
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const serve = () => statsHistory.mockImplementation(async () => history(db.today!));
+/** 下一次请求挂着不回，返回让它失败的函数 */
+function hang() {
+  let fail!: () => void;
+  statsHistory.mockImplementationOnce(
+    () => new Promise((_, reject) => (fail = () => reject(new Error('断了')))),
+  );
+  return () => fail();
+}
 
 describe('历史的读取', () => {
   beforeEach(() => {
@@ -61,6 +70,52 @@ describe('历史的读取', () => {
     await loadHistory();
     expect(db.historyFailed).toBe(false);
     expect(db.history?.callsBeforeToday).toBe(1);
+  });
+
+  it('请求在路上时重连过：它失败不算数，马上重新取，中间不写读取失败', async () => {
+    const fail = hang();
+    applyReset([], today(1));
+    applyResync([], today(1));
+    applyResync([], today(1));
+    const failedSeen: boolean[] = [];
+    const off = bus.on('history:update', () => failedSeen.push(db.historyFailed));
+    fail();
+    await flush();
+    off();
+    expect(statsHistory).toHaveBeenCalledTimes(2);
+    expect(failedSeen).not.toContain(true);
+    expect(db.historyFailed).toBe(false);
+    expect(db.history?.callsBeforeToday).toBe(1);
+  });
+
+  it('重新取的这一次又失败、期间没有再重连：写读取失败，不再自己取', async () => {
+    const fail = hang();
+    statsHistory.mockRejectedValue(new Error('500'));
+    applyReset([], today(1));
+    applyResync([], today(1));
+    fail();
+    await flush();
+    await flush();
+    expect(statsHistory).toHaveBeenCalledTimes(2);
+    expect(db.historyFailed).toBe(true);
+    applyToday(today(1));
+    await flush();
+    expect(statsHistory).toHaveBeenCalledTimes(2);
+  });
+
+  it('重连过的那次失败时，手上的历史已经对得上：不多取', async () => {
+    applyReset([], today(1));
+    await flush();
+    const fail = hang();
+    /* 时区改了又改回来，改过去时发的请求还在路上 */
+    applyToday(today(1, '2026-12-22', 'Asia/Tokyo'));
+    applyToday(today(1));
+    applyResync([], today(1));
+    fail();
+    await flush();
+    expect(statsHistory).toHaveBeenCalledTimes(2);
+    expect(db.historyFailed).toBe(false);
+    expect(db.history?.timeZone).toBe('UTC');
   });
 
   it('取的途中整批换了数据：旧的结果不要，重新取', async () => {

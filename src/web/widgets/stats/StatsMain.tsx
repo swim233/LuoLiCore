@@ -4,7 +4,7 @@ import { AnimMeter } from './anim/AnimMeter';
 import { AnimNum } from './anim/AnimNum';
 import { useAnim } from './anim/engine';
 import { clampHour } from './chart';
-import { abbrCount, cacheRatio, failRatio, fmtDuration, replyTimes } from './format';
+import { abbrCount, cacheRatio, failRatio, fmtDuration, replyTimes, splitTokens } from './format';
 import { averageCount, averageDays } from './range';
 import type { Stats } from './useStats';
 import { StatsChart } from './StatsChart';
@@ -46,6 +46,8 @@ export function StatsMain({ stats }: { stats: Stats }) {
   const cell = tl.cell.count;
   const v = stats.view;
   const hit = cacheRatio(v.cacheReadTokens, v.inputTokens);
+  /* 「已缓存」的数同比例，最多算到输入 */
+  const cached = splitTokens(v).hit;
   const hasFail = v.failedReplies + v.replies > 0;
   const timing = replyTimes(v.replyTiming);
   const days = averageDays(stats.range, stats.span);
@@ -101,11 +103,7 @@ export function StatsMain({ stats }: { stats: Stats }) {
               </span>
               {stats.state === 'ready' && (
                 <span>
-                  <AnimNum
-                    value={v.cacheReadTokens}
-                    fmt={(n) => `已缓存 ${abbrCount(n)}`}
-                    cue={cell}
-                  />
+                  <AnimNum value={cached} fmt={(n) => `已缓存 ${abbrCount(n)}`} cue={cell} />
                 </span>
               )}
             </span>

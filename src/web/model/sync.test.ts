@@ -6,12 +6,16 @@ import { db } from './db';
 import { applyHello } from './live-feed';
 import {
   applyMessage,
+  applyReset,
   applyResync,
   applyRow,
+  applyToday,
+  beginTodayRequest,
   bindApi,
   loadOlder,
   markRead,
   openConversation,
+  refreshToday,
   watchRead,
 } from './sync';
 import { tick } from './test-kit';
@@ -330,4 +334,66 @@ it('重连后只是最后一条的预览、事件标题、头像变了，会话�
     today,
   );
   expect(db.conv('w')!.avatar).toBe('/a.png');
+});
+
+/* 「今天」没有序号可比：发请求以后推来过的，接口那份不要，不然数往回退 */
+describe('接口取到的「今天」和推来的', () => {
+  const today = (replies: number, date = '2026-12-22') =>
+    ({ date, timeZone: 'UTC', callsBeforeToday: 0, replies }) as TodaySummary;
+  let answer: (t: TodaySummary) => void;
+  beforeEach(() => {
+    db.reset();
+    bindApi({
+      today: () => new Promise<TodaySummary>((ok) => (answer = ok)),
+      statsHistory: () => Promise.reject(new Error('这里不看历史')),
+    } as unknown as Api);
+  });
+
+  it('第一次连上、断线重连：发请求以后推来过，用推来的；没推来过，用接口的', () => {
+    const first = beginTodayRequest();
+    applyToday(today(4));
+    applyReset([], first(today(3)));
+    expect(db.today!.replies).toBe(4);
+
+    const again = beginTodayRequest();
+    applyToday(today(6, '2026-12-23'));
+    applyResync([], again(today(5)));
+    expect(db.today).toMatchObject({ replies: 6, date: '2026-12-23' });
+
+    const quiet = beginTodayRequest();
+    applyResync([], quiet(today(7, '2026-12-23')));
+    expect(db.today!.replies).toBe(7);
+  });
+
+  it('没取成、隔一会儿又取：两次之间推来的不挡后一次的', () => {
+    beginTodayRequest();
+    applyToday(today(4));
+    const retry = beginTodayRequest();
+    applyReset([], retry(today(5)));
+    expect(db.today!.replies).toBe(5);
+  });
+
+  it('过了 0 点重新取的同样：路上推来过就不要', async () => {
+    applyToday(today(3));
+    let done = refreshToday();
+    applyToday(today(1, '2026-12-23'));
+    answer(today(0, '2026-12-23'));
+    await done;
+    expect(db.today!.replies).toBe(1);
+
+    done = refreshToday();
+    answer(today(2, '2026-12-23'));
+    await done;
+    expect(db.today!.replies).toBe(2);
+  });
+
+  it('两个请求同时在路上：后发的那份不被先发的盖掉', async () => {
+    const resync = beginTodayRequest();
+    applyToday(today(3));
+    const done = refreshToday();
+    answer(today(0, '2026-12-23'));
+    await done;
+    applyResync([], resync(today(2)));
+    expect(db.today).toMatchObject({ replies: 0, date: '2026-12-23' });
+  });
 });

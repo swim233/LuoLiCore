@@ -20,6 +20,7 @@ import {
   applyTasks,
   applyTasksError,
   applyToday,
+  beginTodayRequest,
   bindApi,
   cancelTask,
   loadOlder,
@@ -82,6 +83,8 @@ export const liveSource: DataSource = {
     async function resync() {
       const gen = ++syncGen;
       clearTimeout(retry);
+      // 取的期间推来了新的「今天」时，接口那份不要（见 sync.ts）
+      const settleToday = beginTodayRequest();
       try {
         // 任务单独取、单独算成败：取任务失败（如服务版本旧、没有这个接口）不能让整个面板变成「连不上」
         const [list, today, tasks] = await Promise.all([
@@ -93,8 +96,8 @@ export const liveSource: DataSource = {
           ),
         ]);
         if (stopped || gen !== syncGen) return;
-        if (synced) applyResync(list.conversations, today);
-        else applyReset(list.conversations, today);
+        if (synced) applyResync(list.conversations, settleToday(today));
+        else applyReset(list.conversations, settleToday(today));
         if ('tasks' in tasks) applyTasks(tasks.tasks);
         else applyTasksError(tasks.error);
         synced = true;

@@ -209,7 +209,7 @@ export function applyResync(rows: ConversationRow[], today: TodaySummary) {
     if (!prev || !sameRow(prev, row)) applyRow(row);
   }
   historyAsked = '';
-  applyToday(today);
+  putToday(today);
   for (const id of [...db.msgInfo.keys()]) void catchUp(id);
 }
 
@@ -260,15 +260,37 @@ export function applyMessage({ conversationId: id, message, edited }: MessageEve
   else if (changed) bus.emit('conv:messages', { convId: id });
 }
 
-export function applyToday(t: TodaySummary) {
+/* ---------- 今天的汇总 ----------
+   没有序号可比，按先后判断：推来的按收到的时候排，接口取的按发请求的时候排，排在前面的不盖掉后面的。
+   接口那份可能是那次调用记完以前算的，盖掉之后推来的那份，数会往回退 */
+let todayOrder = 0;
+let newestToday: { order: number; value: TodaySummary } | null = null;
+/** 记下排在最后的那份，返回它 */
+function latestToday(order: number, value: TodaySummary): TodaySummary {
+  if (!newestToday || order > newestToday.order) newestToday = { order, value };
+  return newestToday.value;
+}
+/**
+ * 向接口取「今天」的请求发出以前调用。返回的函数在要用取到的那份时调用（不是在它到的时候：之后还可能有推来的），
+ * 给出该用的那份：发请求以后推来过、或后发的请求已经用上了，就是那一份
+ */
+export function beginTodayRequest(): (fetched: TodaySummary) => TodaySummary {
+  const order = ++todayOrder;
+  return (fetched) => latestToday(order, fetched);
+}
+function putToday(t: TodaySummary) {
   db.today = t;
   bus.emit('today:update');
   ensureHistory();
 }
+/** 服务推来的「今天」 */
+export function applyToday(t: TodaySummary) {
+  putToday(latestToday(++todayOrder, t));
+}
 
 /* ---------- 过去各天的汇总 ----------
    连上以后取一次；今天那份的日期、时区、0 点以前的调用次数和手上的历史对不上时重新取，新的到之前旧的照用。
-   同一组对不上的值只试一次，取失败了等重试、重连，或者这组值又变了 */
+   同一组对不上的值只试一次，取失败了等重试、重连，或者这组值又变了。请求在路上时重连过的，它失败不算数，马上再取 */
 let historyAsked = '';
 let historyLoading = false;
 const historyKey = (t: { date: string; timeZone: string; callsBeforeToday: number }) =>
@@ -302,15 +324,16 @@ export async function loadHistory() {
     ok = true;
   } catch {
     if (myEpoch !== epoch) return;
-    db.historyFailed = true;
+    /* historyAsked 空了：请求在路上时重连过（applyResync 清的它，那时还在取、没有重取），下面照重连再取 */
+    if (historyAsked !== '') db.historyFailed = true;
   } finally {
     historyLoading = false;
     /* 中途整批换过数据：这一次的结果不要，按新的数据再取 */
     if (myEpoch !== epoch) ensureHistory();
   }
   bus.emit('history:update');
-  /* 取的时候今天那份又变了：再对一次 */
-  if (ok) ensureHistory();
+  /* 取的时候今天那份又变了、或重连过：再对一次 */
+  if (ok || historyAsked === '') ensureHistory();
 }
 
 /** 这一行比 db 里已有的旧：接口返回的和 SSE 推来的先后不一定。结束了的不会回到进行中，到点次数只增不减 */
@@ -590,9 +613,10 @@ export async function fetchRecentMessages(convId: string, n: number): Promise<Ms
 export async function refreshToday() {
   if (!api) return;
   const myEpoch = epoch;
+  const settle = beginTodayRequest();
   try {
     const t = await api.today();
-    if (myEpoch === epoch) applyToday(t);
+    if (myEpoch === epoch) putToday(settle(t));
   } catch {
     /* 连不上时由数据源的连接状态提示 */
   }

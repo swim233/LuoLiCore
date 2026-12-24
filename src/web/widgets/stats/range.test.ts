@@ -193,6 +193,18 @@ describe('字', () => {
       '2026 年 12 月 27 日 – 2027 年 1 月 2 日',
     );
   });
+
+  it('栏头：过去的数还没取到、取不到时，「全部」不知道记录从哪天开始，只写时区；别的范围不变', () => {
+    const tz = 'Asia/Singapore';
+    const unknown = rangeSpan('all', '2026-12-22');
+    expect(rangeLine('all', unknown, tz, false)).toBe('时区 Asia/Singapore');
+    expect(rangeLine('all', unknown, '', false)).toBe('');
+    expect(rangeLine('d7', span('d7'), tz, false)).toBe(
+      '12 月 16 日 – 12 月 22 日 · 时区 Asia/Singapore',
+    );
+    /* 取到了、确实只有今天有记录 */
+    expect(rangeLine('all', unknown, tz, true)).toBe('12 月 22 日起，1 天 · 时区 Asia/Singapore');
+  });
 });
 
 describe('rankOf：会话统计的排行', () => {

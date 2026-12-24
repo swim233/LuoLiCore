@@ -213,10 +213,12 @@ export function cnDate(day: number, year = false): string {
   return `${year ? `${t.y} 年 ` : ''}${t.m} 月 ${t.d} 日`;
 }
 /** 栏头里标题后面那句：「12 月 8 日 · 周二 · 时区 …」「12 月 16 日 – 12 月 22 日 · 时区 …」「11 月 1 日起，52 天 · 时区 …」。
-    跨年时两头都写上年份；认不出日期时是空串 */
-export function rangeLine(range: RangeKey, span: Span, timeZone: string): string {
+    跨年时两头都写上年份；认不出日期时是空串。
+    loaded：过去各天的数到手了没有。没到手时「全部」不知道记录从哪天开始，只写时区 */
+export function rangeLine(range: RangeKey, span: Span, timeZone: string, loaded = true): string {
   if (Number.isNaN(span.to)) return '';
   const tz = timeZone ? [`时区 ${timeZone}`] : [];
+  if (range === 'all' && !loaded) return tz.join('');
   if (range === 'today')
     return [cnDate(span.to), `周${'日一二三四五六'[ymd(span.to).week]}`, ...tz].join(' · ');
   const cross = ymd(span.from).y !== ymd(span.to).y;

@@ -46,8 +46,9 @@ export function sharesOf(values: readonly number[]): number[] {
   return tenths.map((t) => t / 10);
 }
 
-/** 缓存命中：命中的 token ÷ 输入 token（没有输入时是 0） */
-export const cacheRatio = (cacheRead: number, input: number) => (input > 0 ? cacheRead / input : 0);
+/** 缓存命中：命中的 token ÷ 输入 token（没有输入时是 0）。有的服务报的命中缓存比输入多：最多算到输入 */
+export const cacheRatio = (cacheRead: number, input: number) =>
+  input > 0 ? Math.min(cacheRead, input) / input : 0;
 
 /** 失败率：失败 ÷（回复 + 失败）（都是 0 时是 0） */
 export const failRatio = (failed: number, replies: number) =>
