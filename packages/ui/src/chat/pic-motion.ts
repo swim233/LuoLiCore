@@ -72,8 +72,11 @@ let guard: ReturnType<typeof createCrashGuard> | undefined;
 function crashGuard() {
   if (!guard) {
     const made = createCrashGuard(() => sessionStorage);
+    // 从往返缓存回来时标签页可能还藏着，所以照此刻藏没藏着来
+    const sync = () => (document.hidden ? made.leave() : made.back());
+    document.addEventListener('visibilitychange', sync);
     window.addEventListener('pagehide', made.leave);
-    window.addEventListener('pageshow', made.back);
+    window.addEventListener('pageshow', sync);
     guard = made;
   }
   return guard;
@@ -246,7 +249,8 @@ export function attachPicMotion(
     box,
     inView: false,
     update() {
-      if (failed || (source.kind === 'lottie' && barred(source.src))) return;
+      // 「不再开」只挡没开着的：开着的那一份照常停、收
+      if (failed || (!player && source.kind === 'lottie' && barred(source.src))) return;
       const covered = held(box);
       const state = motionState({
         on: motionOn(),

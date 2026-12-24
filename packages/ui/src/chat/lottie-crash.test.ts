@@ -27,14 +27,31 @@ describe('createCrashGuard', () => {
     done();
     expect(load().crashed('a')).toBe(false);
   });
-  it('正常离开时开着的不算；从往返缓存回来接着记', () => {
+  it('藏起、正常离开时开着的不算；回到前台接着记，藏着时开的也记', () => {
     const { load } = tab();
     const page = load();
     page.enter('a');
+    // 关掉标签页时先藏起、再 pagehide，两次都划
+    page.leave();
     page.leave();
     expect(load().crashed('a')).toBe(false);
+    page.enter('b');
     page.back();
-    expect(load().crashed('a')).toBe(true);
+    const next = load();
+    expect(next.crashed('a')).toBe(true);
+    expect(next.crashed('b')).toBe(true);
+  });
+  it('藏着时开、收都不把开着的写回去：这时被浏览器丢弃，起来不算崩过', () => {
+    const { load } = tab();
+    const page = load();
+    const closeA = page.enter('a');
+    page.enter('b');
+    page.leave();
+    // 排着的一张轮到开了，又收掉了一张
+    page.enter('c');
+    closeA();
+    const next = load();
+    expect(['a', 'b', 'c'].filter(next.crashed)).toEqual([]);
   });
   it('同一个原文件开了几份，都收掉才算没事', () => {
     const { load } = tab();
