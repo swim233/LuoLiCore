@@ -271,7 +271,7 @@ function backupsSince(now: Date): string {
 
 /**
  * 内容里写着的 uid（Telegram 的用户 id）：「uid」（大小写都认，前面不能紧挨着英文字母）后面跟数字，中间可以有空白和
- * 一个冒号（半角、全角），如「uid 5568996608」「（uid 5278607717，@DogeNull）」「UID：123」。按出现的先后，不重复
+ * 一个冒号（半角、全角），如「uid 123456」「（uid 123456，@alice）」「UID：123」。按出现的先后，不重复
  */
 function uidsIn(text: string): string[] {
   return [...new Set([...text.matchAll(/(?<![A-Za-z])uid\s*[:：]?\s*(\d+)/gi)].map((m) => m[1]!))];
