@@ -31,7 +31,12 @@ import {
   type ContextUsage,
   type ToolSpec,
 } from './context-size.js';
-import { createContextReader, type ContextHistory, type MeasuredReply } from './dismissed.js';
+import {
+  createContextReader,
+  type ContextHistory,
+  type DeletedMessage,
+  type MeasuredReply,
+} from './dismissed.js';
 import { errorKind, summarizeError } from './errors.js';
 import {
   failureNotice,
@@ -105,6 +110,7 @@ import {
   type CompactOptions,
   type CompactOutcome,
   type ContextSize,
+  type DismissDeletedOptions,
   type DismissOptions,
   type DismissOutcome,
   type MemoryChanges,
@@ -225,6 +231,16 @@ export type Conversation = {
    * 写进历史时什么都不做。不进发给模型的请求
    */
   recordSent(replyId: string, platformMessageIds: readonly string[]): Promise<void>;
+  /**
+   * 记下几条消息在平台上删掉了哪几条平台消息（一条消息可能是平台上的几条，见 platformIdsOf）。可以分几次给，合在一起。只是
+   * 记下，不影响发给模型的请求；全部删掉了的由 dismissDeleted 移出上下文。没有的消息跳过
+   */
+  recordDeleted(deleted: readonly DeletedMessage[]): Promise<void>;
+  /**
+   * 几条消息里，在平台上全部删掉了的（见 recordDeleted）移出上下文，返回移了几条。效果和规矩同 dismiss，一次做完；不同的
+   * 是以前的段里的也移，不然检索历史仍找得到。以前移除过的、还剩几条没删的不动
+   */
+  dismissDeleted(options: DismissDeletedOptions): Promise<number>;
   /** 全部消息，移除了的也在 */
   messages(): Promise<Message[]>;
   /**
@@ -464,6 +480,11 @@ export type ConversationSettings = {
    * 消息格式说明里讲事件类型的那一行末尾接的一句（见 systemParts）。取的时机同 priorNotes；不给时 system 逐字节相同
    */
   eventNote?: string;
+  /**
+   * 用户消息的标签带平台上的消息编号（id、reply_id，见 formatForModel），格式说明里多两行。这次的工具清单里有要用编号的
+   * 工具时由调用方打开。取的时机同 priorNotes；不给时 system 和标签逐字节相同
+   */
+  messageIds?: boolean;
 };
 
 /**
@@ -491,6 +512,7 @@ function systemOptions(
     imageCaptions: captioner !== undefined,
     priorNotes: settings.priorNotes,
     eventNote: settings.eventNote,
+    messageIds: settings.messageIds,
   };
 }
 
@@ -667,6 +689,7 @@ export function createConversation({
       presenterFor(settings)(message, settings.toolHistoryChars, (tool, error) =>
         logger.warn({ ...logFields, tool, errorType: errorKind(error) }, 'tool.history_failed'),
       ),
+      settings,
     );
   }
 
@@ -2311,6 +2334,10 @@ export function createConversation({
     dismiss: (options) => segmenter.dismiss(options),
 
     recordSent: (replyId, platformMessageIds) => context.recordSent(replyId, platformMessageIds),
+
+    recordDeleted: (deleted) => context.recordDeleted(deleted),
+
+    dismissDeleted: (options) => segmenter.dismissDeleted(options),
 
     messages: () => store.list(),
 

@@ -1,247 +1,49 @@
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import type { TelegramChat, TelegramUser } from '@chat-adapter/telegram';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { closeAll } from '../net/test-server.js';
-import { fakeBot, startFakeTelegram } from '../telegram/fake-api.js';
-import { testToken } from '../telegram/test-kit.js';
-import type { CoreAccess, TelegramAccess } from './plugin-host/core-modules.js';
-import { trialPlugins } from './plugin-host/trial.js';
-import { telegramSettings } from './settings/runtime.js';
+import type { TelegramUser } from '@chat-adapter/telegram';
+import { describe, expect, it } from 'vitest';
+import { fakeBot } from '../telegram/fake-api.js';
 import { formatLocal } from './tasks/schedule.js';
-import { startTelegramFrontend } from './telegram.js';
+import { gate, waitUntil } from './test-kit.js';
 import {
-  fakeClock,
-  gate,
-  recordingLogger,
-  testConfig,
-  testPluginDeps,
-  testPlugins,
-  testService,
-  waitUntil,
-} from './test-kit.js';
+  alice,
+  askedText,
+  basic,
+  bob,
+  chat,
+  confirming,
+  denied,
+  group,
+  invalid,
+  minute,
+  settle,
+  setup,
+  start,
+  user,
+  useTelegramOps,
+  zhang,
+  type Push,
+  type Setup,
+} from './test-telegram-ops.js';
 import {
   call,
   dispatch,
   isWorker,
   namesOf,
-  outputsOf,
   say,
-  scripted,
   textOf,
   type CallOptions,
   type Step,
 } from './worker/test-workers.js';
 
-// 管理成员和确认按钮（ADR-0048），整条链：真的插件经真的宿主装上，消息、点击从本地假的 Bot API 收，经真的前端、会话
-// 管理、任务服务，模型是 mock。看的首先是有没有向 Telegram 发出请求，其次才是字。时间是假时钟，照上海的时区
+// 管理成员、确认按钮（ADR-0048），整条链（搭法见 test-telegram-ops.ts）。看的首先是有没有向 Telegram 发出请求，其次才是字
 
-let originalTz: string | undefined;
-beforeAll(() => {
-  originalTz = process.env.TZ;
-  process.env.TZ = 'Asia/Shanghai';
-});
-afterAll(() => {
-  if (originalTz === undefined) delete process.env.TZ;
-  else process.env.TZ = originalTz;
-});
+useTelegramOps();
 
-const cleanups: Array<() => unknown> = [];
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-  await closeAll();
-});
-
-const group: TelegramChat = { id: -1001234567890, type: 'supergroup', title: '读书会' };
-/** 普通群；id 碰巧以 -100 开头 */
-const basic: TelegramChat = { id: -1002345, type: 'group', title: '小群' };
-const user = (id: number, first_name: string): TelegramUser => ({ id, is_bot: false, first_name });
-const alice = user(11, 'Alice');
-const bob = user(22, 'Bob');
-const zhang = user(123456, '张三');
-
-const minute = 60_000;
-/** 上海 2026-12-24 19:15 */
-const start = '2026-12-24T11:15:00.000Z';
 const who = '张三（123456）';
 const banned = `封禁 ${who}，永久`;
-const askedText =
-  '已发送确认按钮，5 分钟内有效。点击「确认」后才会执行，结果以事件告知。无需复述操作内容。';
 
 type Input = { action: string; uid?: string; minutes?: number };
 const manage = ({ uid = '123456', ...input }: Input): Step =>
   call(['manage_member', { uid, ...input }]);
-
-const adminMethods = ['banChatMember', 'unbanChatMember', 'restrictChatMember'];
-
-/** 装一套。owner 是 alice（11），她在两个群里都是能封禁、禁言的管理员，张三、Bob 是成员。main 是她依次怎么回 */
-async function setup(
-  main: Parameters<typeof scripted>[0]['main'] = [],
-  {
-    env = {},
-    workers = {},
-  }: { env?: Record<string, string>; workers?: Parameters<typeof scripted>[0]['workers'] } = {},
-) {
-  const clock = fakeClock(start);
-  const fullEnv = {
-    LUOLI_TELEGRAM_CHATS: `${group.id},${basic.id}`,
-    LUOLI_TELEGRAM_USERS: '11',
-    LUOLI_TELEGRAM_OWNER: '11',
-    ...env,
-  };
-  const { logger, entries } = recordingLogger();
-
-  let ready!: (access: CoreAccess) => void;
-  const core = new Promise<CoreAccess>((resolve) => (ready = resolve));
-  const front: { bot?: TelegramAccess } = {};
-  const trial = await trialPlugins({
-    dirs: [fileURLToPath(new URL('../../plugins/telegram/', import.meta.url))],
-    env: fullEnv,
-    logger,
-    core,
-    telegram: () => front.bot,
-  });
-  cleanups.push(() => trial.dispose());
-
-  const dir = mkdtempSync(join(tmpdir(), 'luoli-members-'));
-  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
-  const prepared = testPlugins(trial.plugins());
-  const parsed = testConfig({ dir, env: fullEnv, pluginSettings: prepared.settings });
-  const model = scripted({ main, workers });
-  const deps = testPluginDeps();
-  const service = await testService({
-    model,
-    settings: { current: parsed.settings, startup: parsed.startup },
-    plugins: { prepared, env: parsed.env, ...deps },
-    sendFiles: { requester: deps.requester },
-    clock,
-    now: () => clock.now(),
-  });
-  const tasks = service.tasks!;
-  cleanups.push(() => service.sessions!.close(0, 300));
-  cleanups.push(() => tasks.stop());
-  cleanups.push(() => {
-    service.workers!.close();
-    return service.workers!.settled();
-  });
-  ready({ storage: service.observed, tasks, memories: service.memories });
-
-  const api = await startFakeTelegram();
-  cleanups.push(() => api.close());
-  api.useClock(() => clock.now().getTime());
-  for (const chat of [group, basic]) {
-    api.setMember(chat.id, fakeBot, 'administrator', { can_restrict_members: true });
-    api.setMember(chat.id, alice, 'member');
-    api.setMember(chat.id, bob, 'member');
-    api.setMember(chat.id, zhang, 'member');
-  }
-
-  const connect = async () => {
-    const telegram = await startTelegramFrontend({
-      config: {
-        token: testToken,
-        apiUrl: api.url,
-        // 和插件宿主看的是同一份设置
-        settings: () => ({ ...telegramSettings(trial.settings)(), waitMs: 30, maxWaitMs: 300 }),
-      },
-      redact: service.secrets.redact,
-      sessions: service.sessions!,
-      storage: service.observed,
-      logger,
-      live: service.live,
-      status: service.status,
-      events: service.events,
-      tasks,
-      deliveries: service.deliveries,
-      pollTimeoutSeconds: 1,
-      membersClock: {
-        now: () => clock.now().getTime() + ahead,
-        later: (fn, ms) => {
-          const timer = clock.setTimeout(fn, ms);
-          return () => clock.clearTimeout(timer);
-        },
-      },
-    });
-    let stopped: Promise<void> | undefined;
-    const stop = () => (stopped ??= telegram.stop());
-    cleanups.push(stop);
-    front.bot = telegram.bot;
-    await telegram.caughtUp;
-    return { telegram, stop };
-  };
-  // 确认按钮的时钟比计时器快多少（计时器没有按时响，如电脑睡过）
-  let ahead = 0;
-  let connected = await connect();
-
-  const messages = async (chat = group) => {
-    const id = (await service.storage.findConversation('telegram', String(chat.id)))?.id;
-    return id === undefined ? [] : (await service.storage.openConversation(id)).list();
-  };
-  /** 她各次工具调用拿到的字，按先后 */
-  const outputs = async (chat = group) =>
-    (await messages(chat)).filter(({ role }) => role === 'assistant').flatMap(outputsOf);
-  /** 写进会话的事件 */
-  const events = async (chat = group) =>
-    (await messages(chat)).filter(({ metadata }) => metadata?.event).map(textOf);
-  const update = async (values: Record<string, unknown>) => {
-    expect((await trial.settings.update(values)).ok).toBe(true);
-    await trial.host.settled();
-  };
-
-  return {
-    api,
-    clock,
-    model,
-    service,
-    logs: entries,
-    messages,
-    outputs,
-    events,
-    update,
-    idle: () => connected.telegram.bot.idle(),
-    closeMembers: () => connected.telegram.closeMembers(),
-    stop: () => connected.stop(),
-    oversleep: (ms: number) => (ahead = ms),
-    /** 停下前端再起一个（当作核心服务重启过：内存里的都没有了） */
-    async restart() {
-      await connected.stop();
-      connected = await connect();
-    },
-    /** 向 Telegram 发出的管理的请求 */
-    admin: () =>
-      api.calls
-        .filter(({ method }) => adminMethods.includes(method))
-        .map(({ method, body }) => ({ method, ...body })),
-    /** 和管理成员有关的全部请求：查身份、管理、发带按钮的消息 */
-    related: () =>
-      api.calls.filter(
-        ({ method, body }) =>
-          adminMethods.includes(method) || method === 'getChatMember' || 'reply_markup' in body,
-      ),
-    /** 发出过的确认消息（没有按钮了的看 api.edits） */
-    asked: () => api.delivered.filter(({ buttons }) => buttons),
-  };
-}
-type Setup = Awaited<ReturnType<typeof setup>>;
-
-type Push = Partial<Parameters<Setup['api']['push']>[0]>;
-/** 群里来了这几条消息（同一批），等她的这一轮回复结束。没写的是 alice 在 group 里 @ 她 */
-async function chat(s: Setup, ...messages: Push[]): Promise<number[]> {
-  const before = s.model.doStreamCalls.length;
-  const ids = s.api.push(
-    ...(messages.length > 0 ? messages : [{}]).map((message) => ({
-      chat: group,
-      from: alice,
-      text: 'nori 把张三封了',
-      ...message,
-    })),
-  );
-  await waitUntil(() => s.model.doStreamCalls.length > before);
-  await s.idle();
-  return ids;
-}
 
 /** alice 要她做一件事，发出确认消息；返回那条消息的 id */
 async function asking(input: Input = { action: 'ban' }, more: Step[] = []) {
@@ -249,35 +51,8 @@ async function asking(input: Input = { action: 'ban' }, more: Step[] = []) {
   await chat(s);
   expect(await s.outputs()).toEqual([askedText]);
   expect(s.admin()).toEqual([]);
-  const messageId = s.asked()[0]!.messageId;
-  return {
-    ...s,
-    messageId,
-    click: (label: '确认' | '取消', from = alice) => s.api.click(from, group.id, messageId, label),
-    /** 要被封禁的人用改过的客户端对一条消息送一次点击，数据随便填 */
-    forge: (target: number, data: string) => s.api.click(zhang, group.id, target, { data }),
-    /** 确认消息的按钮真的带着的数据 */
-    data(label: '确认' | '取消') {
-      const markup = s.api.calls.find(({ body }) => 'reply_markup' in body)!.body.reply_markup;
-      const { inline_keyboard: rows } = markup as {
-        inline_keyboard: Array<Array<{ text: string; callback_data: string }>>;
-      };
-      return rows.flat().find(({ text }) => text === label)!.callback_data;
-    },
-    /** 等 count 次点击都应答了，和它们引起的事做完 */
-    async answered(count = 1) {
-      await waitUntil(() => s.api.answers.length === count);
-      await settle();
-    },
-    shown: () => s.api.delivered.find((entry) => entry.messageId === messageId)!,
-  };
+  return { ...s, ...confirming(s) };
 }
-
-/** 该发的请求都发出去了：点击以后要做的事在应答的同时就开始，留一点时间让不该有的也冒出来 */
-const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
-
-const invalid = '此确认已失效';
-const denied = '没有足够的权限这么做';
 
 describe('只有 owner 能让她做；不过的一个请求都不发', () => {
   const only = '此操作仅限 owner 要求，未执行';
@@ -363,7 +138,7 @@ describe('只有 owner 能让她做；不过的一个请求都不发', () => {
       '此聊天不在白名单中',
       (s) => s.update({ LUOLI_TELEGRAM_CHATS: [String(basic.id)] }),
     ],
-    ['正在退出', '核心服务正在退出', (s) => s.closeMembers()],
+    ['正在退出', '核心服务正在退出', (s) => s.closeConfirmations()],
   ])('%s', async (_name, text, change) => {
     const ready = gate();
     const s = await setup([manage({ action: 'ban' }), say('好')]);
@@ -533,7 +308,7 @@ describe('查的时候情形变了：照执行这一刻的设置，不发确认�
       '此聊天不在白名单中',
       (s) => s.update({ LUOLI_TELEGRAM_CHATS: [String(basic.id)] }),
     ],
-    ['开始退出', '核心服务正在退出', (s) => void s.closeMembers()],
+    ['开始退出', '核心服务正在退出', (s) => void s.closeConfirmations()],
   ])('%s', async (_name, text, change) => {
     for (const action of ['ban', 'unmute']) {
       const s = await setup([manage({ action }), say('好')]);
@@ -935,7 +710,7 @@ describe('没有执行的：不发管理的请求', () => {
 
   it('退出时等着的丢掉，不写事件；重启以后点：弹已失效，那条消息去掉按钮、换成已失效，只换一次', async () => {
     const s = await asking();
-    await s.closeMembers();
+    await s.closeConfirmations();
     s.click('确认');
     await s.answered();
     await s.restart();
@@ -1010,7 +785,7 @@ describe('没有执行的：不发管理的请求', () => {
     s.api.holdAnswers('banChatMember');
     s.click('确认');
     await waitUntil(() => s.admin().length === 1);
-    const closing = s.closeMembers();
+    const closing = s.closeConfirmations();
     await settle();
     expect(s.api.edits).toEqual([]);
     s.api.releaseAnswers();
@@ -1026,7 +801,7 @@ describe('没有执行的：不发管理的请求', () => {
     s.click('确认');
     await waitUntil(() => s.admin().length === 1);
     let closed = false;
-    const closing = s.closeMembers().then(() => (closed = true));
+    const closing = s.closeConfirmations().then(() => (closed = true));
     s.clock.advance(9_999);
     await settle();
     expect(closed).toBe(false);
@@ -1176,8 +951,8 @@ describe('只在 Telegram 的群里有这个工具', () => {
     });
     expect(body.toolGroups.find(({ id }) => id === 'telegram')).toMatchObject({
       title: 'Telegram 操作',
-      desc: '由所有者在群里要求时，封禁、移出、禁言成员。',
-      tools: [name],
+      desc: '由所有者要求时，删除消息，封禁、移出、禁言群成员。',
+      tools: ['manage_messages', name],
     });
   });
 });

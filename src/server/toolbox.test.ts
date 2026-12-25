@@ -211,11 +211,14 @@ async function setup({
   file,
   history = false,
   notePrompts = false,
+  more = [],
 }: {
   env?: Env;
   file?: Record<string, string>;
   history?: boolean;
   notePrompts?: boolean;
+  /** 另外几个插件 */
+  more?: ReturnType<typeof declarePlugin>[];
 } = {}) {
   const server = await serve((request, response) => {
     response.writeHead(200, { 'content-type': 'application/json' });
@@ -237,7 +240,7 @@ async function setup({
     LUOLI_WORKER: 'off',
     ...env,
   };
-  const plugins = pluginsFor(server.origin);
+  const plugins = [...pluginsFor(server.origin), ...more];
   const prepared = testPlugins(plugins);
   const parsed = parseServerConfig(fullEnv, {
     systemUser: () => 'alice',
@@ -1313,6 +1316,51 @@ describe('工具的开关', () => {
 
     await patch({ LUOLI_TOOL_READ_FEED: false, LUOLI_MEMORY: false });
     expect(source().disabledTools).toEqual([...memoryToolNames, ...workerToolNames, 'read_feed']);
+  });
+
+  it('只在某几种 Telegram 会话里给的工具照此刻的 owner 给；这一次给了要用编号的工具，消息才带编号', async () => {
+    const tool = (name: string) =>
+      defineTool({ name, description: name, input: z.object({}), execute: () => '好' });
+    const { toolbox, settings, patch } = await setup({
+      more: [
+        declarePlugin({
+          name: 'ops',
+          tools: [tool('in_groups'), tool('in_owner')],
+          telegramOnly: [
+            { tool: 'in_groups', scope: 'groups' },
+            { tool: 'in_owner', scope: 'groups-and-owner' },
+          ],
+          messageIds: ['in_owner'],
+        }),
+      ],
+      env: { LUOLI_TELEGRAM_OWNER: '11' },
+    });
+    const source = conversationSource(
+      settings,
+      () => ({}) as ConversationSettings['model'],
+      toolbox.forReply,
+    );
+    const given = (platformConversationId?: string, platform = 'telegram') => {
+      const place = platformConversationId ? { platform, platformConversationId } : { platform };
+      const { tools, disabledTools, messageIds } = source(place);
+      return [
+        ...tools!
+          .map(({ definition: { name } }) => name)
+          .filter((name) => name.startsWith('in_') && !disabledTools.includes(name)),
+        ...(messageIds ? ['编号'] : []),
+      ];
+    };
+    expect(given('-1001234567890')).toEqual(['in_groups', 'in_owner', '编号']);
+    expect(given('11')).toEqual(['in_owner', '编号']);
+    expect(given('22')).toEqual([]);
+    expect(given(undefined, 'web')).toEqual([]);
+    expect(source().messageIds).toBeUndefined();
+
+    await patch({ LUOLI_TELEGRAM_OWNER: '22' });
+    expect(given('11')).toEqual([]);
+    expect(given('22')).toEqual(['in_owner', '编号']);
+    await patch({ LUOLI_TOOL_IN_OWNER: false });
+    expect(given('-1001234567890')).toEqual(['in_groups']);
   });
 
   it('整理记忆允许的工具（curateTools，ADR-0026）：两个开关都开着时是三个记忆工具里没关的；关掉任一个开关、三个都关时是空的', async () => {

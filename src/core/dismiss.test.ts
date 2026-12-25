@@ -694,6 +694,106 @@ describe('一段里全移除了', () => {
   });
 });
 
+describe('在平台上删掉了的（recordDeleted、dismissDeleted）', () => {
+  const idle = { idleMs: 60 * 60_000 };
+  const album = {
+    files: [
+      { ...png(1), platformMessageId: '20' },
+      { ...png(2), platformMessageId: '21' },
+    ],
+    albumMessageIds: ['20', '21'],
+  };
+  /** 记下删掉了哪几条，返回移了几条 */
+  async function deleted(
+    { conversation }: ReturnType<typeof setup>,
+    ...list: Array<[messageId: string, ...platformMessageIds: string[]]>
+  ) {
+    await conversation.recordDeleted(
+      list.map(([messageId, ...platformMessageIds]) => ({ messageId, platformMessageIds })),
+    );
+    return conversation.dismissDeleted({ messageIds: list.map(([id]) => id), by: carol });
+  }
+
+  it('一条消息、整个相册、助手的整条回复：全部删掉了才移，前后分几次的也算；记一行日志', async () => {
+    const t = setup({ turns: ['答1', '答2'] });
+    const one = await t.say('要移除的正文', '11');
+    const photos = await t.say('相册的说明', '20', album);
+    await t.reply();
+    const { id: replyId } = await lastReply(t.conversation);
+    await t.conversation.recordSent(replyId, ['30', '31']);
+
+    expect(await deleted(t, [one.id, '11'], [photos.id, '21'], [replyId, '30'])).toBe(1);
+    // 只记下，还没有让移的，不影响请求
+    await t.conversation.recordDeleted([{ messageId: replyId, platformMessageIds: ['31'] }]);
+    await t.round('第2句');
+    expect(messageTextsOf(t.model, 1)).toEqual([
+      expect.stringContaining('相册的说明') as string,
+      '答1',
+      tagged('第2句'),
+    ]);
+
+    expect(await deleted(t, [photos.id, '20'], [replyId], ['没有这一条', '99'])).toBe(2);
+    const marks = (await t.conversation.messages()).map(({ metadata }) => metadata?.dismissed?.by);
+    const by = { id: 'u-carol', name: 'Carol' };
+    expect(marks).toEqual([by, by, by, undefined, undefined]);
+    expect(await deleted(t, [photos.id, '20'])).toBe(0);
+    expect(logsOf(t.entries, 'dismiss.end').map(({ fields }) => fields)).toEqual(
+      [1, 2, 0].map((messages) => ({
+        conversationId: 'c1',
+        modelId: t.model.modelId,
+        byId: 'u-carol',
+        result: 'dismissed',
+        kind: 'deleted',
+        messages,
+      })),
+    );
+  });
+
+  it('以前的段里的也移，当前段里回复它的不带内容；只删了一部分的不动', async () => {
+    const t = setup({ turns: ['摘要', '答1'] });
+    const old = await t.say('删掉的正文', '11');
+    const photos = await t.say('相册的说明', '20', album);
+    await t.conversation.compact({ by: bob });
+    await t.replyTo('11', '删掉的正文', '回复甲');
+    await t.replyTo('20', '相册的说明', '回复乙');
+
+    expect(await deleted(t, [old.id, '11'], [photos.id, '20'])).toBe(1);
+    const dismissed = async (id: string) => (await t.store.get(id))!.metadata!.dismissed;
+    expect(await dismissed(old.id)).toMatchObject({ by: { id: 'u-carol' } });
+    expect(await dismissed(photos.id)).toBeUndefined();
+    await t.reply();
+    const body = bodyOf(t.model.doStreamCalls.at(-1));
+    expect(body).toContain('回复甲');
+    expect(body).not.toContain('删掉的正文');
+    expect(body).toContain('相册的说明');
+  });
+
+  it('正在写空闲切段的摘要时：几条一起移，只中止、重写一次；没有要移的时不打断它', async () => {
+    const waiting = gate();
+    const t = setup({
+      turns: ['答1', { text: '旧的摘要', gate: waiting.wait() }, '新的摘要'],
+      segments: idle,
+    });
+    const [first, second] = [await t.say('甲', '11'), await t.say('乙', '12')];
+    const photos = await t.say('相册的说明', '20', album);
+    await t.reply();
+    advance(2 * idle.idleMs);
+    await t.say('又来了', '13');
+    await until(() => t.model.doStreamCalls.length === 2);
+
+    expect(await deleted(t, [photos.id, '20'])).toBe(0);
+    expect(logsOf(t.entries, 'summary.aborted')).toHaveLength(0);
+    expect(await deleted(t, [first.id, '11'], [second.id, '12'], [photos.id, '21'])).toBe(3);
+    await until(async () => (await t.store.currentSegment()).startReason === 'idle');
+    expect(logsOf(t.entries, 'summary.aborted')).toHaveLength(1);
+    expect(t.model.doStreamCalls).toHaveLength(3);
+    expect(messageTextsOf(t.model, 2)).toEqual([
+      '答1',
+      summaryInstruction(wholeSegmentScope, 1500),
+    ]);
+  });
+});
+
 describe('会话之间', () => {
   it('平台消息 id 只在自己的会话里认', async () => {
     const storage = createMemoryStorage();

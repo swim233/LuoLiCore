@@ -1,5 +1,5 @@
 import type { ToolDefinition } from '../../core/index.js';
-import type { ServiceDefinition, ToolProbeRun } from '../../plugin-api.js';
+import type { ServiceDefinition, TelegramScope, ToolProbeRun } from '../../plugin-api.js';
 
 // 插件的声明（ADR-0014、ADR-0023）：插件改成 cordis 的插件（ADR-0030）以后，核心服务内部照旧用这一份声明算工具箱、
 // 设置的表、面板的接口。插件不写它：宿主照插件的 Config 和插件运行时注册的东西整理出来（见 host.ts）
@@ -35,8 +35,10 @@ export type PluginDeclaration = {
   readonly probes: readonly ToolProbe[];
   /** 插件的工具每天的上限（ADR-0023）；没有时是空的 */
   readonly quotas: readonly PluginQuota[];
-  /** 只在 Telegram 的群里给的工具（名字，ADR-0048）；没有时是空的 */
-  readonly telegramGroupOnly: readonly string[];
+  /** 只在哪几种 Telegram 会话里给的工具（ADR-0048）；没有时是空的 */
+  readonly telegramOnly: ReadonlyArray<{ tool: string; scope: TelegramScope }>;
+  /** 要用消息编号的工具（名字，ADR-0048）；没有时是空的 */
+  readonly messageIds: readonly string[];
 };
 
 /**
@@ -126,7 +128,8 @@ export function declarePlugin({
   settings = [],
   probes = [],
   quotas = [],
-  telegramGroupOnly = [],
+  telegramOnly = [],
+  messageIds = [],
 }: {
   /** 插件名：小写字母、数字、下划线，以字母开头，不重复 */
   name: string;
@@ -146,8 +149,10 @@ export function declarePlugin({
   probes?: readonly ToolProbe[];
   /** 插件的工具每天的上限：每项写工具名、上限是哪一项设置、名称（见 PluginQuota） */
   quotas?: readonly PluginQuota[];
-  /** 只在 Telegram 的群里给的工具（名字） */
-  telegramGroupOnly?: readonly string[];
+  /** 只在哪几种 Telegram 会话里给的工具 */
+  telegramOnly?: PluginDeclaration['telegramOnly'];
+  /** 要用消息编号的工具（名字） */
+  messageIds?: readonly string[];
 }): PluginDeclaration {
   return {
     name,
@@ -159,6 +164,7 @@ export function declarePlugin({
     settings: settings.map((setting) => ({ ...setting })),
     probes: probes.map((probe) => ({ ...probe })),
     quotas: quotas.map((quota) => ({ ...quota })),
-    telegramGroupOnly: [...telegramGroupOnly],
+    telegramOnly: telegramOnly.map((entry) => ({ ...entry })),
+    messageIds: [...messageIds],
   };
 }

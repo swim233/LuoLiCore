@@ -94,6 +94,7 @@ describe('装配插件与工具（照工具箱的拼法：工具目录加工具�
 
     expect(names).toEqual([
       'fetch',
+      'manage_messages',
       'manage_member',
       ...taskToolNames,
       ...memoryToolNames,
@@ -124,6 +125,7 @@ describe('装配插件与工具（照工具箱的拼法：工具目录加工具�
         fields: {
           tools: [
             'fetch',
+            'manage_messages',
             'manage_member',
             ...taskToolNames,
             ...memoryToolNames,
@@ -145,6 +147,7 @@ describe('装配插件与工具（照工具箱的拼法：工具目录加工具�
     expect(services).toEqual(['qweather']);
     const all = [
       'fetch',
+      'manage_messages',
       'manage_member',
       ...serviceToolNames,
       ...taskToolNames,
@@ -904,9 +907,9 @@ describe('工具的组（ADR-0023）', () => {
       {
         id: 'telegram',
         title: 'Telegram 操作',
-        desc: '由所有者在群里要求时，封禁、移出、禁言成员。',
+        desc: '由所有者要求时，删除消息，封禁、移出、禁言群成员。',
         plugin: 'telegram',
-        tools: ['manage_member'],
+        tools: ['manage_messages', 'manage_member'],
       },
       {
         id: 'services',

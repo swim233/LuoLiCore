@@ -65,6 +65,13 @@ export type DismissOptions = {
   by: Author;
 };
 
+export type DismissDeletedOptions = {
+  /** 看哪几条消息（核心的消息 id） */
+  messageIds: readonly string[];
+  /** 谁执行的，同 DismissOptions */
+  by: Author;
+};
+
 /**
  * 移出上下文的结果。
  * - dismissed：移除了；kind 是一条用户消息、整个相册、助手的一整条回复；
@@ -183,6 +190,14 @@ function closedError(action: '清空上下文' | '移除消息'): Error {
   return new Error(`会话已关闭，不能${action}`);
 }
 
+/** 移除的标记 */
+function dismissMark(by: Author): { at: string; by: Author } {
+  return {
+    at: new Date().toISOString(),
+    by: { ...(by.id === undefined ? {} : { id: by.id }), name: by.name },
+  };
+}
+
 /** 移除的是哪一种（见 DismissOutcome） */
 function dismissedKind({ role, metadata }: Message): 'message' | 'album' | 'reply' {
   if (role === 'assistant') return 'reply';
@@ -237,7 +252,7 @@ const maxDelayMs = 2 ** 31 - 1;
 const compressBackoffMs = 10 * 60_000;
 
 /**
- * 决定何时、从哪里切段（ADR-0004）：空闲切段与压缩，以及手动压缩与清空；和它们互斥的移除一条消息也在这里。同一会话
+ * 决定何时、从哪里切段（ADR-0004）：空闲切段与压缩，以及手动压缩与清空；和它们互斥的移除消息也在这里。同一会话
  * 同时只进行一次切段或手动操作，摘要成功后才插入新段，失败只写日志、不切段（手动压缩失败时抛出）。
  */
 export function createSegmenter({
@@ -460,6 +475,13 @@ export function createSegmenter({
     };
     operation.then(forget, forget);
     return operation;
+  }
+
+  /** 此刻不能移除的原因 */
+  function cannotDismiss(): Error | undefined {
+    if (isReplying()) return new ConversationBusyError('replying');
+    if (compacting) return new ConversationBusyError('compacting');
+    return closing.signal.aborted ? closedError('移除消息') : undefined;
   }
 
   /**
@@ -734,9 +756,8 @@ export function createSegmenter({
      * 有结果时记一行 dismiss.end（不记正文、执行人的名字）
      */
     dismiss({ platformMessageId, by }: DismissOptions): Promise<DismissOutcome> {
-      if (isReplying()) return Promise.reject(new ConversationBusyError('replying'));
-      if (compacting) return Promise.reject(new ConversationBusyError('compacting'));
-      if (closing.signal.aborted) return Promise.reject(closedError('移除消息'));
+      const refused = cannotDismiss();
+      if (refused) return Promise.reject(refused);
 
       type Located = { outcome: DismissOutcome; found?: StoredMessage };
       /** 认出是哪一条，看此刻能不能移除；能的话结果先写成 dismissed */
@@ -762,10 +783,7 @@ export function createSegmenter({
           if (located.outcome.result !== 'dismissed') return located;
           // 等着的时候会话被关闭了：什么都不写
           if (closing.signal.aborted) throw closedError('移除消息');
-          await context.dismiss(located.found!.message.id, {
-            at: new Date().toISOString(),
-            by: { ...(by.id === undefined ? {} : { id: by.id }), name: by.name },
-          });
+          await context.dismiss(located.found!.message.id, dismissMark(by));
           return located;
         },
         async () => {
@@ -785,6 +803,37 @@ export function createSegmenter({
           'dismiss.end',
         );
         return outcome;
+      });
+    },
+
+    /**
+     * 见 Conversation.dismissDeleted。规矩同 dismiss，只中止一次进行中的自动摘要；以前的段里的也中止，因为当前段里可能有
+     * 消息回复了它。记一行 dismiss.end，messages 是移了几条
+     */
+    dismissDeleted({ messageIds, by }: DismissDeletedOptions): Promise<number> {
+      const refused = cannotDismiss();
+      if (refused) return Promise.reject(refused);
+
+      const locate = () => context.deletedAmong(messageIds);
+      const operation = exclusive<number>(
+        'dismiss',
+        async () => {
+          const found = await locate();
+          if (found.length === 0) return 0;
+          if (closing.signal.aborted) throw closedError('移除消息');
+          const mark = dismissMark(by);
+          for (const messageId of found) await context.dismiss(messageId, mark);
+          return found.length;
+        },
+        async () => ((await locate()).length > 0 ? undefined : 0),
+      );
+      dismissing = operation.catch(() => {});
+      return operation.then((messages) => {
+        logger.info(
+          { ...fieldsNow(), byId: by.id, result: 'dismissed', kind: 'deleted', messages },
+          'dismiss.end',
+        );
+        return messages;
       });
     },
 

@@ -108,7 +108,8 @@ type PhotoSizeIds = {
 /**
  * 只实现前端用到的方法：getMe、deleteWebhook、getUpdates（长轮询，只给 allowed_updates 里的，没写时沿用上一次写的）、
  * sendMessage、sendRichMessage、sendChatAction、getFile、登记和撤掉指令菜单的 setMyCommands、deleteMyCommands，
- * 插件编辑、删除 bot 发过的消息用的 editMessageText（只收纯文本）、deleteMessage，取头像的 getChat、
+ * 插件编辑、删除 bot 发过的消息用的 editMessageText（只收纯文本）、deleteMessage，删除消息的 deleteMessages（见
+ * deleteMessages），取头像、看是不是论坛群的 getChat、
  * getUserProfilePhotos，管理成员的四个（见 fake-members.ts）、应答点击的 answerCallbackQuery，发文件的 sendPhoto、
  * sendVideo、sendAudio、sendAnimation、sendDocument、sendMediaGroup（只收 multipart 上传，见 sendMedia），以及文件下载
  * （/file/bot<token>/<路径>）。其他返回 404（真的 Bot API 对不认识的方法也是 404）。
@@ -157,16 +158,16 @@ export async function startFakeTelegram() {
   let fileHold: { gate: Promise<void>; release: () => void } | undefined;
   // sendMessage、sendRichMessage 要等这么久才回应（毫秒）
   let sendDelayMs = 0;
-  // 每个聊天里现有的消息（推送的、bot 发的；删掉的去掉），按 chat id
-  const existing = new Map<string, Set<number>>();
+  // 每个聊天里现有的消息（推送的、bot 发的；删掉的去掉），按 chat id：什么时候发的（毫秒）、是不是 bot 自己发的
+  const existing = new Map<string, Map<number, { at: number; own: boolean }>>();
   const exists = (chatId: string, messageId: number) =>
     existing.get(chatId)?.has(messageId) ?? false;
-  const remember = (chatId: string, messageId: number) => {
-    existing.set(chatId, (existing.get(chatId) ?? new Set()).add(messageId));
+  const remember = (chatId: string, messageId: number, sent = { at: now(), own: true }) => {
+    existing.set(chatId, (existing.get(chatId) ?? new Map()).set(messageId, sent));
   };
   // bot 发出、群里看得到的消息
   const delivered: Delivered[] = [];
-  // 编辑过的、删掉的消息（editMessageText、deleteMessage），按先后
+  // 编辑过的、删掉的消息（editMessageText、deleteMessage、deleteMessages），按先后
   const edits: Array<{ chatId: string; messageId: number; text: string }> = [];
   const deleted: Array<{ chatId: string; messageId: number }> = [];
   // 每个 Bot API 请求（含 getUpdates）用的是第几条连接：看超时以后换没换新的连接
@@ -179,6 +180,10 @@ export async function startFakeTelegram() {
   const chatPhotos = new Map<string, ChatPhotoIds | null>();
   const userPhotos = new Map<string, PhotoSizeIds[] | null>();
   let nextPhoto = 1;
+  // 算时限用的时钟（封禁、禁言，消息发出多久了）
+  let now = () => Date.now();
+  // 分话题的群，按 id
+  const forums = new Set<string>();
   // 群里各人的身份（管理成员的几个方法）
   const members = createFakeMembers(fakeBot.id);
   // 上一次 getUpdates 写的 allowed_updates；从来没写过时没有
@@ -241,7 +246,9 @@ export async function startFakeTelegram() {
         return ok(response, fakeBot);
       case 'getChat': {
         const chatId = String(body.chat_id);
-        if (!chatPhotos.has(chatId)) return fail(response, 400, 'Bad Request: chat not found');
+        if (!chatPhotos.has(chatId) && !members.knows(Number(chatId))) {
+          return fail(response, 400, 'Bad Request: chat not found');
+        }
         const photo = chatPhotos.get(chatId);
         return ok(response, {
           id: Number(chatId),
@@ -255,6 +262,7 @@ export async function startFakeTelegram() {
             premium_subscription: true,
           },
           ...(photo ? { photo } : {}),
+          ...(forums.has(chatId) ? { is_forum: true } : {}),
         });
       }
       case 'getUserProfilePhotos': {
@@ -357,6 +365,11 @@ export async function startFakeTelegram() {
         deleted.push({ chatId, messageId });
         return ok(response, true);
       }
+      case 'deleteMessages': {
+        const refused = deleteMessages(String(body.chat_id), body.message_ids);
+        await heldAnswers.get(method)?.gate;
+        return refused ? fail(response, 400, `Bad Request: ${refused}`) : ok(response, true);
+      }
       case 'sendPhoto':
       case 'sendVideo':
       case 'sendAudio':
@@ -378,6 +391,29 @@ export async function startFakeTelegram() {
       default:
         return notFound(response);
     }
+  }
+
+  /**
+   * deleteMessages，返回拒绝的说明。照官方文档：1 到 100 个，找不到的跳过，超过 48 小时的不能删；群里删别人的要有
+   * can_delete_messages。夹着一条不能删的就整批不删，和各种说明的字，都没有在真的接口上验证过
+   */
+  function deleteMessages(chatId: string, ids: unknown): string | undefined {
+    if (!Array.isArray(ids) || ids.length === 0) return 'message identifiers are not specified';
+    if (ids.length > 100) return 'too many message identifiers specified';
+    const chat = existing.get(chatId);
+    const found = (ids as number[]).flatMap((id) => {
+      const sent = chat?.get(id);
+      return sent ? [{ id, ...sent }] : [];
+    });
+    const bot = members.get(Number(chatId), fakeBot.id);
+    const allowed = Number(chatId) > 0 || bot?.can_delete_messages === true;
+    if (!allowed && found.some(({ own }) => !own)) return 'not enough rights to delete a message';
+    if (found.some(({ at }) => now() - at > 48 * 3_600_000)) return "message can't be deleted";
+    for (const { id } of found) {
+      chat!.delete(id);
+      deleted.push({ chatId, messageId: id });
+    }
+    return undefined;
   }
 
   /** sendMessage、sendRichMessage：先看有没有安排好的失败，再看引用，然后发出、记进 delivered */
@@ -615,7 +651,7 @@ export async function startFakeTelegram() {
     },
     /** 一个人此刻的身份（到了时限的封禁、禁言自己解除） */
     memberOf: (chatId: number, userId: number) => members.get(chatId, userId),
-    /** 之后这个方法（sendMessage、管理成员的四个）的请求照常做完，先不回应，等 releaseAnswers（关闭时也回应） */
+    /** 之后这个方法（sendMessage、deleteMessages、管理成员的四个）的请求照常做完，先不回应，等 releaseAnswers（关闭时也回应） */
     holdAnswers(method: string) {
       let release!: () => void;
       const gate = new Promise<void>((resolve) => (release = resolve));
@@ -625,8 +661,15 @@ export async function startFakeTelegram() {
       for (const held of heldAnswers.values()) held.release();
       heldAnswers.clear();
     },
-    /** 封禁、禁言的时限照这个时钟算（毫秒） */
-    useClock: members.useClock,
+    /** 封禁、禁言的时限，消息发出多久了，照这个时钟算（毫秒） */
+    useClock(clock: () => number) {
+      now = clock;
+      members.useClock(clock);
+    },
+    /** 这个群分话题（getChat 的 is_forum） */
+    setForum(chatId: number) {
+      forums.add(String(chatId));
+    },
     /**
      * from 点了一条消息底下写着 button 的按钮（编辑以后没有按钮了也点得出来，像对方的客户端还没刷新），返回这次点击的
      * id。button 是 { data } 时像改过的客户端：什么消息都能点，带的数据随便填。消息的字、底下的按钮（reply_markup）
@@ -652,7 +695,7 @@ export async function startFakeTelegram() {
       unanswered.add(queryId);
       const chat = {
         id: chatId,
-        type: isSupergroupId(chatId) ? 'supergroup' : 'group',
+        type: chatId > 0 ? 'private' : isSupergroupId(chatId) ? 'supergroup' : 'group',
         title: '群',
       };
       const shown = delivered.find(
@@ -682,7 +725,7 @@ export async function startFakeTelegram() {
     },
     /** 编辑过的消息（editMessageText），按先后 */
     edits,
-    /** 删掉的消息（deleteMessage），按先后 */
+    /** 删掉的消息（deleteMessage、deleteMessages），按先后 */
     deleted,
     /** 每个 Bot API 请求（含 getUpdates）的方法和它用的是第几条连接，按收到的先后 */
     requests,
@@ -710,11 +753,9 @@ export async function startFakeTelegram() {
     push(...messages: Array<Omit<TelegramRaw, 'message_id' | 'date'> & { date?: number }>) {
       const ids = messages.map((message) => {
         const message_id = nextMessageId++;
-        remember(String(message.chat.id), message_id);
-        updates.push({
-          update_id: nextUpdateId++,
-          message: { date: Math.floor(Date.now() / 1000), ...message, message_id },
-        });
+        const { date = Math.floor(Date.now() / 1000) } = message;
+        remember(String(message.chat.id), message_id, { at: date * 1000, own: false });
+        updates.push({ update_id: nextUpdateId++, message: { ...message, date, message_id } });
         return message_id;
       });
       for (const wake of [...waiting]) wake();

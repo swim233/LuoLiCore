@@ -12,11 +12,13 @@ import {
   type TelegramPluginCommands,
 } from './bot.js';
 import type { TelegramConfig } from './config.js';
+import type { ConfirmApi, ConfirmDeps } from './confirm.js';
 import { contactEvents, type ContactReport } from './contacts.js';
 import { fileRequest } from './files.js';
 import type { DownloadHealth, DownloadTiming } from './images.js';
 import { createLateImages } from './late-images.js';
 import { createMembers } from './members.js';
+import { createMessages } from './messages.js';
 import { createCommandMenus, type MenuPluginCommand, type MenuTiming } from './menu.js';
 import type { TelegramRaw } from './message.js';
 import { untilConnected, type StartRetry } from './start.js';
@@ -58,7 +60,7 @@ export async function startTelegram({
   albumLimit = albumLimitMs,
   downloadTiming,
   lateClock,
-  membersClock,
+  confirmClock,
   timeouts,
   avatars,
   contacts,
@@ -98,8 +100,8 @@ export async function startTelegram({
   downloadTiming?: Partial<DownloadTiming>;
   /** 后台补图用的时钟；测试里换成假的 */
   lateClock?: Clock;
-  /** 确认按钮用的时钟（见 members.ts）；测试里换成假的 */
-  membersClock?: Clock;
+  /** 确认按钮用的时钟（见 confirm.ts）；测试里换成假的 */
+  confirmClock?: Clock;
   /** 到 Telegram 的各种请求的时限（见 transport.ts），没给的照默认；测试里调小 */
   timeouts?: Partial<TelegramTimeouts>;
   /**
@@ -281,33 +283,57 @@ export async function startTelegram({
     ...(commands ? { commands } : {}),
   });
 
-  // 管理成员和确认按钮（ADR-0048）
-  const members = createMembers({
-    api: {
-      ask: (target, text, buttons, replyTo) =>
-        adapter.postTextMessage(
-          threadId(target),
-          text,
-          undefined,
-          replyTo === undefined ? undefined : String(replyTo),
-          { linkPreview: false, buttons },
-        ),
-      editText: (chatId, messageId, text) => adapter.editText(chatId, messageId, text),
-      answer: (queryId, text) => adapter.answerCallback(queryId, text),
-      member: (chatId, uid) => adapter.chatMember(chatId, uid),
-      ban: (chatId, uid, until) => adapter.banMember(chatId, uid, until),
-      unban: (chatId, uid) => adapter.unbanMember(chatId, uid),
-      restrict: (chatId, uid, permissions, until) =>
-        adapter.restrictMember(chatId, uid, permissions, until),
-    },
+  // 管理成员、删除消息和执行之前的确认按钮（ADR-0048）
+  const confirmApi: ConfirmApi = {
+    ask: (target, text, buttons, replyTo) =>
+      adapter.postTextMessage(
+        threadId(target),
+        text,
+        undefined,
+        replyTo === undefined ? undefined : String(replyTo),
+        { linkPreview: false, buttons },
+      ),
+    editText: (chatId, messageId, text) => adapter.editText(chatId, messageId, text),
+    answer: (queryId, text) => adapter.answerCallback(queryId, text),
+  };
+  const confirmDeps: ConfirmDeps = {
     inReply: bot.inReply,
     botId: () => adapter.botUserId,
     settings: config.settings,
     logger,
     redact,
-    ...(membersClock ? { clock: membersClock } : {}),
+    ...(confirmClock ? { clock: confirmClock } : {}),
+  };
+  const member = (chatId: string, uid: string) => adapter.chatMember(chatId, uid);
+  const members = createMembers({
+    ...confirmDeps,
+    api: {
+      ...confirmApi,
+      member,
+      ban: (chatId, uid, until) => adapter.banMember(chatId, uid, until),
+      unban: (chatId, uid) => adapter.unbanMember(chatId, uid),
+      restrict: (chatId, uid, permissions, until) =>
+        adapter.restrictMember(chatId, uid, permissions, until),
+    },
   });
-  adapter.onCallbackQuery = members.clicked;
+  const messages = createMessages({
+    ...confirmDeps,
+    api: {
+      ...confirmApi,
+      member,
+      chat: (chatId) => adapter.chatInfo(chatId),
+      deleteMessages: (chatId, ids) => adapter.deleteMessages(chatId, ids),
+    },
+    storage,
+    botName: () => adapter.botName,
+    unseen: bot.unseen,
+    onDeleted: bot.deleted,
+  });
+  // 认不出是谁的按钮也交给 members：应答一下，不然对方的按钮一直转圈
+  adapter.onCallbackQuery = (query) => (messages.owns(query) ? messages : members).clicked(query);
+  const closeConfirmations = async () => {
+    await Promise.all([members.close(), messages.close()]);
+  };
 
   // 不订阅任何线程：私聊进 onDirectMessage，@bot 进 onNewMention，其余进不带模式的
   // onNewMessage，每条消息恰好到其中一个。/命令 由适配器单独派发（开头是 bot_command 实体、没有
@@ -365,13 +391,13 @@ export async function startTelegram({
     .then(() => lateImages.start());
 
   return {
-    bot: { ...bot, manageMember: members.manage },
+    bot: { ...bot, manageMember: members.manage, deleteMessages: messages.remove },
     adapter,
     /**
      * 确认按钮不再收点击，等着点的丢掉，正在执行的做完（ADR-0048）。结果要写进会话，核心服务退出时在关会话之前先调它；
      * stop() 里也会调
      */
-    closeMembers: members.close,
+    closeConfirmations,
     /** 离线积压处理完、其余会话也已打开（测试用） */
     caughtUp,
     /** 启动时的那一轮指令菜单登记完（成功或失败都算，测试用） */
@@ -389,7 +415,7 @@ export async function startTelegram({
     },
     async stop(): Promise<void> {
       unwatch?.();
-      await Promise.all([menus.stop(), lateImages.stop(), members.close()]);
+      await Promise.all([menus.stop(), lateImages.stop(), closeConfirmations()]);
       await chat.shutdown();
       await bot.close();
       // 回复都收尾了：关掉连接池（还在路上的以出错结束）

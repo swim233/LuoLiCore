@@ -17,6 +17,7 @@ import { closeAll, serve } from '../../net/test-server.js';
 import { startFakeTelegram } from '../../telegram/fake-api.js';
 import type { TelegramSettings } from '../../telegram/config.js';
 import type { MemberRequest } from '../../telegram/members.js';
+import type { DeleteRequest } from '../../telegram/messages.js';
 import { layerFor } from '../monitors/test-monitors.js';
 import { createTaskService } from '../tasks/service.js';
 import { addSource, orderSources, patchSource } from '../settings/model-sources.js';
@@ -1180,11 +1181,16 @@ describe('telegram', () => {
     expect(await s.service.storage.listConversations('telegram')).toEqual([]);
   });
 
-  describe('管理成员（ADR-0048；整条链见 src/server/telegram-members.test.ts）', () => {
-    /** 一次由 owner（11）在群里要求的工具调用；front 收到的要求记在 requests 里 */
+  describe('管理成员、删除消息（ADR-0048；整条链见 src/server/telegram-members.test.ts、telegram-messages.test.ts）', () => {
+    /** 一次由 owner（11）在群里要求的工具调用；front 收到的要求记在 requests、deletions 里 */
     async function managing(options: Parameters<typeof setup>[0] = {}) {
       const requests: MemberRequest[] = [];
+      const deletions: DeleteRequest[] = [];
       const front = {
+        deleteMessages: async (request: DeleteRequest) => {
+          deletions.push(request);
+          return { ok: true, text: '好' };
+        },
         manageMember: async (request: MemberRequest) => {
           requests.push(request);
           return { ok: true, text: '好' };
@@ -1209,7 +1215,7 @@ describe('telegram', () => {
         logger: silentLogger,
         env: {},
       };
-      return { ...s, id, requests, context };
+      return { ...s, id, requests, deletions, context };
     }
 
     it('群从会话来；uid 写成一样的，时长只给封禁、禁言', async () => {
@@ -1246,6 +1252,41 @@ describe('telegram', () => {
       expect(await offline.ctx().telegram.manageMember(offline.context, ban)).toEqual(
         failed('Telegram 未启动'),
       );
+    });
+
+    it('删除消息：聊天从会话来，填的几项、引起回复的消息原样交过去；参数不对的不交', async () => {
+      const s = await managing();
+      const { telegram } = s.ctx();
+      const triggers = [
+        { author: { id: '11', name: 'Alice' }, messageId: 'm1', platformMessageId: '1080' },
+      ];
+      const context = { ...s.context, triggers };
+      const input = { action: 'delete', from: 1024, to: 1080, uid: 'self' } as const;
+      expect(await telegram.manageMessages(context, input)).toEqual({ ok: true, text: '好' });
+      expect(s.deletions).toMatchObject([
+        {
+          conversationId: s.id,
+          chatId: String(group.id),
+          requester: '11',
+          toolCallId: 'call-1',
+          select: { from: 1024, to: 1080, uid: 'self' },
+          triggers: [{ messageId: 'm1', platformMessageId: '1080' }],
+        },
+      ]);
+
+      const failed = (error: string) => ({ ok: false, error });
+      const manage = (given: object, from: ToolContext = context) =>
+        telegram.manageMessages(from, { action: 'delete', ...given } as typeof input);
+      expect(await manage({ ids: [1.5] })).toEqual(failed('ids 须为整数的数组'));
+      expect(await manage({ ids: 1 })).toEqual(failed('ids 须为整数的数组'));
+      expect(await manage({ from: '1' })).toEqual(failed('from 须为整数'));
+      expect(await manage({ last: 0 })).toEqual(failed('last 须为正整数'));
+      expect(await manage({ last: 1, uid: 22 })).toEqual(failed('uid 须为字符串'));
+      expect(await manage({ last: 1, action: 'pin' })).toEqual(failed('action 须为 delete'));
+      expect(await manage({ last: 1 }, { ...context, triggers: [] })).toEqual(
+        failed('此操作仅限 owner 要求，未执行'),
+      );
+      expect(s.deletions).toHaveLength(1);
     });
 
     it('按新的配置重新安装过，以前交去的要求就不算还装着', async () => {

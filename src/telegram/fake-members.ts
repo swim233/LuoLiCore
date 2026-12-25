@@ -119,6 +119,8 @@ export function createFakeMembers(botId: number) {
     set,
     /** 一个人此刻的身份 */
     get: current,
+    /** 登记过这个群 */
+    knows: (chatId: number) => chats.has(chatId),
     /** 算时限用的时钟；默认是真的 */
     useClock(clock: () => number) {
       now = clock;

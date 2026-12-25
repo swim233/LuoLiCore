@@ -4,16 +4,18 @@ import {
   type TelegramAdapterConfig,
   type TelegramCallbackQuery,
   type TelegramUpdate,
+  type TelegramUser,
 } from '@chat-adapter/telegram';
 import type { ChatInstance, Logger as ChatLogger, WebhookOptions } from 'chat';
 import type { Logger } from '../core/index.js';
 import { createArrivals, type ArrivalInfo, type Arrivals } from './arrivals.js';
 import { chatPhotoOf, profilePhotoOf, type AvatarSubject, type FetchedAvatar } from './avatars.js';
+import type { Button } from './confirm.js';
 import { FileSendError, type ChatAction, type FileRequest } from './files.js';
 import type { MessageEntity } from './footer.js';
-import type { Button, ChatPermissions } from './members.js';
+import type { ChatPermissions } from './members.js';
 import type { MenuCommand, MenuScope } from './menu.js';
-import { senderOf, type TelegramRaw } from './message.js';
+import { displayName, senderOf, type TelegramRaw } from './message.js';
 import { RichMessageError, type InputRichMessage } from './rich.js';
 import {
   createTelegramTransport,
@@ -168,6 +170,8 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
   private startSignal?: AbortSignal;
   // getMe 拿到的用户名（见文件开头）
   private knownName?: string;
+  /** bot 自己的显示名；getMe 成功过才有 */
+  botName?: string;
 
   /**
    * arrivals：在路上的更新的账（默认新建一份，上限是 arrivalLimitMs）；transport：到 Telegram 的连接池
@@ -244,9 +248,13 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
         payload instanceof FormData
           ? encodeMultipart(await formParts(payload))
           : { kind: 'json', text: JSON.stringify(payload ?? {}) };
-      return startMethods.has(method)
-        ? this.call<TResult>(method, body, { kind: 'start' }, request?.signal ?? this.startSignal)
-        : this.call<TResult>(method, body, { kind: 'plain' }, request?.signal);
+      if (!startMethods.has(method)) {
+        return this.call<TResult>(method, body, { kind: 'plain' }, request?.signal);
+      }
+      const signal = request?.signal ?? this.startSignal;
+      const result = await this.call<TResult>(method, body, { kind: 'start' }, signal);
+      if (method === 'getMe') this.botName = displayName(result as TelegramUser);
+      return result;
     }
     return (await this.pull(payload, request?.signal)) as TResult;
   }
@@ -497,6 +505,19 @@ export class LuoliTelegramAdapter extends TelegramAdapter {
   /** 删掉一条消息（deleteMessage；插件经 ctx.telegram 删 bot 发过的，ADR-0030） */
   async deleteOwn(chatId: string, messageId: number): Promise<void> {
     await this.telegramFetch('deleteMessage', { chat_id: chatId, message_id: messageId });
+  }
+
+  /** 删掉几条消息（deleteMessages，最多 100 条）；找不到的 Telegram 自己跳过 */
+  async deleteMessages(chatId: string, messageIds: readonly number[]): Promise<void> {
+    await this.telegramFetch('deleteMessages', {
+      chat_id: Number(chatId),
+      message_ids: messageIds,
+    });
+  }
+
+  /** 一个聊天此刻的资料（getChat 的 ChatFullInfo，原样） */
+  async chatInfo(chatId: string): Promise<unknown> {
+    return this.telegramFetch('getChat', { chat_id: Number(chatId) });
   }
 
   /** 应答一次按钮的点击；text 是弹给点的人看的字，没有时什么都不弹 */

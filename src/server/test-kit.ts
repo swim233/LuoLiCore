@@ -696,6 +696,7 @@ export async function testService({
   const relay = relayChanges({ views, events, logger });
   const observed = observeStorage(storage, (change) => {
     relay.onChange(change);
+    history?.index?.onChange(change);
     if (change.type === 'task') gists?.taskChanged(change.taskId);
   });
   // 记忆的服务的「现在」：给了假时钟用它，没给时用 now（都没给时是真的时间）

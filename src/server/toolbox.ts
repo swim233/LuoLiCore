@@ -6,9 +6,9 @@ import {
   type Logger,
   type ToolDefinition,
 } from '../core/index.js';
-import type { ServiceDefinition } from '../plugin-api.js';
+import type { ServiceDefinition, TelegramScope } from '../plugin-api.js';
 import type { PluginDeclaration } from './plugin-host/declaration.js';
-import { isTelegramGroup } from './plugin-host/owner-request.js';
+import { inTelegramScope } from './plugin-host/owner-request.js';
 import type { Env } from '../shared/config.js';
 import { setupTools } from '../shared/tools.js';
 import {
@@ -144,9 +144,11 @@ export type ToolCatalog = {
   /** 这个平台的会话发不发得了文件；不知道平台时算发不了 */
   canSendTo(platform: string | undefined): boolean;
   /**
-   * 只在 Telegram 的群里给的插件工具（注册时写明的，ADR-0048）。worker 的工具清单不带是哪个会话，所以它永远没有这些
+   * 只在哪几种 Telegram 会话里给的插件工具（注册时写明的，ADR-0048）。worker 的工具清单不带是哪个会话，所以它永远没有这些
    */
-  readonly telegramGroupOnly: ReadonlySet<string>;
+  readonly telegramOnly: ReadonlyMap<string, TelegramScope>;
+  /** 要用消息编号的插件工具（注册时写明的，ADR-0048） */
+  readonly messageIdTools: ReadonlySet<string>;
   /** 只有 worker 有的（两个保存文件的）：不在上面的清单里，没有开关；认显示名、摘要用，也不许插件的工具和它们重名 */
   readonly workerTools: readonly InstalledTool[];
 };
@@ -361,7 +363,12 @@ export function createToolCatalog({
       ],
       sharedMemoryTools: createMemoryTools(memories, { sharedMemory: true }),
       canSendTo: (platform) => canSendTo(sendFiles().deliveries, platform),
-      telegramGroupOnly: new Set(plugins.flatMap((plugin) => plugin.telegramGroupOnly)),
+      telegramOnly: new Map(
+        plugins.flatMap((plugin) =>
+          plugin.telegramOnly.map(({ tool, scope }) => [tool, scope] as const),
+        ),
+      ),
+      messageIdTools: new Set(plugins.flatMap((plugin) => plugin.messageIds)),
       workerTools: workerTools.map((definition) => ({ definition, env: {} })),
     },
   };
@@ -408,8 +415,8 @@ function groupsOf(
 export type ToolBox = {
   /**
    * 这次回复、摘要用的工具（经设置来源交给核心）：tools 是此刻装上的工具，「测试监听」的开关关着时是任务工具
-   * 不带监听部分、没有试跑监听的那一份；disabled 是开关关着的工具（照 catalog 的次序），连同只在 Telegram 的群里给、
-   * 这个会话不是的，核心把它们去掉。
+   * 不带监听部分、没有试跑监听的那一份；disabled 是开关关着的工具（照 catalog 的次序），连同只在某几种 Telegram 会话里
+   * 给、这个会话不是的（照此刻设置里的 owner），核心把它们去掉。
    * 插件的工具挂着设置项此刻的值和每天的计数（给了 extras 时）。arrange 把它换成她自己的那一份（核心的 arrangeTools）：
    * 用合并后的那份记忆的会话换记忆的三个工具，能分派 worker 时换几个（见 worker/arrange.ts）；worker 用 tools。
    * conversation 是会话在哪里；不知道时（worker）不给，照哪里都不是处理
@@ -417,6 +424,8 @@ export type ToolBox = {
   forReply(conversation?: ConversationPlace): {
     tools: readonly InstalledTool[];
     disabled: readonly string[];
+    /** 要用消息编号的工具（见 ReplyTools） */
+    messageIdTools: ReadonlySet<string>;
     arrange: NonNullable<ConversationSettings['arrangeTools']>;
   };
   /** 此刻装上的工具，照发给模型的次序（不看工具的开关）；安装情况变了以后是新的一份 */
@@ -472,7 +481,7 @@ export function createToolBox({
 }: {
   plugins: readonly PluginDeclaration[];
   catalog: ToolCatalog;
-  settings: Pick<Settings, 'pluginItems' | 'pluginValue' | 'catalog'>;
+  settings: Pick<Settings, 'pluginItems' | 'pluginValue' | 'catalog' | 'values'>;
   /** 启动时的环境变量（能由文件给出的凭据的 fileEnv 只认它） */
   env: Env;
   /** 服务层：安装着的服务由工具箱换 */
@@ -775,15 +784,20 @@ export function createToolBox({
     ok: true,
     toolbox: {
       forReply: (conversation) => {
-        const group = isTelegramGroup(conversation);
+        const owner = settings.values().LUOLI_TELEGRAM_OWNER;
+        const here = (name: string) => {
+          const scope = catalog.telegramOnly.get(name);
+          return !scope || inTelegramScope(conversation, scope, owner);
+        };
         const unmonitored = !toolEnabled(tryMonitorName) && plain;
         const tools = unmonitored || current;
         return {
           // 插件的工具挂上设置项此刻的值：这次回复从头到尾用这一份
           tools: extras ? extras.attach(tools) : tools,
           disabled: catalog.entries.flatMap(({ name }) =>
-            toolEnabled(name) && (group || !catalog.telegramGroupOnly.has(name)) ? [] : [name],
+            toolEnabled(name) && here(name) ? [] : [name],
           ),
+          messageIdTools: catalog.messageIdTools,
           arrange: (offered, { sharedMemory }) =>
             arrangeForDispatch(
               sharedMemory ? offered.map(withSharedMemory) : offered,

@@ -240,6 +240,8 @@ export function createSessions(options: SessionOptions) {
       clear: (clearOptions) => core.clear(clearOptions),
       dismiss: (dismissOptions) => core.dismiss(dismissOptions),
       recordSent: (replyId, platformMessageIds) => core.recordSent(replyId, platformMessageIds),
+      recordDeleted: (deleted) => core.recordDeleted(deleted),
+      dismissDeleted: (dismissOptions) => core.dismissDeleted(dismissOptions),
       messages: () => core.messages(),
       inContext: (messageId) => core.inContext(messageId),
       contextUsage: () => core.contextUsage(),

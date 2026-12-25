@@ -29,7 +29,7 @@ export type {
   ContextUsageNoReply,
 } from './context-size.js';
 export { decideRound } from './decide-round.js';
-export { dismissedMark, seenMessages } from './dismissed.js';
+export { dismissedMark, platformIdsOf, seenMessages, type DeletedMessage } from './dismissed.js';
 export { durationText } from './duration.js';
 export { editMessage } from './edit.js';
 export { errorFields, errorKind } from './errors.js';

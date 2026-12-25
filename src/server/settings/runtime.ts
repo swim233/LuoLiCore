@@ -199,13 +199,16 @@ export type ReplyTools = {
   tools: readonly InstalledTool[];
   disabled: readonly string[];
   arrange?: ConversationSettings['arrangeTools'];
+  /** 要用消息编号的工具（名字）：这一次给了其中一个时，用户消息带编号（核心的 messageIds） */
+  messageIdTools?: ReadonlySet<string>;
 };
 
 /**
  * 交给核心的设置来源（ADR-0016）：每次调用都从当前的设置里取回复类的 12 项（秒、分钟换成毫秒）和
  * 第一个来源当前的模型对应的模型对象（modelOf，见 modelCache），交给核心的都是明确的值，不靠「没给就用核心的
  * 默认值」。记忆的开关（ADR-0019）关着时，这次回复不带记忆，也不给记忆的三个工具（disabledTools）；图像描述生成
- * 关着时不给查看原图；worker 的开关关着时不给分派、中止 worker，能分派时格式说明里多一句讲它的事件（eventNote）。
+ * 关着时不给查看原图；worker 的开关关着时不给分派、中止 worker，能分派时格式说明里多一句讲它的事件（eventNote）；
+ * 给了要用消息编号的工具时，用户消息带编号（messageIds）。
  * 工具清单总是给（ADR-0023，toolsOf）：此刻安装着的服务、凭据齐了的插件工具对应的那一份；创建会话时给核心的
  * 是全部可能出现的工具（只用来呈现历史），不能让核心退回去用它。能分派 worker 时她自己的那一份由 arrangeTools 换，
  * tools 仍是没换过的（worker 用它）。开关关着的工具接在 disabledTools 里（记忆的
@@ -226,10 +229,13 @@ export function conversationSource(
   return (conversation) => {
     const values = settings.values();
     const source = firstSource(settings);
-    const { tools, disabled, disabledTools, arrange } = replyTools(conversation);
+    const { tools, disabled, disabledTools, arrange, messageIdTools } = replyTools(conversation);
     const sessionHeaders = sessionHeadersOf(source);
     const fileUploads = uploadsOf(source);
     const priorNotes = historyNotesFor(tools, disabledTools);
+    const messageIds = tools.some(
+      ({ definition: { name } }) => messageIdTools?.has(name) && !disabledTools.includes(name),
+    );
     return {
       model: modelOf(source, source.currentModel),
       maxRetries: values.LUOLI_MAX_RETRIES,
@@ -257,6 +263,7 @@ export function conversationSource(
       ...(fileUploads ? { fileUploads } : {}),
       ...(priorNotes ? { priorNotes } : {}),
       ...(disabledTools.includes(workerToolName) ? {} : { eventNote: workerEventNote }),
+      ...(messageIds ? { messageIds } : {}),
     };
   };
 }

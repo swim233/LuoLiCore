@@ -1201,7 +1201,7 @@ const stop = async (exitCode = 0) => {
   // 后台执行的 worker 中止，下次启动时说作废；不再写它们的事件
   workers.close();
   // 群里的确认按钮不再收点击；已经点了、正在执行的做完，结果要写进会话，所以在下面关会话之前等它
-  const membersClosed = telegram?.closeMembers();
+  const confirmationsClosed = telegram?.closeConfirmations();
   // 先停掉定时器和监听的引擎：不再有新的到点、新的检查（进行中的请求中止，正在处理的那次做完）；
   // feeds.db、search.db 在后面关
   await taskService.stop();
@@ -1210,7 +1210,7 @@ const stop = async (exitCode = 0) => {
     backupPruning.stop(),
     mergeSchedule.stop(),
     memoryMerging.close(),
-    membersClosed,
+    confirmationsClosed,
   ]);
   // 不再接新连接；开着的连接留到最后，期间面板还连着
   web?.listener.stopListening();

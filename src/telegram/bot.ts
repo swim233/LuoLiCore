@@ -12,6 +12,7 @@ import {
   type CompactResult,
   type ContextUsage,
   type Conversation,
+  type DeletedMessage,
   type DismissOutcome,
   type FailureNotice,
   type Logger,
@@ -282,6 +283,8 @@ type ReplyState = {
   unsent: boolean;
   /** 发出去的每一条消息的 id：文字、文件、写着出错原因的那条 */
   sent: number[];
+  /** 这次回复开始以后才来的消息的 id：她没有看到（见 message-selection.ts） */
+  unseen: Set<number>;
 };
 
 /** 「自行决定」的回复攒着的一条：文字（连同尾部），或者一次投递的文件 */
@@ -351,6 +354,16 @@ type QueuedCommand = {
   abort: AbortController;
 };
 
+/** 和指令一起排队的：在 Telegram 上删除了消息（ADR-0048），把全部删掉了的移出上下文 */
+type QueuedDeletion = {
+  kind: 'deleted';
+  /** 看哪几条消息（核心的消息 id） */
+  messageIds: readonly string[];
+  /** 执行人：点「确认」的人 */
+  by: Author;
+  startedAt?: number;
+};
+
 type Session = {
   conversationId: string;
   /** Telegram 的 chat id */
@@ -361,10 +374,10 @@ type Session = {
   /** 每个会话三种状态：空闲（没有 round）、等待、回复中 */
   round?: Round;
   /**
-   * 指令队列，按收到的先后：第一条在执行（有 startedAt）或在等，其余的在等。一轮回复还没结束时
-   * 都等着；一轮结束、或前一条执行完，开始下一条
+   * 指令队列（删除消息以后的移出上下文也排在里面），按收到的先后：第一条在执行（有 startedAt）或在等，其余的在等。
+   * 一轮回复还没结束时都等着；一轮结束、或前一条执行完，开始下一条
    */
-  commands: QueuedCommand[];
+  commands: Array<QueuedCommand | QueuedDeletion>;
   /** 正在执行的那条指令结束时兑现 */
   running?: Promise<void>;
 };
@@ -885,6 +898,7 @@ export function createTelegramBot({
       ended: false,
       unsent: false,
       sent: [],
+      unseen: new Set(),
     };
     round.current = state;
     // 「自行决定」的回复攒着的几条（文字、尾部、文件），流结束时再决定发不发
@@ -1255,13 +1269,13 @@ export function createTelegramBot({
   }
 
   /** 从会话的指令队列里拿掉这一条（已经不在时什么都不做） */
-  function dequeue(session: Session, command: QueuedCommand): void {
+  function dequeue(session: Session, command: QueuedCommand | QueuedDeletion): void {
     const index = session.commands.indexOf(command);
     if (index >= 0) session.commands.splice(index, 1);
   }
 
   /** 一条指令执行完了：看下一条能不能开始 */
-  function commandDone(session: Session, command: QueuedCommand): void {
+  function commandDone(session: Session, command: QueuedCommand | QueuedDeletion): void {
     session.running = undefined;
     dequeue(session, command);
     runCommands(session);
@@ -1358,7 +1372,8 @@ export function createTelegramBot({
    * 期间对指令所在的聊天显示「正在输入」。结束后引用指令那条消息发一句提示（被中止、正在关闭时
    * 不发），再看下一条能不能开始
    */
-  function execute(session: Session, command: QueuedCommand): void {
+  function execute(session: Session, command: QueuedCommand | QueuedDeletion): void {
+    if (command.kind === 'deleted') return executeDeletion(session, command);
     if (command.kind === 'usage') return executeUsage(session, command);
     if (command.kind === 'dismiss') return executeDismiss(session, command);
     command.startedAt = Date.now();
@@ -1421,7 +1436,11 @@ export function createTelegramBot({
   }
 
   /** 正忙：按排队的规矩不该发生（一轮回复还没结束时指令只会等着），另记一行 */
-  function reportBusy(error: unknown, command: QueuedCommand, fields: object): void {
+  function reportBusy(
+    error: unknown,
+    command: QueuedCommand | QueuedDeletion,
+    fields: object,
+  ): void {
     if (!(error instanceof ConversationBusyError)) return;
     logger.error(
       { ...fields, command: command.kind, reason: error.reason },
@@ -1463,6 +1482,23 @@ export function createTelegramBot({
         );
       } finally {
         commandDone(session, command);
+      }
+    })();
+  }
+
+  /** 在 Telegram 上全部删掉了的消息移出上下文。没移成只记日志，不补；结束后看下一条能不能开始 */
+  function executeDeletion(session: Session, deletion: QueuedDeletion): void {
+    deletion.startedAt = Date.now();
+    const fields = { conversationId: session.conversationId };
+    session.running = (async () => {
+      try {
+        const { messageIds, by } = deletion;
+        await session.conversation.dismissDeleted({ messageIds, by });
+      } catch (error) {
+        reportBusy(error, deletion, fields);
+        logger.error({ ...fields, error: describe(error) }, 'telegram.message_dismiss_failed');
+      } finally {
+        commandDone(session, deletion);
       }
     })();
   }
@@ -1863,9 +1899,15 @@ export function createTelegramBot({
         });
         if (!received) return;
         const { late, ...input } = received;
+        // 写入期间她可能正好开始回复，前后各看一次
+        const markUnseen = () => {
+          for (const { message_id } of raws) session.round?.current?.unseen.add(message_id);
+        };
         let message: Awaited<ReturnType<BotConversation['append']>>;
         try {
+          markUnseen();
           message = await session.conversation.append(input);
+          markUnseen();
         } catch (error) {
           // Telegram 重发了已经处理过的更新（如进程在确认前退出）：已记录过，也已按当时的状态回复过
           if (!(error instanceof DuplicateMessageError)) throw error;
@@ -1967,6 +2009,37 @@ export function createTelegramBot({
         signal.throwIfAborted();
         return task(state.target, state.quote);
       });
+    },
+
+    /** 这个会话正在进行的那次回复开始以后才来的消息（编号） */
+    unseen(conversationId: string): ReadonlySet<number> {
+      return byConversation.get(conversationId)?.round?.current?.unseen ?? new Set();
+    },
+
+    /**
+     * 在 Telegram 上删掉了几条消息（ADR-0048）：马上记下删的是哪几个编号，再排进指令队列，等进行中的回复全部说完，把全部
+     * 删掉了的移出上下文。正在关闭时不排。不抛错
+     */
+    async deleted(
+      conversationId: string,
+      deleted: readonly DeletedMessage[],
+      by: Author,
+    ): Promise<void> {
+      const session = byConversation.get(conversationId);
+      if (!session || deleted.length === 0) return;
+      try {
+        await session.conversation.recordDeleted(deleted);
+      } catch (error) {
+        logger.error({ conversationId, error: describe(error) }, 'telegram.message_dismiss_failed');
+        return;
+      }
+      if (closing) return;
+      session.commands.push({
+        kind: 'deleted',
+        messageIds: deleted.map(({ messageId }) => messageId),
+        by,
+      });
+      runCommands(session);
     },
 
     /**
@@ -2164,13 +2237,15 @@ export function createTelegramBot({
       const opened = await openedSessions();
       for (const session of opened) {
         for (const command of [...session.commands]) {
-          // 进行中的：压缩马上中止，清空不理会这个信号、照常做完
+          // 进行中的：压缩马上中止，别的不理会这个信号、照常做完
           if (command.startedAt !== undefined) {
-            command.abort.abort();
+            if (command.kind !== 'deleted') command.abort.abort();
             continue;
           }
           dequeue(session, command);
-          logCommand(command, 'closing', { conversationId: session.conversationId });
+          if (command.kind !== 'deleted') {
+            logCommand(command, 'closing', { conversationId: session.conversationId });
+          }
         }
         // 放弃等待中的一轮：正在关闭，不会因此开始排着的指令
         if (session.round?.state === 'waiting') endRound(session, session.round);

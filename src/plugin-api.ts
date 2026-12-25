@@ -209,18 +209,25 @@ export type ToolProbeRun = (context: {
   quota?: ToolQuota;
 }) => Promise<void> | void;
 
+/** 只有哪几种 Telegram 会话有一个工具：群；群，和 owner（在核心服务的设置里填写的那个用户）自己的私聊 */
+export type TelegramScope = 'groups' | 'groups-and-owner';
+
+/** 注册工具时写明的、和会话有关的两项（见 ToolRegistry 的 register） */
+export type ToolPlacement = {
+  readonly telegramOnly?: TelegramScope;
+  readonly messageIds?: boolean;
+};
+
 /** ctx.tools：注册工具 */
 export interface ToolRegistry {
   /**
    * 注册一个工具（defineTool 的结果）。工具名不可与核心服务的工具、别的插件的工具重名；env 里的凭据须是本插件
    * Config 里的字符串项。发给模型时插件之间照插件名排，插件里照注册的先后。probe 是测试凭据的办法。
-   * telegramGroupOnly 为 true 时只有 Telegram 的群会话有这个工具，别的会话和 worker 都没有。
+   * telegramOnly 给了时只有这几种 Telegram 会话有这个工具，别的会话和 worker 都没有。messageIds 为 true 时，有这个工具的
+   * 会话里用户消息带着编号（<message> 标签的 id、reply_id），工具的参数可以照它认是哪一条。
    * 不合规时抛错，这个插件安装失败。返回撤销的函数（卸载时自动撤销）
    */
-  register(
-    tool: ToolDefinition,
-    options?: { probe?: ToolProbeRun; telegramGroupOnly?: boolean },
-  ): () => void;
+  register(tool: ToolDefinition, options?: ToolPlacement & { probe?: ToolProbeRun }): () => void;
 }
 
 /** ctx.services：注册外部服务（defineService 的结果） */
@@ -495,7 +502,20 @@ export type ManageMemberInput = {
   minutes?: number | undefined;
 };
 
-/** ctx.telegram：经 bot 往白名单里的群、私聊发消息，管理成员。发出的消息不进历史，她看不到 */
+/**
+ * 删除消息：删哪几条。ids、from、last 填写且仅填写其中一项，编号是 Telegram 的 message_id。to 和 from 一同填写，最多到
+ * 要求删除的那条前面一条，未填写时也到那里；last 是要求删除的那条之前最近的几条；uid 和 from 或 last 一同填写，只删这个用户发的，self 是她自己
+ */
+export type ManageMessagesInput = {
+  action: 'delete';
+  ids?: readonly number[] | undefined;
+  from?: number | undefined;
+  to?: number | undefined;
+  last?: number | undefined;
+  uid?: string | undefined;
+};
+
+/** ctx.telegram：经 bot 往白名单里的群、私聊发消息，管理成员，删除消息。发出的消息不进历史，她看不到 */
 export interface TelegramModule {
   /**
    * 发一段文字，排版同她的回复（富文本的开关照旧，长的分成几条）；replyTo 是这个聊天里要回复（引用）的那条
@@ -518,6 +538,14 @@ export interface TelegramModule {
   manageMember(
     context: ToolContext,
     input: ManageMemberInput,
+  ): Promise<ModuleResult<{ text: string }>>;
+  /**
+   * 照这次回复的请求，删除会话所在的群、owner 的私聊里的消息（ADR-0048）。规矩同 manageMember：发出带按钮的确认消息就返回，
+   * 点击以后执行。删除了的移出她的上下文
+   */
+  manageMessages(
+    context: ToolContext,
+    input: ManageMessagesInput,
   ): Promise<ModuleResult<{ text: string }>>;
 }
 

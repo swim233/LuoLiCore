@@ -34,6 +34,8 @@ export type SystemOptions = {
   priorNotes?: PriorNotes | undefined;
   /** 格式说明里讲事件类型的那一行末尾接的一句（见 withEventNote） */
   eventNote?: string | undefined;
+  /** 用户消息的标签带编号（见 formatForModel），格式说明里多两行 */
+  messageIds?: boolean | undefined;
 };
 
 /**
@@ -45,7 +47,7 @@ export type SystemOptions = {
  * 这一项时逐字节相同。
  * 清空的段没有摘要，在摘要的位置写「更早的对话已在某时被清空」，时间是这一段写入的时刻。摘要那一节的头一句、
  * 清空的那一句末尾可以接调用方给的附注（priorNotes，见 PriorNotes）。格式说明里讲事件类型的那一行末尾可以接一句
- * （eventNote，见 withEventNote）。
+ * （eventNote，见 withEventNote）；消息带编号时多两行（messageIds，见 withMessageIdNote）。
  * 各节的文字来自这次读到的提示词文件
  */
 export function systemPrompt(
@@ -65,15 +67,18 @@ export function systemPrompt(
 export function systemParts(
   texts: PromptTexts,
   segment: StoredSegment,
-  { replyFormat, imageCaptions = false, priorNotes, eventNote }: SystemOptions = {},
+  { replyFormat, imageCaptions = false, priorNotes, eventNote, messageIds }: SystemOptions = {},
 ): { persona: string; builtin: string[]; summary?: string } {
   const builtin = [
-    withEventNote(
-      fill(texts.messageFormat, {
-        imageCaptionNote: imageCaptions ? texts.imageCaptionNote : '',
-        replyCaptionNote: imageCaptions ? texts.replyCaptionNote : '',
-      }),
-      eventNote,
+    withMessageIdNote(
+      withEventNote(
+        fill(texts.messageFormat, {
+          imageCaptionNote: imageCaptions ? texts.imageCaptionNote : '',
+          replyCaptionNote: imageCaptions ? texts.replyCaptionNote : '',
+        }),
+        eventNote,
+      ),
+      messageIds,
     ),
   ];
   // 不认识的值（调用方不是 TypeScript 时）、内容是空的：不带这一节
@@ -113,6 +118,23 @@ function withEventNote(format: string, note: string | undefined): string {
   return eventTypeLine.test(format)
     ? format.replace(eventTypeLine, (line) => line + note)
     : `${format}\n${note}`;
+}
+
+/** 格式说明里讲 <message> 的 reply_external 的那一行 */
+const replyExternalLine = /^- reply_external：[^\r\n]*/m;
+
+/** 讲 id、reply_id 的两行（用户审过，见 .grill/telegram-ops/brief-r2.md 的 Q5） */
+const messageIdNote = [
+  '- id：消息的编号，仅供操作消息的工具使用。',
+  '- reply_id：被回复的消息的编号，含义同 id；被回复的消息来自别的聊天时没有。',
+].join('\n');
+
+/** 消息带编号时，格式说明里讲 reply_external 的那一行后面接上两行；找不到那一行、不写成变量的原因同 withEventNote */
+function withMessageIdNote(format: string, messageIds: boolean | undefined): string {
+  if (!messageIds) return format;
+  return replyExternalLine.test(format)
+    ? format.replace(replyExternalLine, (line) => `${line}\n${messageIdNote}`)
+    : `${format}\n${messageIdNote}`;
 }
 
 /**
@@ -161,13 +183,17 @@ export function curateInstruction(texts: PromptTexts, scope: SummaryScope, share
 /**
  * 送模型前的格式化，只改送给模型的副本，存储里的消息不变：
  * 用户消息包成 `<message from="名字" uid="id" time="时间">…</message>`（时间带星期，见 tagTime；发言人
- * 有用户名时 uid 后面多一个 username），带图片时图片在标签之间；
+ * 有用户名时 uid 后面多一个 username），带图片时图片在标签之间。messageIds 时标签带平台上的消息编号：自己的 id 在最前面，
+ * 回复了同一个聊天里的消息时 reply_id 在 reply_to 前面，平台没给编号的不带；
  * 事件（metadata 有 event 的用户消息）包成 `<event type="task" task="#a3f9c2" time="时间">…</event>`
  * （task 是任务的编号；换成随机编号之前写的事件没有编号，照旧写 `task="t7"`，见 oldTaskRef；插件写的事件
  * 没有 task，`<event type="plugin" time="时间">`；worker 做完、中止、作废的也没有，三种的 type 都写 worker）；
  * 被中止的助手回复末尾加「（回复被中止）」，出错中断的加「（回复出错中断）」；其他消息原样返回。
  */
-export function formatForModel(message: Message): Message {
+export function formatForModel(
+  message: Message,
+  { messageIds = false }: Pick<SystemOptions, 'messageIds'> = {},
+): Message {
   if (message.role === 'assistant') return markEnded(message);
   if (message.role !== 'user') return message;
   const texts = message.parts.flatMap((part) => (part.type === 'text' ? [part.text] : []));
@@ -192,12 +218,13 @@ export function formatForModel(message: Message): Message {
         time,
       }
     : {
+        id: messageIds ? message.metadata?.platformMessageId : undefined,
         from: message.metadata?.author?.name,
         uid: message.metadata?.author?.id,
         username: message.metadata?.author?.username,
         time,
         ...forwardAttributes(message.metadata?.forward),
-        ...replyAttributes(message.metadata?.replyTo),
+        ...replyAttributes(message.metadata?.replyTo, messageIds),
       };
   const attributeText = Object.entries(attributes)
     .flatMap(([name, value]) =>
@@ -249,11 +276,15 @@ function forwardAttributes(forward: ForwardOrigin | undefined): Record<string, s
 /**
  * 被回复的消息（ADR-0020）：reply_to、reply_uid、reply_username、reply_time、reply_text、reply_external，
  * 不是回复时一项都没有。被回复的是助手自己的消息时 reply_to 写「你」、不写 reply_uid、reply_username。
- * reply_time 不带星期
+ * reply_time 不带星期。messageIds 时最前面多一个 reply_id
  */
-function replyAttributes(replyTo: ReplyTarget | undefined): Record<string, string | undefined> {
+function replyAttributes(
+  replyTo: ReplyTarget | undefined,
+  messageIds: boolean,
+): Record<string, string | undefined> {
   if (!replyTo) return {};
   return {
+    reply_id: messageIds ? replyTo.platformMessageId : undefined,
     reply_to: replyTo.assistant ? '你' : replyTo.name,
     reply_uid: replyTo.assistant ? undefined : replyTo.uid,
     reply_username: replyTo.assistant ? undefined : replyTo.username,

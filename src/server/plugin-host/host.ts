@@ -9,7 +9,12 @@ import {
   type ToolDefinition,
   type ToolQuota,
 } from '../../core/index.js';
-import type { PluginCommand, ServiceDefinition, ToolProbeRun } from '../../plugin-api.js';
+import type {
+  PluginCommand,
+  ServiceDefinition,
+  ToolPlacement,
+  ToolProbeRun,
+} from '../../plugin-api.js';
 import type { Requester } from '../../net/index.js';
 import type { FeedsDb } from '../feeds-db.js';
 import { monitorDocClash } from '../monitors/docs.js';
@@ -127,8 +132,8 @@ type ToolRecord = {
   /** 交给工具箱的那一份：execute 包了一层（记进行中的调用；撤掉以后转给同名的新的那一份） */
   definition: ToolDefinition;
   probe?: ToolProbeRun;
-  /** 只在 Telegram 的群里给 */
-  telegramGroupOnly: boolean;
+  /** 哪些会话有它、要不要消息编号 */
+  placement: ToolPlacement;
   live: boolean;
   inflight: number;
   idle: Array<() => void>;
@@ -409,9 +414,12 @@ export function createPluginHost({
         record.probe ? [{ tool: record.definition.name, run: record.probe }] : [],
       ),
       quotas: own(quotas).map(({ tool, setting, title }) => ({ tool, setting, title })),
-      telegramGroupOnly: ownTools
-        .filter((record) => record.telegramGroupOnly)
-        .map((record) => record.definition.name),
+      telegramOnly: ownTools.flatMap(({ definition, placement: { telegramOnly: scope } }) =>
+        scope ? [{ tool: definition.name, scope }] : [],
+      ),
+      messageIds: ownTools.flatMap(({ definition, placement }) =>
+        placement.messageIds ? [definition.name] : [],
+      ),
     });
   }
 
@@ -472,7 +480,7 @@ export function createPluginHost({
     }
     register(
       tool: ToolDefinition,
-      options: { probe?: ToolProbeRun; telegramGroupOnly?: boolean } = {},
+      { probe, ...placement }: ToolPlacement & { probe?: ToolProbeRun } = {},
     ): () => void {
       const caller = this.ctx;
       const install = installOf(caller);
@@ -492,8 +500,8 @@ export function createPluginHost({
       const record: ToolRecord = {
         install,
         definition: tool,
-        ...(options.probe ? { probe: options.probe } : {}),
-        telegramGroupOnly: options.telegramGroupOnly === true,
+        ...(probe ? { probe } : {}),
+        placement,
         live: true,
         inflight: 0,
         idle: [],

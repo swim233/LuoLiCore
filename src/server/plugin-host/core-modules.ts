@@ -19,6 +19,7 @@ import type {
   FeedsModule,
   HttpModule,
   ManageMemberInput,
+  ManageMessagesInput,
   MemoriesModule,
   ModuleResult,
   PluginMemory,
@@ -28,6 +29,7 @@ import type {
   SettingsModule,
   TasksModule,
   TelegramModule,
+  TelegramScope,
 } from '../../plugin-api.js';
 import type { MemoryService } from '../memories/service.js';
 import { problemText } from '../memories/tools.js';
@@ -37,7 +39,9 @@ import type { Settings } from '../settings/settings.js';
 import { describeSchedule } from '../tasks/schedule.js';
 import { creatorOf, maxPluginEventChars, type TaskService } from '../tasks/service.js';
 import type { PluginSendFailure } from '../../telegram/bot.js';
+import type { ConfirmKind, ConfirmOutcome, ConfirmRequest } from '../../telegram/confirm.js';
 import type { MemberOutcome, MemberRequest } from '../../telegram/members.js';
+import type { DeleteOutcome, DeleteRequest } from '../../telegram/messages.js';
 import { ownerRequestTexts, refuseUnlessOwner } from './owner-request.js';
 
 // 挂到 ctx 上的核心服务模块（ADR-0030）：八个模块各包一层薄的接口，底下调现有的模块（存储、任务服务、记忆的服务、
@@ -73,7 +77,7 @@ export type CoreAccess = {
 };
 
 /**
- * Telegram 前端给插件用的几样（见 bot.ts 的 post、editText、remove，members.ts 的 manage）；post 的 plain 只给登录通知用
+ * Telegram 前端给插件用的几样（见 bot.ts 的 post、editText、remove，members.ts、messages.ts）；post 的 plain 只给登录通知用
  */
 export type TelegramAccess = {
   post(
@@ -93,6 +97,8 @@ export type TelegramAccess = {
   ): Promise<{ ok: true } | { ok: false; reason: PluginSendFailure }>;
   /** 管理一名成员；调用之前先看过是 owner 要求的（refuseUnlessOwner） */
   manageMember(request: MemberRequest): Promise<MemberOutcome>;
+  /** 删除消息；同上 */
+  deleteMessages(request: DeleteRequest): Promise<DeleteOutcome>;
 };
 
 /**
@@ -255,6 +261,7 @@ const sameValue = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringi
 const mustBe = {
   string: '须为字符串',
   integer: '须为整数',
+  integers: '须为整数的数组',
   positive: '须为正整数',
   number: '须为数字',
   boolean: '须为布尔值',
@@ -275,6 +282,7 @@ const isString = (value: unknown): value is string => typeof value === 'string';
 const optional = (value: unknown, check: (value: unknown) => boolean) =>
   value === undefined || check(value);
 const isInteger = (value: unknown) => Number.isSafeInteger(value);
+const isIntegers = (value: unknown) => Array.isArray(value) && value.every(isInteger);
 const isPositive = (value: unknown) => Number.isSafeInteger(value) && (value as number) > 0;
 const isNumber = (value: unknown) => typeof value === 'number' && Number.isFinite(value);
 const isObject = (value: unknown) => typeof value === 'object' && value !== null;
@@ -774,7 +782,7 @@ export function registerCoreModules(root: Context, deps: CoreModulesDeps): void 
       context: ToolContext,
       input: ManageMemberInput,
     ): Promise<ModuleResult<{ text: string }>> {
-      const { plugin, installed } = use(this.ctx, 'telegram');
+      const caller = use(this.ctx, 'telegram');
       const wrong = wrongArg([
         ['context', isObject(context), 'object'],
         ['input', isObject(input), 'object'],
@@ -788,75 +796,129 @@ export function registerCoreModules(root: Context, deps: CoreModulesDeps): void 
       }
       // 别的操作没有时长
       const minutes = action === 'ban' || action === 'mute' ? input.minutes : undefined;
-      const conversationId = context.conversation.id ?? '';
-      const place = await overviewOf(conversationId);
-      const chatId = place?.platformConversationId;
       // 写法不一样的同一个 id（如前面带 0）先变成一样的，后面才比得出是不是 owner、是不是她自己
       const target = /^\d+$/.test(uid) && isPositive(Number(uid)) ? String(Number(uid)) : undefined;
-      const refused = (reason: string, error: string) => {
-        logger.info(
-          {
-            plugin,
-            action,
-            conversationId,
-            ...(chatId === undefined ? {} : { chatId }),
-            ...(target === undefined ? {} : { uid: target }),
-            ...(minutes === undefined ? {} : { minutes }),
-            reason,
-          },
-          'telegram.member_refused',
-        );
-        return failed(error);
-      };
-      const owner = settings().values().LUOLI_TELEGRAM_OWNER;
-      const refusal = refuseUnlessOwner({ owner, place, context });
-      if (refusal || owner === undefined || chatId === undefined) {
-        const reason = refusal ?? 'not-owner';
-        return refused(reason, ownerRequestTexts[reason]);
-      }
-      if (target === undefined) return refused('bad-uid', `uid ${mustBe.positive}`);
-      const bot = deps.telegram();
-      if (!bot) return refused('not-started', 'Telegram 未启动');
-      const outcome = await bot.manageMember({
-        conversationId,
-        chatId,
+      const fields = {
         action,
-        uid: target,
+        ...(target === undefined ? {} : { uid: target }),
         ...(minutes === undefined ? {} : { minutes }),
-        requester: owner,
-        ...(context.toolCallId === undefined ? {} : { toolCallId: context.toolCallId }),
-        signal: context.abortSignal,
-        installed,
-        record: (text) => recordEvent(plugin, conversationId, text),
+      };
+      return asOwner(caller, context, 'member', { scope: 'groups', fields }, async (request) => {
+        if (target === undefined) {
+          return { ok: false, reason: 'bad-uid', error: `uid ${mustBe.positive}` };
+        }
+        return deps.telegram()?.manageMember({
+          ...request,
+          action,
+          uid: target,
+          ...(minutes === undefined ? {} : { minutes }),
+        });
       });
-      if (outcome.ok) return { ok: true, text: outcome.text };
-      switch (outcome.reason) {
-        case 'closing':
-        case 'not-allowed':
-          return refused(outcome.reason, telegramFailure(outcome.reason, ''));
-        case 'not-owner':
-          return refused(outcome.reason, ownerRequestTexts['not-owner']);
-        default:
-          return refused(outcome.reason, outcome.error);
-      }
+    }
+    async manageMessages(
+      context: ToolContext,
+      input: ManageMessagesInput,
+    ): Promise<ModuleResult<{ text: string }>> {
+      const caller = use(this.ctx, 'telegram');
+      const wrong = wrongArg([
+        ['context', isObject(context), 'object'],
+        ['input', isObject(input), 'object'],
+        ['ids', optional(input?.ids, isIntegers), 'integers'],
+        ['from', optional(input?.from, isInteger), 'integer'],
+        ['to', optional(input?.to, isInteger), 'integer'],
+        ['last', optional(input?.last, isPositive), 'positive'],
+        ['uid', optional(input?.uid, isString), 'string'],
+      ]);
+      if (wrong) return failed(wrong);
+      const { action, ids, from, to, last, uid } = input;
+      if (action !== 'delete') return failed('action 须为 delete');
+      const options = { scope: 'groups-and-owner', fields: { action } } as const;
+      return asOwner(caller, context, 'message', options, async (request) =>
+        deps.telegram()?.deleteMessages({
+          ...request,
+          select: { ids, from, to, last, uid },
+          triggers: context.triggers.map(({ messageId, platformMessageId }) => ({
+            messageId,
+            ...(platformMessageId === undefined ? {} : { platformMessageId }),
+          })),
+        }),
+      );
     }
   }
 
+  /**
+   * 一次管理 Telegram 的要求（ADR-0048）：是 owner 要求的（refuseUnlessOwner）才走到 run，由它交给 Telegram 前端，前端没启动
+   * 时给 undefined。没做的记一行 telegram.*_refused，fields 是日志另带的几项
+   */
+  async function asOwner(
+    { plugin, installed }: ModuleCaller,
+    context: ToolContext,
+    kind: ConfirmKind,
+    { scope, fields }: { scope: TelegramScope; fields: object },
+    run: (request: ConfirmRequest) => Promise<ConfirmOutcome<string> | undefined>,
+  ): Promise<ModuleResult<{ text: string }>> {
+    const conversationId = context.conversation.id ?? '';
+    const place = await overviewOf(conversationId);
+    const chatId = place?.platformConversationId;
+    const refused = (reason: string, error: string) => {
+      logger.info(
+        {
+          plugin,
+          conversationId,
+          ...(chatId === undefined ? {} : { chatId }),
+          ...fields,
+          reason,
+        },
+        `telegram.${kind}_refused`,
+      );
+      return failed(error);
+    };
+    const owner = settings().values().LUOLI_TELEGRAM_OWNER;
+    const refusal = refuseUnlessOwner({ owner, place, scope, context });
+    if (refusal || owner === undefined || chatId === undefined) {
+      const reason = refusal ?? 'not-owner';
+      return refused(reason, ownerRequestTexts[reason]);
+    }
+    const outcome = await run({
+      conversationId,
+      chatId,
+      requester: owner,
+      ...(context.toolCallId === undefined ? {} : { toolCallId: context.toolCallId }),
+      signal: context.abortSignal,
+      installed,
+      record: (text) => recordEvent(plugin, conversationId, kind, text),
+    });
+    if (!outcome) return refused('not-started', 'Telegram 未启动');
+    if (outcome.ok) return { ok: true, text: outcome.text };
+    if ('error' in outcome) return refused(outcome.reason, outcome.error);
+    return refused(
+      outcome.reason,
+      outcome.reason === 'not-owner'
+        ? ownerRequestTexts['not-owner']
+        : telegramFailure(outcome.reason, ''),
+    );
+  }
+
   /** 替插件往会话里写一条事件，不叫她说话；写不进去只记日志 */
-  async function recordEvent(plugin: string, conversationId: string, text: string): Promise<void> {
+  async function recordEvent(
+    plugin: string,
+    conversationId: string,
+    kind: ConfirmKind,
+    text: string,
+  ): Promise<void> {
     try {
       const { tasks } = await core();
       const result = await tasks.pluginEvent({ conversationId, plugin, text, reply: false });
       if (!result.ok) {
         logger.warn(
           { plugin, conversationId, error: result.error },
-          'telegram.member_event_failed',
+          `telegram.${kind}_event_failed`,
         );
       }
     } catch (error) {
       logger.error(
         { plugin, conversationId, error: String(error) },
-        'telegram.member_event_failed',
+        `telegram.${kind}_event_failed`,
       );
     }
   }

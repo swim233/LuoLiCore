@@ -32,6 +32,13 @@ export function platformIdsOf({ metadata }: Message): string[] {
   ];
 }
 
+/** 在平台上全部删掉了的（见 MessageMetadata 的 deletedMessageIds） */
+function allDeleted(message: Message): boolean {
+  const ids = platformIdsOf(message);
+  const deleted = new Set(message.metadata?.deletedMessageIds);
+  return ids.length > 0 && ids.every((id) => deleted.has(id));
+}
+
 /** messages 里移除了的那些的平台消息 id（没移除的不看） */
 function dismissalsOf(messages: readonly Message[]): Map<string, string> {
   const dismissals = new Map<string, string>();
@@ -162,6 +169,9 @@ export async function readContext(
   };
 }
 
+/** 一条消息在平台上删掉了哪几条 */
+export type DeletedMessage = { messageId: string; platformMessageIds: readonly string[] };
+
 /** 一个会话的上下文：读历史，认消息、标成移除了的，记下助手的回复发出了哪几条平台消息 */
 export type ContextReader = {
   /** 见 readContext */
@@ -174,6 +184,10 @@ export type ContextReader = {
   dismiss(messageId: string, mark: DismissMark): Promise<void>;
   /** 见 Conversation.recordSent */
   recordSent(replyId: string, platformMessageIds: readonly string[]): Promise<void>;
+  /** 见 Conversation.recordDeleted */
+  recordDeleted(deleted: readonly DeletedMessage[]): Promise<void>;
+  /** 这几条里在平台上全部删掉了、还没有移除的（id），不管在哪一段 */
+  deletedAmong(messageIds: readonly string[]): Promise<string[]>;
 };
 
 /**
@@ -237,6 +251,26 @@ export function createContextReader(
       if (at === undefined) return;
       const gone = await dismissals();
       for (const id of platformMessageIds) gone.set(id, at);
+    },
+
+    async recordDeleted(deleted) {
+      for (const { messageId, platformMessageIds } of deleted) {
+        await store.update(messageId, (message) => {
+          const before = message.metadata?.deletedMessageIds ?? [];
+          const deletedMessageIds = [...new Set([...before, ...platformMessageIds])];
+          if (deletedMessageIds.length === before.length) return undefined;
+          return { ...message, metadata: { ...message.metadata!, deletedMessageIds } };
+        });
+      }
+    },
+
+    async deletedAmong(messageIds) {
+      const found: string[] = [];
+      for (const messageId of messageIds) {
+        const message = (await store.entry(messageId))?.message;
+        if (message && !message.metadata?.dismissed && allDeleted(message)) found.push(messageId);
+      }
+      return found;
     },
   };
 }

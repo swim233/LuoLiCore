@@ -228,6 +228,11 @@ export type MessageMetadata = {
    */
   sentMessageIds?: string[];
   /**
+   * 这条消息在平台上删掉了的几条的 id（见 Conversation.recordDeleted）：一条普通的消息是它自己的，相册、助手的回复可能只删了
+   * 其中几条
+   */
+  deletedMessageIds?: string[];
+  /**
    * 移出了上下文：什么时候（ISO）、谁做的（显示名，平台有不变的 id 时连同 id）。有它的消息不再发给模型，别的消息回复它
    * 时也不带它的内容（见 dismissed.ts）。parts 和别的 metadata 都照旧。at 写在前面：在库里按字面找它
    */
