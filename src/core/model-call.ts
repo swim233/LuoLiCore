@@ -211,6 +211,11 @@ export function startModelCall({
         // 不返回 { retry: true }，不额外请求重试
         onError: () => {},
         ...loop,
+        // 失败的那一步以后不走下一步。对方没给结束原因就收了流时，provider 先补出收全的调用再报错；
+        // 调的是没有的工具、参数不合时，SDK 给它们补上报错的结果，当作工具都做完了，会接着请求
+        ...(loop?.stopWhen
+          ? { stopWhen: [() => tracker.attemptFailed(), ...[loop.stopWhen].flat()] }
+          : {}),
         onStepEnd: (step) => {
           tracker.runs.stepDone(step.usage);
           return loop?.onStepEnd?.(step);
@@ -412,7 +417,7 @@ export async function recordModelCall(
 ): Promise<void> {
   const firstOutputAt = tracker.firstOutputAt();
   const finished = outcome === 'completed' || outcome === 'empty';
-  const sources = tracker.runs.rows(finished ? usage : undefined);
+  const sources = tracker.runs.rows(finished && usage !== undefined);
   const row: ModelCall = {
     ...kind,
     model: tracker.runs.lastModel() ?? model,

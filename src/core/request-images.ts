@@ -285,17 +285,20 @@ export function createRequestImages({
 
     /**
      * 几家都失败了：最近一次请求里该换成占位的（见文件开头）换掉，之后的请求都照这样；没有要换的时，带着原图被拒收的那几家当作
-     * 不支持图片的，每一家至多一次。返回从第几家重新来：最早拒收了的那一家，排在它前面的是别的原因失败的，再试也一样。两样都
-     * 没有时为 undefined
+     * 不支持图片的，每一家至多一次。返回从第几家重新来：最早拒收了的那一家，排在它前面的是别的原因失败的，再试也一样。只看
+     * usable 的那几家，一家都没有就什么都不换，为 undefined
      */
-    replace(error: unknown): number | undefined {
+    replace(error: unknown, usable: (at: number) => boolean): number | undefined {
+      const inOrder = (refused: Iterable<number>) =>
+        [...refused].filter(usable).sort((a, b) => a - b);
       const urls = last.suspects.filter((url) => {
         const { accepted, refusedBy } = suspects.get(url)!;
         return !replaced.has(url) && !accepted && refusedBy.size > 0;
       });
-      if (urls.length === 0) {
-        if (!several || !describesRejected || rejecting.size === 0) return undefined;
-        const found = [...rejecting].sort((a, b) => a - b);
+      const [from] = inOrder(urls.flatMap((url) => [...suspects.get(url)!.refusedBy.keys()]));
+      if (from === undefined) {
+        const found = several && describesRejected ? inOrder(rejecting) : [];
+        if (found.length === 0) return undefined;
         rejecting.clear();
         for (const at of found) blind.add(at);
         logger.warn(
@@ -329,7 +332,7 @@ export function createRequestImages({
         'reply.image_fallback',
         urls.filter((url) => !isTool(url)),
       );
-      return Math.min(...urls.flatMap((url) => [...suspects.get(url)!.refusedBy.keys()]));
+      return from;
     },
 
     /** 这次调用里换成过占位的有没有工具返回的、有没有别的 */

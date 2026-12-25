@@ -930,207 +930,27 @@ describe('断了接着做', () => {
     expect(logsOf(entries, 'worker.end')[0]!.fields).toMatchObject({ attempts: 4, ...retries });
   });
 
-  it('断的那一步已经创建了任务：不重做，调用、结果和这一步的思考都在接着请求的消息里', async () => {
-    const [alpha, create] = [tool('alpha'), tool('create', () => '已创建任务 #3')];
-    const wrong = tool('wrong', () => {
-      throw new ToolError('时间不对');
-    });
-    const model = scripted(
-      calls(toolCall('alpha')),
-      // 有一段坏了，后面仍正常结束：SDK 照样执行工具
-      [
-        ...thinking('想好了'),
-        badChunk,
-        ...toolCall('create'),
-        ...toolCall('wrong'),
-        finish('tool-calls', used),
-      ],
-      calls(toolCall('alpha', {}, 'again')),
-      answer('已创建任务 #3'),
-    );
-    const { worker, store, entries, heard } = await setup({
-      model,
-      tools: [alpha.definition, create.definition, wrong.definition],
-    });
-
-    expect(await worker).toMatchObject({
-      outcome: 'completed',
-      conclusion: '已创建任务 #3',
-      usage: { input: 400, output: 80 },
-    });
-    expect(create.received).toHaveLength(1);
-    expect(wrong.received).toHaveLength(1);
-    expect(heard.slice(1, 3)).toEqual([
-      [2, '想好了', 'create："已创建任务 #3"', 'wrong：时间不对'],
-      [3, 'alpha："alpha 的结果"'],
-    ]);
-    const [first, second, third] = [promptAt(model, 1), promptAt(model, 2), promptAt(model, 3)];
-    expect(second.slice(0, first.length)).toEqual(first);
-    expect(second.slice(first.length)).toMatchObject([
-      {
-        role: 'assistant',
-        content: [
-          { type: 'reasoning', text: '想好了' },
-          { type: 'tool-call', toolCallId: 'call-create', toolName: 'create', input: {} },
-          { type: 'tool-call', toolCallId: 'call-wrong', toolName: 'wrong', input: {} },
-        ],
-      },
-      {
-        role: 'tool',
-        content: [
-          { toolCallId: 'call-create', output: { type: 'text', value: '已创建任务 #3' } },
-          { toolCallId: 'call-wrong', output: { type: 'error-text', value: '时间不对' } },
-        ],
-      },
-    ]);
-    expect(third.slice(0, second.length)).toEqual(second);
-    // 断的那一步算走过的一步，之后的接着数
-    expect(await store.calls()).toMatchObject([{ attempts: 4, steps: 4, toolCalls: 4 }]);
-    expect((await store.toolCalls()).map(({ tool: name, step }) => [name, step])).toEqual([
-      ['alpha', 1],
-      ['create', 2],
-      ['wrong', 2],
-      ['alpha', 3],
-    ]);
-    expect(logsOf(entries, 'worker.interrupted')[0]!.fields).toMatchObject({ step: 2 });
-  });
-
-  it('断的那一步里执行了的工具，写进消息的样子和正常做完的一步相同：文字、报错、不合规的调用、图片', async () => {
-    const step = (...first: StreamPart[]): StreamPart[] => [
-      ...first,
-      ...thinking('想好了'),
-      ...textParts('先查一下'),
-      ...toolCall('alpha', { q: '甲' }),
-      ...toolCall('wrong'),
-      ...toolCall('alpha', { q: 3 }, 'invalid'),
-      ...toolCall('nope'),
-      ...toolCall('picture'),
-      finish('tool-calls', used),
-    ];
-    const run = async (...attempts: StreamPart[][]) => {
-      const model = scripted(...attempts, answer('好'));
-      const { worker, store } = await setup({
-        model,
-        tools: [
-          tool('alpha', () => ({ 结果: ['一', '二'] })).definition,
-          tool('wrong', () => {
-            throw new ToolError('时间不对');
-          }).definition,
-          tool('picture', picture).definition,
-        ],
-        maxRetries: attempts.length - 1,
-      });
-      expect(await worker).toMatchObject({ outcome: 'completed' });
-      expect(await store.calls()).toMatchObject([
-        { attempts: attempts.length + 1, steps: 2, toolCalls: 5 },
-      ]);
-      return promptAt(model, attempts.length);
-    };
-
-    const normal = await run(step());
-    expect(JSON.stringify(normal)).toContain('image/png');
-    expect(await run(step(badChunk))).toEqual(normal);
-    // 前面重来过两次：作废的那几次输出的都不留
-    expect(await run(half('甲的'), half('乙的'), step(badChunk))).toEqual(normal);
-  });
-
-  it.each<[string, StreamPart[][]]>([
-    ['', []],
-    ['；前面重来过的那次输出的不留', [half()]],
-  ])(
-    '断的那一步派了两个工具，一个做完、一个没做完：做完的带结果，没做完的收到中止、结果写「工具调用未完成」，都不重做%s',
-    async (_name, before) => {
-      const fast = tool('fast');
-      const slow = tool('slow', () => new Promise(() => {}));
-      const model = scripted(
-        ...before,
-        // 工具开始执行以后这次请求又出错，重来的那次一直没有输出
-        [...calls(thinking('想好了'), toolCall('fast'), toolCall('slow')), badChunk],
-        'hang',
-        answer('只做完一个'),
-      );
-      const { worker, heard } = await setup({
-        model,
-        tools: [fast.definition, slow.definition],
-        timeouts,
-        maxRetries: before.length + 1,
-      });
-
-      expect(await worker).toMatchObject({ outcome: 'completed', conclusion: '只做完一个' });
-      expect(heard).toEqual([
-        [1, '想好了', 'fast："fast 的结果"', 'slow'],
-        [2, '只做完一个'],
-      ]);
-      const [assistant, results, ...rest] = promptAt(model, before.length + 2).slice(2);
-      expect(rest).toEqual([]);
-      expect(assistant!.content).toMatchObject([
-        { type: 'reasoning', text: '想好了' },
-        { type: 'tool-call', toolCallId: 'call-fast' },
-        { type: 'tool-call', toolCallId: 'call-slow' },
-      ]);
-      expect(results!.content).toMatchObject([
-        { toolCallId: 'call-fast', output: { type: 'text', value: 'fast 的结果' } },
-        { toolCallId: 'call-slow', output: { type: 'error-text', value: '工具调用未完成' } },
-      ]);
-      expect([fast.received, slow.received].map(({ length }) => length)).toEqual([1, 1]);
-      expect(slow.received[0]!.abortSignal.aborted).toBe(true);
-    },
-  );
-
-  it.each<[string, Attempt[]]>([
-    ['又输出到一半', [half()]],
-    ['请求也失败', [httpError(503), httpError(503)]],
-  ])('执行了工具的那次之后又重来，重来的%s：执行了的留下，不重做', async (_name, after) => {
-    const create = tool('create', () => '已创建任务 #3');
-    const model = scripted(
-      [...calls(thinking('想好了'), toolCall('create')), badChunk],
-      ...after,
-      answer('已创建任务 #3'),
-    );
-    const { worker, heard } = await setup({ model, tools: [create.definition], maxRetries: 1 });
-
-    expect(await worker).toMatchObject({ outcome: 'completed', conclusion: '已创建任务 #3' });
-    expect(heard).toEqual([
-      [1, '想好了', 'create："已创建任务 #3"'],
-      [2, '已创建任务 #3'],
-    ]);
-    expect(create.received).toHaveLength(1);
-    expect(promptAt(model, after.length + 1).slice(2)).toMatchObject([
-      {
-        role: 'assistant',
-        content: [{ type: 'reasoning', text: '想好了' }, { toolCallId: 'call-create' }],
-      },
-      { role: 'tool', content: [{ output: { value: '已创建任务 #3' } }] },
-    ]);
-  });
-
-  it('结束段之后连接才断：等执行中的工具做完再接着请求，结果都在', async () => {
+  it('这一步的工具做到一半时断了：等它做完，不接着做，算失败', async () => {
     const wait = gate();
-    const [fast, slow] = [
-      tool('fast'),
-      tool('slow', async () => {
-        await wait.wait();
-        return '慢的做完了';
-      }),
-    ];
-    const model = scripted(
-      { parts: calls(toolCall('fast'), toolCall('slow')), then: cut() },
-      answer('都做完了'),
-    );
-    const { worker } = await setup({ model, tools: [fast.definition, slow.definition] });
+    const slow = tool('slow', async () => {
+      await wait.wait();
+      return '慢的做完了';
+    });
+    // 真的 provider 等输出收完才给结束段，工具执行期间不会断；这里防的是以后不这样了
+    const model = scripted({ parts: calls(toolCall('slow')), then: cut() }, answer('不该问到'));
+    const { worker, store, entries, heard } = await setup({ model, tools: [slow.definition] });
     await until(() => slow.received.length === 1);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(model.doStreamCalls).toHaveLength(1);
     wait.open();
 
-    expect(await worker).toMatchObject({ outcome: 'completed', conclusion: '都做完了' });
-    expect(promptAt(model, 1).at(-1)).toMatchObject({
-      role: 'tool',
-      content: [{ output: { value: 'fast 的结果' } }, { output: { value: '慢的做完了' } }],
-    });
+    expect(await worker).toMatchObject({ outcome: 'failed', reason: '请求模型失败' });
+    expect(slow.received).toHaveLength(1);
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect(heard).toEqual([[1, 'slow："慢的做完了"']]);
+    expect(await store.toolCalls()).toMatchObject([{ tool: 'slow', outcome: 'completed' }]);
+    expect(logsOf(entries, 'worker.failed')).toMatchObject([{ fields: { ranTools: true } }]);
   });
 
-  it('真的 provider：接着请求的请求体在断掉那次的后面只加消息，断的那一步的思考随工具调用回传', async () => {
+  it('真的 provider：接着请求的请求体和断掉那次的一字不差，断的那一步里的工具没有执行', async () => {
     const chunk = (delta: object, finishReason: string | null = null) =>
       `data: ${JSON.stringify({
         id: 'x',
@@ -1144,15 +964,14 @@ describe('断了接着做', () => {
         { index: 0, id, type: 'function', function: { name: 'alpha', arguments: '{}' } },
       ],
     });
+    // 第二步连着断两次：连接断开；工具调用收全以后有一段坏了，后面照常结束
     const responses = [
       [chunk({ reasoning_content: '第一步想的' }), chunk(callOf('c1')), chunk({}, 'tool_calls')],
-      // 连接断开
       [chunk({ reasoning_content: '断掉的思考' }), chunk(callOf('lost')), undefined],
-      // 有一段坏了，后面仍正常结束
       [
-        chunk({ reasoning_content: '第二步想的' }),
-        'data: {坏了\n\n',
+        chunk({ reasoning_content: '断掉的思考' }),
         chunk(callOf('c2')),
+        'data: {坏了\n\n',
         chunk({}, 'tool_calls'),
       ],
       [chunk({ content: '做完了' }), chunk({}, 'stop')],
@@ -1181,17 +1000,10 @@ describe('断了接着做', () => {
     const { worker } = await setup({ model, tools: [alpha.definition] });
 
     expect(await worker).toMatchObject({ outcome: 'completed', conclusion: '做完了' });
-    expect(alpha.received).toHaveLength(2);
+    expect(alpha.received).toHaveLength(1);
+    expect(bodies).toHaveLength(4);
     expect(JSON.stringify(bodies[2])).toBe(JSON.stringify(bodies[1]));
-    const { messages: before, ...options } = bodies[2]!;
-    const { messages: after, ...sameOptions } = bodies[3]!;
-    expect(JSON.stringify(sameOptions)).toBe(JSON.stringify(options));
-    expect(JSON.stringify(after.slice(0, before.length))).toBe(JSON.stringify(before));
-    // 断的那一步和正常做完的一步写法相同
-    const step = (messages: unknown[]) => JSON.stringify(messages.slice(-2));
-    expect(step(after)).toBe(
-      step(before).replace('第一步想的', '第二步想的').replaceAll('"c1"', '"c2"'),
-    );
+    expect(JSON.stringify(bodies[3])).toBe(JSON.stringify(bodies[1]));
   });
 
   it('合计断了 3 次（不在同一步）：再请求一次收尾步写结论，不许调用工具；每次断各记一行日志', async () => {

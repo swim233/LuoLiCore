@@ -1,9 +1,11 @@
 import type { IncomingHttpHeaders, ServerResponse } from 'node:http';
 import { z } from 'zod';
 import {
+  createMemoryFileStore,
   createModel,
   defineTool,
   installTools,
+  type FileStore,
   type ModelSource,
   type SourceList,
 } from '../core/index.js';
@@ -90,6 +92,74 @@ export const errorThenMore: Respond = (response) => {
   ];
   response.end(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''));
 };
+/** 收全一次工具调用 */
+const callOf = (name: string) => {
+  const call = { index: 0, id: 'lost', type: 'function', function: { name, arguments: '{}' } };
+  return delta({ tool_calls: [call] });
+};
+const upstreamClosed = { error: { message: 'upstream closed' } };
+/** 流里报了错，前后还给了别的，或者不关连接。message 是报出来的那一句 */
+export const goesOn: Record<string, { broken: Respond; message: string }> = {
+  不关连接: {
+    broken: (_response, send) => {
+      send(delta({ content: '半截' }));
+      send(upstreamClosed);
+    },
+    message: 'upstream closed',
+  },
+  调了工具再报错又正常结束: {
+    broken: (response, send) => {
+      send(callOf('ring'));
+      send(upstreamClosed);
+      send(delta({}, 'tool_calls'));
+      response.end('data: [DONE]\n\n');
+    },
+    message: 'upstream closed',
+  },
+  报错以后又调工具: {
+    broken: (response, send) => {
+      send(upstreamClosed);
+      callsTool(response, send);
+    },
+    message: 'upstream closed',
+  },
+  调了没有的工具再报错: {
+    broken: (response, send) => {
+      send(callOf('nope'));
+      send(upstreamClosed);
+      send(delta({}, 'tool_calls'));
+      response.end('data: [DONE]\n\n');
+    },
+    message: 'upstream closed',
+  },
+  // 没给结束原因就收了流：provider 先补出完整的调用，再报错
+  调了工具没给结束原因就收了: {
+    broken: (response, send) => {
+      send(callOf('ring'));
+      response.end();
+    },
+    message: 'Response stream ended without a finish reason.',
+  },
+  调了没有的工具没给结束原因就收了: {
+    broken: (response, send) => {
+      send(callOf('nope'));
+      response.end();
+    },
+    message: 'Response stream ended without a finish reason.',
+  },
+};
+
+/** 存得下，头 times 次读出错的文件存储。不是「没有这个文件」，那种当作图片已丢失 */
+export function unreadableFiles(times: number): FileStore {
+  const files = createMemoryFileStore();
+  let left = times;
+  return {
+    ...files,
+    read: (url) =>
+      left-- > 0 ? Promise.reject(new Error('EMFILE: too many open files')) : files.read(url),
+  };
+}
+
 /** 等说出去的到了再断开 */
 export const flushed = (response: ServerResponse) =>
   new Promise((resolve) => setTimeout(() => resolve(response.destroy()), 20));
@@ -105,7 +175,12 @@ export async function startSource(name: string, respond: (received: Received) =>
   const key = `sk-${letter}-0123456789`;
   const space = letter === 'a' ? '' : ' ';
   const received: Received[] = [];
+  // 没等说完就被断开的请求有几次
+  let cut = 0;
   const { origin } = await serve((request, response) => {
+    response.on('close', () => {
+      if (!response.writableEnded) cut++;
+    });
     void (async () => {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk as Buffer);
@@ -147,7 +222,7 @@ export async function startSource(name: string, respond: (received: Received) =>
       headers: { 'X-Team': `team-${letter}` },
     }),
   };
-  return { source, received, key, origin };
+  return { source, received, key, origin, cut: () => cut };
 }
 
 /** 第 failing 步起照 failure 失败，之前照常：第 1 步调工具，第 2 步回答 */

@@ -768,12 +768,11 @@ describe('worker 的请求', () => {
     };
   }
 
-  it('断了接着请求：没执行工具的仍是那一步、尝试的次数接着数；执行了工具的从下一步数起。条数与模型调用表相同', async () => {
+  it('断了接着请求：仍是那一步，尝试的次数接着数。条数与模型调用表相同', async () => {
     const { attempts, calls } = await run(
       0,
       streaming([look()]),
       streaming(['hang']),
-      // 有一段坏了，后面仍正常结束，工具照样执行
       streaming([bad, look()]),
       answerResponse('好的'),
     );
@@ -782,9 +781,9 @@ describe('worker 的请求', () => {
       [1, 1],
       [2, 1],
       [2, 2],
-      [3, 1],
+      [2, 3],
     ]);
-    expect(calls).toMatchObject([{ replyId: 'worker-1', attempts: 4, steps: 3, toolCalls: 2 }]);
+    expect(calls).toMatchObject([{ replyId: 'worker-1', attempts: 4, steps: 2, toolCalls: 1 }]);
   });
 
   it('输出途中出错、重来时请求又失败：仍是那一步，次数接着数', async () => {

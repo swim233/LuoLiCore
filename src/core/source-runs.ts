@@ -25,22 +25,17 @@ export type SourceRuns = {
   next: () => void;
   /** 最后请求的模型；还没有请求过时为 undefined */
   lastModel: () => string | undefined;
-  /** 写进表里的各行。usage 是整次的总用量，没有正常结束时不给，各行就都没有用量 */
-  rows: (usage: LanguageModelUsage | undefined) => CallSource[];
+  /** 写进表里的各行。没有正常结束的整次不记用量，这时 withUsage 为 false，各行也都没有 */
+  rows: (withUsage: boolean) => CallSource[];
 };
 
 export function trackSourceRuns(): SourceRuns {
   const runs: SourceRun[] = [];
   let current: SourceRun | undefined;
 
-  /**
-   * 只有一行时就是总用量，不拿各步的加：流里报了错、后面又报用量的那一步这里也记下了，而 worker 只在它执行过工具时才算进总数，
-   * 加起来会比总数多。几家时没有这样的步：读到报错就停了，后面的工具不执行，用量也拿不到
-   */
-  const usageOf = ({ steps }: SourceRun, total: LanguageModelUsage) => {
-    if (runs.length === 1) return total;
-    return steps.length === 0 ? undefined : combineSteps(steps.reduce(addUsage), steps);
-  };
+  /** 它答完的各步加起来，各行加起来就是整次的。失败的那一步读到报错就停了，没有用量 */
+  const usageOf = ({ steps }: SourceRun) =>
+    steps.length === 0 ? undefined : combineSteps(steps.reduce(addUsage), steps);
 
   return {
     request(sourceId, model) {
@@ -61,12 +56,12 @@ export function trackSourceRuns(): SourceRuns {
       current = undefined;
     },
     lastModel: () => runs.at(-1)?.model,
-    rows: (total) =>
+    rows: (withUsage) =>
       runs
         .filter(({ sourceId }) => sourceId !== '')
         .map((run) => {
           const { sourceId, model, attempts, failure } = run;
-          const usage = total && usageOf(run, total);
+          const usage = withUsage ? usageOf(run) : undefined;
           return {
             sourceId,
             model,

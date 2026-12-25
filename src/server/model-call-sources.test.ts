@@ -1,9 +1,13 @@
 import { afterAll, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import {
   createConversation,
   createMemoryFileStore,
+  defineTool,
   generateGist,
+  installTools,
   runWorker,
+  TextAndImages,
   type CallSource,
   type ModelCall,
   type NewFile,
@@ -21,6 +25,7 @@ import {
   reports,
   startSource,
   timeouts,
+  unreadableFiles,
   type Options,
   type Respond,
   type Started,
@@ -132,7 +137,10 @@ async function reply(
 }
 
 /** 用这几家做一个 worker */
-async function work(started: readonly Started[]) {
+async function work(
+  started: readonly Started[],
+  own: Partial<Pick<Parameters<typeof runWorker>[0], 'tools' | 'fileStore'>> = {},
+) {
   const { sources, model, tools, rings } = parts(started);
   const store = createMemoryStore();
   await runWorker({
@@ -146,6 +154,7 @@ async function work(started: readonly Started[]) {
     tools,
     timeoutMs: 60_000,
     logger: recordingLogger().logger,
+    ...own,
   });
   const [call] = await store.calls();
   return { call, rings: rings() };
@@ -273,25 +282,14 @@ describe('worker 断掉的那一步：流里先报错，又接着调工具、报
     return callsTool(1)(response, send);
   };
 
-  it('只有一家：工具执行了，它的用量算进总数，这一行也算', async () => {
+  it('只有一家：读到报错就停了，工具没有执行，总数和这一行都没有它的用量', async () => {
     const main = await startSource('主网关', inTurn(broken, says(2)));
     const { call, rings } = await work([main]);
-    expect(rings).toBe(1);
-    expect(rowsOf(call)).toEqual(['id-a model-a 2 300/120/30/3']);
+    expect(rings).toBe(0);
+    expect(rowsOf(call)).toEqual(['id-a model-a 2 200/80/20/2']);
   });
 
-  it('只有一家、没有调工具：这一步不要，总数和这一行都没有它的用量', async () => {
-    const main = await startSource(
-      '主网关',
-      inTurn((response, send) => {
-        send({ error: { message: 'upstream closed' } });
-        return says(5)(response, send);
-      }, says(2)),
-    );
-    expect(rowsOf((await work([main])).call)).toEqual(['id-a model-a 2 200/80/20/2']);
-  });
-
-  it('几家都失败以后接着做：读到报错就停了，工具没有执行，总数和各行都没有它的用量', async () => {
+  it('几家都失败以后接着做：同样停了', async () => {
     const main = await startSource('主网关', inTurn(refuses(401), says(2)));
     const backup = await startSource('备用', () => broken);
     const { call, rings } = await work([main, backup]);
@@ -303,6 +301,29 @@ describe('worker 断掉的那一步：流里先报错，又接着调工具、报
     ]);
   });
 });
+
+it.each([1, 2])(
+  'worker 改短时工具执行过、随后失败了，那一步的用量照算，共 %i 家',
+  async (count) => {
+    const last = await startSource(
+      '备用',
+      inTurn(finishes(1, { content: '长'.repeat(2001) }, 'stop'), callsTool(2)),
+    );
+    const others = count === 1 ? [] : [await startSource('主网关', () => refuses(401))];
+    const snap = defineTool({
+      name: 'ring',
+      description: '拍一张',
+      input: z.object({}),
+      execute: () => Promise.resolve(new TextAndImages({ text: '拍好了', images: [picture] })),
+    });
+    const { call } = await work([...others, last], {
+      tools: installTools([snap], {}).tools,
+      fileStore: unreadableFiles(1),
+    });
+    expect(call).toMatchObject({ outcome: 'completed' });
+    expect(rowsOf(call).at(-1)).toBe('id-b model-b 2 300/120/30/3');
+  },
+);
 
 it('概括：去掉关思考的参数再发的是同一行', async () => {
   const main = await startSource('主网关', () => refuses(400));

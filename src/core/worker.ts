@@ -1,18 +1,14 @@
 import {
   APICallError,
-  convertToModelMessages,
   generateId,
-  readUIMessageStream,
   RetryError,
   StreamProviderError,
   ToolChoiceViolationError,
   toUIMessageChunk,
-  toUIMessageStream,
   type LanguageModelUsage,
   type ModelMessage,
   type TextStreamPart,
   type ToolSet,
-  type UIMessage,
 } from 'ai';
 import type { Captioner } from './captions.js';
 import { errorFields, errorKind, errorStatus } from './errors.js';
@@ -34,7 +30,6 @@ import { PromptFileError, type PromptSource, type PromptTexts } from './prompt-f
 import type { ConversationStore, ModelCall } from './storage/types.js';
 import { createTransientImages } from './tool-content.js';
 import { firstModelId } from './sources.js';
-import { settleToolParts } from './tool-history.js';
 import {
   runTool,
   toolCallRecorder,
@@ -301,24 +296,25 @@ export async function runWorker({
   const steps: Array<{
     text: string;
     toolCalls: readonly unknown[];
-    /** 断的那一步可能没有 */
-    usage?: LanguageModelUsage;
+    usage: LanguageModelUsage;
   }> = [];
   let finishReason: string | undefined;
   let toolCallCount = 0;
   /** 断了几次 */
   let interruptions = 0;
+  /** 失败的那一步开始执行过工具，所以没有接着做 */
+  let ranTools = false;
   /** 断到收尾了：从收尾步起都不许调用工具，之后请它改短时也是 */
   let noMoreTools = false;
 
   /**
-   * 从 messages 接着请求到不再调用工具为止，给出最后一步的文字（去掉首尾空白）；中途出错、超时、中止时给出错误。做完的步
-   * 接进 messages、steps，断的那步里已经开始执行的工具也接进去。closing 是收尾步末尾加的那一句；noMoreTools 时只请求一步、
-   * 不许调用工具
+   * 从 messages 接着请求到不再调用工具为止，给出最后一步的文字（去掉首尾空白）；中途出错、超时、中止时给出错误，started 是
+   * 没走完的那一步里有没有工具开始执行过。做完的步接进 messages、steps。closing 是收尾步末尾加的那一句；noMoreTools 时只请求
+   * 一步、不许调用工具
    */
   async function request(
     closing: string | undefined,
-  ): Promise<{ text: string } | { error: unknown }> {
+  ): Promise<{ text: string } | { error: unknown; started: boolean }> {
     const stepsBefore = steps.length;
     const limit = stepLimit({
       maxSteps: noMoreTools ? stepsBefore + 1 : workerDefaults.maxSteps,
@@ -334,25 +330,16 @@ export async function runWorker({
     const done: DoneStep[] = [];
     // 当前这一步已经开始执行的工具。结果不从流里取：超时中止时流立即结束，刚执行完的可能还没到
     const ran = new Map<string, Promise<ToolResult>>();
-    // 当前这一步的这次请求。输出途中出错时 SDK 重来，作废的那几次不留；工具已经开始执行的那次除外（earlier）
+    // 当前这一步的这次请求。输出途中出错时 SDK 重来，作废的那几次不留
     let attempt: Attempt | undefined;
-    let earlier: Attempt[] = [];
     // 刚走完的那一步是哪次请求走完的
     let finished: Attempt | undefined;
-    const hasRun = ({ parts }: Attempt) =>
-      parts.some((part) => part.type === 'tool-call' && ran.has(part.toolCallId));
     // SDK 在开始时和每次重来时各建一个
     const collect = () => {
-      if (attempt) {
-        if (hasRun(attempt)) earlier.push(attempt);
-        attempt = newAttempt(attempt.step);
-      }
+      if (attempt) attempt = newAttempt(attempt.step);
       return new TransformStream<Part, Part>({
         transform(part, controller) {
-          if (part.type === 'start-step') {
-            attempt = newAttempt((attempt?.step ?? stepsBefore) + 1);
-            earlier = [];
-          }
+          if (part.type === 'start-step') attempt = newAttempt((attempt?.step ?? stepsBefore) + 1);
           if (attempt) {
             attempt.parts.push(part);
             if (part.type !== 'start-step') hear(attempt, part);
@@ -405,8 +392,7 @@ export async function runWorker({
               begin(limit.step());
               return prepared;
             },
-            // 出过错误段的那一步也可能正常结束、执行了工具：不让 SDK 自己往下走
-            stopWhen: () => call.tracker.attemptFailed() || limit.loop.stopWhen(),
+            stopWhen: limit.loop.stopWhen,
           }),
       onStepEnd: (step) => {
         if (call.tracker.attemptFailed()) return;
@@ -435,24 +421,22 @@ export async function runWorker({
       finishReason = done.at(-1)?.finishReason;
       return { text: done.at(-1)?.text.trim() ?? '' };
     }
-    // 断的那一步没有执行工具时整步不要，同回复；接着请求的就是这一步
-    if (ran.size > 0 && attempt) {
-      const results = new Map<string, ToolResult>();
-      for (const [toolCallId, result] of ran) results.set(toolCallId, await result);
-      const kept = [...earlier, attempt].filter(hasRun);
-      for (const each of kept) {
-        const parts = settledParts(each.parts, results);
-        // 结果可能没从流里来过，这里补上
-        for (const part of parts) {
-          if (part.type === 'tool-result' || part.type === 'tool-error') hear(each, part);
-        }
-        messages.push(...(await stepMessages(parts, toolSet)));
+    // 没走完的那一步不要，同回复；接着请求的就是这一步。工具开始执行过的不能重做：等它们做完，旁听的留着这一步，用量照算
+    if (ran.size === 0 || !attempt) return { ...failure, started: false };
+    for (const part of attempt.parts) {
+      if (part.type === 'finish-step') {
+        steps.push({ text: '', toolCalls: [...ran.keys()], usage: part.usage });
+        call.tracker.runs.stepDone(part.usage);
       }
-      stepDone(attempt.step, kept);
-      const end = attempt.parts.find((part) => part.type === 'finish-step');
-      steps.push({ text: '', toolCalls: [...ran.keys()], ...(end ? { usage: end.usage } : {}) });
+      if (part.type !== 'tool-call') continue;
+      const result = await ran.get(part.toolCallId);
+      if (!result) continue;
+      // 结果可能没从流里来过，这里补上
+      const type = 'error' in result ? 'tool-error' : 'tool-result';
+      hear(attempt, { ...part, ...result, type } as Part);
     }
-    return failure;
+    stepDone(attempt.step, [attempt]);
+    return { ...failure, started: true };
   }
 
   /**
@@ -460,7 +444,8 @@ export async function runWorker({
    * 不给：那时要它做的就是重新输出，再加会盖过「请缩短」。
    * 断了（见 isInterruption；几家来源都失败时有一家是断了就算）就从上一步做完的地方接着请求，从名单的第一家重新来，一个
    * worker 合计 workerDefaults.maxResumes 次；用完了再断，
-   * 请求一次收尾步（一步都没做完过、改短结论时不请求）。收尾步也断、别的错误都抛出
+   * 请求一次收尾步（一步都没做完过、改短结论时不请求）。断的那一步开始执行过工具（如工具返回的图存好以后读不出来）就不接着做，
+   * 免得做两遍。收尾步也断、别的错误都抛出
    */
   async function ask(content: string, closing?: string): Promise<string> {
     messages.push({ role: 'user', content });
@@ -469,11 +454,13 @@ export async function runWorker({
         noMoreTools && closing !== undefined ? interruptedText : closing,
       );
       if ('text' in outcome) return outcome.text;
-      const { error } = outcome;
+      const { error, started } = outcome;
       const interrupted = [{ error }, ...call.failures(error)].some((failure) =>
         isInterruption(failure.error),
       );
       if (abortSignal?.aborted || deadline.signal.aborted || !interrupted) throw error;
+      ranTools = started;
+      if (ranTools) throw error;
       interruptions++;
       if (interruptions > workerDefaults.maxResumes) {
         if (noMoreTools || closing === undefined || steps.length === 0) throw error;
@@ -512,7 +499,15 @@ export async function runWorker({
       if (abortSignal?.aborted) throw error;
       reason = errorFields(error);
     }
-    logger.warn({ ...logFields, step: call.tracker.steps(), ...reason }, 'worker.shorten_failed');
+    logger.warn(
+      {
+        ...logFields,
+        step: call.tracker.steps(),
+        ...(ranTools ? { ranTools } : {}),
+        ...reason,
+      },
+      'worker.shorten_failed',
+    );
     return undefined;
   }
 
@@ -541,7 +536,7 @@ export async function runWorker({
       if (shorter === undefined) break;
       text = shorter;
     }
-    const used = steps.flatMap((step) => step.usage ?? []);
+    const used = steps.map((step) => step.usage);
     usage = combineSteps(used.reduce(addUsage, noUsage), used);
     callOutcome = stepsOutcome(steps);
     const reported = toUsage(usage);
@@ -591,6 +586,7 @@ export async function runWorker({
     logger.warn(
       {
         ...summary,
+        ...(ranTools ? { ranTools } : {}),
         ...(failure === undefined
           ? { empty: true }
           : { failure: failureOf(failure).kind, ...errorFields(failure) }),
@@ -599,44 +595,6 @@ export async function runWorker({
     );
   }
   return result;
-}
-
-/** 断的那一步里一次请求收到的各段，执行完的工具在调用后面带上结果；没执行完的没有 */
-function settledParts(parts: readonly Part[], results: ReadonlyMap<string, ToolResult>): Part[] {
-  return parts.flatMap((part): Part[] => {
-    if (part.type === 'error' || part.type === 'abort') return [];
-    // 执行了的工具的结果以 results 为准，跟在它的调用后面
-    if (part.type === 'tool-result' || part.type === 'tool-error') {
-      return results.has(part.toolCallId) ? [] : [part];
-    }
-    const result = part.type === 'tool-call' ? results.get(part.toolCallId) : undefined;
-    if (!result) return [part];
-    const type = 'error' in result ? 'tool-error' : 'tool-result';
-    return [part, { ...part, ...result, type } as Part];
-  });
-}
-
-/**
- * 断的那一步写成接着请求的消息：思考、文字和工具调用照收到的，执行完的带结果，没执行完的以「工具调用未完成」结束，同回复
- * 被中止时的做法（见 settleToolParts）。工具要等模型的输出正常结束才开始执行，所以这时思考是完整的
- */
-async function stepMessages(parts: readonly Part[], tools: ToolSet): Promise<ModelMessage[]> {
-  const stream = new ReadableStream<Part>({
-    start(controller) {
-      for (const part of parts) controller.enqueue(part);
-      controller.close();
-    },
-  });
-  let message: UIMessage | undefined;
-  for await (const state of readUIMessageStream({
-    stream: toUIMessageStream({ stream, onError: partError }),
-  })) {
-    message = state;
-  }
-  return convertToModelMessages(
-    [{ role: 'assistant', parts: settleToolParts((message?.parts ?? []) as Message['parts']) }],
-    { tools },
-  );
 }
 
 /** 工具的错误都已换成 ToolError（不合规的调用的是文字），message 就是模型看到的说明 */

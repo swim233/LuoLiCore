@@ -44,7 +44,7 @@ export type TrackedSource = {
   logFields?: object;
   /**
    * 后面还有没有别家，每次请求开始时问。有的时候，失败了在这一家再不再试照 retriedFirst，不照 SDK，由调用方照 retrying() 做；
-   * 流里报了错就不再往下读；输出以内容过滤结束也算失败
+   * 输出以内容过滤结束也算失败
    */
   hasNext?: () => boolean;
   /**
@@ -150,8 +150,8 @@ export function trackAttempts({
    */
   attemptHasOutput: () => boolean;
   /**
-   * 最近一次请求是否失败了：请求时就报错，或者流里有过错误段。SDK 仍可能当这一步正常结束：错误段后面还有正常的结束段时，
-   * 照样执行工具、接着走下一步；输出途中出错、重来的请求又失败时，拿出错那次的半截当这一步的内容。调用方据此认出这一步断过
+   * 最近一次请求是否失败了：请求时就报错，或者流里有过错误段。SDK 仍当这一步走完了，拿断之前的半截（重来的请求又失败时，拿前
+   * 一次的）当它的内容。调用方据此认出这一步没有走完
    */
   attemptFailed: () => boolean;
   /** 最近一次请求失败的原因，和它那行 model.attempt 日志写的一样；没有失败、被用户中止时为 undefined */
@@ -505,8 +505,8 @@ export function trackAttempts({
             logAborted('stream');
           },
         },
-        // 同一次 streamText 里还要重做这一步的，由 SDK 停下
-        { cutOff: own?.signal, endOnError: hasNext && !own },
+        // 几步在同一次 streamText 里、又有几家来源的，由 SDK 停下：它每次都来重做这一步
+        { cutOff: own?.signal, endOnError: !own },
       );
       return { ...result, stream };
     },
@@ -634,7 +634,8 @@ const redoStep: ModelStreamPart = { type: 'error', error: new Error('重做这�
 
 /**
  * 旁观模型的流，交出去的是 onPart 给的那一段。读完、出错时给了一段的，以那一段收尾，不再出错。cutOff 中止时不等模型的流
- * 自己停，马上按出错算。endOnError 时交出 error 段就结束，断开后面的：对方报了错不一定关连接
+ * 自己停，马上按出错算。endOnError 时交出 error 段就结束，断开后面的：对方报了错不一定关连接，也可能接着输出、照常结束，SDK 收到
+ * 结束段就会执行工具、走下一步
  */
 function observe(
   source: ModelStream,

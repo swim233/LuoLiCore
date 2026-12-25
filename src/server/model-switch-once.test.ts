@@ -19,7 +19,9 @@ import { closeAll } from '../net/test-server.js';
 import {
   callsTool,
   cases,
+  delta,
   failsAt,
+  goesOn,
   half,
   inTurn,
   lastOnes,
@@ -509,6 +511,46 @@ describe.concurrent('合并往事', () => {
   });
 });
 
+describe.each([1, 2])('流里报了错、不再重来：就此停下，共 %i 家', (count) => {
+  /** 最后一家照 answers 依次回，前面的 key 不对 */
+  const lastOne = async (...answers: Respond[]) => {
+    const last = await startSource(count === 1 ? '主网关' : '备用', inTurn(...answers));
+    const others = count === 1 ? [] : [await startSource('主网关', () => refuses(401))];
+    return { started: [...others, last], last };
+  };
+
+  it.each(Object.entries(goesOn))(
+    '合并往事：%s，工具不执行、不再请求',
+    async (name, { broken, message }) => {
+      const { started, last } = await lastOne(broken, broken, callsTool);
+      const once = await mergeOnce(started, { maxRetries: 1, tool: () => '已合并' });
+      expect(once.result).toBe('failed');
+      expect(once.rings()).toBe(0);
+      expect(last.received).toHaveLength(2);
+      expect(once.calls).toMatchObject([{ outcome: 'failed', steps: 1 }]);
+      expect(once.calls[0]!.sources!.at(-1)!.failure).toBe('interrupted');
+      expect(logsOf(once.entries, 'memory_merge.failed')[0]!.fields).toMatchObject({
+        failure: 'interrupted',
+        error: { message },
+      });
+      if (name === '不关连接') await until(() => last.cut() === 2);
+    },
+  );
+
+  it.each([
+    ['描述', describeImage],
+    ['概括', giveTitle],
+  ] as const)('%s：对方不关连接，不等时限到', async (_, once) => {
+    const { started, last } = await lastOne(goesOn.不关连接!.broken);
+    const at = performance.now();
+    const { reported } = await once(started, { maxRetries: 1, timeoutMs: 5000 });
+    expect(performance.now() - at).toBeLessThan(2500);
+    expect(reported.at(-1)).toBe(`${count === 1 ? '主网关' : '备用'} interrupted`);
+    expect(last.received).toHaveLength(2);
+    await until(() => last.cut() === 2);
+  });
+});
+
 describe('合并往事：整次的时限到时，正在执行工具', () => {
   const failures = ({ reported }: Once) => reported.filter((line) => !line.endsWith(' ok'));
   const slowTool = async (count: number) => {
@@ -540,16 +582,25 @@ describe('合并往事：整次的时限到时，正在执行工具', () => {
   });
 });
 
-it('合并往事报了冲突，同一次请求后面又失败：仍算冲突', async () => {
+it('合并往事报了冲突，同一步里另一个调用还在执行时整次的时限到了：仍算冲突', async () => {
   const main = await startSource('主网关', () => (response, send) => {
-    send({ error: { message: 'upstream closed' } });
-    callsTool(response, send);
+    const calls = [0, 1].map((index) => ({
+      index,
+      id: `call-${index}`,
+      type: 'function',
+      function: { name: 'ring', arguments: '{}' },
+    }));
+    send(delta({ tool_calls: calls }));
+    send(delta({}, 'tool_calls'));
+    response.end('data: [DONE]\n\n');
   });
   const once = await mergeOnce([main], {
     maxRetries: 0,
-    tool: () => Promise.reject(new MemoryMergeConflict()),
+    timeoutMs: 300,
+    tool: (count) =>
+      count === 1 ? Promise.reject(new MemoryMergeConflict()) : new Promise<never>(() => {}),
   });
-  expect(once.rings()).toBe(1);
+  expect(once.rings()).toBe(2);
   expect(once.calls).toMatchObject([{ outcome: 'failed' }]);
   expect(once.result).toBe('conflict');
 });

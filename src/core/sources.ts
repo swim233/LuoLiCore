@@ -253,28 +253,29 @@ export function switchSources({
     };
   }
 
-  /**
-   * 从第 from 家重新来一遍，重试次数重新算。排在它前面的不再试，失败的原因留着。从它起都是跳过的时什么都不做，为 false
-   */
-  function restartAt(from: number): boolean {
-    const start = sources.findIndex((_, at) => at >= from && !dropped.has(at));
-    if (start === -1) return false;
-    if (!several) return true;
-    index = start;
-    passed = passed.filter(({ at }) => at < from);
+  /** 从第 from 家重新来一遍，重试次数重新算。排在它前面的不再试，失败的原因留着 */
+  function restartAt(from: number): void {
     lastFailed = false;
+    if (!several) return;
+    index = from;
+    passed = passed.filter(({ at }) => at < from);
     ended = undefined;
     overdue = undefined;
     tracker.nextSource();
     onUse();
+  }
+
+  /** 有图可换的换掉，从最早拒收了它们的那一家重新来，跳过的不算；没有时什么都不做，为 false */
+  function replaceImages(error: unknown): boolean {
+    const from = images.replace(error, (at) => !dropped.has(at));
+    if (from === undefined) return false;
+    restartAt(from);
     return true;
   }
 
-  /** 几家都失败了。有可疑的图要换成占位的换掉，从最早拒收了它们的那一家重新来；没有时为 false，这次调用就此失败 */
+  /** 几家都失败了：换掉图再试。没有图可换时为 false，这次调用就此失败 */
   function retryWithoutImages(error: unknown): boolean {
-    const from = images.replace(error);
-    if (from === undefined || !restartAt(from)) return false;
-    lastFailed = false;
+    if (!replaceImages(error)) return false;
     if (!several) {
       // 被内容过滤拒绝的，SDK 的次数已经用完，另算；直接拒收的 SDK 没有看到，不算
       if (isContentFilter(error)) tracker.recount();
@@ -298,10 +299,7 @@ export function switchSources({
     const to = nextIndex();
     if (to === undefined) return undefined;
     if (blamed) blame(kind, error);
-    if (sources[to]!.paused && !sources[index]!.paused) {
-      const from = images.replace(error);
-      if (from !== undefined && restartAt(from)) return [];
-    }
+    if (sources[to]!.paused && !sources[index]!.paused && replaceImages(error)) return [];
     return [moveTo(to, kind, error)];
   }
 

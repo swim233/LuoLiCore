@@ -366,6 +366,15 @@ it('换成占位从中间一家重新来：排在它前面、整个用不了的�
   expect(third.received).toHaveLength(2);
 });
 
+it('同一个来源在头尾两处，尾一项整个用不了：换掉图以后仍再问头一项一次', async () => {
+  const main = await startSource('主网关', inTurn(refuses(400), refuses(401), says('看不清')));
+  const backup = await startSource('备用', () => refuses(503));
+  const { ask } = open([main, backup, main], { maxRetries: 0 });
+  expect(outline(await ask('看看', [picture(1)])).at(-1)).toBe('「看不清」');
+  expect(main.received.map(hasImage)).toEqual([true, true, false]);
+  expect(backup.received).toHaveLength(1);
+});
+
 it('换掉图从前面重新来，跳过的那一项不恢复：这一遍里它的来源换了种失败也不问它', async () => {
   const main = await startSource('主网关', inTurn(refuses(401), refuses(503), says('不该问到')));
   const backup = await startSource('备用', (received) =>
@@ -390,6 +399,86 @@ it('换掉图以后该从哪一家重新来，它的来源却整个用不了了�
     '出错：API key 无效或无权限',
   ]);
   expect(main.received.map(hasImage)).toEqual([true, true, false]);
+});
+
+describe('worker 另选了主网关的别的模型，工具的图被它两项都拒收过，后来它整个用不了：不当作换图重新来', () => {
+  /** 第 1 步调工具得到图，主网关的两项都拒收；换成占位以后它再调一次工具，第 3 步起连不上，之后照 later */
+  async function work(backup: Respond, paused: boolean, later: Respond = cases.连不上!.failure) {
+    const main = await startSource('主网关', (received) => {
+      if (received.step >= 3)
+        return main.received.filter(({ step }) => step >= 3).length > 1
+          ? later
+          : cases.连不上!.failure;
+      return hasImage(received) ? refuses(413) : callsTool;
+    });
+    const other = await startSource('备用', () => backup);
+    let shots = 0;
+    const snap = defineTool({
+      name: 'ring',
+      description: '拍一张',
+      input: z.object({}),
+      execute: () =>
+        Promise.resolve(new TextAndImages({ text: '响了', images: [picture(++shots)] })),
+    });
+    const { logger, entries } = recordingLogger();
+    const store = createMemoryStore();
+    const result = await runWorker({
+      conversation: { id: 'c1' },
+      replyId: 'reply-1',
+      triggers: [],
+      store,
+      settings: {
+        model: main.source.model,
+        sources: {
+          sources: [main.source, main.source, { ...other.source, ...(paused ? { paused } : {}) }],
+        },
+        maxRetries: 0,
+        timeouts: { ...timeouts, toolMs: 1000 },
+      },
+      prompts: testPrompts('你是测试助手'),
+      instructions: '看看是什么',
+      tools: installTools([snap], {}).tools,
+      timeoutMs: 10_000,
+      logger,
+    });
+    return {
+      result,
+      main,
+      other,
+      shots,
+      switched: logsOf(entries, 'model.switch').map(({ fields }) => `${fields.from} ${fields.to}`),
+      interrupted: logsOf(entries, 'worker.interrupted').length,
+      described: logsOf(entries, 'reply.rejected_images_described').length,
+      rows: (await store.calls())[0]!.sources!.map(({ sourceId, failure }) => [sourceId, failure]),
+    };
+  }
+
+  it('备用暂停着、也失败：换过去有日志，两家都失败以后接着做', async () => {
+    const t = await work(refuses(401), true, says('看不清'));
+    expect(t.result).toMatchObject({ outcome: 'completed', conclusion: '看不清' });
+    expect(t.interrupted).toBe(1);
+    expect(t.other.received).toHaveLength(1);
+    expect(t.switched).toEqual(['id-a id-a', 'id-a id-b']);
+    expect(t.described).toBe(0);
+    expect(t.shots).toBe(2);
+    expect(t.rows).toEqual([
+      ['id-a', 'other'],
+      ['id-a', 'other'],
+      ['id-a', 'unreachable'],
+      ['id-b', 'auth'],
+      ['id-a', undefined],
+    ]);
+  });
+
+  it('备用没有暂停、也失败：同一个请求不再问它第二遍', async () => {
+    const t = await work(refuses(401), false, says('看不清'));
+    expect(t.result).toMatchObject({ outcome: 'completed', conclusion: '看不清' });
+    expect(t.interrupted).toBe(1);
+    // 第 2 步的图它也拒收过一次
+    expect(t.other.received.map(({ step }) => step)).toEqual([2, 3]);
+    expect(t.described).toBe(0);
+    expect(t.shots).toBe(2);
+  });
 });
 
 describe('后面只剩暂停着的来源：图先在没暂停的里面处理完', () => {
