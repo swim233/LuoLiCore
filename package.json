@@ -21,6 +21,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run",
+    "copy": "tsx scripts/copy-edit/main.ts",
     "ui:dev": "vite packages/ui/showcase"
   },
   "dependencies": {

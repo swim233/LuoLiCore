@@ -30,6 +30,7 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
   - `amap.md`：高德地图。
   - `cli.md`：CLI。
   - `android.md`：安卓 app。
+  - `copy-editor.md`：文案编辑器（`pnpm copy`）。
 
 ## 现状
 
@@ -95,6 +96,7 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
 - 多个模型来源：认出请求失败的原因，来源的设置，自动换来源和各用途的模型（ADR-0047；内容过滤以后压缩、统计按来源看还没有做）：`providers/`
 - 回复失败时，Telegram 上写出具体的错误：`.handoff/error-text/`
 - Telegram 操作插件（ADR-0048）：`telegram-ops/`
+- 文案编辑器（第 1 步：列表；在面板上点字修改还没有做）：`.handoff/copy-editor/`
 
 ## 结构
 
@@ -103,6 +105,8 @@ LuoLiCore：群聊助手 agent，核心基于 Vercel AI SDK v7。
 - 根包是洛璃本体：`src/core`、`src/cli`、`src/telegram`、`src/server`（核心服务）、`src/web`（网页面板）、`src/net`（安全请求）、`src/shared`（CLI、导出脚本和核心服务共用的配置、日志等）、`src/requests`（请求记录的导出脚本），加上根目录的 `plugins/`。
 - `packages/ui`：组件库 `@luoli/ui`。
 - `packages/markdown`：Markdown 解析 `@luoli/markdown`。
+
+文案编辑器给用户一个人在本机改面板上的字，不进正式的面板：扫描、写回和接口在 `scripts/copy-edit/`，编辑页在 `src/web/dev/copy/`。
 
 安卓 app 在 `android/`，是另外的 Gradle 工程，不在 workspace 里（ADR-0041）。`data` 是纯 Kotlin，只管接口和数据，不引安卓。
 

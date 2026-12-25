@@ -1,0 +1,319 @@
+/* 文案编辑器的版面。外观用组件库的，这里只摆位置；字号、间距、圆角、字重只用 tokens.css 的刻度 */
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+body {
+  background: var(--ll-bg);
+  color: var(--ll-fg-2);
+  font-family: var(--ll-font-ui);
+  font-size: var(--ll-text-md);
+  line-height: 1.5;
+}
+#root {
+  isolation: isolate;
+}
+.cp {
+  --cp-side-w: 460px;
+}
+
+/* 左边：面板 */
+.cp-preview {
+  position: fixed;
+  inset: 0 var(--cp-side-w) 0 0;
+  display: flex;
+  flex-direction: column;
+}
+.cp[data-collapsed] .cp-preview {
+  right: 0;
+}
+.cp-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-8);
+  padding: var(--ll-space-8) var(--ll-space-12);
+  border-bottom: 1px solid var(--ll-line);
+}
+.cp-root {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ll-fg-dim);
+  font-family: var(--ll-font-mono);
+  font-size: var(--ll-text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cp-stage {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.cp-fit {
+  position: relative;
+  flex: none;
+}
+.cp-fit > iframe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 0;
+  transform-origin: 0 0;
+}
+.cp-expand {
+  position: fixed;
+  right: var(--ll-space-4);
+  bottom: var(--ll-space-4);
+}
+
+/* 右栏。收起时只是看不见：列表滚到的位置、没保存的字照旧 */
+.cp-side {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  width: var(--cp-side-w);
+  flex-direction: column;
+  border-left: 1px solid var(--ll-line);
+  --ll-state: var(--ll-warning);
+}
+.cp-side[data-hidden] {
+  visibility: hidden;
+}
+.cp-banner {
+  margin: 0;
+  padding: var(--ll-space-8) var(--ll-space-14);
+  background: var(--ll-danger-soft);
+  color: var(--ll-danger-pale);
+}
+.cp-filters {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-8);
+  padding: var(--ll-space-10) var(--ll-space-14);
+  border-bottom: 1px solid var(--ll-line);
+}
+.cp-filter-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-8);
+}
+.cp-area-select {
+  flex: 1;
+  min-width: 0;
+}
+.cp-count {
+  flex: none;
+  min-width: 68px;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.cp-list {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--ll-space-4) var(--ll-space-6);
+}
+.cp-list-body {
+  position: relative;
+}
+.cp-item {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+}
+.cp-row {
+  min-height: 0;
+  padding-block: var(--ll-space-4);
+}
+/* 一屏里多放几句：行距收紧 */
+.cp-row :is(.ll-row-title, .ll-row-sub) {
+  line-height: 1.4;
+}
+/* 行在滚动区里，焦点的框画到行里面 */
+.cp-row:focus-visible {
+  outline-offset: -2px;
+}
+.cp-clamp {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.cp-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-6);
+}
+.cp-area {
+  flex: 1;
+}
+.cp-var {
+  color: var(--ll-quote);
+}
+
+/* 选中的那一句：高度固定，点别的句子时列表不跳 */
+.cp-detail {
+  display: flex;
+  flex: 0 0 min(530px, 56%);
+  flex-direction: column;
+  min-height: 0;
+  border-top: 1px solid var(--ll-line-hi);
+}
+.cp-detail-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--ll-space-4) var(--ll-space-14) var(--ll-space-12);
+}
+.cp-sec {
+  margin-top: var(--ll-space-10);
+}
+.cp-sec-name {
+  margin: 0 0 var(--ll-space-4);
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-sm);
+  font-weight: 500;
+}
+.cp-sec p,
+.cp-notes p {
+  margin: 0;
+}
+.cp-original {
+  color: var(--ll-fg);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.cp-sec .cp-err,
+.cp-sec .cp-warn,
+.cp-sec .cp-hint {
+  margin-top: var(--ll-space-6);
+}
+/* 只读的输入框：虚线的框、字淡一档，仍能选中复制 */
+.cp-readonly {
+  border: 1px dashed var(--ll-line-hi);
+  box-shadow: none;
+  color: var(--ll-fg-3);
+}
+.cp-readonly > textarea {
+  cursor: text;
+}
+.cp-err {
+  color: var(--ll-danger);
+  overflow-wrap: anywhere;
+}
+.cp-warn {
+  color: var(--ll-warning);
+}
+.cp-hint {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ll-space-6);
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-sm);
+}
+.cp-sec .cp-sec-name + .cp-hint {
+  margin-top: 0;
+}
+.cp-vars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ll-space-6);
+  margin: var(--ll-space-6) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.cp-varline {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-8);
+  min-width: 0;
+  max-width: 100%;
+}
+/* 带源代码的独占一行，只有变量的排在一起 */
+.cp-varline:has(> .ll-code) {
+  width: 100%;
+}
+.cp-varline > .ll-code {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cp-notes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ll-space-6);
+  margin-top: var(--ll-space-12);
+}
+.cp-path {
+  color: var(--ll-fg-dim);
+  font-family: var(--ll-font-mono-ui);
+  font-size: var(--ll-text-xs);
+  overflow-wrap: anywhere;
+}
+.cp-where {
+  margin-left: var(--ll-space-8);
+  font-family: var(--ll-font-ui);
+}
+.cp-code {
+  max-height: 160px;
+  margin: var(--ll-space-6) 0 0;
+  overflow: auto;
+  padding: var(--ll-space-8) var(--ll-space-10);
+  border-radius: var(--ll-radius-md);
+  background: var(--ll-inset-bg);
+  box-shadow: inset 0 0 0 1px var(--ll-cell-line);
+  color: var(--ll-fg-3);
+  font-family: var(--ll-font-mono-ui);
+  font-size: var(--ll-text-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cp-actions,
+.cp-foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--ll-space-8);
+  padding: var(--ll-space-8) var(--ll-space-14);
+  border-top: 1px solid var(--ll-line);
+}
+.cp-foot {
+  font-size: var(--ll-text-sm);
+}
+.cp-space {
+  flex: 1;
+}
+.cp-check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ll-space-6);
+}
+.cp-errors {
+  display: flex;
+  max-width: 420px;
+  max-height: 320px;
+  flex-direction: column;
+  gap: var(--ll-space-8);
+  overflow-y: auto;
+}
+.cp-errors p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
