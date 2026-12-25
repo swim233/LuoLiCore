@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { TelegramChat, TelegramUser } from '@chat-adapter/telegram';
 import { afterEach, describe, expect, it } from 'vitest';
-import { openSqliteStorage } from '../core/index.js';
+import { createModel, openSqliteStorage, type ModelSource } from '../core/index.js';
 import { fixturePrompts } from '../core/test-prompts.js';
 import { closeAll } from '../net/test-server.js';
-import { startFakeTelegram } from '../telegram/fake-api.js';
+import { imageBytes, startFakeTelegram } from '../telegram/fake-api.js';
 import { recordingLogger, testTelegramSettings, testToken } from '../telegram/test-kit.js';
 import {
   answer,
@@ -90,7 +90,7 @@ async function setup({
     expect(api.delivered).toHaveLength(count + 1);
     return api.delivered.at(-1)!.text;
   };
-  return { ...t, settings, ask, inOwnChat: () => ask(privateWith(owner), owner) };
+  return { ...t, api, telegram, settings, ask, inOwnChat: () => ask(privateWith(owner), owner) };
 }
 
 const says = (status: number, error: object) => httpError(status, JSON.stringify({ error }));
@@ -122,12 +122,10 @@ const half =
 
 const neverAnswers: Route = () => new Promise<never>(() => {});
 
-/** 一个没有东西在听的本地地址 */
-async function refusedURL() {
-  const closed = await startFakeTelegram();
-  await closed.close();
-  return closed.url;
-}
+/**
+ * 一个没有东西在听的本地地址。小于 1024 的端口要有权限才能开，不会被别的用例占走；开一个再关掉的会
+ */
+const refusedURL = 'http://127.0.0.1:2';
 
 describe('回复失败时 Telegram 上写什么', () => {
   const refused = 'connect ECONNREFUSED 127.0.0.1:';
@@ -174,10 +172,7 @@ describe('回复失败时 Telegram 上写什么', () => {
     ],
     [
       '连不上',
-      async () => {
-        const url = await refusedURL();
-        return { baseURL: () => url };
-      },
+      () => ({ baseURL: () => refusedURL }),
       '无法连接模型服务',
       expect.stringContaining(refused),
     ],
@@ -285,6 +280,111 @@ describe('回复失败时 Telegram 上写什么', () => {
 
     expect(await inOwnChat()).toBe('（回复失败：请求过于频繁（429））\nRate limit reached');
     expect(calls).toBe(2);
+  });
+});
+
+describe('几家模型来源都失败', () => {
+  /** 一家来源：照 route 回；没有时连不上 */
+  async function source(name: string, id: string, route?: Route) {
+    const baseURL = route ? (await httpEndpoint(route)).baseURL : `${refusedURL}/v1`;
+    const made: ModelSource = {
+      id,
+      name,
+      model: createModel({ baseURL, apiKey: `sk-${id}-0123456789`, modelId: id }),
+    };
+    return { made, address: new URL(baseURL).host };
+  }
+
+  it('每家一行只在 owner 自己的私聊里；群里、别人的私聊、没填写 owner 时只有第一行，没有任何一家的名称和地址', async () => {
+    const main = await source('主网关', 'main');
+    // 说明里也带着地址
+    const backup = await source('备用', 'backup', (call) =>
+      says(402, { message: `no balance at ${call.host}` }),
+    );
+    const { api, ask, inOwnChat, settings } = await setup({
+      sourceList: { sources: [main.made, backup.made] },
+    });
+    const first = '（回复失败：模型服务余额不足（402））';
+
+    expect(await inOwnChat()).toBe(
+      [
+        first,
+        `主网关：无法连接模型服务，connect ECONNREFUSED ${main.address}`,
+        `备用：模型服务余额不足（402），no balance at ${backup.address}`,
+      ].join('\n'),
+    );
+
+    const before = api.calls.length;
+    expect(await ask(group, owner)).toBe(first);
+    expect(await ask(privateWith(bob), bob)).toBe(first);
+    delete settings.owner;
+    expect(await inOwnChat()).toBe(first);
+    const sent = JSON.stringify(api.calls.slice(before));
+    expect(sent).toContain('回复失败');
+    for (const text of ['主网关', '备用', main.address, backup.address]) {
+      expect(sent).not.toContain(text);
+    }
+  });
+
+  it('图换成占位以后不再试前面因为别的原因失败的，它们的原因照样写出来；拒收过的写最后一遍的', async () => {
+    const main = await source('主网关', 'main');
+    let calls = 0;
+    const second = await source('第二家', 'second', () => {
+      calls++;
+      return says(503, { message: 'overloaded' });
+    });
+    const originals: boolean[] = [];
+    const backup = await source('备用', 'backup', (call) => {
+      const original = JSON.stringify(call.body).includes('image_url');
+      originals.push(original);
+      return original
+        ? says(400, { message: 'cannot read image' })
+        : says(403, { message: 'no permission' });
+    });
+    const { api, telegram } = await setup({
+      env: { LUOLI_MAX_RETRIES: '0' },
+      sourceList: { sources: [main.made, second.made, backup.made] },
+    });
+    api.addFile('p', imageBytes('image/jpeg', 'p'));
+    api.push({
+      chat: privateWith(owner),
+      from: owner,
+      caption: '看图',
+      photo: [{ file_id: 'p', file_unique_id: 'p', width: 800, height: 600 }],
+    });
+    await waitUntil(() => api.delivered.length > 0, 8000);
+    await telegram.bot.idle();
+    expect(api.delivered.map(({ text }) => text)).toEqual([
+      [
+        '（回复失败：API key 无效或无权限（403））',
+        `主网关：无法连接模型服务，connect ECONNREFUSED ${main.address}`,
+        '第二家：模型服务出错（503），overloaded',
+        '备用：API key 无效或无权限（403），no permission',
+      ].join('\n'),
+    ]);
+    expect(originals).toEqual([true, false]);
+    expect(calls).toBe(1);
+  });
+
+  it.each([1, 2])('流里报错、后面还有字，共 %i 家：重来以后说完的发出来，不提示', async (count) => {
+    const events = [
+      { error: { message: '断了' } },
+      { choices: [{ index: 0, delta: { content: '多的' }, finish_reason: null }] },
+    ];
+    const broken = () =>
+      new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''), {
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    let calls = 0;
+    const main = await source('主网关', 'main', (call) =>
+      count === 1 && calls++ === 2 ? answer(call, '在的') : broken(),
+    );
+    const backup = await source('备用', 'backup', (call) => answer(call, '在的'));
+    const { inOwnChat } = await setup({
+      env: { LUOLI_MAX_RETRIES: '2' },
+      sourceList: { sources: count === 1 ? [main.made] : [main.made, backup.made] },
+    });
+    expect(await inOwnChat()).toBe('在的');
   });
 });
 

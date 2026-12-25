@@ -3,6 +3,7 @@
 // 不要在这里引用带 Node 类型或服务端代码的模块
 
 import type { InferUIMessageChunk, UIMessage } from 'ai';
+import type { FailureKind } from '../core/failure.js';
 import type {
   Author,
   ConversationEvent,
@@ -472,6 +473,8 @@ export type LiveReply = {
   parts: LivePart[];
   /** 最近一次重试 */
   retry?: LiveRetry;
+  /** 这次回复里换过的模型来源，按先后；没有换过时没有 */
+  switches?: LiveSwitch[];
   /**
    * 这次回复是任务到点触发的（或补的那次里有任务到点）：是哪几个任务，按先后。人发消息触发的没有。
    * 「此刻」据此标出，按平台决定是否自动展开
@@ -583,6 +586,16 @@ export type LiveRetry = {
   at: string;
 };
 
+/** 换了一次模型来源（核心的 data-switch 段） */
+export type LiveSwitch = {
+  /** 给人看的一句话，写好了原因和换到哪家，照着显示，如「无法连接「主网关」，已改用「备用」」 */
+  text: string;
+  /** 什么时候，ISO */
+  at: string;
+  /** 在 parts 的第几段前面，等于 parts 的长度时在末尾。之后有几段作废了（reset）时，最多是 keep */
+  part: number;
+};
+
 /**
  * 现场：全部进行中的回复，以及它包含到了第几个 live 事件。hello 里带着，面板据此重建「此刻」，
  * 之后收到的 live 事件都是在它之后发生的（seq 从 seq + 1 起，一个不缺、不重）
@@ -683,8 +696,13 @@ export type LiveEvent =
   /** 要重试了 */
   | (LiveProgress & { type: 'retry'; retry: LiveRetry })
   /**
+   * 换了模型来源，下一次请求发给另一家：接在现场的 switches 后面。前一家重试过的，排在那几个 retry 之后。这一步已经推出过内容时，
+   * 之后有一个 reset
+   */
+  | (LiveProgress & { type: 'switch'; switch: LiveSwitch })
+  /**
    * 流中途出错、重新生成：这一步已经推出的内容作废，parts 只留前 keep 段（即这一步之前的）。
-   * 紧跟在 phase 为 stream 的 retry 之后
+   * 在 phase 为 stream 的 retry 或者 switch 之后；几家都失败、换掉图再从前面的一家重新来时，前面没有这两种
    */
   | (LiveProgress & { type: 'reset'; step: number; keep: number })
   /**
@@ -1432,6 +1450,18 @@ export type SourceModel = {
 /** 上传到 Files API 的文件保留几天 */
 export type FilesApiDays = 1 | 7 | 30;
 
+/** 一个来源不久前失败过，暂停使用着：until（ISO）之前先用别家 */
+export type ModelSourcePause = { until: string; failure: FailureKind };
+
+/**
+ * 各来源此刻的状态（model-sources 事件），照使用的先后。只有这几样：不带地址、key，也不带模型服务说的原文
+ */
+export type ModelSourcesStatus = {
+  /** 同 ModelSourcesState 的 using */
+  using: string;
+  sources: Array<Pick<ModelSource, 'id' | 'name' | 'paused'>>;
+};
+
 /** 一个模型来源：一个接口地址，和那里能用的几个模型 */
 export type ModelSource = {
   /** 不变、不重用。原来的那一个是 default */
@@ -1447,6 +1477,8 @@ export type ModelSource = {
   models: SourceModel[];
   /** 当前的模型：models 里一个的 id */
   currentModel: string;
+  /** 当前的模型暂停使用着；没有暂停时没有。运行中变了推 model-sources 事件 */
+  paused?: ModelSourcePause;
   /** 附加会话请求头 */
   sessionHeader: boolean;
   /** 通过 Files API 发送图片 */
@@ -1470,6 +1502,8 @@ export type ModelSourcesState = {
   sources: ModelSource[];
   /** 没有的用途是「与回复相同」 */
   purposes: Partial<Record<ModelPurpose, ModelChoice>>;
+  /** 此刻回复会先用哪个来源（id）：第一个没有暂停的，都暂停着时是第一个。核心服务总会给 */
+  using?: string;
 };
 
 /**
@@ -2301,6 +2335,11 @@ export type ServerEvents = {
    * /api/settings
    */
   settings: SettingsEvent;
+  /**
+   * 有模型来源开始暂停、恢复、到时间，或者又失败、重新算了：各来源此刻的状态，照 id 换掉 modelSources 里的 paused 和 using。改了
+   * 设置而恢复的只推 settings
+   */
+  'model-sources': ModelSourcesStatus;
   /**
    * 一个提示词经接口保存、恢复了（ADR-0016）：它的新样子，按 id 替换。手改文件不推。hello 不带提示词，
    * 连上（含重连）以后自己 GET 一次 /api/prompts

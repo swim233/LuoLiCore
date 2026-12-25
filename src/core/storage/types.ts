@@ -1,3 +1,4 @@
+import type { FailureKind } from '../failure.js';
 import type { Author, ConversationEvent, Message, StickerMark, Trigger } from '../message.js';
 
 /** 序号区间：from 起（含）到 before 之前（不含），不给的一端不限 */
@@ -69,7 +70,26 @@ export type ModelCall = {
   steps?: number;
   /** 工具调用次数，含参数不合结构、调了不存在的工具的；摘要为 0。表结构版本 3 之前的行为空 */
   toolCalls?: number;
+  /** 请求过的各家来源，照先后。没有发出过请求、不知道是哪一家、表结构版本 15 之前的没有 */
+  sources?: readonly CallSource[];
 };
+
+/**
+ * 一次模型调用请求过的一家来源，对应 model_call_sources 的一行：接连请求它的那几次。没有换过来源的也有一行；图换成占位以后又
+ * 回到前面一家的、worker 从第一家接着做的，另起一行
+ */
+export type CallSource = {
+  /** 来源的 id。名称另存，见 Storage 的 saveSourceNames */
+  sourceId: string;
+  model: string;
+  /** 请求了几次，各行加起来等于 ModelCall 的 attempts */
+  attempts: number;
+  /**
+   * 算这一家失败的，是哪一种。正常完成、被中止的没有；不怪它的也没有：中途超过它的上下文上限、时限到的那一刻在执行工具、碰到整次
+   * 的时限
+   */
+  failure?: FailureKind;
+} & Pick<ModelCall, 'inputTokens' | 'cacheReadTokens' | 'outputTokens' | 'reasoningTokens'>;
 
 /**
  * 一次工具调用的结果，对应 tool_calls 的一行（ADR-0005），与 tool.end 日志同一份数据。
@@ -773,6 +793,8 @@ export type Storage = {
    * 结束时间是开始时间加耗时）；还没有时为 undefined
    */
   lastReply(): Promise<RecentReply | undefined>;
+  /** 记下各家来源此刻的名称，统计时显示用。同一个 id 照新的改；不在里面的不动，删掉的来源留着最后的名称 */
+  saveSourceNames(sources: ReadonlyArray<{ id: string; name: string }>): Promise<void>;
   // 以下是任务的存取（ADR-0010）。核心只存取，不调度、不检查限额与平台、不计算下次到点。
   // 读出的都是副本
   /** 新建任务，返回带 id 的任务；会话不存在时抛错 */

@@ -106,6 +106,7 @@ export function observeStorage(
     firstCallAt: () => storage.firstCallAt(),
     toolCallTotals: (since) => storage.toolCallTotals(since),
     lastReply: () => storage.lastReply(),
+    saveSourceNames: (sources) => storage.saveSourceNames(sources),
     getTask: (id) => storage.getTask(id),
     getTaskByRef: (ref) => storage.getTaskByRef(ref),
     listTasks: (filter) => storage.listTasks(filter),

@@ -262,6 +262,7 @@ describe('GET /api/settings', () => {
     });
     // 没单独存着来源时由那七项合出一个
     expect(body.modelSources).toEqual({
+      using: 'default',
       sources: [
         {
           id: 'default',

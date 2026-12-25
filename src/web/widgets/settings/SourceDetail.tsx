@@ -48,7 +48,7 @@ import {
   useSourceDraft,
   useSourceName,
 } from '../../model/sources';
-import { FALLBACK_READY, draftedFields, isSourceDraft } from '../../model/sources-rules';
+import { draftedFields, isSourceDraft } from '../../model/sources-rules';
 import type { FieldName, SecretName } from '../../model/sources-rules';
 import { changedToast } from './changed-toast';
 import { DSection, DetailShell } from './Detail';
@@ -585,34 +585,32 @@ function ModelRow({ source, model }: { source: ModelSource; model: SourceModel }
         </IconButton>
       }
     >
-      {FALLBACK_READY ? (
-        <div className="ms-mctl">
-          <span className="ms-lbl">上下文上限</span>
-          <LimitInput
-            model={model}
-            disabled={down}
-            onSave={(contextLimit) =>
-              void patchModel(source.id, model.id, { contextLimit }).then((out) =>
-                changedToast(out, key + ':limit', '已保存：上下文上限'),
-              )
-            }
-          />
-          <span className="ms-sp" />
-          <span className="ms-lbl" aria-hidden="true">
-            支持图片
-          </span>
-          <Switch
-            aria-label={`${model.id} 支持图片`}
-            checked={model.images}
-            disabled={down}
-            onChange={(images) =>
-              void patchModel(source.id, model.id, { images }).then((out) =>
-                changedToast(out, key + ':images', '已保存：支持图片'),
-              )
-            }
-          />
-        </div>
-      ) : undefined}
+      <div className="ms-mctl">
+        <span className="ms-lbl">上下文上限</span>
+        <LimitInput
+          model={model}
+          disabled={down}
+          onSave={(contextLimit) =>
+            void patchModel(source.id, model.id, { contextLimit }).then((out) =>
+              changedToast(out, key + ':limit', '已保存：上下文上限'),
+            )
+          }
+        />
+        <span className="ms-sp" />
+        <span className="ms-lbl" aria-hidden="true">
+          支持图片
+        </span>
+        <Switch
+          aria-label={`${model.id} 支持图片`}
+          checked={model.images}
+          disabled={down}
+          onChange={(images) =>
+            void patchModel(source.id, model.id, { images }).then((out) =>
+              changedToast(out, key + ':images', '已保存：支持图片'),
+            )
+          }
+        />
+      </div>
     </SetRow>
   );
 }
@@ -631,11 +629,7 @@ function Models({ source }: { source: ModelSource }) {
     });
   return (
     <DSection title="模型">
-      {FALLBACK_READY && (
-        <p className="st-desc ms-note">
-          上下文超过上限时跳过此模型。不支持图片时，图片以描述代替。
-        </p>
-      )}
+      <p className="st-desc ms-note">上下文超过上限时跳过此模型。不支持图片时，图片以描述代替。</p>
       <div className="set-rows">
         {source.models.map((model) => (
           <ModelRow key={model.id} source={source} model={model} />
@@ -707,11 +701,7 @@ function Other({ source, only }: { source: ModelSource; only: boolean }) {
         open={asking}
         onOpenChange={setAsking}
         title={`删除来源「${source.name}」？`}
-        description={
-          FALLBACK_READY
-            ? '其中的 API key 与模型一并删除，无法撤销。用到它的用途改为与回复相同。'
-            : '其中的 API key 与模型一并删除，无法撤销。'
-        }
+        description="其中的 API key 与模型一并删除，无法撤销。用到它的用途改为与回复相同。"
         cancelLabel="返回"
         confirmLabel="删除"
         tone="danger"

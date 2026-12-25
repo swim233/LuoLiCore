@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import {
   createRequestRecorder,
+  modelFetch,
   openRequestLog,
   startRequestLogCleanup,
   type FileStore,
@@ -57,7 +58,7 @@ export function openRequestLogging({
   fileStore,
   logger,
   secrets,
-  fetch: baseFetch = globalThis.fetch,
+  fetch: baseFetch = modelFetch,
 }: {
   /** 数据库的路径（启动项，LUOLI_REQUESTS_DB） */
   path: string;
@@ -68,7 +69,7 @@ export function openRequestLogging({
   logger: Logger;
   /** 出现在错误内容里时抹掉的秘密（API key 等），与日志同一份 */
   secrets: Pick<Secrets, 'redact'>;
-  /** 实际发请求的 fetch，默认全局的；测试用 */
+  /** 实际发请求的 fetch，默认 modelFetch；测试用 */
   fetch?: typeof globalThis.fetch;
 }): RequestLogging {
   let state = initial;

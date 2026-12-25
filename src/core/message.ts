@@ -301,6 +301,8 @@ export type MessageData = {
    * request：请求失败后重发；stream：流中途出错后重新生成，失败那次已输出的内容作废
    */
   retry: { phase: 'request' | 'stream'; attempt: number; maxRetries: number; statusCode?: number };
+  /** 换到了下一家模型来源，text 是给人看的一句话。流中途换的，随后还有一个 reset-step，同 retry */
+  switch: { text: string };
 };
 
 export type Message = UIMessage<MessageMetadata, MessageData>;

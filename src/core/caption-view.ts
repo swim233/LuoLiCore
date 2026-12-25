@@ -123,7 +123,7 @@ export function repliesOf(history: readonly Message[]): Map<string, readonly Rep
  * 还没有结果（失败过还不到 3 次）时为 undefined，这一次给原图。sticker 是消息上标着的贴纸（工具结果里的图没有）。
  * 换进正文：描述里的 <message、</message 等照正文转义
  */
-function captionText(
+export function captionText(
   caption: ImageCaption | undefined,
   sticker: { emoji?: string } | undefined,
 ): string | undefined {
@@ -297,7 +297,7 @@ function describeToolContent(
 }
 
 /** 相邻的文字部件用换行连成一个 */
-function joinTexts<T extends { type: string }>(parts: readonly T[]): T[] {
+export function joinTexts<T extends { type: string }>(parts: readonly T[]): T[] {
   const joined: T[] = [];
   for (const part of parts) {
     const last = joined.at(-1);

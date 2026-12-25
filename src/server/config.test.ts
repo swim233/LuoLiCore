@@ -6,6 +6,7 @@ import { defaultPersonaPath } from '../core/index.js';
 import type { ConversationSettings } from '../core/index.js';
 import { loadServerConfig, parseServerConfig } from './config.js';
 import { conversationSource } from './settings/runtime.js';
+import { createSourceLists } from './settings/source-lists.js';
 import type { PluginSettingDefinition } from './settings/definitions.js';
 import type { SettingsFileRead } from './settings/file.js';
 import { currentModelOptions } from './settings/test-model.js';
@@ -49,7 +50,10 @@ function coreSettingsOf(result: ReturnType<typeof parse>) {
   if (!result.ok) throw new Error(result.error);
   const settings: Partial<ConversationSettings> = conversationSource(
     result.settings,
-    () => ({}) as ConversationSettings['model'],
+    createSourceLists({
+      settings: result.settings,
+      modelOf: () => ({}) as ConversationSettings['model'],
+    }),
     () => ({ tools: [], disabled: [] }),
   )();
   delete settings.model;
@@ -95,12 +99,28 @@ describe('洛璃服务的配置', () => {
       disabledTools: [],
       curateTools: ['add_memory', 'update_memory', 'delete_memory'],
       tools: [],
-      sessionHeaders: expect.any(Function),
+      sources: {
+        sources: [
+          {
+            id: 'default',
+            name: '默认',
+            model: {},
+            sessionHeaders: expect.any(Function),
+            fileUploads: undefined,
+            images: true,
+          },
+        ],
+        onFailed: expect.any(Function),
+        onSucceeded: expect.any(Function),
+      },
+      summarySources: expect.any(Function),
       // worker 的开关默认开着
       eventNote: workerEventNote,
     });
     // 会话请求头默认开：拿 session id 换出 X-Session-Id
-    expect(coreSettingsOf(result).sessionHeaders?.('s-1')).toEqual({ 'X-Session-Id': 's-1' });
+    const [source] = coreSettingsOf(result).sources!.sources;
+    expect(coreSettingsOf(result)).not.toHaveProperty('sessionHeaders');
+    expect(source.sessionHeaders?.('s-1')).toEqual({ 'X-Session-Id': 's-1' });
     expect(result.ok && result.config).toEqual({
       dbPath: 'data/luoli.db',
       filesDir: 'data/files',
@@ -126,6 +146,30 @@ describe('洛璃服务的配置', () => {
       modelId: 'some-model',
     });
     expect(requestLogOf(result)).toEqual({ path: 'data/requests.db', retentionDays: 30 });
+  });
+
+  it('自动压缩要看的上限：第一个来源当前模型的；没有填、只有一个来源时没有', () => {
+    const limitOf = (contextLimit: number | null, count = 2) => {
+      const source = {
+        baseURL: 'https://api.example.com/v1',
+        models: [
+          { id: 'other', contextLimit: 5000 },
+          { id: 'current', contextLimit },
+        ],
+        currentModel: 'current',
+      };
+      const sources = [
+        { ...source, id: 'a', name: '甲' },
+        { ...source, id: 'b', name: '乙', currentModel: 'other' },
+      ];
+      const file = { modelSources: { sources: sources.slice(0, count) } };
+      const { compressTokens, contextLimit: limit } = coreSettingsOf(parse({}, file)).segments!;
+      expect(compressTokens).toBe(300_000);
+      return limit;
+    };
+    expect(limitOf(128_000)).toEqual({ tokens: 128_000, sourceId: 'a', modelId: 'current' });
+    expect(limitOf(null)).toBeUndefined();
+    expect(limitOf(128_000, 1)).toBeUndefined();
   });
 
   it('LUOLI_FEEDS_DB：服务自己的 feeds.db 的路径，默认在数据库所在目录下；空的按没设', () => {

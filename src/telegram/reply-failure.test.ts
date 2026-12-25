@@ -50,6 +50,52 @@ describe('回复失败时发的消息', () => {
     expect(line.length).toBeLessThanOrEqual(failureDetailLength);
   });
 
+  describe('几家来源都失败', () => {
+    const sources = [
+      { name: '主网关', reason: '无法连接模型服务', detail: 'connect ETIMEDOUT 192.0.2.1:443' },
+      { name: '备用', reason: '模型服务余额不足（402）', detail: 'Insufficient Balance' },
+    ];
+    const notice = { ...sources[1]!, sources };
+
+    it('每家一行：名称、原因、说明', () => {
+      expect(written(notice)).toBe(
+        [
+          '（回复失败：模型服务余额不足（402））',
+          '主网关：无法连接模型服务，connect ETIMEDOUT 192.0.2.1:443',
+          '备用：模型服务余额不足（402），Insufficient Balance',
+        ].join('\n'),
+      );
+    });
+
+    it('不带说明时只有第一行，没有名称', () => {
+      expect(written(notice, false)).toBe('（回复失败：模型服务余额不足（402））');
+    });
+
+    it('说明没有、和原因一样时只写原因；各家的说明都抹、只取第一行、截短', () => {
+      const lines = written({
+        reason,
+        sources: [
+          { name: '甲', reason },
+          { name: '乙', reason, detail: '请求失败' },
+          { name: `丙 ${key}`, reason, detail: `${key} 不对\n第二行` },
+          { name: '丁', reason, detail: '字'.repeat(201) },
+        ],
+      }).split('\n');
+      expect(lines.slice(1)).toEqual([
+        `甲：${reason}`,
+        `乙：${reason}`,
+        `丙 ***：${reason}，*** 不对`,
+        `丁：${reason}，${'字'.repeat(199)}…`,
+      ]);
+    });
+
+    it('字上叠着很多附加符号：几家合起来仍不超过一条消息的上限', () => {
+      const detail = stacked(100).repeat(200);
+      const many = Array.from({ length: 10 }, (_, i) => ({ name: `来源 ${i}`, reason, detail }));
+      expect(written({ reason, sources: many }).length).toBeLessThan(4096);
+    });
+  });
+
   it('第一行也抹', () => {
     expect(written({ reason: `不该有的 ${key}` })).toBe('（回复失败：不该有的 ***）');
   });

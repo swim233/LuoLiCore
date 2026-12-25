@@ -3,6 +3,7 @@ import { APICallError } from 'ai';
 import {
   failureOf,
   failureText,
+  modelFetch,
   requestIdOf,
   withUserAgent,
   type Secrets,
@@ -41,8 +42,8 @@ export type ModelList = (request: {
 }) => Promise<ModelListOutcome>;
 
 /**
- * 获取模型列表：请求一次 `GET <地址>/models`，带上 key、附加请求头，不带会话请求头。不重试；不跟随重定向，因为附加请求头里
- * 可能有密钥。送来的 key、附加请求头、地址里的凭据先记进秘密，再请求
+ * 获取模型列表：请求一次 `GET <地址>/models`，带上 key、附加请求头，不带会话请求头。不重试。送来的 key、附加请求头、地址里的
+ * 凭据先记进秘密，再请求
  */
 export function createModelList({
   secrets,
@@ -76,11 +77,10 @@ export function createModelList({
     let text: string | undefined;
     try {
       // 末尾的斜杠照 SDK 拼聊天接口的办法去掉
-      const response = await withUserAgent(undefined, headers)(
+      const response = await withUserAgent(modelFetch, headers)(
         `${baseURL.replace(/\/$/, '')}/models`,
         {
           headers: { ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}), ...headers },
-          redirect: 'manual',
           signal: AbortSignal.any([signal, timeout]),
         },
       );
@@ -99,9 +99,7 @@ export function createModelList({
     if (unsupportedStatus.has(statusCode)) return done({ result: 'unsupported' }, { statusCode });
     if (statusCode < 200 || statusCode >= 300) {
       const error = callError(undefined, statusCode, text);
-      // 重定向（没有跟随）没有自己的说法
-      const line = statusCode < 400 ? `请求失败（${statusCode}）` : failureText(error);
-      return failed(line, { statusCode, failure: failureOf(error).kind });
+      return failed(failureText(error), { statusCode, failure: failureOf(error).kind });
     }
     const models = text === undefined ? undefined : modelsIn(text);
     if (!models) return done({ result: 'unsupported' }, { statusCode });

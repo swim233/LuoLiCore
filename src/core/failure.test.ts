@@ -62,6 +62,15 @@ const cut = (cause?: unknown) =>
     requestBodyValues: {},
     statusCode: 200,
   });
+/** 没有跟过去的重定向：说明是 nginx 写的原因短语，和标准的不一样 */
+const moved = (responseBody = '<html>302</html>') =>
+  new APICallError({
+    message: 'Moved Temporarily',
+    url: 'http://mock.test/v1/chat/completions',
+    requestBodyValues: {},
+    statusCode: 302,
+    responseBody,
+  });
 const tooLong = 'prompt is too long: 503 pages\nplease shorten it';
 const timeout = new DOMException('等待模型输出超时：60 秒内没有收到第一段输出', 'TimeoutError');
 
@@ -160,6 +169,13 @@ describe('失败的种类和说法', () => {
       '请求失败（400）：unknown field',
     ],
     ['对方没有说明', http(400, ''), { kind: 'other', statusCode: 400 }, '请求失败（400）'],
+    ['没有跟过去的重定向', moved(), { kind: 'other' }, '请求失败（302）'],
+    [
+      '没有跟过去的重定向，对方写了说明',
+      moved('{"error":{"message":"use https"}}'),
+      { kind: 'other' },
+      '请求失败（302）：use https',
+    ],
     [
       '重试过的看最后一次的',
       retried(http(401)),
@@ -224,16 +240,7 @@ describe('失败的种类和说法', () => {
     ['503', http(503, { message: 'overloaded' }), '模型服务出错（503）', 'overloaded'],
     ['400，说明不取第一行', http(400, { message: tooLong }), '请求失败（400）', tooLong],
     ['对方没有说明，SDK 拿原因短语充数', http(400), '请求失败（400）'],
-    [
-      '不在 400 到 599 里的状态码',
-      new APICallError({
-        message: 'Found',
-        url: 'http://mock.test/v1/chat/completions',
-        requestBodyValues: {},
-        statusCode: 302,
-      }),
-      '请求失败（302）',
-    ],
+    ['没有跟过去的重定向', moved(), '请求失败（302）'],
     ['连不上：系统给的原因', lost(new Error(refused)), '无法连接模型服务', refused],
     [
       '连不上：几个地址都试过，取第一个的',

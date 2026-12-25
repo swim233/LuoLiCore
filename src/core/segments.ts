@@ -15,7 +15,16 @@ export type SegmentOptions = {
   keepMessages?: number;
   /** 摘要的字数上限，默认 1500 */
   summaryMaxChars?: number;
+  /** 有几家模型来源时，排在第一的那家当前模型的上下文上限；没有填、只有一家时不给。见 compressThreshold */
+  contextLimit?: ContextLimit;
 };
+
+/** 一个模型的上下文上限（token），和它是哪个来源的哪个模型 */
+export type ContextLimit = { tokens: number; sourceId: string; modelId: string };
+
+/** 用的时候的分段设置：contextLimit 以外都有值 */
+export type SegmentSettings = Required<Omit<SegmentOptions, 'contextLimit'>> &
+  Pick<SegmentOptions, 'contextLimit'>;
 
 /** 为什么摘要：空闲切段、自动压缩、有人手动压缩 */
 type SummaryReason = 'idle' | 'compress' | 'manual';
@@ -35,7 +44,7 @@ export type MemoryChanges = { added: number; updated: number; deleted: number };
 export type Summarize = (request: {
   reason: SummaryReason;
   segment: StoredSegment;
-  history: Message[];
+  history: ContextHistory;
   scope: SummaryScope;
   maxChars: number;
   abortSignal: AbortSignal;
@@ -110,7 +119,7 @@ export type ContextSize = { before: number; after: number };
  * - summaryTokens：摘要的 token（摘要请求的输出，服务端报了思考时减去思考），没报输出时没有；
  * - context：压缩前和压缩后（估算）的大小（见 ContextSize），这一段没有带 contextTokens 的助手消息、
  *   估算出错时没有；
- * - threshold：自动压缩的阈值（调用那一刻的 compressTokens），取不到设置时没有；
+ * - threshold：自动压缩的阈值（照调用那一刻的设置，见 compressThreshold），取不到设置时没有；
  * - memory：写摘要之前那次整理记忆（ADR-0026）新增、更新、删除了几条，整理做了、成功结束时才有（三项都是 0
  *   也给）
  */
@@ -198,12 +207,39 @@ function dismissMark(by: Author): { at: string; by: Author } {
   };
 }
 
+const limitFields = ({ tokens, sourceId, modelId }: ContextLimit) => ({
+  contextLimit: tokens,
+  limitSourceId: sourceId,
+  limitModelId: modelId,
+});
+
 /** 移除的是哪一种（见 DismissOutcome） */
 function dismissedKind({ role, metadata }: Message): 'message' | 'album' | 'reply' {
   if (role === 'assistant') return 'reply';
   return metadata?.albumImages || (metadata?.albumMessageIds?.length ?? 0) > 1
     ? 'album'
     : 'message';
+}
+
+/** 自动压缩的阈值。limit 是它来自哪个上限，来自设置（compressTokens）时没有 */
+type Threshold = { tokens: number; limit?: ContextLimit };
+
+/**
+ * 自动压缩照哪个数：第一家的上限比设置里的阈值小时照上限，不然一直超过它、一直用后面的来源（用户定的）。这一段已经有
+ * 回复、每一次的输入都超过上限时不照：压缩也降不到它以内（接口报的上限可能不对），会每次回复都压缩。压缩时原样留下的回复
+ * 不算，它们的输入是上一段的。inputs 是这一段的历史里的（见 ContextHistory），不给时当作还没有回复过
+ */
+export function compressThreshold(
+  { compressTokens, contextLimit: limit }: SegmentSettings,
+  segment?: StoredSegment,
+  inputs: ContextHistory['inputs'] = [],
+): Threshold {
+  if (!limit || limit.tokens >= compressTokens) return { tokens: compressTokens };
+  const own = inputs.filter(({ createdAt }) => segment && createdAt > segment.createdAt);
+  if (own.length > 0 && own.every(({ tokens }) => tokens > limit.tokens)) {
+    return { tokens: compressTokens };
+  }
+  return { tokens: limit.tokens, limit };
 }
 
 /** 一次切段：摘要 history（当前段到 toSeq 为止），成功后从 startSeq 开始新的一段 */
@@ -213,6 +249,8 @@ type Plan = {
   toSeq: number;
   startSeq: number;
   scope: SummaryScope;
+  /** summary.* 日志另外带上的 */
+  fields?: object;
 };
 
 /** 摘要的原因，手动压缩连同执行人 */
@@ -272,10 +310,10 @@ export function createSegmenter({
   /** 每条 summary.* 日志都带上（会话 id、模型 id）；记日志时现取 */
   logFields: () => object;
   /**
-   * 分段的四项，用到时现取（ADR-0016）：写入消息后排空闲检查、检查到时、回复结束后看要不要压缩、
+   * 分段的几项，用到时现取（ADR-0016）：写入消息后排空闲检查、检查到时、回复结束后看要不要压缩、
    * 压缩时留几条、摘要指令里的长度上限。已经排好的空闲检查不重排，到时按当时的值核对
    */
-  options: () => Required<SegmentOptions>;
+  options: () => SegmentSettings;
   summarize: Summarize;
   /**
    * 回复进行中不做空闲检查：回复与它回答的消息不能分到两段。回复结束后会重新安排检查。
@@ -296,6 +334,8 @@ export function createSegmenter({
   let dismissing: Promise<unknown> | undefined;
   // 被移除中止了的空闲切段：移除做完以后重做，见 resumeIdle
   let interrupted: IdleCut | undefined;
+  // 哪一段（它的起点）已经记过「不照第一家的上限压缩」
+  let limitIgnoredIn: number | undefined;
   // 上次压缩失败后，到这个时刻之前不再压缩
   let compressAllowedAt = 0;
   // 空闲检查串行进行，读消息与决定切段之间不会插进另一次检查
@@ -338,6 +378,7 @@ export function createSegmenter({
       // session id 是被摘要的那一段的：摘要、整理记忆的请求带的也是它
       fields = {
         ...fields,
+        ...planned.fields,
         sessionId: segment.sessionId,
         fromSeq: segment.startSeq,
         toSeq,
@@ -347,7 +388,7 @@ export function createSegmenter({
       const result = await summarize({
         reason,
         segment,
-        history: history.messages,
+        history,
         scope,
         maxChars: options().summaryMaxChars,
         abortSignal: signal,
@@ -557,13 +598,37 @@ export function createSegmenter({
     return checking;
   }
 
-  async function planCompress(segment: StoredSegment, replySeq: number): Promise<Plan | undefined> {
+  async function planCompress(
+    segment: StoredSegment,
+    replySeq: number,
+    inputTokens: number,
+  ): Promise<Plan | undefined> {
     // 这次回复用的段已经被切过（回复期间另一次压缩完成了）：下一次回复用的是新段，由它重新判断
     if ((await store.currentSegment()).startSeq !== segment.startSeq) return undefined;
     // 摘要请求到刚完成的回复为止，与这次回复的前缀一致；回复期间写入的消息不在其中
     const history = await context.read({ from: segment.startSeq, before: replySeq + 1 });
     const { entries } = history;
-    const { keepMessages } = options();
+    const settings = options();
+    const { keepMessages, compressTokens, contextLimit } = settings;
+    const threshold = compressThreshold(settings, segment, history.inputs);
+    if (inputTokens <= threshold.tokens) {
+      // 只有不照上限的时候会到这里。每次回复都会超过它，一段只记一行
+      if (contextLimit && limitIgnoredIn !== segment.startSeq) {
+        limitIgnoredIn = segment.startSeq;
+        logger.warn(
+          {
+            ...fieldsNow(),
+            reason: 'compress',
+            sessionId: segment.sessionId,
+            inputTokens,
+            ...limitFields(contextLimit),
+            threshold: compressTokens,
+          },
+          'summary.limit_ignored',
+        );
+      }
+      return undefined;
+    }
     let keepFrom = entries.length - keepMessages;
     // 新段以用户消息开头：保留部分以助手回复开头时，向前多保留到最近的一条用户消息。
     // 往前找不到用户消息时照旧
@@ -601,6 +666,7 @@ export function createSegmenter({
       toSeq: entries[keepFrom - 1]!.seq,
       startSeq: kept[0]!.seq,
       scope: time ? { kind: 'before', time } : { kind: 'recent', keep: keepMessages },
+      ...(threshold.limit ? { fields: limitFields(threshold.limit) } : {}),
     };
   }
 
@@ -616,7 +682,7 @@ export function createSegmenter({
     },
 
     /**
-     * 写入的回复正常结束后调用（含执行过工具、最后没有文字的回复）：最后一步的输入超过阈值时
+     * 写入的回复正常结束后调用（含执行过工具、最后没有文字的回复）：最后一步的输入超过阈值（见 compressThreshold）时
      * 在后台压缩（压缩进行中、或刚失败过时不压缩）
      */
     replied({
@@ -629,9 +695,9 @@ export function createSegmenter({
       /** 这次回复最后一步的输入 token；多步时各步之和会把同一段上下文重复计算（ADR-0004） */
       inputTokens?: number;
     }): void {
-      if (inputTokens === undefined || inputTokens <= options().compressTokens) return;
+      if (inputTokens === undefined || inputTokens <= compressThreshold(options()).tokens) return;
       if (Date.now() < compressAllowedAt) return;
-      begin('compress', () => planCompress(segment, seq));
+      begin('compress', () => planCompress(segment, seq, inputTokens));
     },
 
     /**

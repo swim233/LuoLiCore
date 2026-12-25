@@ -2,7 +2,6 @@
    值、默认值、上下限、是不是必填不在这里，用核心服务的接口给的（见 model/settings.ts）；这里的 name 是设置的名字（环境变量名），和接口里的对得上。
    说明（desc）是空的就不写，那一行只有名称。 */
 
-import { FALLBACK_READY } from '../../model/sources-rules';
 import type { GroupMeta } from '../../model/changed-rules';
 
 export interface FieldDef {
@@ -128,22 +127,16 @@ export const GROUPS: GroupDef[] = [
         id: 'sources',
         title: '来源',
         kind: 'sources',
-        note: FALLBACK_READY
-          ? '按顺序使用：排在前面的失败时，改用下一个。'
-          : '使用排在第一的来源，调整顺序即可更换。',
+        note: '按顺序使用：排在前面的失败时，改用下一个。',
         fields: [],
       },
-      ...(FALLBACK_READY
-        ? ([
-            {
-              id: 'purposes',
-              title: '各用途的模型',
-              kind: 'purposes',
-              note: '未另选时与回复相同。所选模型失败时，按来源的顺序改用。',
-              fields: [],
-            },
-          ] satisfies SectionDef[])
-        : []),
+      {
+        id: 'purposes',
+        title: '各用途的模型',
+        kind: 'purposes',
+        note: '未另选时与回复相同。所选模型失败时，按来源的顺序改用。',
+        fields: [],
+      },
       {
         id: 'retry',
         title: '重试与超时',

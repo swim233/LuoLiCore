@@ -164,7 +164,7 @@ export type ContextUsageEstimated = {
   parts: ContextParts;
   /** 各部分之和 */
   total: number;
-  /** 此刻的压缩阈值（compressTokens）；取不到设置时没有 */
+  /** 此刻这一段的压缩阈值；取不到设置时没有 */
   threshold?: number;
   /** 这个会话有几条记忆；记忆的开关关着时没有 */
   memories?: number;

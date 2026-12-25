@@ -138,6 +138,19 @@ describe('通、不通', () => {
     );
   });
 
+  it.each([307, 500])('%i：服务说的原因里带着 key（存着的、刚送来的）时抹掉', async (status) => {
+    const { testConnection } = await setup({
+      routes: {
+        'a.test': () =>
+          httpError(status, JSON.stringify({ error: { message: `old ${keyA} new ${keyB}` } })),
+      },
+    });
+
+    expect(failed((await testConnection({ apiKey: keyB })).body)).toBe(
+      `请求失败（${status}）：old *** new ***`,
+    );
+  });
+
   it('连不上：一行说明', async () => {
     const { testConnection } = await setup({ routes: {} });
 

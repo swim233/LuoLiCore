@@ -16,6 +16,7 @@ import type { ServiceInfo } from '../services/layer.js';
 import { workerHas, workerToolName } from '../worker/service.js';
 import type {
   ModelSourcesState,
+  ModelSourcesStatus,
   SettingItem,
   SettingValue,
   SettingsResponse,
@@ -30,6 +31,7 @@ import { isLegacyModelItem, type ModelSources } from './model-sources.js';
 import type { PluginRows } from './plugins-view.js';
 import type { ReplyTools } from './runtime.js';
 import type { PluginSettingState, Settings, SettingState } from './settings.js';
+import type { SourcePauses } from './source-pauses.js';
 
 // GET /api/settings 的内容（ADR-0016）：各项设置的值和来历（密钥只给有没有设置），只读的启动项，
 // 工具和服务的情况。任何密钥的值、文件的路径都不出现在这里；不是密钥的凭据给值（ADR-0023）；地址里的用户名、
@@ -310,6 +312,7 @@ export async function settingsResponse({
   statuses,
   plugins,
   systemTimeZone,
+  sourcePauses,
 }: {
   settings: Settings;
   startup: readonly StartupItem[];
@@ -333,6 +336,8 @@ export async function settingsResponse({
   plugins?: () => PluginRows;
   /** 系统时区（ADR-0034，见 time-zone.ts）；不给时没有这一样 */
   systemTimeZone?: string;
+  /** 哪些模型来源暂停着 */
+  sourcePauses?: SourcePauses;
 }): Promise<SettingsResponse> {
   const known = await names();
   const used = await usage?.();
@@ -340,7 +345,7 @@ export async function settingsResponse({
   const described = await descriptions?.();
   return {
     items: settingItems(settings, known, statuses),
-    modelSources: modelSourcesView(settings.modelSources()),
+    modelSources: modelSourcesView(settings.modelSources(), sourcePauses),
     startup: [...startup],
     tools: tools().map((row) => ({
       ...row,
@@ -397,12 +402,36 @@ export function settingItems(
   return [...core, ...plugin];
 }
 
-/** 模型来源写成接口里的样子：key、附加请求头只给设没设，地址抹掉凭据（同 itemOf） */
-export function modelSourcesView({ sources, purposes }: ModelSources): ModelSourcesState {
-  return {
-    sources: sources.map((source) => ({
+/** 各来源当前的模型暂停着没有、此刻回复会先用哪一个。不给 pauses 时都没有暂停 */
+export function modelSourcesStatus(
+  { sources }: ModelSources,
+  pauses?: SourcePauses,
+): ModelSourcesStatus {
+  const statuses = sources.map((source) => {
+    const pause = pauses?.pauseOf(source, source.currentModel);
+    return {
       id: source.id,
       name: source.name,
+      ...(pause ? { paused: { until: pause.until.toISOString(), failure: pause.failure } } : {}),
+    };
+  });
+  const using = statuses.find(({ paused }) => !paused) ?? statuses[0]!;
+  return { using: using.id, sources: statuses };
+}
+
+/**
+ * 模型来源写成接口里的样子：key、附加请求头只给设没设，地址抹掉凭据（同 itemOf）；暂停着没有、此刻先用哪一个见
+ * modelSourcesStatus
+ */
+export function modelSourcesView(
+  modelSources: ModelSources,
+  pauses?: SourcePauses,
+): ModelSourcesState {
+  const { using, sources: statuses } = modelSourcesStatus(modelSources, pauses);
+  return {
+    using,
+    sources: modelSources.sources.map((source, at) => ({
+      ...statuses[at]!,
       baseURL: maskUrl(source.baseURL),
       apiKeySet: source.apiKey !== undefined,
       headersSet: source.headers !== undefined,
@@ -412,7 +441,7 @@ export function modelSourcesView({ sources, purposes }: ModelSources): ModelSour
       filesApi: source.filesApi,
       filesApiDays: source.filesApiDays,
     })),
-    purposes: { ...purposes },
+    purposes: { ...modelSources.purposes },
   };
 }
 

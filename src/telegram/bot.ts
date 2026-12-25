@@ -1038,7 +1038,7 @@ export function createTelegramBot({
     }
   }
 
-  /** 发失败的原因。对方的说明只有 owner 在自己的私聊里看得到，照发出这一刻的设置 */
+  /** 发失败的原因。对方的说明、来源的名称只有 owner 在自己的私聊里看得到，照发出这一刻的设置 */
   async function sendFailure(
     { target, quote, sent, fields }: ReplyState,
     notice: FailureNotice,

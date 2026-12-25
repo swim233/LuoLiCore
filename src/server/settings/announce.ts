@@ -4,6 +4,7 @@ import type { PluginStatuses } from '../plugin-host/declaration.js';
 import type { ServiceStatus, SettingsService, SettingsTool } from '../types.js';
 import type { PluginRows } from './plugins-view.js';
 import type { Settings } from './settings.js';
+import type { SourcePauses } from './source-pauses.js';
 import { modelSourcesView, settingItems, type TelegramNames } from './view.js';
 
 /**
@@ -26,6 +27,7 @@ export function announceSettings({
   statuses,
   plugins,
   installing,
+  sourcePauses,
   logger,
 }: {
   settings: Pick<
@@ -54,6 +56,8 @@ export function announceSettings({
   plugins?: () => PluginRows;
   /** 订阅「有插件进入安装中」（宿主的 onInstalling）：面板要看得到安装中 */
   installing?: (listener: () => void) => () => void;
+  /** 哪些模型来源暂停着 */
+  sourcePauses?: SourcePauses;
   logger: Logger;
 }): () => void {
   // 推事件排成一串：读名称是异步的，前一次推完再推下一次
@@ -73,7 +77,7 @@ export function announceSettings({
       defaultOf: settings.defaultOf,
       catalog: settings.catalog,
     };
-    const modelSources = modelSourcesView(settings.modelSources());
+    const modelSources = modelSourcesView(settings.modelSources(), sourcePauses);
     const rows = plugins?.() ?? {};
     queue = queue
       .then(async () => {

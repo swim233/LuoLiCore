@@ -59,6 +59,7 @@ import {
   type UpdateProblem,
   type UpdateResult,
 } from './settings/settings.js';
+import type { SourcePauses } from './settings/source-pauses.js';
 import { settingItems, type TelegramNames } from './settings/view.js';
 import { defaultMessages, fileScheme, maxMessages, type Views } from './views.js';
 
@@ -402,6 +403,8 @@ export type SettingsApi = {
   test: ConnectionTest;
   /** 获取一个接口的模型列表 */
   listModels: ModelList;
+  /** 哪些模型来源暂停着 */
+  sourcePauses?: SourcePauses;
   /** 测试凭据（ADR-0023）：不给时 POST /settings/probe 回 404 */
   probe?: Probe;
   /**
@@ -479,6 +482,7 @@ export function settingsRoutes(
     plugins,
     test,
     listModels,
+    sourcePauses,
     probe,
     history,
     closing,
@@ -503,7 +507,10 @@ export function settingsRoutes(
   );
   const leaving = (c: Context) => c.json<ErrorResponse>({ error: '核心服务正在退出' }, 503);
   return new Hono()
-    .route('/', modelSourceRoutes({ settings: current, test, listModels, closing }, logger))
+    .route(
+      '/',
+      modelSourceRoutes({ settings: current, test, listModels, sourcePauses, closing }, logger),
+    )
     .get('/settings', async (c) => c.json<SettingsResponse>(await read()))
     .patch('/settings', tooLarge, async (c) => {
       if (closing()) return leaving(c);

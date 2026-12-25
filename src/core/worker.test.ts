@@ -1277,21 +1277,19 @@ describe('断了接着做', () => {
     },
   );
 
-  it.each<[string, Attempt, number]>([
-    ['请求时', httpError(403), 403],
+  it.each<[string, Attempt, string]>([
+    ['4xx，请求时', httpError(403), '请求模型失败（状态码 403）'],
     [
-      '输出途中',
+      '4xx，输出途中',
       [...textParts('半截'), { type: 'error', error: { message: '参数不对', code: 400 } }],
-      400,
+      '请求模型失败（状态码 400）',
     ],
-  ])('不可重试的 4xx 不接着做（%s）：直接失败', async (_name, refused, status) => {
+    ['没有跟过去的重定向', httpError(307), '请求模型失败'],
+  ])('再来一次也一样的不接着做（%s）：直接失败', async (_name, refused, reason) => {
     const model = scripted(calls(toolCall('alpha')), refused, answer('不该请求'));
     const { worker, entries } = await setup({ model, tools: [tool('alpha').definition] });
 
-    expect(await worker).toMatchObject({
-      outcome: 'failed',
-      reason: `请求模型失败（状态码 ${status}）`,
-    });
+    expect(await worker).toMatchObject({ outcome: 'failed', reason });
     expect(model.doStreamCalls).toHaveLength(2);
     expect(logsOf(entries, 'worker.interrupted')).toHaveLength(0);
   });

@@ -1,4 +1,5 @@
 import type {
+  ContextLimit,
   CaptionSettings,
   ConversationSettings,
   FileUploads,
@@ -21,6 +22,7 @@ import { coreCatalog, unitMs, type SettingName, type SettingValues } from './def
 import { urlSecretsOf } from './mask-url.js';
 import { modelHeaderSecrets, modelHeadersOf } from './model-headers.js';
 import type { ModelSources, SourceEndpoint, StoredSource } from './model-sources.js';
+import type { SourcesFor } from './source-lists.js';
 import { toolEnabledFrom } from './plugin-settings.js';
 import { SettingsApplyError, type Settings } from './settings.js';
 
@@ -132,9 +134,16 @@ export function sessionHeadersOf({
   return (sessionId) => ({ [sessionHeaderName]: sessionId });
 }
 
-/** 回复和各种别的用途现在都用排在第一的来源、它当前的模型 */
-const firstSource = (settings: Pick<Settings, 'modelSources'>): StoredSource =>
-  settings.modelSources().sources[0];
+/**
+ * 自动压缩要看的上限：第一个来源当前模型的，没有填时没有。只有一个来源时不看：没有别家可换，超过了也照发。看的是来源的先后，
+ * 不看这一次先用哪一家：第一家暂停着时不变
+ */
+function contextLimitOf({ sources }: ModelSources): ContextLimit | undefined {
+  if (sources.length === 1) return undefined;
+  const [{ id, models, currentModel }] = sources;
+  const tokens = models.find((model) => model.id === currentModel)?.contextLimit;
+  return tokens == null ? undefined : { tokens, sourceId: id, modelId: currentModel };
+}
 
 /** 一个来源的一个模型的模型对象 */
 export type ModelOf = (source: StoredSource, modelId: string) => Model;
@@ -204,40 +213,40 @@ export type ReplyTools = {
 };
 
 /**
- * 交给核心的设置来源（ADR-0016）：每次调用都从当前的设置里取回复类的 12 项（秒、分钟换成毫秒）和
- * 第一个来源当前的模型对应的模型对象（modelOf，见 modelCache），交给核心的都是明确的值，不靠「没给就用核心的
+ * 交给核心的设置来源（ADR-0016）：每次调用都从当前的设置里取回复类的 12 项（秒、分钟换成毫秒），和此刻排好的几家模型来源
+ * （sourcesFor，见 source-lists.ts；整理记忆和摘要另有一份），交给核心的都是明确的值，不靠「没给就用核心的
  * 默认值」。记忆的开关（ADR-0019）关着时，这次回复不带记忆，也不给记忆的三个工具（disabledTools）；图像描述生成
  * 关着时不给查看原图；worker 的开关关着时不给分派、中止 worker，能分派时格式说明里多一句讲它的事件（eventNote）；
  * 给了要用消息编号的工具时，用户消息带编号（messageIds）。
  * 工具清单总是给（ADR-0023，toolsOf）：此刻安装着的服务、凭据齐了的插件工具对应的那一份；创建会话时给核心的
  * 是全部可能出现的工具（只用来呈现历史），不能让核心退回去用它。能分派 worker 时她自己的那一份由 arrangeTools 换，
  * tools 仍是没换过的（worker 用它）。开关关着的工具接在 disabledTools 里（记忆的
- * 三个在前）。切段时整理记忆（ADR-0026）允许的工具见 curateToolsOf。会话请求头见 sessionHeadersOf。通过 Files API
- * 发送图片开着时给上传（uploadsOf，见 fileUploadsCache；不给 uploadsOf 时总是没有）。unavailable 见 UnavailableTools。检索、读取历史消息这一次都给时，「之前的对话」
+ * 三个在前）。切段时整理记忆（ADR-0026）允许的工具见 curateToolsOf。unavailable 见 UnavailableTools。检索、读取历史消息这一次都给时，「之前的对话」
  * 那一节带上说明原文能查的附注（priorNotes），和工具清单取自同一份设置。核心在一次回复、一次摘要、一次估算上下文
  * 开始时调用它，分段的四项用到时调用它。conversation 是会话在哪里，她自己的那一份工具按它定（见 toolsOf、unavailable）；
  * 不给时照不知道是哪个会话处理
  */
 export function conversationSource(
   settings: Pick<Settings, 'values' | 'modelSources'>,
-  modelOf: ModelOf,
+  sourcesFor: SourcesFor,
   toolsOf: (conversation?: ConversationPlace) => ReplyTools,
-  uploadsOf: UploadsOf = () => undefined,
   unavailable?: UnavailableTools,
 ): (conversation?: ConversationPlace) => ConversationSettings {
   const replyTools = replyToolsFrom(settings, toolsOf, unavailable);
   return (conversation) => {
     const values = settings.values();
-    const source = firstSource(settings);
+    const modelSources = settings.modelSources();
+    const sources = sourcesFor('reply', modelSources);
     const { tools, disabled, disabledTools, arrange, messageIdTools } = replyTools(conversation);
-    const sessionHeaders = sessionHeadersOf(source);
-    const fileUploads = uploadsOf(source);
     const priorNotes = historyNotesFor(tools, disabledTools);
     const messageIds = tools.some(
       ({ definition: { name } }) => messageIdTools?.has(name) && !disabledTools.includes(name),
     );
+    const contextLimit = contextLimitOf(modelSources);
     return {
-      model: modelOf(source, source.currentModel),
+      model: sources.sources[0].model,
+      sources,
+      summarySources: () => sourcesFor('summary', modelSources),
       maxRetries: values.LUOLI_MAX_RETRIES,
       timeouts: {
         firstChunkMs: values.LUOLI_FIRST_CHUNK_TIMEOUT * unitMs.seconds,
@@ -252,15 +261,13 @@ export function conversationSource(
         compressTokens: values.LUOLI_COMPRESS_TOKENS,
         keepMessages: values.LUOLI_KEEP_MESSAGES,
         summaryMaxChars: values.LUOLI_SUMMARY_MAX_CHARS,
+        ...(contextLimit ? { contextLimit } : {}),
       },
       memory: values.LUOLI_MEMORY,
       disabledTools,
       curateTools: curateToolsOf(values.LUOLI_MEMORY, values.LUOLI_MEMORY_CURATE, disabled),
       tools,
       ...(arrange ? { arrangeTools: arrange } : {}),
-      // 和模型对象取自同一个来源：开关开着时模型对象自带的请求头里已经去掉了同名的一行
-      ...(sessionHeaders ? { sessionHeaders } : {}),
-      ...(fileUploads ? { fileUploads } : {}),
       ...(priorNotes ? { priorNotes } : {}),
       ...(disabledTools.includes(workerToolName) ? {} : { eventNote: workerEventNote }),
       ...(messageIds ? { messageIds } : {}),
@@ -268,44 +275,52 @@ export function conversationSource(
   };
 }
 
+/** worker 用的设置：和会话的一样，只有模型来源照 worker 的排 */
+export function workerSource(
+  conversationSettings: () => ConversationSettings,
+  sourcesFor: SourcesFor,
+): () => ConversationSettings {
+  return () => {
+    const sources = sourcesFor('worker');
+    return { ...conversationSettings(), model: sources.sources[0].model, sources };
+  };
+}
+
 /**
  * 交给核心的描述队列的设置来源（见核心的 captions.ts）：每次调用都从当前的设置里取图像描述生成的开关
- * （LUOLI_IMAGE_CAPTIONS）、回复所用的模型对象（modelOf，和会话的设置来源用同一个缓存，带着附加请求头）、重试
- * 次数，通过 Files API 发送图片开着时的上传（uploadsOf，和会话的设置来源用同一个缓存：同一张图回复和写描述只传
- * 一次）。不给会话请求头：写描述的请求不属于哪一段对话。核心在放进队列时看开关，开始写一张图时取一份
+ * （LUOLI_IMAGE_CAPTIONS）、重试次数，和排好的几家模型来源（和会话的设置来源用同一份缓存：同一张图回复和写描述只传
+ * 一次），其中不支持图片的由核心去掉。核心在放进队列时看开关，开始写一张图时取一份
  */
 export function captionSource(
-  settings: Pick<Settings, 'values' | 'modelSources'>,
-  modelOf: ModelOf,
-  uploadsOf: UploadsOf = () => undefined,
+  settings: Pick<Settings, 'values'>,
+  sourcesFor: SourcesFor,
 ): () => CaptionSettings {
   return () => {
     const values = settings.values();
-    const source = firstSource(settings);
-    const fileUploads = uploadsOf(source);
+    const sources = sourcesFor('caption');
     return {
       enabled: values.LUOLI_IMAGE_CAPTIONS,
-      model: modelOf(source, source.currentModel),
+      model: sources.sources[0].model,
+      sources,
       maxRetries: values.LUOLI_MAX_RETRIES,
-      ...(fileUploads ? { fileUploads } : {}),
     };
   };
 }
 
 /**
- * 合并往事用的设置（核心的 memory-merge.ts）：每次调用都从当前的设置里取回复所用的模型对象（modelOf，和会话的设置
- * 来源用同一个缓存，带着附加请求头）、重试次数、等首段和两段之间的时限、工具调用的时限（同整理记忆）。不给会话请求头：
- * 合并的请求不属于哪一段对话。每次合并开始时取一份
+ * 合并往事用的设置（核心的 memory-merge.ts）：每次调用都从当前的设置里取排好的几家模型来源、重试次数、等首段和两段之间的
+ * 时限、工具调用的时限（同整理记忆）。合并的请求不属于哪一段对话，核心不附加会话请求头。每次合并开始时取一份
  */
 export function mergeSource(
-  settings: Pick<Settings, 'values' | 'modelSources'>,
-  modelOf: ModelOf,
+  settings: Pick<Settings, 'values'>,
+  sourcesFor: SourcesFor,
 ): () => MemoryMergeSettings {
   return () => {
     const values = settings.values();
-    const source = firstSource(settings);
+    const sources = sourcesFor('merge');
     return {
-      model: modelOf(source, source.currentModel),
+      model: sources.sources[0].model,
+      sources,
       maxRetries: values.LUOLI_MAX_RETRIES,
       timeouts: {
         firstChunkMs: values.LUOLI_FIRST_CHUNK_TIMEOUT * unitMs.seconds,
@@ -317,17 +332,18 @@ export function mergeSource(
 }
 
 /**
- * 概括用的设置（会话标题见 titles.ts，任务和 worker 的见 gists/service.ts）：每次调用都从当前的设置里取回复所用的模型
- * 对象（modelOf，和会话的设置来源用同一个缓存，带着附加请求头）、重试次数。不给会话请求头，同写描述。每次开始时取一份
+ * 概括用的设置（会话标题见 titles.ts，任务和 worker 的见 gists/service.ts）：每次调用都从当前的设置里取排好的几家模型来源、
+ * 重试次数。每次开始时取一份
  */
 export function gistSource(
-  settings: Pick<Settings, 'values' | 'modelSources'>,
-  modelOf: ModelOf,
+  settings: Pick<Settings, 'values'>,
+  sourcesFor: SourcesFor,
 ): () => GistSettings {
   return () => {
-    const source = firstSource(settings);
+    const sources = sourcesFor('title');
     return {
-      model: modelOf(source, source.currentModel),
+      model: sources.sources[0].model,
+      sources,
       maxRetries: settings.values().LUOLI_MAX_RETRIES,
     };
   };

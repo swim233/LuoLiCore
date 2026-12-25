@@ -8,9 +8,11 @@ import { memoryJoins } from './memory-joins.js';
 import { speakerOf, speakerUsername } from './speakers.js';
 import { isoTime, normalizeChanges, normalizeSchedule, taskSource } from './tasks.js';
 import { transaction } from './transaction.js';
+import type { FailureKind } from '../failure.js';
 import { newRef as randomRef, pickRef } from '../refs.js';
 import type { Author, Message, StickerMark } from '../message.js';
 import type {
+  CallSource,
   CallTotals,
   CaptionKind,
   ConversationInfo,
@@ -355,6 +357,27 @@ DELETE FROM image_captions
 WHERE status = 'unreadable'
   AND updated_at >= '2026-12-23T15:56:00.000Z' AND updated_at < '2026-12-23T15:57:00.000Z';
 `,
+  // 以前的调用不补：升级之前能手动换来源，不知道是哪一家做的
+  `
+CREATE TABLE model_call_sources (
+  call_id           INTEGER NOT NULL REFERENCES model_calls(id),
+  position          INTEGER NOT NULL,
+  source_id         TEXT NOT NULL,
+  model             TEXT NOT NULL,
+  attempts          INTEGER NOT NULL,
+  failure           TEXT,
+  input_tokens      INTEGER,
+  cache_read_tokens INTEGER,
+  output_tokens     INTEGER,
+  reasoning_tokens  INTEGER,
+  PRIMARY KEY (call_id, position)
+) WITHOUT ROWID;
+
+CREATE TABLE model_sources (
+  id   TEXT PRIMARY KEY,
+  name TEXT NOT NULL
+) WITHOUT ROWID;
+`,
 ];
 
 const schemaVersion = migrations.length;
@@ -526,6 +549,19 @@ function openDatabase(
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const listCalls = db.prepare('SELECT * FROM model_calls WHERE conversation_id = ? ORDER BY id');
+  const insertCallSource = db.prepare(
+    `INSERT INTO model_call_sources
+       (call_id, position, source_id, model, attempts, failure, input_tokens, cache_read_tokens,
+        output_tokens, reasoning_tokens)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  const listCallSources = db.prepare(
+    'SELECT * FROM model_call_sources WHERE call_id = ? ORDER BY position',
+  );
+  const saveSourceName = db.prepare(
+    `INSERT INTO model_sources (id, name) VALUES (?, ?)
+     ON CONFLICT (id) DO UPDATE SET name = excluded.name WHERE name <> excluded.name`,
+  );
   const insertToolCall = db.prepare(
     `INSERT INTO tool_calls
        (conversation_id, reply_id, tool, step, started_at, duration_ms, outcome, error,
@@ -1018,29 +1054,48 @@ function openDatabase(
       return Number(changes) > 0;
     },
     async recordCall(call) {
-      insertCall.run(
-        conversationId,
-        call.purpose,
-        call.summaryReason ?? null,
-        call.replyId ?? null,
-        call.model,
-        call.startedAt,
-        call.durationMs,
-        call.firstOutputMs ?? null,
-        call.attempts,
-        call.outcome,
-        call.finishReason ?? null,
-        call.inputTokens ?? null,
-        call.cacheReadTokens ?? null,
-        call.outputTokens ?? null,
-        call.reasoningTokens ?? null,
-        call.error ?? null,
-        call.steps ?? null,
-        call.toolCalls ?? null,
-      );
+      transaction(db, 'BEGIN', () => {
+        const { lastInsertRowid } = insertCall.run(
+          conversationId,
+          call.purpose,
+          call.summaryReason ?? null,
+          call.replyId ?? null,
+          call.model,
+          call.startedAt,
+          call.durationMs,
+          call.firstOutputMs ?? null,
+          call.attempts,
+          call.outcome,
+          call.finishReason ?? null,
+          call.inputTokens ?? null,
+          call.cacheReadTokens ?? null,
+          call.outputTokens ?? null,
+          call.reasoningTokens ?? null,
+          call.error ?? null,
+          call.steps ?? null,
+          call.toolCalls ?? null,
+        );
+        call.sources?.forEach((source, at) => {
+          insertCallSource.run(
+            lastInsertRowid,
+            at + 1,
+            source.sourceId,
+            source.model,
+            source.attempts,
+            source.failure ?? null,
+            source.inputTokens ?? null,
+            source.cacheReadTokens ?? null,
+            source.outputTokens ?? null,
+            source.reasoningTokens ?? null,
+          );
+        });
+      });
     },
     async calls() {
-      return listCalls.all(conversationId).map(modelCall);
+      return listCalls.all(conversationId).map((row) => {
+        const sources = listCallSources.all(row.id!).map(callSource);
+        return { ...modelCall(row), ...(sources.length === 0 ? {} : { sources }) };
+      });
     },
     async recordToolCall(call) {
       insertToolCall.run(
@@ -1176,6 +1231,11 @@ function openDatabase(
         replyId: optional(row.reply_id),
         endedAt: endOf(String(row.started_at), Number(row.duration_ms)),
       };
+    },
+    async saveSourceNames(sources) {
+      transaction(db, 'BEGIN', () => {
+        for (const { id, name } of sources) saveSourceName.run(id, name);
+      });
     },
     async createTask({ conversationId, action, schedule, source, plugin, nextDueAt, createdAt }) {
       // 外键也会拦，这里先查，报错写明是哪个会话不存在
@@ -1668,6 +1728,19 @@ function modelCall(row: Record<string, unknown>): ModelCall {
     error: optional(row.error),
     steps: optionalNumber(row.steps),
     toolCalls: optionalNumber(row.tool_calls),
+  };
+}
+
+function callSource(row: Record<string, unknown>): CallSource {
+  return {
+    sourceId: String(row.source_id),
+    model: String(row.model),
+    attempts: Number(row.attempts),
+    ...(row.failure === null ? {} : { failure: String(row.failure) as FailureKind }),
+    inputTokens: optionalNumber(row.input_tokens),
+    cacheReadTokens: optionalNumber(row.cache_read_tokens),
+    outputTokens: optionalNumber(row.output_tokens),
+    reasoningTokens: optionalNumber(row.reasoning_tokens),
   };
 }
 

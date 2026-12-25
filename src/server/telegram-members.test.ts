@@ -28,7 +28,9 @@ import {
   dispatch,
   isWorker,
   namesOf,
+  refused,
   say,
+  scripted,
   textOf,
   type CallOptions,
   type Step,
@@ -91,6 +93,16 @@ describe('只有 owner 能让她做；不过的一个请求都不发', () => {
   it('转发一条，自己又写了一句：发出确认消息', async () => {
     const s = await setup([manage({ action: 'ban' }), say('好')]);
     await chat(s, { text: 'nori 看看', forward_origin: origin } as Push, { text: 'nori 封了' });
+    expect(await s.outputs()).toEqual([askedText]);
+  });
+
+  it('发出确认消息以后换了模型来源：不会再发一次', async () => {
+    const backup = scripted({ main: [say('好')] });
+    const s = await setup([manage({ action: 'ban' }), refused(401)], { backup });
+    await chat(s);
+
+    expect([s.model, backup].map((model) => model.doStreamCalls.length)).toEqual([2, 1]);
+    expect(s.asked()).toHaveLength(1);
     expect(await s.outputs()).toEqual([askedText]);
   });
 

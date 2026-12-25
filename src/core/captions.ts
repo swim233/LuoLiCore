@@ -1,13 +1,13 @@
-import { convertToModelMessages, isToolUIPart, type LanguageModel } from 'ai';
+import { convertToModelMessages, isToolUIPart } from 'ai';
 import { askOnce } from './ask-once.js';
 import { readContext } from './dismissed.js';
 import { summarizeError } from './errors.js';
 import { contentHashOf, imageMediaTypeOf, inlineFiles, type FileStore } from './files.js';
-import type { FileUploads } from './file-refs.js';
 import { silentLogger, type Logger } from './logger.js';
 import type { Message, ReplyImage } from './message.js';
 import { recordModelCall } from './model-call.js';
 import { fill, type PromptSource, type PromptTexts } from './prompt-files.js';
+import { sourcesOf, type ModelChoice, type SourceList } from './sources.js';
 import type { CaptionKind, ConversationStore, ImageCaption, Storage } from './storage/types.js';
 import { isStoredToolContent, toolContentImages } from './tool-content.js';
 
@@ -16,14 +16,14 @@ import { isStoredToolContent, toolContentImages } from './tool-content.js';
 //
 // 写描述是另开的一次模型调用：instructions 是提示词（照片和图片一份，贴纸一份，贴纸带着 emoji 时末尾多一行），消息里
 // 只有一条 user 消息、只有这张图，不带聊天记录、记忆、工具。用回复所用的模型对象（带着附加请求头），不带会话请求头；
-// 关掉思考（被拒收时去掉这个参数再发一次，见 ask-once.ts），最多输出 1000 token，整次最多 60 秒。
+// 关掉思考（被拒收时去掉这个参数再发一次，见 ask-once.ts），最多输出 1000 token，每家来源最多 60 秒。
 //
 // 一个进程一个队列，所有会话共用：同时最多写 2 张，先来先写（回复、摘要要等的插到最前面）；同一张图排着、正在写时
 // 不再排，存着「写好了、读不了、写不出」的不再写。失败（出错、超时、写出来是空的）不自动重试：连着失败的次数加一，
 // 下次有人要它时再写，连着 3 次就记成写不出；模型服务拒收（400、413、422，同拒收图片的判断），去掉关思考的参数再发
 // 一次仍被拒收，记成读不了。
 
-/** 几个定死的数：同时写几张、一次最多多久、最多输出多少 token、连着失败几次算写不出、等描述最多等多久（毫秒） */
+/** 几个定死的数：同时写几张、每家来源最多多久、最多输出多少 token、连着失败几次算写不出、等描述最多等多久（毫秒） */
 export const captionDefaults = {
   concurrency: 2,
   timeoutMs: 60_000,
@@ -32,19 +32,12 @@ export const captionDefaults = {
   waitMs: 30_000,
 } as const;
 
-/** 写描述用的设置：每次放进队列时看开关，每次开始写时取一份，这一次从头到尾用它 */
-export type CaptionSettings = {
+/** 写描述用的设置：每次放进队列时看开关，每次开始写时取一份，这一次从头到尾用它。名单里不支持图片的来源跳过 */
+export type CaptionSettings = Omit<ModelChoice, 'sessionHeaders'> & {
   /** 图像描述生成的开关：关着时不往队列里放新的，排着还没开始写的也不写了（正在写的写完） */
   enabled: boolean;
-  /** 回复所用的模型对象（带着附加请求头） */
-  model: Exclude<LanguageModel, string>;
   /** 重试次数，同回复：请求阶段与流中的错误事件各自最多这么多次（AI SDK 自带的重试） */
   maxRetries: number;
-  /**
-   * 通过 Files API 发送图片（见 file-refs.ts）：给了时这张图先上传，请求里只引用文件 id（和回复用同一个上传的文件）；
-   * 不给时照发数据
-   */
-  fileUploads?: FileUploads;
 };
 
 /** 要这张图的那个会话：模型调用表写在它下面，请求记录、日志带它的 id（没有 id 时请求记录不记） */
@@ -172,6 +165,13 @@ function captionInstructions(
   return line ? `${texts.stickerCaption}\n${line}` : texts.stickerCaption;
 }
 
+/** 名单里支持图片的几家；一家都没有时为 undefined */
+function sourcesWithImages(choice: ModelChoice): SourceList | undefined {
+  const list = sourcesOf(choice);
+  const [first, ...rest] = list.sources.filter(({ images }) => images !== false);
+  return first && { ...list, sources: [first, ...rest] };
+}
+
 /** 队列里的一张图：排着或正在写 */
 type Job = CaptionImage & {
   hash: string;
@@ -184,8 +184,8 @@ type Job = CaptionImage & {
 /**
  * 图片的描述的队列（一个进程一个，所有会话共用）。storage 存描述（按图的内容哈希），fileStore 读图，prompts 每次
  * 开始写时读一次提示词（同别的提示词：覆盖目录、读到有错时这一次不写、不记模型调用），settings 给开关、模型、
- * 重试次数。timeoutMs 是整次调用的时限（默认 60 秒，测试里调小）。onSettled：一张图离开队列时通知，带着它的地址
- * （先要它的那次给的）：写完了（结果已经存下）、没写就离开了（开关关了、读不到文件、提示词有误、存着的已经写好或
+ * 重试次数。timeoutMs 是每家来源的时限（默认 60 秒，测试里调小）。onSettled：一张图离开队列时通知，带着它的地址
+ * （先要它的那次给的）：写完了（结果已经存下）、没写就离开了（开关关了、没有支持图片的来源、读不到文件、提示词有误、存着的已经写好或
  * 不再写）都算；关闭时丢掉的、被中止的不通知。通知时它已经不算排着；出错只记一行 error，不影响写描述
  */
 export function createCaptioner({
@@ -274,6 +274,12 @@ export function createCaptioner({
     if (existing && existing.status !== 'pending') return;
     // 种类以第一次写的为准
     const kind = existing?.kind ?? job.kind;
+    const list = sourcesWithImages(current);
+    if (!list) {
+      // 没有请求过，不算失败，什么都不存：以后有了支持的来源，有人要它时照常写
+      logger.warn({ ...fields, kind }, 'caption.no_image_source');
+      return;
+    }
     let texts: PromptTexts;
     try {
       texts = await prompts.load();
@@ -298,16 +304,14 @@ export function createCaptioner({
     }
     if (closing.signal.aborted) return;
 
-    const { model, maxRetries, fileUploads } = current;
-    const logFields = { ...fields, kind, modelId: model.modelId };
+    const logFields = { ...fields, kind, modelId: list.sources[0].model.modelId };
     const messages = await convertToModelMessages([image]);
     logger.info(logFields, 'caption.start');
     const asked = await askOnce({
       purpose: 'caption',
       conversationId: job.target.conversationId,
-      model,
-      maxRetries,
-      fileUploads,
+      list,
+      maxRetries: current.maxRetries,
       instructions: captionInstructions(texts, kind, job.emoji),
       messages,
       maxOutputTokens: captionDefaults.maxOutputTokens,
@@ -357,7 +361,7 @@ export function createCaptioner({
       status,
       ...(result === 'done' ? { text } : {}),
       failures,
-      model: model.modelId,
+      model: asked.call.model,
       updatedAt: new Date().toISOString(),
     };
     try {

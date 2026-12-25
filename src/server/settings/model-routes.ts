@@ -22,17 +22,21 @@ import {
   patchSource,
   removeModels,
   removeSource,
+  sameEndpoint,
   type SourcesEdit,
 } from './model-sources.js';
 import { problemCount, problemItems, saveFailure } from './problems.js';
 import { modelOptionsOf, sessionHeadersOf } from './runtime.js';
 import type { Settings, SourcesUpdateResult, UpdateProblem } from './settings.js';
+import type { SourcePauses } from './source-pauses.js';
 import { modelSourcesView } from './view.js';
 
 export type ModelSourcesApi = {
   settings: Pick<Settings, 'modelSources' | 'updateModelSources'>;
   test: ConnectionTest;
   listModels: ModelList;
+  /** 哪些来源暂停着；测试连接成功时恢复 */
+  sourcePauses?: SourcePauses | undefined;
   /** 核心服务正在退出：都回 503 */
   closing: () => boolean;
 };
@@ -50,7 +54,7 @@ type Body = Record<string, unknown>;
  * - 获取模型列表记一行 settings.fetch_models：结果、几个、用了多久、状态码、失败的种类、请求 id
  */
 export function modelSourceRoutes(
-  { settings, test, listModels, closing }: ModelSourcesApi,
+  { settings, test, listModels, sourcePauses, closing }: ModelSourcesApi,
   logger: Logger,
 ) {
   const limit = limitBody(maxBody, () =>
@@ -88,7 +92,7 @@ export function modelSourceRoutes(
     if (!done.ok) return refused(c, '设置未保存', done.problems);
     if (Object.keys(done.diff).length > 0) logger.info(done.diff, 'settings.sources_changed');
     return c.json<ModelSourcesResponse>({
-      modelSources: modelSourcesView(settings.modelSources()),
+      modelSources: modelSourcesView(settings.modelSources(), sourcePauses),
       ...done.result,
     });
   };
@@ -122,7 +126,8 @@ export function modelSourceRoutes(
     })
     .post('/settings/model-sources/test', limit, (c) =>
       withBody(c, async (body) => {
-        const draft = endpointFromDraft(settings.modelSources(), body, { withModel: true });
+        const now = settings.modelSources();
+        const draft = endpointFromDraft(now, body, { withModel: true });
         if (!draft.ok) return refused(c, '未进行测试', draft.problems);
         const { endpoint, model } = draft;
         // 会话请求头开着时带一个现生成的 session id
@@ -136,6 +141,9 @@ export function modelSourceRoutes(
         const { durationMs } = result;
         if (result.ok) {
           logger.info({ ok: true, durationMs, requestId }, 'settings.test');
+          // 用它存着的设置测通了：暂停着的马上恢复。带着没保存的草稿测的不算
+          const stored = now.sources.find(({ id }) => id === body.source);
+          if (stored && sameEndpoint(endpoint, stored)) sourcePauses?.worked(stored, model!);
           return c.json<SettingsTestResponse>(result);
         }
         const { error, statusCode, errorType } = result;

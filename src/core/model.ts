@@ -1,6 +1,7 @@
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import type { LanguageModel, LanguageModelUsage } from 'ai';
 import type { Usage } from './message.js';
+import { modelFetch } from './model-fetch.js';
 import type { ModelCall } from './storage/types.js';
 import { withUserAgent } from './user-agent.js';
 
@@ -12,7 +13,7 @@ export type ModelOptions = {
    * 每个请求都附加的请求头（名称 → 值）。不含 Authorization、Content-Type 这些 provider 自己会带的（由调用方保证）
    */
   headers?: Readonly<Record<string, string>>;
-  /** 发请求用的 fetch，默认全局的；测试里换成假的服务端 */
+  /** 发请求用的 fetch，默认 modelFetch；测试里换成假的服务端 */
   fetch?: typeof globalThis.fetch;
 };
 
@@ -34,7 +35,7 @@ export function createModel({
     baseURL,
     apiKey,
     ...(headers ? { headers: { ...headers } } : {}),
-    fetch: withUserAgent(fetch, headers),
+    fetch: withUserAgent(fetch ?? modelFetch, headers),
     // 流式响应默认不带用量，要显式请求（stream_options.include_usage）
     includeUsage: true,
     // 工具结果带图片时，tool 消息的内容是文字加 image_url 部件（ADR-0006）。不是 Chat Completions

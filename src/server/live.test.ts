@@ -304,8 +304,14 @@ function rebuild(snapshot: LiveSnapshot, events: LiveEvent[]): LiveSnapshot {
       case 'retry':
         reply!.retry = event.retry;
         break;
+      case 'switch':
+        (reply!.switches ??= []).push(event.switch);
+        break;
       case 'reset':
         reply!.parts.splice(event.keep);
+        for (const switched of reply!.switches ?? []) {
+          switched.part = Math.min(switched.part, event.keep);
+        }
         break;
     }
     reply!.state = event.state;
@@ -527,6 +533,92 @@ describe('「此刻」：回复的实时事件', () => {
       const beforeEnd = rebuild(from, seen.slice(0, -1));
       expect(partsText(beforeEnd.replies[0], 'text')).toEqual(['完整回复']);
     }
+  });
+
+  it('换模型来源：每次推一句提示，写明在第几段前面；说到一半换的，后面跟着 reset；刷新以后这次回复里出过的都在', async () => {
+    const finishing = gate();
+    const looks = [
+      ...toolCall('look', { url: 'https://example.com/a.png' }, 'c1'),
+      finish('tool-calls'),
+    ];
+    const service = await setup({
+      model: scripted(),
+      maxRetries: 0,
+      secrets: ['a.test'],
+      sources: {
+        sources: [
+          { id: 'a', name: 'a.test 网关', model: scripted(looks, httpError(429)) },
+          {
+            id: 'b',
+            name: '备用',
+            model: scripted([
+              { type: 'text-start', id: 't' },
+              { type: 'text-delta', id: 't', delta: '半截' },
+              { type: 'error', error: { message: '服务端过载' } },
+            ]),
+          },
+          {
+            id: 'c',
+            name: '第三家',
+            model: scripted([
+              { type: 'text-start', id: 't' },
+              { type: 'text-delta', id: 't', delta: '好了' },
+              { gate: finishing.promise },
+              { type: 'text-end', id: 't' },
+              finish('stop'),
+            ]),
+          },
+        ],
+      },
+    });
+    const watcher = await panel(service.request);
+    const { conversation } = await conversationWith(service);
+    const done = readAll(conversation.reply());
+    await watcher.next((event) => event.type === 'text-delta' && event.text === '好了');
+
+    expect(outline(watcher.live())).toEqual([
+      'start',
+      'tool-start:c1',
+      'tool-end:c1',
+      'switch',
+      'text-delta',
+      'switch',
+      'reset',
+      'text-delta',
+    ]);
+    const switches = watcher.live().flatMap((event) => (event.type === 'switch' ? [event] : []));
+    expect(switches).toMatchObject([
+      // 名称里带着的密钥照样抹掉
+      {
+        state: 'thinking',
+        switch: { part: 1, text: '「*** 网关」请求过于频繁，已改用「备用」' },
+      },
+      { state: 'thinking', switch: { part: 2, text: '「备用」输出中断，已改用「第三家」' } },
+    ]);
+    // 刷新：两句都在，作废的那半截不占位置
+    const late = await panel(service.request);
+    const [reply] = late.hello.live.replies;
+    expect(reply!.switches).toEqual([switches[0]!.switch, { ...switches[1]!.switch, part: 1 }]);
+    expect(rebuild({ seq: 0, replies: [] }, watcher.live())).toEqual(late.hello.live);
+
+    finishing.open();
+    await done;
+
+    // 还攒着的字先推出去，提示记在它后面
+    const sent: LiveEvent[] = [];
+    const live = createLive({
+      broadcast: (event) => sent.push(event),
+      logger: recordingLogger().logger,
+    });
+    const listener = live.listener({ conversationId: 'w1' });
+    listener.chunk?.({ type: 'start', messageId: 'r1' });
+    listener.chunk?.({ type: 'text-start', id: 't' });
+    listener.chunk?.({ type: 'text-delta', id: 't', delta: '半截' });
+    listener.chunk?.({ type: 'data-switch', data: { text: '已改用' }, transient: true });
+    expect(sent.slice(1)).toMatchObject([
+      { type: 'text-delta', text: '半截' },
+      { type: 'switch', switch: { part: 1 } },
+    ]);
   });
 
   it('出错：end 带错误的一句话与状态码，没有用量；现场里去掉，上次回复不变', async () => {

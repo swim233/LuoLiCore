@@ -3,6 +3,7 @@ import type { JSONValue, Tool } from 'ai';
 import {
   assertImage,
   imageMediaTypeOf,
+  imageUrlOfHash,
   isSupportedImage,
   type FileStore,
   type NewFile,
@@ -61,10 +62,12 @@ export type StoredImage = {
   height?: number;
   /** 字节数 */
   bytes: number;
+  /** 拼请求时加在内存里的副本上的（见 tagImages），不存 */
+  tag?: ImageTag;
 };
 
 /** 只在这一次回复交给模型的图片存下来的样子：只有描述，没有图片数据、没有地址 */
-export type TransientImageInfo = Omit<StoredImage, 'url'>;
+export type TransientImageInfo = Omit<StoredImage, 'url' | 'tag'>;
 
 /**
  * 带图片的工具结果存进历史的样子（工具段的 output）：文字与图片按顺序排，图片只存地址。
@@ -217,6 +220,12 @@ export function isTransientImageKey(key: string): boolean {
   return key.startsWith(transientScheme);
 }
 
+/** 同样内容的图存进文件存储时的地址（不管存了没有）：FreshImageTag 的值是只在这一次回复的图片时由它换，别的原样 */
+export function storedUrlOf(key: string, mediaType: string): string {
+  if (!isTransientImageKey(key)) return key;
+  return imageUrlOfHash(key.slice(transientScheme.length), mediaType) ?? key;
+}
+
 /**
  * 一次回复里只在这一次回复交给模型、又不存的内容：图片的数据（见 TextAndImages 的 transient）、不存的文字（unsaved），
  * 按工具调用 id 记：工具执行完记进来，交给模型时（toolModelOutput）取出。只在内存里，回复结束时 release 放掉
@@ -299,8 +308,25 @@ export function toolModelOutput(
 export type FreshImageTag = { luoli: { freshToolImage: string } };
 
 /**
+ * 请求里别的以原图发出的图（用户消息里的、历史里工具结果的）的标记，同样写在文件部件的 providerOptions，不会发出。只有一家
+ * 来源、它支持图片时不带
+ */
+export type ImageTag = {
+  luoli: {
+    /** 文件存储里的地址 */
+    image: string;
+    /** 在哪条消息里（核心的消息 id） */
+    messageId: string;
+    /** 是贴纸时有 */
+    sticker?: { emoji?: string };
+    /** 可疑的图（见 request-images.ts） */
+    suspect?: true;
+  };
+};
+
+/**
  * 带图片的结果换成内容部件：文字与图片按顺序，图片数据从文件存储读出，读不到的（含地址指向的不是图片的）换成
- * 「[图片已丢失]」并调用 onMissing。fresh 时图片带上 FreshImageTag（值是它的地址）。
+ * 「[图片已丢失]」并调用 onMissing。fresh 时图片带上 FreshImageTag（值是它的地址），不是时带它自己的 tag（有的话）。
  * 给了 transient（当次回复）时，后面接着只在这一次回复的部分：文字，再是图片（数据取自 transient，按次序；
  * 取不到的换成「[图片已丢失]」），图片总是带 FreshImageTag（值是它的标记）。不给时（以后的回复、摘要）
  * 没有这一部分。给界面的数据（ui）从不在里面。
@@ -329,12 +355,14 @@ export async function toolContentOutput(
         onMissing?.(part.url);
         return { type: 'text', text: missingImage };
       }
-      const tag: FreshImageTag = { luoli: { freshToolImage: part.url } };
+      const tag: FreshImageTag | ImageTag | undefined = fresh
+        ? { luoli: { freshToolImage: part.url } }
+        : part.tag;
       return {
         type: 'file',
         mediaType: part.mediaType,
         data: { type: 'data', data },
-        ...(fresh ? { providerOptions: tag } : {}),
+        ...(tag ? { providerOptions: tag } : {}),
       };
     }),
   );

@@ -273,6 +273,9 @@ export function createLive({
           return;
         }
         case 'reset':
+          for (const switched of current.switches ?? []) {
+            switched.part = Math.min(switched.part, change.keep);
+          }
           setState(current, 'thinking');
           emit({ type: 'reset', ...progress(current), step: change.step, keep: change.keep });
       }
@@ -362,6 +365,15 @@ export function createLive({
           };
           setState(current, 'retry');
           emit({ type: 'retry', ...progress(current, current.retry.at), retry: current.retry });
+          return;
+        }
+        case 'data-switch': {
+          flush();
+          const at = iso();
+          const switched = { text: redact(chunk.data.text), at, part: parts.length };
+          (current.switches ??= []).push(switched);
+          setState(current, 'thinking');
+          emit({ type: 'switch', ...progress(current, at), switch: { ...switched } });
           return;
         }
         case 'reset-step':

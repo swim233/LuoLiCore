@@ -1,9 +1,9 @@
-import type { LanguageModel } from 'ai';
 import { askOnce } from './ask-once.js';
 import { summarizeError } from './errors.js';
 import { silentLogger, type Logger } from './logger.js';
 import { recordModelCall } from './model-call.js';
 import { fill, type PromptSource } from './prompt-files.js';
+import { firstModelId, sourcesOf, type ModelChoice } from './sources.js';
 import type { ConversationStore } from './storage/types.js';
 
 // 概括：给一段文字和字数上限，让模型还一句概括，给人看。它不管这段文字是什么（对话、任务内容、worker 的结论）：谁要用谁把
@@ -14,7 +14,7 @@ import type { ConversationStore } from './storage/types.js';
 //
 // 用途（模型调用表、请求记录）和日志的消息名都叫 title，是只有会话标题的时候定的，没有改：标题、摘要合成一类
 
-/** 几个定死的数：整次的时限（毫秒）、最多输出多少 token（去掉关思考的参数重发时，思考也占） */
+/** 几个定死的数：每家来源的时限（毫秒）、最多输出多少 token（去掉关思考的参数重发时，思考也占） */
 const gistDefaults = { timeoutMs: 30_000, maxOutputTokens: 1000 } as const;
 
 /**
@@ -31,9 +31,7 @@ const lengthOf = (text: string) =>
 const noTopic = '无';
 
 /** 概括用的设置：开始时取一份，这一次从头到尾用它 */
-export type GistSettings = {
-  /** 回复所用的模型对象（带着附加请求头） */
-  model: Exclude<LanguageModel, string>;
+export type GistSettings = Pick<ModelChoice, 'model' | 'sources'> & {
   /** 重试次数，同回复 */
   maxRetries: number;
 };
@@ -59,7 +57,7 @@ export async function generateGist({
   text,
   limit,
   prompts,
-  settings: { model, maxRetries },
+  settings,
   logger = silentLogger,
   logFields: subject = {},
   abortSignal,
@@ -79,11 +77,11 @@ export async function generateGist({
   /** 日志里另带的几项：概括的是什么（如任务的 id），不带内容 */
   logFields?: object;
   abortSignal?: AbortSignal | undefined;
-  /** 整次的时限，默认 30 秒 */
+  /** 每家来源的时限，默认 30 秒 */
   timeoutMs?: number;
 }): Promise<GistResult> {
   if (text.trim() === '') return { outcome: 'no-topic' };
-  const logFields = { conversationId, ...subject, modelId: model.modelId };
+  const logFields = { conversationId, ...subject, modelId: firstModelId(settings) };
   let instructions: string;
   try {
     instructions = fill((await prompts.load()).gist, { limit: String(limit) });
@@ -97,8 +95,8 @@ export async function generateGist({
   const asked = await askOnce({
     purpose: 'title',
     conversationId,
-    model,
-    maxRetries,
+    list: sourcesOf(settings),
+    maxRetries: settings.maxRetries,
     instructions,
     messages: [{ role: 'user', content: text }],
     maxOutputTokens: gistDefaults.maxOutputTokens,

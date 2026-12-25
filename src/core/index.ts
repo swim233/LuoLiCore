@@ -20,7 +20,6 @@ export {
   type ReplyFormatSource,
   type ReplyOptions,
   type ReplyPreparation,
-  type SessionHeaders,
 } from './conversation.js';
 export type {
   ContextParts,
@@ -85,6 +84,7 @@ export type {
   Usage,
 } from './message.js';
 export { createModel, sumUsage, type ModelOptions } from './model.js';
+export { modelFetch } from './model-fetch.js';
 export { withUserAgent } from './user-agent.js';
 export { failureNotice, failureOf, failureText, type FailureNotice } from './failure.js';
 export { errorIdSource, requestIdOf, type RequestIdSource } from './request-id.js';
@@ -98,6 +98,8 @@ export {
   weekdayNames,
 } from './prompt.js';
 export { formatRef, newRef, parseRef, pickRef } from './refs.js';
+export type { ModelSource, SessionHeaders, SourceList } from './sources.js';
+export { isSourceDown, type FailureKind } from './failure.js';
 export {
   builtinPromptsDir,
   checkPromptVariables,
@@ -143,6 +145,7 @@ export {
   type ContextSize,
   type DismissOptions,
   type DismissOutcome,
+  type ContextLimit,
   type MemoryChanges,
   type SegmentOptions,
 } from './segments.js';
@@ -179,6 +182,7 @@ export {
   type ToolSummary,
 } from './tools.js';
 export type {
+  CallSource,
   CallTotals,
   CaptionKind,
   ConversationInfo,

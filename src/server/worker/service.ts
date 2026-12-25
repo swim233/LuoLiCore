@@ -6,6 +6,7 @@ import {
   parseRef,
   runWorker,
   sumUsage,
+  type Captioner,
   type ConversationSettingsSource,
   type ConversationStore,
   type FileStore,
@@ -194,6 +195,7 @@ export function createWorkers({
   prompts,
   settings,
   fileStore,
+  captions,
   saved,
   sendFiles,
   redact,
@@ -211,6 +213,8 @@ export function createWorkers({
   /** 和会话同一个设置来源：开始时取一份，模型、重试、超时、此刻她能用的工具都照它 */
   settings: ConversationSettingsSource;
   fileStore: FileStore;
+  /** 存着的图片的描述（没有时都当作没有）：发给不支持图片的模型时，工具结果里的图换成它 */
+  captions?: Pick<Captioner, 'lookup'> | undefined;
   /** 它们存的文件 */
   saved: SavedFiles;
   /** 发送工具用的那一份：下载、会话的平台发不发得了（开始时才取） */
@@ -327,6 +331,7 @@ export function createWorkers({
           }
         : {}),
       fileStore,
+      captions,
       logger,
       abortSignal: job.abort.signal,
       workerId,

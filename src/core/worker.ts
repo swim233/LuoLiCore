@@ -14,6 +14,7 @@ import {
   type ToolSet,
   type UIMessage,
 } from 'ai';
+import type { Captioner } from './captions.js';
 import { errorFields, errorKind, errorStatus } from './errors.js';
 import { failureOf, isContentFilter } from './failure.js';
 import { createMemoryFileStore, type FileStore } from './files.js';
@@ -32,6 +33,7 @@ import { workerInput, workerInstruction } from './prompt.js';
 import { PromptFileError, type PromptSource, type PromptTexts } from './prompt-files.js';
 import type { ConversationStore, ModelCall } from './storage/types.js';
 import { createTransientImages } from './tool-content.js';
+import { firstModelId } from './sources.js';
 import { settleToolParts } from './tool-history.js';
 import {
   runTool,
@@ -169,6 +171,7 @@ export async function runWorker({
   watcher,
   now = new Date(),
   fileStore = createMemoryFileStore(),
+  captions,
   logger = silentLogger,
   abortSignal,
   workerId = generateId(),
@@ -198,18 +201,19 @@ export async function runWorker({
   now?: Date;
   /** 工具结果里的图片存在这里 */
   fileStore?: FileStore;
+  /** 存着的图片的描述：发给不支持图片的来源时用 */
+  captions?: Pick<Captioner, 'lookup'> | undefined;
   logger?: Logger;
   /** 派它的回复被中止时中止 */
   abortSignal?: AbortSignal;
   /** 它自己的 id，默认现生成 */
   workerId?: string;
 }): Promise<WorkerResult> {
-  const { model } = settings;
   const logFields = {
     conversationId: conversation.id,
     replyId: workerId,
     parentReplyId: replyId,
-    modelId: model.modelId,
+    modelId: firstModelId(settings),
     purpose: 'worker',
   };
   const startedAt = Date.now();
@@ -251,6 +255,7 @@ export async function runWorker({
     logFields,
     notify: () => {},
     kind: { purpose: 'worker', replyId: workerId },
+    captions,
     unsavedImages: transient.digests,
     limit: { signal: deadline.signal, text: `执行超过 ${hardMs / 60_000} 分钟的时限` },
   });
@@ -453,7 +458,8 @@ export async function runWorker({
   /**
    * 末尾加一条 user 消息，请求到不再调用工具为止，返回最后一步的文字。closing 是碰到上限时末尾加的那一句；改短结论时
    * 不给：那时要它做的就是重新输出，再加会盖过「请缩短」。
-   * 断了（见 isInterruption）就从上一步做完的地方接着请求，一个 worker 合计 workerDefaults.maxResumes 次；用完了再断，
+   * 断了（见 isInterruption；几家来源都失败时有一家是断了就算）就从上一步做完的地方接着请求，从名单的第一家重新来，一个
+   * worker 合计 workerDefaults.maxResumes 次；用完了再断，
    * 请求一次收尾步（一步都没做完过、改短结论时不请求）。收尾步也断、别的错误都抛出
    */
   async function ask(content: string, closing?: string): Promise<string> {
@@ -464,7 +470,10 @@ export async function runWorker({
       );
       if ('text' in outcome) return outcome.text;
       const { error } = outcome;
-      if (abortSignal?.aborted || deadline.signal.aborted || !isInterruption(error)) throw error;
+      const interrupted = [{ error }, ...call.failures(error)].some((failure) =>
+        isInterruption(failure.error),
+      );
+      if (abortSignal?.aborted || deadline.signal.aborted || !interrupted) throw error;
       interruptions++;
       if (interruptions > workerDefaults.maxResumes) {
         if (noMoreTools || closing === undefined || steps.length === 0) throw error;
@@ -481,6 +490,7 @@ export async function runWorker({
         'worker.interrupted',
       );
       call.tracker.resume(steps.length);
+      call.fromFirst();
     }
   }
 
@@ -634,15 +644,15 @@ const partError = (error: unknown) => (error instanceof Error ? error.message : 
 
 /**
  * 这次失败是断了（等输出超时、连接断开、可重试的错误重试用完、输出途中的错误），再请求一次可能就好。请求本身不对、key 不对
- * 这样的（400 到 499 里不可重试的）再来一次也一样，收尾步里模型硬要调用工具也不是断了，都不算。内容过滤（请求时回的、流里
- * 报的）重试用完了仍被拒，也不算。中止和硬时限由调用方先排除
+ * 这样的（400 到 499 里不可重试的）、没有跟过去的重定向，再来一次也一样，收尾步里模型硬要调用工具也不是断了，都不算。内容过滤
+ * （请求时回的、流里报的）重试用完了仍被拒，也不算。中止和硬时限由调用方先排除
  */
 function isInterruption(error: unknown): boolean {
   if (RetryError.isInstance(error)) return isInterruption(error.lastError);
   if (ToolChoiceViolationError.isInstance(error) || isContentFilter(error)) return false;
   if (!APICallError.isInstance(error) && !StreamProviderError.isInstance(error)) return true;
   const status = error.statusCode ?? 0;
-  return error.isRetryable || status < 400 || status > 499;
+  return error.isRetryable || status < 300 || status > 499;
 }
 
 /** 失败的原因写成一句给模型看的话。服务端说的话不写：可能带着地址、密钥，也可能是别的内容 */

@@ -22,6 +22,7 @@ import { openFeedsDb } from './feeds-db.js';
 import { fakeService, tempDir } from './services/test-services.js';
 import { readSettingsFile } from './settings/file.js';
 import { conversationSource } from './settings/runtime.js';
+import { createSourceLists } from './settings/source-lists.js';
 import { createHistoryIndex, type HistoryIndex } from './history/indexer.js';
 import { openSearchDb } from './history/search-db.js';
 import { testPlugins, testService, testStorage } from './test-kit.js';
@@ -1301,7 +1302,7 @@ describe('工具的开关', () => {
     const { toolbox, settings, patch } = await setup({ env: { DEMO_TOKEN: tokenOne } });
     const source = conversationSource(
       settings,
-      () => ({}) as ConversationSettings['model'],
+      createSourceLists({ settings, modelOf: () => ({}) as ConversationSettings['model'] }),
       toolbox.forReply,
     );
 
@@ -1337,7 +1338,7 @@ describe('工具的开关', () => {
     });
     const source = conversationSource(
       settings,
-      () => ({}) as ConversationSettings['model'],
+      createSourceLists({ settings, modelOf: () => ({}) as ConversationSettings['model'] }),
       toolbox.forReply,
     );
     const given = (platformConversationId?: string, platform = 'telegram') => {
@@ -1367,7 +1368,7 @@ describe('工具的开关', () => {
     const { toolbox, settings, patch } = await setup({ env: { DEMO_TOKEN: tokenOne } });
     const source = conversationSource(
       settings,
-      () => ({}) as ConversationSettings['model'],
+      createSourceLists({ settings, modelOf: () => ({}) as ConversationSettings['model'] }),
       toolbox.forReply,
     );
 

@@ -1,27 +1,19 @@
-import {
-  generateId,
-  isStepCount,
-  streamText,
-  wrapLanguageModel,
-  type LanguageModel,
-  type LanguageModelUsage,
-} from 'ai';
-import { trackAttempts } from './attempts.js';
+import { generateId, isStepCount, type LanguageModelUsage } from 'ai';
 import { errorKind, summarizeError } from './errors.js';
 import { failureOf } from './failure.js';
 import { createMemoryFileStore, type FileStore } from './files.js';
 import { silentLogger, type Logger } from './logger.js';
 import { combineSteps, toUsage } from './model.js';
 import {
-  chunkTimeoutText,
   countStepCalls,
   drainStream,
   memoryChanges,
-  recordModelCall,
+  startModelCall,
   stepsOutcome,
 } from './model-call.js';
 import { localDay, mergeInput, mergeInstruction } from './prompt.js';
 import { PromptFileError, type PromptSource, type PromptTexts } from './prompt-files.js';
+import { firstModelId, type ModelChoice } from './sources.js';
 import type { ConversationStore, Memory, ModelCall } from './storage/types.js';
 import { createTransientImages } from './tool-content.js';
 import {
@@ -38,14 +30,14 @@ import {
 // 另开的一次模型调用：instructions 是合并的指令（prompts/memory-merge.md，今天和 cutoff 写成「2026-12-19（周六）」），
 // 消息里只有一条 user 消息，是往事和各条记忆（prompts/memory-merge-input.md）。不带人设、历史、system 里别的东西，
 // 不带会话请求头（不属于哪一段对话；模型对象自带的附加请求头照常）。工具只有调用方给的那一个，toolChoice 是 auto；
-// 最多请求 3 次，工具执行成功（含什么都没改）以后不再请求；她不调工具、只回文字，算不用合并。整次最多 10 分钟（开着
-// 思考时一步就要两三分钟），重试、首段和段间超时同回复。记账：模型调用表一行、请求记录、工具调用表照常（用途都是
+// 最多请求 3 次，工具执行成功（含什么都没改）以后不再请求；她不调工具、只回文字，算不用合并。每家来源最多 10 分钟（开着
+// 思考时一步就要两三分钟），重试、首段和段间超时、换来源同回复。记账：模型调用表一行、请求记录、工具调用表照常（用途都是
 // merge）。
 //
 // 几个会话的记忆合并以后整理一次（ADR-0042）也走这里（tidy）：指令换成 prompts/memory-join.md，往事一段一行，日志多一个
 // tidy，别的都一样。
 
-/** 几个定死的数：早于今天减几天的才合并、最多请求几次、整次最多多久（毫秒） */
+/** 几个定死的数：早于今天减几天的才合并、最多请求几次、每家来源最多多久（毫秒） */
 const memoryMergeDefaults = { days: 14, maxSteps: 3, timeoutMs: 600_000 } as const;
 
 /**
@@ -78,9 +70,7 @@ export class MemoryMergeConflict extends Error {
 }
 
 /** 合并用的设置：开始时取一份，这一次从头到尾用它 */
-export type MemoryMergeSettings = {
-  /** 回复所用的模型对象（带着附加请求头） */
-  model: Exclude<LanguageModel, string>;
+export type MemoryMergeSettings = Pick<ModelChoice, 'model' | 'sources'> & {
   /** 重试次数，同回复 */
   maxRetries: number;
   /** 等第一段、两段之间、一次工具调用的时限（毫秒），同回复 */
@@ -146,19 +136,17 @@ export async function runMemoryMerge({
   logger?: Logger;
   /** 退出时中止 */
   abortSignal?: AbortSignal;
-  /** 整次的时限，默认 10 分钟 */
+  /** 每家来源的时限，默认 10 分钟 */
   timeoutMs?: number;
   /** 这次合并的 id，默认现生成 */
   mergeId?: string;
   /** 不是合并往事，是几个会话的记忆合并以后的整理，见文件开头 */
   tidy?: boolean;
 }): Promise<MemoryMergeResult> {
-  const { model, maxRetries, timeouts } = settings;
-  const { firstChunkMs, chunkMs, toolMs } = timeouts;
   const logFields = {
     conversationId,
     replyId: mergeId,
-    modelId: model.modelId,
+    modelId: firstModelId(settings),
     purpose: 'merge',
     ...(tidy ? { tidy } : {}),
   };
@@ -194,28 +182,19 @@ export async function runMemoryMerge({
   );
   const startedAt = Date.now();
 
-  // 整次的时限：到时中止请求和执行中的工具，按超时算
-  const deadline = new AbortController();
-  const deadlineText = `合并往事超过 ${timeoutMs / 1000} 秒的时限`;
-  const timer = setTimeout(() => deadline.abort(), timeoutMs);
-  // 等首段超时由这个控制器中止
-  const firstChunk = new AbortController();
-  const signal = AbortSignal.any([
-    ...(abortSignal ? [abortSignal] : []),
-    deadline.signal,
-    firstChunk.signal,
-  ]);
-  const timeoutText = (hadOutput: boolean) =>
-    deadline.signal.aborted ? deadlineText : chunkTimeoutText(timeouts, hadOutput);
-  const tracker = trackAttempts({
+  const call = startModelCall({
+    conversationId,
+    store,
     logger,
-    logFields,
-    maxRetries,
+    settings,
     ...(abortSignal ? { abortSignal } : {}),
-    firstChunkMs,
-    onFirstChunkTimeout: () => firstChunk.abort(),
+    logFields,
+    // 没有人在看：重试、换来源都不提示
     notify: () => {},
-    request: { conversationId, purpose: 'merge', replyId: mergeId, timeoutText },
+    kind: { purpose: 'merge', replyId: mergeId },
+    // 只有往事和各条记忆，不长，不比上下文上限
+    ignoreContextLimits: true,
+    limit: { perSourceMs: timeoutMs, text: `合并往事超过 ${timeoutMs / 1000} 秒的时限` },
   });
   const record = toolCallRecorder({ store, replyId: mergeId, logger, logFields });
   const toolCalls = watchToolCalls({ logger, logFields, record });
@@ -254,51 +233,44 @@ export async function runMemoryMerge({
   let outcome: MemoryMergeOutcome;
   let failure: unknown;
   try {
-    const result = streamText({
-      model: wrapLanguageModel({ model, middleware: [tracker.middleware] }),
-      instructions: tidy ? texts.memoryJoin : mergeInstruction(texts, today, cutoff),
-      messages: [
-        { role: 'user', content: mergeInput(texts, digest, memories, { paragraphs: tidy }) },
-      ],
-      tools: toToolSet(
-        [watched],
-        async (installed, input, { toolCallId, abortSignal: toolAbort }) => {
-          const output = await runTool(installed, input, {
-            toolCallId,
-            abortSignal: toolAbort,
-            timeoutMs: toolMs,
-            step: step + 1,
-            conversation: { id: conversationId },
-            replyId: mergeId,
-            triggers: [],
-            logger,
-            logFields,
-            record,
-            files: fileStore,
-            transient,
-            purpose: 'merge',
-            stepCalls: counted.calls(),
-          });
-          submitted = true;
-          return output;
-        },
-        fileStore,
-        transient,
-      ),
-      toolChoice: 'auto',
-      stopWhen: [isStepCount(memoryMergeDefaults.maxSteps), () => submitted || conflict],
-      ...counted.loop,
-      maxRetries,
-      streamRetries: maxRetries,
-      timeout: { firstChunkMs, chunkMs },
-      abortSignal: signal,
-      // 错误经 stream 交给这里；不传时 SDK 把整个错误对象打到 stderr
-      onError: () => {},
-    });
+    const result = call.stream(
+      tidy ? texts.memoryJoin : mergeInstruction(texts, today, cutoff),
+      [{ role: 'user', content: mergeInput(texts, digest, memories, { paragraphs: tidy }) }],
+      {
+        tools: toToolSet(
+          [watched],
+          async (installed, input, { toolCallId, abortSignal: toolAbort }) => {
+            const output = await runTool(installed, input, {
+              toolCallId,
+              abortSignal: toolAbort,
+              timeoutMs: settings.timeouts.toolMs,
+              step: step + 1,
+              conversation: { id: conversationId },
+              replyId: mergeId,
+              triggers: [],
+              logger,
+              logFields,
+              record,
+              files: fileStore,
+              transient,
+              purpose: 'merge',
+              stepCalls: counted.calls(),
+            });
+            submitted = true;
+            return output;
+          },
+          fileStore,
+          transient,
+        ),
+        toolChoice: 'auto',
+        stopWhen: [isStepCount(memoryMergeDefaults.maxSteps), () => submitted || conflict],
+        ...counted.loop,
+      },
+    );
     await drainStream(result.stream.pipeThrough(toolCalls.stream), () =>
       abortSignal?.aborted
         ? new DOMException('合并往事被中止', 'AbortError')
-        : new DOMException(timeoutText(tracker.attemptHasOutput()), 'TimeoutError'),
+        : new DOMException(call.timeoutText(call.tracker.attemptHasOutput()), 'TimeoutError'),
     );
     const [total, steps] = await Promise.all([result.totalUsage, result.steps]);
     finishReason = await result.finishReason;
@@ -325,33 +297,23 @@ export async function runMemoryMerge({
     callOutcome = abortSignal?.aborted ? 'aborted' : 'failed';
     outcome = abortSignal?.aborted ? 'aborted' : conflict ? 'conflict' : 'failed';
   } finally {
-    clearTimeout(timer);
     transient.release();
   }
 
   // 模型调用表：一行，照实记
-  await recordModelCall(
-    store,
-    {
-      kind: { purpose: 'merge', replyId: mergeId },
-      model: model.modelId,
-      startedAt,
-      durationMs: Date.now() - startedAt,
-      tracker,
-      outcome: callOutcome,
-      finishReason,
-      usage,
-      error: failure,
-      toolCalls: toolCalls.count(),
-    },
-    { logger, logFields },
-  );
+  await call.record({
+    outcome: callOutcome,
+    ...(finishReason === undefined ? {} : { finishReason }),
+    ...(usage ? { usage } : {}),
+    error: failure,
+    toolCalls: toolCalls.count(),
+  });
 
   const summary = {
     ...logFields,
     outcome,
-    ...tracker.stats,
-    steps: tracker.steps(),
+    ...call.tracker.stats,
+    steps: call.tracker.steps(),
     toolCalls: toolCalls.count(),
     durationMs: Date.now() - startedAt,
     ...(usage ? { usage: toUsage(usage) } : {}),

@@ -562,6 +562,12 @@ CREATE TABLE memory_join_originals (
 CREATE INDEX memory_join_originals_join ON memory_join_originals(join_id);
 CREATE INDEX memory_join_originals_ref  ON memory_join_originals(ref);
 `,
+  // 14 只删误记的描述，表没有变
+  `
+DELETE FROM image_captions
+WHERE status = 'unreadable'
+  AND updated_at >= '2026-12-23T15:56:00.000Z' AND updated_at < '2026-12-23T15:57:00.000Z';
+`,
 ];
 
 describe('旧版本的库升级', () => {
@@ -588,8 +594,8 @@ describe('旧版本的库升级', () => {
 
   it('升级到一半出错：整个不算，版本号、表结构、数据都和原来一样；修好以后照常升上来', async () => {
     const path = join(await tempDir(), 'luoli.db');
-    // 拿走最后一版要改的那张表：前面那一版都做完了，做到最后一版时出错
-    const { image_captions, ...columns } = createOldLibrary(path, versions.length - 1);
+    // 拿走第 14 版要改的那张表：第 13 版都做完了，做到第 14 版时出错
+    const { image_captions, ...columns } = createOldLibrary(path, 12);
     expect(image_captions).toBeDefined();
     inspect(path, (db) => db.exec('ALTER TABLE image_captions RENAME TO taken_away'));
     const look = () =>
@@ -606,6 +612,33 @@ describe('旧版本的库升级', () => {
     inspect(path, (db) => db.exec('ALTER TABLE taken_away RENAME TO image_captions'));
     openSqliteStorage(path).close();
     expect(look().version).toBe(versions.length + 1);
+  });
+
+  it('版本 14 的库：建到第二张表时出错，还是原来的 14；修好以后升上来，以前的调用不知道是哪一家来源，之后的记得下', async () => {
+    const path = join(await tempDir(), 'luoli.db');
+    const columns = createOldLibrary(path, 14);
+    inspect(path, (db) => db.exec('CREATE TABLE model_sources (in_the_way TEXT)'));
+    const look = () =>
+      inspect(path, (db) => ({
+        version: versionOf(db),
+        structure: structureOf(db),
+        rows: rowsOf(db, columns),
+      }));
+    const before = look();
+
+    expect(() => openSqliteStorage(path)).toThrow('model_sources');
+    expect(look()).toEqual(before);
+    expect(before.version).toBe(14);
+
+    inspect(path, (db) => db.exec('DROP TABLE model_sources'));
+    const storage = openSqliteStorage(path);
+    const store = await storage.openConversation('c1');
+    const [old] = await store.calls();
+    const sources = [{ sourceId: 'default', model: 'test-model', attempts: 1 }];
+    await store.recordCall({ ...old!, sources });
+    expect(await store.calls()).toEqual([old, { ...old, sources }]);
+    expect(old).not.toHaveProperty('sources');
+    storage.close();
   });
 
   it('版本 13 的库：删掉 2026-12-23 23:56（北京时间）那一分钟里误记成读不了的描述；那一分钟里别的状态的、别的时间读不了的都留着', async () => {

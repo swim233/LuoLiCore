@@ -218,6 +218,12 @@ export function imageUrlOf(file: NewFile): string | undefined {
   return isSupportedImage(file) ? scheme + nameOf(file) : undefined;
 }
 
+/** 内容的 SHA-256（64 位小写十六进制）是 hash 的图存进文件存储时的地址；媒体类型不是能存的图片时返回 undefined */
+export function imageUrlOfHash(hash: string, mediaType: string): string | undefined {
+  const type = byMediaType.get(mediaType);
+  return type?.category === 'image' ? `${scheme}${hash}.${type.extension}` : undefined;
+}
+
 /** 文件存储地址的图片媒体类型（按扩展名）；不是文件存储的地址、指向的不是图片时返回 undefined */
 export function imageMediaTypeOf(url: string): string | undefined {
   const type = fileTypeOfUrl(url);

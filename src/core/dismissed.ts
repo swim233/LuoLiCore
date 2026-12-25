@@ -124,6 +124,8 @@ export type ContextHistory = {
    * 的实际输入 ÷ 那次的字数」，那次的字数要照那时的样子数
    */
   measured: MeasuredReply | undefined;
+  /** 每一条带 contextTokens 的回复（移除了的也算）：什么时候开始的、它的 contextTokens，照先后 */
+  inputs: Array<{ createdAt: string; tokens: number }>;
 };
 
 /**
@@ -166,6 +168,11 @@ export async function readContext(
       before: messagesIn(stored.slice(0, measuredAt), reply.metadata!.createdAt),
       after: messagesIn(stored.slice(measuredAt + 1)),
     },
+    inputs: stored.flatMap(({ message: { role, metadata } }) =>
+      role === 'assistant' && metadata?.contextTokens !== undefined
+        ? [{ createdAt: metadata.createdAt, tokens: metadata.contextTokens }]
+        : [],
+    ),
   };
 }
 

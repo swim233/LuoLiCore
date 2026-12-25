@@ -31,6 +31,8 @@ import {
   filteredInStream,
   outOfQuota,
   hangUntilAbort,
+  textParts,
+  finish,
   calls,
   type StreamPart,
   type CallOptions,
@@ -892,6 +894,34 @@ describe('拒收后换成占位重试', () => {
     expect(hasToolImage(requestOf(model, 7))).toBe(true);
   });
 
+  it.each<[string, () => Error, number]>([
+    ['内容过滤', contentFiltered, 3],
+    ['拒收', rejected, 1],
+  ])(
+    '同一步里先有一遍开始返回以后报错，重来以后一直被%s：那一遍没有走完，不算收下，照样换成占位',
+    async (_name, refused, times) => {
+      const model = scriptedModel(
+        calls(toolCall('snap', {})),
+        [{ type: 'error', error: { message: 'Overloaded' } }],
+        ...Array.from({ length: times }, refused),
+        answer('看不清'),
+      );
+      const { round, lastReply, fileStore } = setup({ model, definitions: [snapTool()] });
+
+      const chunks = await round('截个图');
+
+      expect(chunks.some((chunk) => chunk.type === 'error')).toBe(false);
+      expect(model.doStreamCalls.map(hasToolImage)).toEqual([
+        false,
+        ...Array.from({ length: 1 + times }, () => true),
+        false,
+      ]);
+      expect((await lastReply())?.metadata?.unreadableFiles).toEqual([
+        `luoli-file:${fileStore.names()[0]}`,
+      ]);
+    },
+  );
+
   it('同一次回复里先因用户图片被拒、换占位后第 2 步又因工具图片被拒：两处都换成占位，各自记下标记', async () => {
     const userImage = png(10, 10);
     const toolImage = png(800, 600);
@@ -981,6 +1011,60 @@ describe('中途结束', () => {
       unreadableFiles: [`luoli-file:${fileStore.names()[0]}`],
     });
   });
+
+  it('因内容过滤换占位以后，什么都没说就正常结束：说明是图引起的，写入历史时带着标记', async () => {
+    const model = scriptedModel(
+      calls(toolCall('snap', {})),
+      ...Array.from({ length: 3 }, () => contentFiltered()),
+      [finish()],
+    );
+    const { round, lastReply, fileStore } = setup({ model, definitions: [snapTool()] });
+
+    await round('截个图');
+
+    expect(model.doStreamCalls).toHaveLength(5);
+    expect((await lastReply())?.metadata?.unreadableFiles).toEqual([
+      `luoli-file:${fileStore.names()[0]}`,
+    ]);
+  });
+
+  it.each(['被中止', '断开'])(
+    '因内容过滤换占位、开始有输出以后%s：说明是图引起的，写入历史时带着标记',
+    async (ending) => {
+      const controller = new AbortController();
+      const model = scriptedModel(
+        calls(toolCall('snap', {})),
+        ...Array.from({ length: 3 }, () => contentFiltered()),
+        (request) => {
+          const half = textParts('看不').slice(0, -1);
+          if (ending === '被中止') {
+            setTimeout(() => controller.abort(), 10);
+            return hangUntilAbort(half, request.abortSignal);
+          }
+          // 读走一段再给下一段：直接出错会把还没读走的清掉
+          return new ReadableStream<StreamPart>(
+            {
+              pull(stream) {
+                const part = half.shift();
+                if (part) stream.enqueue(part);
+                else stream.error(new TypeError('terminated'));
+              },
+            },
+            { highWaterMark: 0 },
+          );
+        },
+      );
+      const { round, lastReply, fileStore } = setup({ model, definitions: [snapTool()] });
+
+      await round('截个图', controller.signal);
+
+      expect(model.doStreamCalls).toHaveLength(5);
+      expect((await lastReply())?.metadata).toMatchObject({
+        [ending === '被中止' ? 'aborted' : 'failed']: true,
+        unreadableFiles: [`luoli-file:${fileStore.names()[0]}`],
+      });
+    },
+  );
 
   it('因内容过滤换占位以后，等着重试时被中止：马上停，不再请求', async () => {
     const controller = new AbortController();

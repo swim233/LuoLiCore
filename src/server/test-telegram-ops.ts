@@ -71,7 +71,7 @@ const adminMethods = ['banChatMember', 'unbanChatMember', 'restrictChatMember', 
 
 /**
  * 装一套。owner 是 alice（11），她在两个群里都是能封禁、禁言、删除消息的管理员，张三、Bob 是成员。main 是她依次怎么回；
- * history 时能检索历史消息
+ * history 时能检索历史消息；给了 backup 时另有一家备用的模型来源，照它回
  */
 export async function setup(
   main: Parameters<typeof scripted>[0]['main'] = [],
@@ -79,10 +79,12 @@ export async function setup(
     env = {},
     workers = {},
     history = false,
+    backup,
   }: {
     env?: Record<string, string>;
     workers?: Parameters<typeof scripted>[0]['workers'];
     history?: boolean;
+    backup?: ReturnType<typeof scripted>;
   } = {},
 ) {
   const clock = fakeClock(start);
@@ -121,6 +123,16 @@ export async function setup(
     model,
     storage,
     ...(index ? { history: { index } } : {}),
+    ...(backup
+      ? {
+          sources: {
+            sources: [
+              { id: 'main', name: '主网关', model },
+              { id: 'backup', name: '备用', model: backup },
+            ],
+          },
+        }
+      : {}),
     settings: { current: parsed.settings, startup: parsed.startup },
     plugins: { prepared, env: parsed.env, ...deps },
     sendFiles: { requester: deps.requester },

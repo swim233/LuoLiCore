@@ -70,6 +70,27 @@ CREATE TABLE model_calls (
 CREATE INDEX model_calls_time         ON model_calls(started_at);
 CREATE INDEX model_calls_conversation ON model_calls(conversation_id, started_at);
 
+-- 表结构版本 15 加入：一次模型调用请求过的各家来源，照先后；没有换过的也有一行。之前的调用没有
+CREATE TABLE model_call_sources (
+  call_id           INTEGER NOT NULL REFERENCES model_calls(id),
+  position          INTEGER NOT NULL,  -- 从 1 数
+  source_id         TEXT NOT NULL,     -- 来源的 id，不是名称
+  model             TEXT NOT NULL,
+  attempts          INTEGER NOT NULL,  -- 在这一家请求了几次，各行加起来等于 model_calls 的 attempts
+  failure           TEXT,              -- 算这一家失败的，是哪一种，如 'rate-limit'；正常完成、被中止的为空
+  input_tokens      INTEGER,           -- token 四列同 model_calls，各行加起来等于那一行的
+  cache_read_tokens INTEGER,
+  output_tokens     INTEGER,
+  reasoning_tokens  INTEGER,
+  PRIMARY KEY (call_id, position)
+) WITHOUT ROWID;
+
+-- 表结构版本 15 加入：来源的名称，统计时用；删掉的来源留着最后的名称
+CREATE TABLE model_sources (
+  id   TEXT PRIMARY KEY,
+  name TEXT NOT NULL
+) WITHOUT ROWID;
+
 -- 表结构版本 3 加入
 CREATE TABLE tool_calls (
   id              INTEGER PRIMARY KEY,

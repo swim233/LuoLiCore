@@ -12,6 +12,7 @@ import {
   type FileStore,
   type InstalledTool,
   type Logger,
+  type SourceList,
   type Storage,
   type Task,
 } from '../core/index.js';
@@ -103,6 +104,7 @@ import {
   replyFormats,
   replyToolsFrom,
   trackModelSecrets,
+  workerSource,
   type Model,
   type ModelOptions,
   type UnavailableTools,
@@ -111,9 +113,12 @@ import type { PluginCommands } from './plugin-host/commands.js';
 import type { HostExtensions } from './plugin-host/extensions.js';
 import type { PluginRows } from './settings/plugins-view.js';
 import type { Settings } from './settings/settings.js';
+import { createSourceLists } from './settings/source-lists.js';
+import { createSourcePauses } from './settings/source-pauses.js';
 import {
   describeServices,
   describeTools,
+  modelSourcesStatus,
   monitorTaskCounts,
   settingsResponse,
   toolDescriptions,
@@ -299,6 +304,7 @@ export async function testService({
   telegram,
   delayMs,
   model,
+  sources,
   tools = [],
   maxRetries = 0,
   author = 'Alice',
@@ -340,6 +346,8 @@ export async function testService({
   delayMs?: number;
   /** 给了才装会话管理与对话接口 */
   model?: ReturnType<SessionOptions['settings']>['model'];
+  /** 会话、worker 用这几家模型来源，代替 model 和设置里的 */
+  sources?: SourceList;
   tools?: readonly InstalledTool[];
   maxRetries?: number;
   /** 网页会话里发言人的名字 */
@@ -607,6 +615,27 @@ export async function testService({
         logger,
       }),
     );
+  // 用哪几家模型来源、失败了的暂停：照服务的接法，暂停的时间照 clock（events 在下面建，用到时才取）
+  const sourcePauses =
+    settings &&
+    createSourcePauses({
+      settings: settings.current,
+      onChange: () =>
+        events.broadcast(
+          'model-sources',
+          modelSourcesStatus(settings.current.modelSources(), sourcePauses),
+        ),
+      logger,
+      ...(clock ? { clock } : {}),
+    });
+  const sourcesFor =
+    settings &&
+    createSourceLists({
+      settings: settings.current,
+      modelOf: models ?? (() => model!),
+      uploadsOf,
+      pauses: sourcePauses,
+    });
   // 头像：照服务的接法记在 web.db 里，变了经 relay 推事件（relay 在下面建，用到时才取）
   const avatars = createAvatars({
     webState,
@@ -775,7 +804,7 @@ export async function testService({
         fileStore,
         prompts: shared.prompts,
         settings: settings
-          ? captionSource(settings.current, models ?? (() => fixed!), uploadsOf)
+          ? captionSource(settings.current, sourcesFor!)
           : () => ({ enabled: true, model: fixed!, maxRetries }),
         logger,
         onSettled: (url) => relay.onDescription(url),
@@ -786,15 +815,20 @@ export async function testService({
       if (settings) followCaptionSwitch(settings.current, () => backfill('switch'));
     }
     const sharedWithCaptions = { ...shared, ...(captioner ? { captions: captioner } : {}) };
-    const conversationSettings = settings
+    const singleSource = settings
       ? conversationSource(
           settings.current,
-          models ?? (() => fixed!),
+          sourcesFor!,
           toolbox ? toolbox.forReply : () => ({ tools: installed, disabled: [] }),
-          uploadsOf,
           unavailable,
         )
       : fixedSettings({ model: fixed!, maxRetries });
+    const conversationSettings: typeof singleSource = sources
+      ? (conversation) => ({ ...singleSource(conversation), sources })
+      : singleSource;
+    const workerSettings = settings
+      ? workerSource(singleSource, sourcesFor!)
+      : conversationSettings;
     if (gistModel) {
       gists = createGists({
         store: webState.gists,
@@ -815,8 +849,9 @@ export async function testService({
       db: workersDb,
       tasks: () => tasks!,
       prompts: shared.prompts,
-      settings: conversationSettings,
+      settings: sources ? conversationSettings : workerSettings,
       fileStore,
+      captions: captioner,
       saved: savedFiles,
       sendFiles: sendFileDeps,
       redact,
@@ -869,14 +904,13 @@ export async function testService({
   }
   // 合并往事（面板手动合并的接口用）、合并记忆以后的整理：照服务的接法，模型取设置（给了 settings.endpoint 时）或 model，提示词同会话的；
   // 「现在」同记忆的服务。没给模型时合并以失败结束
-  const mergeModel = models ?? (model ? () => model : undefined);
   const merging = createMemoryMerging({
     storage: observed,
     service: memories,
     prompts: prompts ? createPromptFiles({ ...prompts, logger }) : testPrompts('你是测试助手'),
     settings:
-      settings && mergeModel
-        ? mergeSource(settings.current, mergeModel)
+      settings && (models ?? model)
+        ? mergeSource(settings.current, sourcesFor!)
         : () => {
             if (!model) throw new Error('测试没有给模型');
             return {
@@ -947,6 +981,7 @@ export async function testService({
       ...(settings.statuses ? { statuses: settings.statuses } : {}),
       ...(settings.plugins ? { plugins: settings.plugins } : {}),
       ...(settings.installing ? { installing: settings.installing } : {}),
+      sourcePauses,
       logger,
     });
   }
@@ -1021,6 +1056,7 @@ export async function testService({
           ...(settings.statuses ? { statuses: settings.statuses } : {}),
           ...(settings.plugins ? { plugins: settings.plugins } : {}),
           systemTimeZone: timeZoneControl!.system,
+          sourcePauses,
         }),
       names,
       ...(settings.statuses ? { statuses: settings.statuses } : {}),
@@ -1040,6 +1076,7 @@ export async function testService({
         secrets: secretSet,
         timeoutMs: settings.connectionTimeoutMs,
       }),
+      sourcePauses,
       // 检索历史消息：照服务的接法，索引的状态、向量服务的测试连接（假的向量服务是本地的 HTTP 服务，用全局的 fetch）
       history: {
         status: () => {
@@ -1154,6 +1191,8 @@ export async function testService({
     requestLogging,
     /** 建过几个模型对象 */
     modelsBuilt: () => modelsBuilt,
+    /** 给了 settings 时，各用途此刻排好的几家模型来源 */
+    sourcesFor,
     /** 给了 captions 时的描述的队列（测试结束时关掉） */
     captioner,
     /** 做 worker 的那一层（有会话管理时）；start 由测试调 */

@@ -78,6 +78,9 @@ import { createConnectionTest, describeFailure } from './settings/connection.js'
 import { createModelList } from './settings/model-list.js';
 import { createProbe } from './settings/probe.js';
 import { problemText } from './settings/definitions.js';
+import { createSourceLists } from './settings/source-lists.js';
+import { saveSourceNames } from './settings/source-names.js';
+import { createSourcePauses } from './settings/source-pauses.js';
 import { keptKeyNotices } from './settings/layout.js';
 import { urlSecretsOf } from './settings/mask-url.js';
 import type { DefineResult } from './settings/settings.js';
@@ -89,6 +92,7 @@ import {
   followRequestLog,
   mergeEnabled,
   mergeSource,
+  workerSource,
   modelCache,
   replyFormats,
   replyToolsFrom,
@@ -100,6 +104,7 @@ import {
   describeServices,
   describeTools,
   monitorTaskCounts,
+  modelSourcesStatus,
   modelSourcesView,
   settingItems,
   settingsResponse,
@@ -269,6 +274,13 @@ const logger = createLogger({
 });
 ready.logger = logger;
 for (const write of earlyLogs.splice(0)) write(logger);
+// 失败以后暂停着的模型来源（所有会话、各种用途共用）；变了就推给面板
+const sourcePauses = createSourcePauses({
+  settings,
+  onChange: () =>
+    events?.broadcast('model-sources', modelSourcesStatus(settings.modelSources(), sourcePauses)),
+  logger,
+});
 
 if (!config.telegram) console.error('没有设置 LUOLI_TELEGRAM_TOKEN，不启动 Telegram');
 
@@ -333,6 +345,7 @@ try {
   console.error(`打开数据库失败（${config.dbPath}）：${(error as Error).message}`);
   process.exit(1);
 }
+saveSourceNames({ settings, storage, logger });
 
 // 检索历史消息的索引（search.db）：消息写入、编辑时经下面那一层的通知同步，启动以后在后台对账。打不开时照常
 // 启动，这次运行没有索引。语义检索的向量照此刻的设置里的向量服务在后台算（地址、模型没填时未启用）
@@ -733,6 +746,7 @@ if (events) {
     statuses: host.statuses,
     plugins: pluginsNow,
     installing: host.onInstalling,
+    sourcePauses,
     logger,
   });
 }
@@ -755,7 +769,7 @@ host.onChange(async () => {
   }
   events?.broadcast('settings', {
     items: settingItems(settings, await names(), host.statuses),
-    modelSources: modelSourcesView(settings.modelSources()),
+    modelSources: modelSourcesView(settings.modelSources(), sourcePauses),
     tools: toolRows(),
     services: serviceRows(),
     ...pluginsNow(),
@@ -814,18 +828,20 @@ followTimeZone({
 // 此刻开没开。
 // 回复的排版说明按会话所在的平台给，Telegram 的富文本开关同样用到时现取（ADR-0020）
 const modelOf = modelCache((options) => createModel({ ...options, fetch: requestLogging.fetch }));
-// 通过 Files API 发送图片（核心的 file-refs.ts）：开关开着时按当前的接口、保留时间建上传，回复和写描述共用；文件 id
+// 通过 Files API 发送图片（核心的 file-refs.ts）：来源的开关开着时按它的接口、保留时间建上传，回复和写描述共用；文件 id
 // 记在主库里。上传的请求不进请求记录（不在一次请求的说明里，请求体也不是文字）
 const uploadsOf = fileUploadsCache((options) =>
   createFileUploads({ ...options, storage: observed, fetch: requestLogging.fetch, logger }),
 );
-// 图片的描述（核心的 captions.ts）：一个进程一个队列，所有会话共用。用回复所用的模型对象（同一个缓存），开关、重试
+// 每次模型调用用哪几家来源、先后怎么排；哪一家失败了要暂停，所有会话、各种用途共用
+const sourcesFor = createSourceLists({ settings, modelOf, uploadsOf, pauses: sourcePauses });
+// 图片的描述（核心的 captions.ts）：一个进程一个队列，所有会话共用。用哪几家来源、开关、重试
 // 次数用到时现取；描述存在主库里（经包过的存储：模型调用记在要这张图的会话下，推给面板）
 const captioner = createCaptioner({
   storage: observed,
   fileStore,
   prompts,
-  settings: captionSource(settings, modelOf, uploadsOf),
+  settings: captionSource(settings, sourcesFor),
   logger,
   // 一张图离开了队列（写好、写不出，或没有结果）：推它此刻的描述给面板（看图层开着时当场换上）
   onSettled: (url) => relay?.onDescription(url),
@@ -834,14 +850,13 @@ const backfill = (reason: 'startup' | 'switch') =>
   backfillCaptions({ storage: observed, captioner, logger, reason });
 // 图像描述生成从关拨到开：照启动时的做法补写一遍
 followCaptionSwitch(settings, () => backfill('switch'));
-// 合并往事：一个会话同时只有一次（定时的和面板的「合并往事」共用）。用回复所用的模型对象（同一个缓存），
-// 每次合并开始时取设置、读提示词；模型调用、工具调用记在那个会话下（经包过的存储，推给面板）。开始、结束推
+// 合并往事：一个会话同时只有一次（定时的和面板的「合并往事」共用）。每次合并开始时取设置、读提示词；模型调用、工具调用记在那个会话下（经包过的存储，推给面板）。开始、结束推
 // merge_start、merge_end（面板据此显示「合并中…」）。合并后的那份的整理（ADR-0042）也在这里，开始、结束推 memory_sharing
 const memoryMerging = createMemoryMerging({
   storage: observed,
   service: memoryService,
   prompts,
-  settings: mergeSource(settings, modelOf),
+  settings: mergeSource(settings, sourcesFor),
   fileStore,
   logger,
   notify: mergeNotifier(events),
@@ -856,9 +871,8 @@ const unavailableTools: UnavailableTools = (conversation) => [
 ];
 const conversationSettings = conversationSource(
   settings,
-  modelOf,
+  sourcesFor,
   toolsForReply,
-  uploadsOf,
   unavailableTools,
 );
 const replyTools = replyToolsFrom(settings, toolsForReply, unavailableTools);
@@ -872,7 +886,7 @@ const gists =
         storage: observed,
         workersDb,
         prompts,
-        settings: gistSource(settings, modelOf),
+        settings: gistSource(settings, sourcesFor),
         queue: gistQueue,
         logger,
         notify: relay.onChange,
@@ -880,15 +894,16 @@ const gists =
       })
     : undefined;
 if (gists) panel.gists = gists;
-// worker：和会话用同一个设置来源、提示词、文件存储；记账经包过的存储，推给面板。转到后台的记在 workers.db，做完经任务服务
+// worker：和会话用同一个设置来源（模型来源照 worker 的排）、提示词、文件存储；记账经包过的存储，推给面板。转到后台的记在 workers.db，做完经任务服务
 // 写事件、叫她来说。上次运行没做完的，网页服务开好以后才作废、叫她说一声（见下面的 workers.start）
 const workers = createWorkers({
   storage: observed,
   db: workersDb,
   tasks: () => taskService,
   prompts,
-  settings: conversationSettings,
+  settings: workerSource(conversationSettings, sourcesFor),
   fileStore,
+  captions: captioner,
   saved: savedFiles,
   sendFiles: () => sendFiles,
   redact,
@@ -935,7 +950,7 @@ const titles =
         storage: observed,
         webState,
         prompts,
-        settings: gistSource(settings, modelOf),
+        settings: gistSource(settings, sourcesFor),
         queue: gistQueue,
         logger,
         notify: relay.onChange,
@@ -1071,15 +1086,17 @@ if (config.web && events && views && webState) {
           statuses: host.statuses,
           plugins: pluginsNow,
           systemTimeZone: timeZone.system,
+          sourcePauses,
         }),
       names,
       statuses: host.statuses,
       current: settings,
       plugins: pluginsNow,
-      // 测试连接不经请求记录（用全局的 fetch），也不经核心
+      // 测试连接不经请求记录，也不经核心
       test: createConnectionTest({ secrets, createModel }),
       // 获取模型列表同样不进请求记录
       listModels: createModelList({ secrets }),
+      sourcePauses,
       // 检索历史消息：索引的状态（search.db 打不开时没有）、向量服务的测试连接（通了时后台的计算立刻重来）
       history: {
         status: () => {

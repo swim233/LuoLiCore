@@ -1,19 +1,20 @@
 import {
   streamText,
   wrapLanguageModel,
-  type LanguageModel,
   type LanguageModelUsage,
   type ModelMessage,
   type ToolSet,
 } from 'ai';
 import { trackAttempts, type AttemptTracker } from './attempts.js';
+import type { Captioner } from './captions.js';
 import { errorKind, summarizeError } from './errors.js';
-import { fileRefsMiddleware, type FileUploads } from './file-refs.js';
-import { toolImageFallback } from './image-fallback.js';
 import type { Logger } from './logger.js';
 import type { MessageChunk } from './message.js';
 import { toCallTokens } from './model.js';
+import { createRequestImages } from './request-images.js';
+import type { RequestSize } from './request-size.js';
 import type { MemoryChanges } from './segments.js';
+import { sourcesOf, switchSources, type ModelChoice } from './sources.js';
 import type { ConversationStore, Memory, ModelCall } from './storage/types.js';
 
 // 几种模型调用（回复、摘要、整理记忆、合并往事、描述图片、worker、概括）共用的几样：发请求（重试、超时、拒收工具图片
@@ -33,11 +34,9 @@ export type ToolLoop = Pick<
 >;
 
 /** 发请求要的几项设置（ConversationSettings 里的） */
-export type ModelCallSettings = {
-  model: Exclude<LanguageModel, string>;
+export type ModelCallSettings = ModelChoice & {
   maxRetries: number;
   timeouts: { firstChunkMs: number; chunkMs: number };
-  fileUploads?: FileUploads;
 };
 
 /** startModelCall 的参数 */
@@ -54,19 +53,25 @@ export type ModelCallOptions = {
   notify: (chunk: MessageChunk) => void;
   /** 模型调用表里区分用途的几列 */
   kind: Pick<ModelCall, 'purpose' | 'summaryReason' | 'replyId'>;
+  /** 存着的图片的描述：发给不支持图片的来源时，图换成它（见 request-images.ts）。不给时都当作没有 */
+  captions?: Pick<Captioner, 'lookup'> | undefined;
+  /** 不比各家的上下文上限 */
+  ignoreContextLimits?: boolean;
   /** 请求记录里不留数据的图片（只在这一次回复交给模型的图片，见 TransientImages 的 digests） */
   unsavedImages?: ReadonlySet<string>;
   /**
-   * 整次调用的时限（整理记忆、worker）：signal 中止时请求跟着中止，按超时算（不是调用方中止）；
-   * 那次请求在请求记录里的错误说明是 text
+   * 另有的时限，到时请求跟着中止，按超时算（不是调用方中止）；那次请求在请求记录里的错误说明是 text：
+   * - signal（worker）：整次的，几家来源合在一起；
+   * - perSourceMs（整理记忆、合并往事）：每家来源一份，从这次调用建立、换到这一家时算起。前面几家到时换下一家，最后一家到时中止整次，
+   *   执行中的工具也中止
    */
-  limit?: { signal: AbortSignal; text: string };
+  limit?: { text: string } & ({ signal: AbortSignal } | { perSourceMs: number });
 };
 
 /**
- * 一次模型调用（回复、摘要、整理记忆或 worker），重试与超时相同。tracker 先建好，调用方随时能读它的统计；
+ * 一次模型调用（回复、摘要、整理记忆、合并往事或 worker），重试与超时相同。tracker 先建好，调用方随时能读它的统计；
  * stream() 才真正发出请求。调用结束时由调用方 record()，在模型调用表记一行。
- * 模型、重试次数、超时取这次调用开始时取到的设置（settings），整次调用都用它
+ * 用哪几家来源、重试次数、超时取这次调用开始时取到的设置（settings），整次调用都用它；这一家失败时换下一家，见 sources.ts
  */
 export function startModelCall({
   conversationId,
@@ -77,17 +82,25 @@ export function startModelCall({
   logFields,
   notify,
   kind,
+  captions,
+  ignoreContextLimits,
   unsavedImages,
   limit,
 }: ModelCallOptions) {
   const {
-    model,
     maxRetries,
     timeouts: { firstChunkMs, chunkMs },
   } = settings;
-  /** 超时的说明：整次的时限到了；或者看超时那次请求有没有输出过，区分首段超时与段间超时 */
+  const list = sourcesOf(settings);
+  const limitSignal = limit && 'signal' in limit ? limit.signal : undefined;
+  const perSourceMs = limit && 'perSourceMs' in limit ? limit.perSourceMs : undefined;
+  // 每家一份的时限在最后一家到了
+  let limitReached = false;
+  /** 超时的说明：另有的时限到了；或者看超时那次请求有没有输出过，区分首段超时与段间超时 */
   const timeoutText = (hadOutput: boolean) =>
-    limit?.signal.aborted ? limit.text : chunkTimeoutText(settings.timeouts, hadOutput);
+    limit && (limitReached || limitSignal?.aborted)
+      ? limit.text
+      : chunkTimeoutText(settings.timeouts, hadOutput);
   const createdAt = Date.now();
   // 第一次请求发出（第一次 stream()）的时间；拒收图片后的重试不改它。
   // 没来得及发出请求就出错时，按建立这次调用的时间算
@@ -101,7 +114,12 @@ export function startModelCall({
     maxRetries,
     abortSignal,
     firstChunkMs,
-    onFirstChunkTimeout: () => timeoutController.abort(),
+    chunkMs,
+    onTimeout: () => {
+      sources.timedOut();
+      timeoutController.abort();
+    },
+    timeoutText,
     notify,
     // 请求记录：每次请求带上会话、用途、回复（没有会话 id 时不带，provider 的 fetch 不记）
     request:
@@ -111,83 +129,97 @@ export function startModelCall({
             conversationId,
             purpose: kind.purpose,
             replyId: kind.replyId,
-            timeoutText,
             ...(unsavedImages ? { unsavedImages } : {}),
           },
   });
-  // 本次回复工具结果里的图片被拒收时换成占位重试；套在 tracker 外层，重试的请求照常计数
-  const imageFallback = toolImageFallback({
+  let limitTimer: NodeJS.Timeout | undefined;
+  const startLimit = () => {
+    if (perSourceMs === undefined) return;
+    clearTimeout(limitTimer);
+    limitTimer = setTimeout(() => {
+      if (sources.expire(limit!.text)) return;
+      limitReached = true;
+      timeoutController.abort();
+    }, perSourceMs);
+  };
+  const images = createRequestImages({
+    sources: list.sources,
     tracker,
-    onFallback: (urls, error) =>
-      logger.warn(
-        { ...logFields, replaced: urls.length, urls, error: summarizeError(error) },
-        'reply.tool_image_fallback',
-      ),
+    captions,
+    // 摘要、整理记忆不这样：写下来的会一直留着，失败了等下次再做
+    describesRejected: kind.purpose === 'reply' || kind.purpose === 'worker',
+    logger,
+    logFields,
   });
-  // 通过 Files API 发送图片（见 file-refs.ts）：排在两层拒收兜底和 tracker 之间，文件 id 失效的 400 在拒收兜底之前
-  // 接住、用数据重发；重发的请求照常计数，被接住的那次失败不算（同拒收后的重发）
-  const fileRefs =
-    settings.fileUploads &&
-    fileRefsMiddleware({
-      uploads: settings.fileUploads,
-      onExpired: (ids, error) => {
-        tracker.discountFailure();
-        logger.warn(
-          { ...logFields, fileIds: ids.length, error: summarizeError(error) },
-          'reply.file_refs_expired',
-        );
-      },
-    });
+  const sources = switchSources({
+    list,
+    tracker,
+    images,
+    ...(ignoreContextLimits ? { ignoreContextLimits } : {}),
+    onUse: startLimit,
+    logger,
+    logFields,
+  });
+  startLimit();
   return {
     tracker,
     timeoutText,
-    /** 这次调用里换成占位、确实读不了的工具图片的地址；回复写入历史时记进 metadata */
-    unreadableToolImages: imageFallback.unreadable,
-    /** 这次调用里有没有把工具图片换成占位 */
-    toolImagesReplaced: imageFallback.replaced,
+    /** 这次调用以 error 失败：换过来源时各家失败的原因，照试的先后（见 switchSources 的 failures） */
+    failures: sources.failures,
+    /** 从名单的第一家重新来一遍：另起一次 stream() 之前调用，不调时接着用此刻那一家 */
+    fromFirst: sources.fromFirst,
+    /** 请求里可疑的图到此刻怎么样了（见 createRequestImages） */
+    imageOutcomes: images.outcomes,
+    /** 这次调用里把哪一类图换成过占位 */
+    imagesReplaced: images.replaced,
+    /** 要不要在第一次请求之前估出它多大（stream 的 firstSize）：有几家来源、有一家填了上下文上限时才用得上 */
+    measuresSize: sources.measures,
     /**
-     * 发出请求。loop 是装了工具时的工具与多步设置；不给时与没有工具时一样，只有一步。headers 是这次调用附加的
-     * 请求头（session id 换出来的，见 SessionHeaders），每一步、每次重试都带；不给时不附加
+     * 发出请求。loop 是装了工具时的工具与多步设置；不给时与没有工具时一样，只有一步。sessionId 是这次调用所属的那一段的
+     * session id，每一家拿它换出自己要附加的请求头（见 SessionHeaders），每一步、每次重试都带；不给时不附加。firstSize 是
+     * 第一次请求大约多大，不知道时不给，之后每一步照上一步报的
      */
     stream: (
       system: string,
       messages: ModelMessage[],
       loop?: ToolLoop,
-      headers?: Readonly<Record<string, string>>,
+      sessionId?: string,
+      firstSize?: RequestSize,
     ) => {
       startedAt ??= Date.now();
       timeoutController = new AbortController();
+      if (limitReached) timeoutController.abort();
+      sources.begin(sessionId, firstSize);
       return streamText({
         // SDK 的每次请求（含两类重试、多步的每一步）都重新调用 doStream，中间件能逐次观察。
-        // 排在前面的中间件在外层
+        // 真正发给哪一家由 sources 定，这里的 model 只是给 SDK 看的
         model: wrapLanguageModel({
-          model,
-          middleware: [
-            imageFallback.middleware,
-            ...(fileRefs ? [fileRefs] : []),
-            tracker.middleware,
-          ],
+          model: list.sources[0].model,
+          middleware: sources.middleware,
         }),
         instructions: system,
         messages,
         maxRetries,
-        streamRetries: maxRetries,
-        timeout: { firstChunkMs, chunkMs },
+        // 有几家时 SDK 的次数不能先用完：在哪一家再试几次、什么时候停由中间件定。等首段、两段之间的时限也由它计
+        streamRetries: list.sources.length > 1 ? Number.MAX_SAFE_INTEGER : maxRetries,
         abortSignal: AbortSignal.any([
           ...(abortSignal ? [abortSignal] : []),
           timeoutController.signal,
-          ...(limit ? [limit.signal] : []),
+          ...(limitSignal ? [limitSignal] : []),
         ]),
-        ...(headers ? { headers: { ...headers } } : {}),
         // 错误经 stream 交给调用方；不传时 SDK 默认把整个错误对象打到 stderr。
         // 不返回 { retry: true }，不额外请求重试
         onError: () => {},
         ...loop,
+        onStepEnd: (step) => {
+          tracker.runs.stepDone(step.usage);
+          return loop?.onStepEnd?.(step);
+        },
       });
     },
 
     /**
-     * 调用结束：在模型调用表记一行。正常结束（completed、empty）才记结束原因与用量（各步之和），
+     * 调用结束：在模型调用表记一行，连同请求过的各家来源。正常结束（completed、empty）才记结束原因与用量（各步之和），
      * 失败才记错误；步数取发出过请求的步数，工具调用次数由调用方给（摘要为 0）。
      * 写入出错（如退出时数据库已关闭）只记日志，从不抛出
      */
@@ -204,12 +236,13 @@ export function startModelCall({
       error?: unknown;
       toolCalls?: number;
     }): Promise<void> {
+      clearTimeout(limitTimer);
       const start = startedAt ?? createdAt;
       await recordModelCall(
         store,
         {
           kind,
-          model: model.modelId,
+          model: sources.modelId(),
           startedAt: start,
           durationMs: Date.now() - start,
           tracker,
@@ -342,7 +375,8 @@ export function stepsOutcome(
 }
 
 /**
- * 一次调用结束：在模型调用表记一行。正常结束（completed、empty）才记结束原因与用量，失败才记错误的种类；请求次数、
+ * 一次调用结束：在模型调用表记一行，连同请求过的各家来源（见 trackSourceRuns）；模型是最后请求的那个，一次请求都没发出时是
+ * model。正常结束（completed、empty）才记结束原因与用量，失败才记错误的种类；请求次数、
  * 步数、首段输出的时间（从 startedAt 算起）取 tracker。写入出错（如退出时数据库已关闭）只记一行
  * model_call.record_failed（logFields 加上错误），从不抛出
  */
@@ -366,7 +400,7 @@ export async function recordModelCall(
     /** 开始的时间（Date.now()） */
     startedAt: number;
     durationMs: number;
-    tracker: Pick<AttemptTracker, 'stats' | 'firstOutputAt' | 'steps'>;
+    tracker: Pick<AttemptTracker, 'stats' | 'firstOutputAt' | 'steps' | 'runs'>;
     outcome: ModelCall['outcome'];
     finishReason?: string | undefined;
     /** 各步之和 */
@@ -378,9 +412,10 @@ export async function recordModelCall(
 ): Promise<void> {
   const firstOutputAt = tracker.firstOutputAt();
   const finished = outcome === 'completed' || outcome === 'empty';
+  const sources = tracker.runs.rows(finished ? usage : undefined);
   const row: ModelCall = {
     ...kind,
-    model,
+    model: tracker.runs.lastModel() ?? model,
     startedAt: new Date(startedAt).toISOString(),
     durationMs,
     firstOutputMs: firstOutputAt === undefined ? undefined : firstOutputAt - startedAt,
@@ -390,6 +425,7 @@ export async function recordModelCall(
     ...(outcome === 'failed' ? { error: errorKind(error) } : {}),
     steps: tracker.steps(),
     toolCalls,
+    ...(sources.length === 0 ? {} : { sources }),
   };
   try {
     await store.recordCall(row);

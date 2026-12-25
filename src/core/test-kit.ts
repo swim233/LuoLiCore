@@ -5,13 +5,13 @@ import {
   conversationDefaults,
   type ConversationSettings,
   type ConversationSettingsSource,
-  type SessionHeaders,
 } from './conversation.js';
 import type { FileUploads } from './file-refs.js';
 import type { Logger } from './logger.js';
 import type { MessageChunk } from './message.js';
 import type { PriorNotes } from './prompt.js';
 import { segmentDefaults, type SegmentOptions } from './segments.js';
+import type { SessionHeaders, SourceList } from './sources.js';
 
 // 核心的测试共用的东西
 
@@ -269,6 +269,7 @@ export function fixedSettings({
   curateTools = [],
   sessionHeaders,
   fileUploads,
+  sources,
   priorNotes,
   eventNote,
   messageIds,
@@ -285,6 +286,7 @@ export function fixedSettings({
   curateTools?: readonly string[];
   sessionHeaders?: SessionHeaders;
   fileUploads?: FileUploads;
+  sources?: SourceList;
   priorNotes?: PriorNotes;
   eventNote?: string;
   messageIds?: boolean;
@@ -306,12 +308,14 @@ export function fixedSettings({
       compressTokens: segments.compressTokens ?? segmentDefaults.compressTokens,
       keepMessages: segments.keepMessages ?? segmentDefaults.keepMessages,
       summaryMaxChars: segments.summaryMaxChars ?? segmentDefaults.summaryMaxChars,
+      ...(segments.contextLimit ? { contextLimit: segments.contextLimit } : {}),
     },
     memory,
     disabledTools,
     curateTools,
     ...(sessionHeaders ? { sessionHeaders } : {}),
     ...(fileUploads ? { fileUploads } : {}),
+    ...(sources ? { sources } : {}),
     ...(priorNotes ? { priorNotes } : {}),
     ...(eventNote ? { eventNote } : {}),
     ...(messageIds ? { messageIds } : {}),

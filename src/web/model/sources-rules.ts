@@ -34,12 +34,6 @@ export type SourcePatch = Partial<
 >;
 export type ModelPatch = Partial<Pick<SourceModel, 'contextLimit' | 'images'>>;
 
-/**
- * 自动换来源做好了没有，做好以后打开。关着时还不起作用的几样在界面上不出现：「各用途的模型」一节、每个模型的上下文上限和支持图片、
- * 讲它们的几句说明；来源一节换一句说明。藏起来的值照样存、照样带着
- */
-export const FALLBACK_READY: boolean = false;
-
 /** 接口和填写里没写的：上下文不限，支持图片 */
 export const toModel = (m: NewSourceModel | ListedModel): SourceModel => ({
   id: m.id,

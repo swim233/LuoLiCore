@@ -29,7 +29,7 @@ export type ReplyProgress = {
 };
 
 /**
- * 读一次回复的流并打印：文本增量写 stdout；两类重试提示、排队、工具调用的摘要（或参数、结果）与
+ * 读一次回复的流并打印：文本增量写 stdout；两类重试提示、换来源的提示、排队、工具调用的摘要（或参数、结果）与
  * 出错写 stderr，工具的每次调用、结果各截成一行；结果带图片时，每张图片在末尾接一段说明，截断时
  * 只截文字。打这些行之前 stdout 停在行中间时先换行，之后的正文从新的一行开始。
  * 工具行优先用服务给的摘要（data-tool-summary，只管紧接着的那一段），没有时用参数、结果的前一截；没有执行的（ToolSkipped）
@@ -126,6 +126,10 @@ export async function printReply(
         } else {
           notice(`请求失败（${statusCode ?? '网络错误'}），重试中（${attempt}/${maxRetries}）`);
         }
+      } else if (chunk.type === 'data-switch') {
+        // 半截以后换来源时，已输出的半截保留，同上
+        newLine();
+        notice(chunk.data.text);
       } else if (chunk.type === 'error') {
         errorText ??= chunk.errorText;
       } else if (chunk.type === 'abort') {

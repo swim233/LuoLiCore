@@ -4,7 +4,7 @@ import { Checkbox, Input } from '@luoli/ui/forms';
 import type { ListedModel, NewSourceModel } from '../../../server/types';
 import { useLinkPhase } from '../../model/link';
 import { dropList, fetchModels, useAdder } from '../../model/sources';
-import { FALLBACK_READY, listedInfo, searchModels, toModel } from '../../model/sources-rules';
+import { listedInfo, searchModels, toModel } from '../../model/sources-rules';
 import { PickSearch } from './user-parts';
 
 /* 给一个来源（或「新来源」表单）加模型：「获取模型列表」从接口取来勾选，「手动填写」打模型 id。取的状态在 model/sources.ts。 */
@@ -54,7 +54,7 @@ function List({
 
   return (
     <div className="ms-list" ref={box}>
-      {FALLBACK_READY && <p className="st-desc">接口提供上下文长度、是否支持图片时，自动填写。</p>}
+      <p className="st-desc">接口提供上下文长度、是否支持图片时，自动填写。</p>
       {list.length >= SEARCH_FROM && (
         <PickSearch
           label="搜索模型"

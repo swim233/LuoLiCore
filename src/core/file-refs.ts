@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
 import { APICallError, type LanguageModelMiddleware } from 'ai';
+import { abortable } from './abortable.js';
 import { fileTypeOf, imageUrlOf } from './files.js';
 import type { Logger } from './logger.js';
 import { providerName } from './model.js';
+import { modelFetch } from './model-fetch.js';
 import { requestIdOf } from './request-id.js';
 import type { FileRefImage } from './request-log/body.js';
 import { withFileRefs } from './request-log/capture.js';
@@ -52,7 +54,7 @@ export type FileUploads = {
 };
 
 /**
- * 一个账号的上传：地址、key、附加请求头同建模型对象的（不带会话请求头），有效期是保留时间（天）。fetch 默认全局的；
+ * 一个账号的上传：地址、key、附加请求头同建模型对象的（不带会话请求头），有效期是保留时间（天）。fetch 默认 modelFetch；
  * 测试里换成假的服务端
  */
 export function createFileUploads({
@@ -80,7 +82,7 @@ export function createFileUploads({
   const account = accountOf(baseURL, apiKey);
   const url = `${baseURL.replace(/\/+$/, '')}/files`;
   const seconds = days * 24 * 60 * 60;
-  const send = withUserAgent(fetch, headers);
+  const send = withUserAgent(fetch ?? modelFetch, headers);
   // 正在上传的，按图的内容哈希：同一张图同时只传一次
   const uploading = new Map<string, Promise<string | undefined>>();
 
@@ -263,22 +265,6 @@ export function fileRefsMiddleware({
       }
     },
   };
-}
-
-/** 等 promise；signal 中止时以中止的原因结束（promise 照常在后台走完） */
-async function abortable<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
-  if (!signal) return promise;
-  signal.throwIfAborted();
-  let onAbort: (() => void) | undefined;
-  const aborted = new Promise<never>((_, reject) => {
-    onAbort = () => reject(signal.reason);
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
-  try {
-    return await Promise.race([promise, aborted]);
-  } finally {
-    signal.removeEventListener('abort', onAbort!);
-  }
 }
 
 /** 请求里用户消息、工具结果里的文件部件 */

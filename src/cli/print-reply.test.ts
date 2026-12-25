@@ -222,6 +222,36 @@ describe('CLI 读服务的流：结果', () => {
     expect(await printReply(streamOf([{ type: 'start' }]))).toEqual({ status: 'ended' });
   });
 
+  it('换来源：照写给的那句；已输出的半截保留，另起一行', async () => {
+    const switched = (from: string, to: string): ChatChunk => ({
+      type: 'data-switch',
+      data: { text: `「${from}」响应超时，已改用「${to}」` },
+      transient: true,
+    });
+    const result = await printReply(
+      streamOf([
+        { type: 'start' },
+        switched('甲', '乙'),
+        ...textChunks('说到一半'),
+        switched('乙', '丙'),
+        { type: 'reset-step' },
+        ...textChunks('说完了'),
+        { type: 'finish' },
+      ]),
+    );
+
+    expect(result).toMatchObject({ status: 'completed' });
+    expect(output.join('')).toBe(
+      [
+        '[err]「甲」响应超时，已改用「乙」',
+        '说到一半',
+        '[err]「乙」响应超时，已改用「丙」',
+        '说完了',
+        '',
+      ].join('\n'),
+    );
+  });
+
   it('读流以外的错（CLI 自己代码里的）照常抛出，不当成流断了；抛出之前先把停在行中间的正文换行', async () => {
     const printing = printReply(streamOf([{ type: 'start' }, ...textChunks('好')]), {
       onStart: () => {

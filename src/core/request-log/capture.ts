@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { errorKind } from '../errors.js';
 import type { Logger } from '../logger.js';
+import { modelFetch } from '../model-fetch.js';
 import type { Secrets } from '../redact.js';
 import type { FileRefImage } from './body.js';
 import type { NewRequest, RequestLog, RequestResponse } from './log.js';
@@ -70,12 +71,12 @@ export function createRequestRecorder({
   log,
   logger,
   secrets,
-  fetch: baseFetch = globalThis.fetch,
+  fetch: baseFetch = modelFetch,
 }: {
   log: Pick<RequestLog, 'record'>;
   logger: Logger;
   secrets: Pick<Secrets, 'redact'>;
-  /** 实际发请求的 fetch，默认全局的；测试里换成假的服务端 */
+  /** 实际发请求的 fetch，默认 modelFetch（跟着重定向走的仍只记一条，记的是最后的回应）；测试里换成假的服务端 */
   fetch?: typeof globalThis.fetch;
 }): RequestRecorder {
   const { redact } = secrets;

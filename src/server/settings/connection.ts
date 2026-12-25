@@ -2,11 +2,12 @@ import { APICallError, RetryError, streamText, wrapLanguageModel } from 'ai';
 import {
   errorIdSource,
   errorKind,
+  failureText,
   requestIdOf,
   type RequestIdSource,
   type Secrets,
 } from '../../core/index.js';
-import { errorLine } from '../error-line.js';
+import { errorLine, shortLine } from '../error-line.js';
 import { urlSecretsOf } from './mask-url.js';
 import { modelSecretsOf, type Model, type ModelOptions } from './runtime.js';
 
@@ -134,6 +135,10 @@ export function describeFailure(
   const message = redact(inner instanceof Error ? inner.message : String(inner ?? ''));
   const line = errorLine(message);
   const errorType = errorKind(error);
+  // 没有跟过去的重定向：说明多半只是 HTTP 的原因短语，写法同回复失败的
+  if (statusCode !== undefined && statusCode >= 300 && statusCode < 400) {
+    return { error: shortLine(redact(failureText(inner))), statusCode, errorType };
+  }
   if (statusCode === undefined || line.statusCode !== undefined) {
     return { error: line.text, statusCode: line.statusCode ?? statusCode, errorType };
   }

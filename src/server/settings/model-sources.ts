@@ -667,6 +667,10 @@ export function sourcesDiff(before: ModelSources, after: ModelSources): SourcesD
 
 // ─── 测试连接、获取模型列表 ────────────────────────────────────────────────
 
+/** 两处的地址、key、附加请求头都一样 */
+export const sameEndpoint = (a: SourceEndpoint, b: SourceEndpoint): boolean =>
+  a.baseURL === b.baseURL && a.apiKey === b.apiKey && a.headers === b.headers;
+
 /**
  * 草稿叠到存着的来源上（没给 source 时是新来源），给出要请求的接口。withModel：还要用哪个模型（测试连接），没写时是
  * 来源当前的

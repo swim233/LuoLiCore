@@ -246,16 +246,6 @@ describe('失败', () => {
     ]);
   });
 
-  it('重定向：不跟随，附加请求头不会发到别处', async () => {
-    const other = await serve((_request, response) => json(response, { data: [{ id: 'x' }] }));
-    const { fetchModels } = await setup((_request, response) => {
-      response.writeHead(302, { location: `${other.origin}/v1/models` }).end();
-    });
-
-    expect((await fetchModels()).body).toEqual({ result: 'failed', error: '请求失败（302）' });
-    expect(other.requests).toEqual([]);
-  });
-
   it('连不上、读到一半断开：无法连接模型服务；超时：N 秒内未完成（时限在测试里改短）', async () => {
     let respond: Handler = (_request, response) => {
       response.writeHead(200, { 'content-type': 'application/json' });
