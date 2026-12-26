@@ -1,6 +1,7 @@
 import { createStore, useStore } from '@luoli/ui/store';
 import type {
   ModelSourcesState,
+  ModelSourcesStatus,
   SettingItem,
   SettingValue,
   SettingsEvent,
@@ -25,11 +26,13 @@ import {
   undoValue,
 } from './settings-rules';
 import type { Problem } from './settings-rules';
+import { withPauses } from './sources-rules';
 import { messageOf, without } from './store-util';
 import { boundApi } from './sync';
 
 /* 设置的数据层（ADR-0016）：核心服务里各项设置的值，和面板上每一项的保存状态。
-   - 读：连上核心服务（含重连）后取一次（GET /api/settings，数据源调 loadSettings）；SSE 的 settings 事件整份换掉各项；
+   - 读：连上核心服务（含重连）后取一次（GET /api/settings，数据源调 loadSettings）；SSE 的 settings 事件整份换掉各项，
+     model-sources 事件只换各来源的暂停状态；
    - 改一项存一项（commit）：先整理、自己查几条明显的，再送（PATCH /api/settings）；存的时候是「保存中」，存好是「已保存 · 撤销」（几秒后消失），
      没存进去时控件里还显示着没存的值，加上原因，能重试、能放弃；一项正在存的时候又改了，等这一次回来再存后一次；
    - 撤销：存之前这一项在设置文件里就送原来的值，不在就送 null（恢复）。原来的样子在存之前记下，不靠响应；
@@ -108,10 +111,24 @@ let eventN = 0;
 let sourcesN = 0;
 export const sourcesSeq = () => sourcesN;
 
+/* model-sources 事件到过几次，和最近的一次：取整份设置期间到的，取回来的可能更早，要再盖上它。
+   整份换过以后（setModelSources）它就旧了，不再用 */
+let pausesN = 0;
+let pauses: ModelSourcesStatus | undefined;
+export const pausesSeq = () => pausesN;
+
 /** 换成这份模型来源（settings 事件、改来源的回复） */
 export function setModelSources(modelSources: ModelSourcesState) {
   sourcesN++;
+  pauses = undefined;
   settings.set({ modelSources });
+}
+
+/** SSE 的 model-sources 事件（开始暂停、到时间、恢复） */
+export function applyModelSourcesEvent(ev: ModelSourcesStatus) {
+  pausesN++;
+  pauses = ev;
+  settings.set((s) => (s.modelSources ? { modelSources: withPauses(s.modelSources, ev) } : {}));
 }
 
 /**
@@ -134,18 +151,23 @@ export async function loadSettings(): Promise<void> {
   const gen = ++loadGen;
   const seen = eventN;
   const seenSources = sourcesN;
+  const seenPauses = pausesN;
   const had = settings.get().load === 'ready';
   if (!had) settings.set({ load: 'loading', loadError: '' });
   try {
     const res = await boundApi().settings();
     if (gen !== loadGen) return;
-    settings.set((s) => ({
-      load: 'ready',
-      loadError: '',
-      items: eventN === seen ? byName(res.items) : s.items,
-      modelSources: sourcesN === seenSources ? res.modelSources : s.modelSources,
-      ...infoPatch(res, s, seen),
-    }));
+    settings.set((s) => {
+      const fetched = sourcesN === seenSources ? res.modelSources : s.modelSources;
+      return {
+        load: 'ready',
+        loadError: '',
+        items: eventN === seen ? byName(res.items) : s.items,
+        modelSources:
+          fetched && pauses && pausesN !== seenPauses ? withPauses(fetched, pauses) : fetched,
+        ...infoPatch(res, s, seen),
+      };
+    });
   } catch (e) {
     if (gen !== loadGen || had) return;
     settings.set({ load: 'error', loadError: messageOf(e) });

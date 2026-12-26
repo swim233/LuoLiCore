@@ -171,6 +171,9 @@ body::before {
   box-sizing: border-box;
   border: 0;
   transform-style: flat;
+  /* 盖过光面的 overflow: hidden：光斑超出底边，hidden 的卡片仍是可滚的，scrollIntoView 能把整张卡片往上滚、标题栏看不见，
+     滚轮滚不回来。clip 照样裁掉，不产生滚动区 */
+  overflow: clip;
 }
 /* 全屏的窗口：光的颜色换色时过渡 0.9 秒（桌面卡片的在 .w 上，见 desk.css） */
 .fs-stage .w-card.ll-lit {

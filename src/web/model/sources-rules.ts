@@ -5,6 +5,7 @@ import type {
   ModelPurpose,
   ModelSource,
   ModelSourcesState,
+  ModelSourcesStatus,
   NewSourceModel,
   SettingProblemItem,
   SourceModel,
@@ -16,6 +17,34 @@ import type { Problem } from './settings-rules';
 
 /* 模型来源（ADR 见 docs/behavior/settings.md「模型来源」）的纯逻辑：哪几项算草稿、送之前自己先查哪几条、核心服务不收时换成
    什么字、点了就存的几种改动在回复回来以前怎么显示、拖动换到第几个、模型列表怎么写。不碰界面和网络；状态与操作在 sources.ts。 */
+
+/* ---------- 暂停 ---------- */
+
+/** 此刻回复会先用的那一家：照先后第一个没有暂停的，都暂停着时是第一个。和核心服务是同一条规矩（settings.md「暂停」）；
+    这里自己算，不用核心服务给的 using，拖动改先后时等回复的那一下也是对的 */
+export const usingSource = (sources: readonly ModelSource[]): string | undefined =>
+  (sources.find((s) => !s.paused) ?? sources[0])?.id;
+
+/** 暂停的还剩几分钟：往上取整，最少写 1（到时间核心服务会再推一次，推到之前停在 1） */
+export const pauseMinutes = (until: string, now: number): number =>
+  Math.max(1, Math.ceil((Date.parse(until) - now) / 60_000));
+
+/** model-sources 事件：照 id 换掉各来源的 paused（事件里没有这一项就是没有暂停），手里没有的 id 不理，别的不动 */
+export function withPauses(
+  state: ModelSourcesState,
+  status: ModelSourcesStatus,
+): ModelSourcesState {
+  const pauses = new Map(status.sources.map((s) => [s.id, s.paused]));
+  return {
+    ...state,
+    sources: state.sources.map((s) => {
+      if (!pauses.has(s.id)) return s;
+      const next = { ...s, paused: pauses.get(s.id) };
+      if (!next.paused) delete next.paused;
+      return next;
+    }),
+  };
+}
 
 /* ---------- 点了就存的改动 ---------- */
 

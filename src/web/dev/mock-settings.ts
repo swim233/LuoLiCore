@@ -1,12 +1,13 @@
 import { ApiError } from '../model/api';
 import type { ModelSourcesApi } from '../model/api';
-import { applyOp, toModel } from '../model/sources-rules';
+import { applyOp, toModel, usingSource } from '../model/sources-rules';
 import type { SourceOp } from '../model/sources-rules';
 import type {
   EmbeddingTestResponse,
   HistoryStatusResponse,
   ListedModel,
   ModelSourcesState,
+  ModelSourcesStatus,
   SettingGroup,
   SettingItem,
   SettingKind,
@@ -809,12 +810,46 @@ const LISTED: ListedModel[] = [
   })),
 ];
 
+/** 一个来源暂停多久（和核心服务一样） */
+const PAUSE_MS = 5 * 60_000;
+
 /** 模型来源的假接口：只照着改，不查（重名、上限这些由真的服务查） */
 export class MockSources {
   private state = structuredClone(SOURCES);
   private seq = 0;
+  /** 暂停到时间的定时器 */
+  private resume: ReturnType<typeof setTimeout> | undefined;
   reset() {
+    clearTimeout(this.resume);
     this.state = structuredClone(SOURCES);
+  }
+
+  /** 此刻各来源的状态（model-sources 事件） */
+  private status(): ModelSourcesStatus {
+    const { sources } = this.state;
+    return {
+      using: usingSource(sources)!,
+      sources: sources.map(({ id, name, paused }) => ({ id, name, ...(paused ? { paused } : {}) })),
+    };
+  }
+
+  /**
+   * 演示：第一个来源连不上，改用第二个。第一个暂停 5 分钟，到时间恢复，两次都照核心服务推状态。
+   * 返回换来源的那一句；只有一个来源时不暂停，返回 undefined
+   */
+  pauseFirst(onChange: (ev: ModelSourcesStatus) => void): string | undefined {
+    const [first, second] = this.state.sources;
+    if (!second) return undefined;
+    const { id } = first;
+    clearTimeout(this.resume);
+    for (const s of this.state.sources) delete s.paused;
+    first.paused = { until: new Date(Date.now() + PAUSE_MS).toISOString(), failure: 'unreachable' };
+    this.resume = setTimeout(() => {
+      delete this.state.sources.find((s) => s.id === id)?.paused;
+      onChange(this.status());
+    }, PAUSE_MS);
+    onChange(this.status());
+    return `无法连接「${first.name}」，已改用「${second.name}」`;
   }
 
   view(): ModelSourcesState {

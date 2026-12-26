@@ -15,8 +15,10 @@ import {
   listFailureText,
   listedInfo,
   movedIds,
+  pauseMinutes,
   searchModels,
   toModel,
+  usingSource,
 } from './sources-rules';
 import { modelSource } from './test-kit';
 
@@ -196,5 +198,25 @@ describe('下拉框和模型列表', () => {
     expect(listFailureText({ result: 'failed', error: '30 秒内未完成' })).toBe(
       '无法获取模型列表：30 秒内未完成',
     );
+  });
+});
+
+describe('暂停', () => {
+  const until = '2026-12-26T08:05:00.000Z';
+  const paused = { until, failure: 'unreachable' } as const;
+
+  it('此刻先用的是照先后第一个没有暂停的，都暂停着时是第一个', () => {
+    const [a, b, c] = [modelSource('a', { paused }), modelSource('b'), modelSource('c')];
+    expect(usingSource([a, b, c])).toBe('b');
+    expect(usingSource([c, a, b])).toBe('c');
+    expect(usingSource([a, { ...b, paused }, { ...c, paused }])).toBe('a');
+  });
+
+  it('剩几分钟往上取整，最少写 1', () => {
+    const at = (iso: string) => pauseMinutes(until, Date.parse(iso));
+    expect(at('2026-12-26T08:00:00.000Z')).toBe(5);
+    expect(at('2026-12-26T08:01:00.001Z')).toBe(4);
+    expect(at('2026-12-26T08:04:59.000Z')).toBe(1);
+    expect(at('2026-12-26T08:06:00.000Z')).toBe(1);
   });
 });

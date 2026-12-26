@@ -69,6 +69,7 @@ export interface Line {
   sec?: number;
   aborted?: boolean;
   err?: boolean;
+  /** status：重试、换模型来源，橙色的提示 */
   retry?: boolean;
   /** status：任务触发了这次回复（「任务触发 · 做什么」，监听任务是「监听触发 · …」「监听失败 · …」） */
   task?: boolean;
@@ -605,6 +606,10 @@ bus.on('reply:retry', ({ convId, attempt, max, status: code, phase, at }) => {
       ? `输出中断，重新生成（${attempt}/${max}）`
       : `${code ? `请求失败（${code}）` : '请求失败'}，重试中（${attempt}/${max}）`;
   push(s, { kind: 'status', retry: true, text, at });
+});
+bus.on('reply:switch', ({ convId, text, at }) => {
+  const s = get(convId);
+  if (s) push(s, { kind: 'status', retry: true, text, at });
 });
 /* 流中途出错、重新生成：这一步已经显示的内容作废，这次回复的行只留前 keep 段（part 比 keep 小的）。
    以前几次回复的行、没有 part 的行（用户消息、状态行）不动 */

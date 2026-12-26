@@ -26,6 +26,7 @@ import type {
      tool:start     一次工具调用开始
      tool:end       一次工具调用结束
      reply:retry    请求失败、正在重试
+     reply:switch   换了模型来源，下一次请求发给另一家
      reply:reset    流中途出错、重新生成：这之后的行作废
      reply:error    回复出错结束
      reply:abort    回复被中止
@@ -131,6 +132,8 @@ export interface BusEvents {
     phase?: 'request' | 'stream';
     at?: number;
   };
+  /** text 是核心服务写好的一句（哪里失败、改用了哪一家），照着显示 */
+  'reply:switch': { convId: string; replyId: string; text: string; at: number };
   /** keep：parts 只留前 keep 段，后面的行作废 */
   'reply:reset': { convId: string; replyId: string; keep: number };
   'reply:error': {

@@ -6,6 +6,7 @@ import { IconGrip, IconPlus } from '@luoli/ui/icons';
 import { SetRow } from '@luoli/ui/layout';
 import type { ModelPurpose, ModelSource } from '../../../server/types';
 import { useLinkPhase } from '../../model/link';
+import { useNow } from '../../lib/now';
 import { FLASH_MS } from '../../model/settings';
 import { openDetail } from '../../model/settings-nav';
 import {
@@ -16,7 +17,15 @@ import {
   useSourceName,
 } from '../../model/sources';
 import type { Changed } from '../../model/sources';
-import { PURPOSES, choiceOf, choiceOptions, choiceValue, dragAt } from '../../model/sources-rules';
+import {
+  PURPOSES,
+  choiceOf,
+  choiceOptions,
+  choiceValue,
+  dragAt,
+  pauseMinutes,
+  usingSource,
+} from '../../model/sources-rules';
 import { changedToast } from './changed-toast';
 import { SecBlock } from './parts';
 import { usePick } from './pick';
@@ -37,6 +46,17 @@ interface Drag {
 }
 
 const gripId = (id: string) => 'st-grip-' + id;
+
+/** 暂停着的来源。分钟数自己跟着走，切回前台时马上重算 */
+function PausedMark({ until }: { until: string }) {
+  useNow(1000, { wake: true });
+  return (
+    <span className="st-mark">
+      <Dot tone="warning" />
+      暂停使用，约 {pauseMinutes(until, Date.now())} 分钟后重试
+    </span>
+  );
+}
 
 const move = (from: number, to: number) =>
   void moveSource(from, to).then((out) => changedToast(out, 'sources:order', '已调整顺序'));
@@ -61,7 +81,7 @@ function SourceRow({
   onGripKey: (e: KeyboardEvent) => void;
 }) {
   const pick = usePick({ t: 'source', id: source.id });
-  const { id, name } = source;
+  const { id, name, paused } = source;
   // 名称没存进去时列表上也看得到：右栏可能已经关了、换到别处了
   const unsaved = !!useSourceName(id)?.problem;
   return (
@@ -95,14 +115,18 @@ function SourceRow({
         selected={pick.picked}
         data-pick={pick.mark}
         state={
-          unsaved || using ? (
+          unsaved || paused || using ? (
             <>
               {unsaved && <StateMark kind="unsaved" />}
-              {using && (
-                <span className="st-mark">
-                  <Dot tone="ok" />
-                  使用中
-                </span>
+              {paused ? (
+                <PausedMark until={paused.until} />
+              ) : (
+                using && (
+                  <span className="st-mark">
+                    <Dot tone="ok" />
+                    使用中
+                  </span>
+                )
               )}
             </>
           ) : null
@@ -140,6 +164,7 @@ export function SourcesSection({ sec }: { sec: SectionDef }) {
   }, [drag, ids, down]);
   if (!state) return null;
   const all = state.sources;
+  const first = usingSource(all);
 
   const grab = (e: ReactPointerEvent, from: number) => {
     if (e.button !== 0 || down) return;
@@ -213,7 +238,7 @@ export function SourcesSection({ sec }: { sec: SectionDef }) {
           <SourceRow
             key={source.id}
             source={source}
-            using={i === 0}
+            using={source.id === first}
             movable={all.length > 1}
             offset={offset(i)}
             dragging={drag?.from === i}

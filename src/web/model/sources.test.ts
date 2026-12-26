@@ -3,7 +3,7 @@ import type { ModelSourcesState } from '../../server/types';
 import { ApiError } from './api';
 import { draftCount } from './drafts';
 import { link } from './link';
-import { applySettingsEvent, settings } from './settings';
+import { applyModelSourcesEvent, applySettingsEvent, loadSettings, settings } from './settings';
 import {
   NEW_SOURCE,
   addModels,
@@ -130,6 +130,46 @@ describe('点了就存', () => {
     await tick();
     expect(stored()).toEqual(newer);
     expect(fetched).toBe(1);
+  });
+
+  it('暂停的事件只换各来源的暂停；取整份设置、改来源期间到的，取回来的旧内容不盖掉它', async () => {
+    const paused = { until: '2026-12-26T08:05:00.000Z', failure: 'unreachable' } as const;
+    const pause = () =>
+      applyModelSourcesEvent({
+        using: 'backup',
+        sources: [
+          { id: 'main', name: '事件里的名称不用', paused },
+          { id: 'gone', name: '手里没有', paused },
+        ],
+      });
+    const fetched: ((res: unknown) => void)[] = [];
+    bindApi(
+      fakeApi({
+        settings: () => new Promise((ok) => fetched.push(ok as (res: unknown) => void)),
+        modelSources: fake.api.modelSources,
+      }).api,
+    );
+    const response = {
+      items: [],
+      startup: [],
+      tools: [],
+      services: [],
+      modelSources: structuredClone(TWO),
+    };
+
+    const loading = loadSettings();
+    pause();
+    fetched[0]!(response);
+    await loading;
+    expect(stored().sources).toEqual([{ ...TWO.sources[0], paused }, TWO.sources[1]]);
+
+    void patchSource('main', { sessionHeader: true });
+    await tick();
+    pause();
+    sourceCalls[0]!.ok({ modelSources: TWO });
+    await tick();
+    expect(stored().sources[0]!.paused).toEqual(paused);
+    expect(fetched).toHaveLength(2);
   });
 
   it('没有变化、连不上核心服务时不发', async () => {

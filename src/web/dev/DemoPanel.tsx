@@ -165,6 +165,14 @@ export function DemoPanel() {
               <button className="dbtn" type="button" data-act="retry" title="失败一次后成功">
                 重试一次后成功
               </button>
+              <button
+                className="dbtn"
+                type="button"
+                data-act="switch-source"
+                title="重试两次后改用备用，第一个来源暂停 5 分钟"
+              >
+                换来源后成功
+              </button>
               <button className="dbtn" type="button" data-act="two">
                 两个群同时在回复
               </button>

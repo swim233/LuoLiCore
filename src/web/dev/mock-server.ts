@@ -40,6 +40,7 @@ import type {
   PromptItem,
   PromptsResponse,
   SettingValue,
+  ModelSourcesStatus,
   SettingsEvent,
   SettingsKeptDeleteResponse,
   SettingsPatchResponse,
@@ -87,6 +88,7 @@ interface MockHooks {
   task(row: TaskRow): void;
   removed(id: string): void;
   settings(ev: SettingsEvent): void;
+  modelSources(ev: ModelSourcesStatus): void;
   prompts(item: PromptItem): void;
   memory(ev: MemoryEvent): void;
   mergeStart(ev: MemoryMergeStartEvent): void;
@@ -940,6 +942,12 @@ class MockServer implements Api {
   readonly modelSources = this.settingsMock.sourcesApi((ev) =>
     this.fire(() => this.hooks!.settings(ev)),
   );
+  /** 演示：第一个模型来源连不上、暂停一阵；返回换来源的那一句（只有一个来源时没有） */
+  pauseFirstSource() {
+    return this.settingsMock.models.pauseFirst((ev) =>
+      this.fire(() => this.hooks!.modelSources(ev)),
+    );
+  }
   probeSettings(req: SettingsProbeRequest): Promise<SettingsProbeResponse> {
     return this.settingsMock.probe(req);
   }

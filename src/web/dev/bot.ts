@@ -43,6 +43,8 @@ export interface Script {
   errorStatus?: number;
   /** 输出到第几个字时流中断，重新生成一次（流中途重试） */
   restreamAt?: number;
+  /** 第一个模型来源重试两次仍连不上，改用第二个接着回复 */
+  switchSource?: boolean;
   /** 任务到点触发的回复：是哪几个任务（开始时带给「此刻」） */
   tasks?: LiveTask[];
   /** 「自行决定」的回复（监听的或定时的）里洛璃回了标记：说完以后什么都没发出，不写进历史（结束事件带 discarded） */
@@ -269,6 +271,17 @@ async function replyFlow(convId: string, script: Script, merged = false) {
       statusCode: script.retry,
     });
     await run.sleep(1800);
+    attempts++;
+  }
+  if (script.switchSource) {
+    for (const attempt of [1, 2]) {
+      await run.sleep(900);
+      mockLive.retry(convId, { phase: 'request', attempt, maxRetries: 2 });
+      attempts++;
+    }
+    await run.sleep(1800);
+    const switched = server.pauseFirstSource();
+    if (switched) mockLive.switchSource(convId, switched);
     attempts++;
   }
   const steps = script.steps ?? [{ think: script.think, tools: script.tool ? [script.tool] : [] }];

@@ -188,6 +188,9 @@ export const ACTIONS: Record<string, () => void> = {
   retry() {
     if (needOnline()) runScript(nextScript('retry'));
   },
+  'switch-source'() {
+    if (needOnline()) runScript({ ...nextScript('trigger'), switchSource: true }, 'c-book');
+  },
   two() {
     if (!needOnline()) return;
     runScript(nextScript('trigger'), 'c-book');

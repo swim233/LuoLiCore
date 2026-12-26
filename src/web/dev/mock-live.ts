@@ -308,10 +308,20 @@ class MockLive {
     this.setState(r, 'retry');
     this.emit({ type: 'retry', ...this.progress(r), retry: r.retry }, at);
   }
+  /** 换了模型来源：下一次请求发给另一家 */
+  switchSource(convId: string, text: string) {
+    const r = this.need(convId)!;
+    const at = Date.now();
+    const switched = { text, at: iso(at), part: r.parts.length };
+    (r.switches ??= []).push(switched);
+    this.setState(r, 'thinking');
+    this.emit({ type: 'switch', ...this.progress(r), switch: { ...switched } }, at);
+  }
   /** 流中途出错重新生成：这一步已有的内容作废，parts 只留前 keep 段 */
   resetStep(convId: string, keep: number) {
     const r = this.need(convId)!;
     r.parts.splice(keep);
+    for (const switched of r.switches ?? []) switched.part = Math.min(switched.part, keep);
     this.setState(r, 'thinking');
     this.emit({ type: 'reset', ...this.progress(r), step: this.step(convId), keep });
   }

@@ -15,7 +15,7 @@ import { ApiError, settingProblems } from './api';
 import type { ModelSourcesApi } from './api';
 import { draftValue, rejectionOf } from './draft-rules';
 import { isDown } from './link';
-import { loadSettings, setModelSources, settings, sourcesSeq } from './settings';
+import { loadSettings, pausesSeq, setModelSources, settings, sourcesSeq } from './settings';
 import type { Problem } from './settings-rules';
 import {
   DRAFT_FIELDS,
@@ -175,13 +175,15 @@ const sourcesApi = () => boundApi().modelSources;
 let chain: Promise<unknown> = Promise.resolve();
 
 /**
- * 改来源的请求排着一个个发。回复里是整份样子：发出以后没有别的地方换过就用它；换过（事件先到了）时分不出谁新，重新取一次
+ * 改来源的请求排着一个个发。回复里是整份样子：发出以后没有别的地方换过就用它；换过（事件先到了，暂停状态变了也算）时
+ * 分不出谁新，重新取一次
  */
 function run<R extends ModelSourcesResponse>(call: (api: ModelSourcesApi) => Promise<R>) {
   const task = chain.then(async () => {
     const seen = sourcesSeq();
+    const seenPauses = pausesSeq();
     const res = await call(sourcesApi());
-    if (sourcesSeq() === seen) setModelSources(res.modelSources);
+    if (sourcesSeq() === seen && pausesSeq() === seenPauses) setModelSources(res.modelSources);
     else await loadSettings();
     return res;
   });

@@ -3,7 +3,7 @@ import { applyAvatarEvent, loadAvatars } from '../model/avatars';
 import { applyHello } from '../model/live-feed';
 import { applyMemoryEvent, applyMergeEnd, applyMergeStart, resyncMemories } from '../model/memory';
 import { applyPromptEvent, loadPrompts } from '../model/prompts';
-import { applySettingsEvent, loadSettings } from '../model/settings';
+import { applyModelSourcesEvent, applySettingsEvent, loadSettings } from '../model/settings';
 import { setLink } from '../model/link';
 import { status } from '../model/status';
 import {
@@ -44,6 +44,7 @@ export const mockSource: DataSource & { resync(): void } = {
       worker: putWorker,
       removed: applyRemoved,
       settings: applySettingsEvent,
+      modelSources: applyModelSourcesEvent,
       prompts: applyPromptEvent,
       memory: (ev) => applyMemoryEvent(ev.conversationId, ev.count, ev.shared),
       mergeStart: applyMergeStart,

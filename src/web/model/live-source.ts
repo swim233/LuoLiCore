@@ -9,7 +9,7 @@ import { setLink } from './link';
 import { applySharingEvent, resyncSharing } from './memory-sharing';
 import { applyMemoryEvent, applyMergeEnd, applyMergeStart, resyncMemories } from './memory';
 import { applyPromptEvent, loadPrompts } from './prompts';
-import { applySettingsEvent, loadSettings } from './settings';
+import { applyModelSourcesEvent, applySettingsEvent, loadSettings } from './settings';
 import type { DataSource } from './source';
 import {
   applyMessage,
@@ -40,6 +40,7 @@ import type {
   MemoryMergeEndEvent,
   MemoryMergeStartEvent,
   MessageEvent,
+  ModelSourcesStatus,
   PromptItem,
   ServerEvents,
   ServiceStatus,
@@ -53,7 +54,7 @@ import type {
    - 连上 SSE（GET /api/events）；每次收到 hello（第一次连上、断线重连）就重新取会话列表、今天的汇总和任务（hello 里没有它们）：第一次整批放进去并发 data:reset，
      断线重连后合并（已经取到的消息和阅读位置留着，补取断线期间的新消息，见 sync.ts 的 applyResync）；
    - 之后的 conversation、message、today、task 事件增量放进 db，发部件在听的总线事件；
-   - 设置、提示词另外取：每次收到 hello 取一次 GET /api/settings、GET /api/prompts（取不到只影响设置的分组，不算连不上，见 settings.ts、prompts.ts），settings 事件整份换掉各项，prompts 事件按 id 换掉一个提示词；
+   - 设置、提示词另外取：每次收到 hello 取一次 GET /api/settings、GET /api/prompts（取不到只影响设置的分组，不算连不上，见 settings.ts、prompts.ts），settings 事件整份换掉各项，model-sources 事件换掉各来源的暂停状态，prompts 事件按 id 换掉一个提示词；
    - 头像（avatars.ts）：每次收到 hello 取一次 GET /api/avatars（取不到不影响别的），avatar 事件改那一份；会话的头像在会话那一行里；
    - 看图层（viewer.ts）：image-description 事件换掉开着的看图层里那张图的描述；
    - 记忆（ADR-0019）：会话行里的 memories 是条数，SSE 的 memory 事件只改条数；列表在弹出框开着时才取（memory.ts），收到 hello 时开着的重新取；
@@ -147,6 +148,7 @@ export const liveSource: DataSource = {
       on(source, 'task', (row: TaskRow) => applyTask(row));
       on(source, 'worker', (row: WorkerRow) => putWorker(row));
       on(source, 'settings', (ev: SettingsEvent) => applySettingsEvent(ev));
+      on(source, 'model-sources', (ev: ModelSourcesStatus) => applyModelSourcesEvent(ev));
       on(source, 'prompts', (item: PromptItem) => applyPromptEvent(item));
       on(source, 'memory', (ev: MemoryEvent) =>
         applyMemoryEvent(ev.conversationId, ev.count, ev.shared),

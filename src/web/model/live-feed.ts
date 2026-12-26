@@ -125,6 +125,14 @@ function handle(ev: LiveEvent) {
         at: ms(ev.retry.at),
       });
       break;
+    case 'switch':
+      bus.emit('reply:switch', {
+        convId,
+        replyId,
+        text: ev.switch.text,
+        at: ms(ev.switch.at),
+      });
+      break;
     case 'reset':
       bus.emit('reply:reset', { convId, replyId, keep: ev.keep });
       break;
@@ -238,6 +246,42 @@ function replayPart(r: LiveReply, part: LivePart, index: number) {
   }
 }
 
+/** 现场里的各段，连同重试、换模型来源的几行。换来源的照 part 插在第几段前面（等于段数时在末尾）。
+    现场里只有最近一次重试：它不晚于哪一次换来源，就画在那一行上面，不能落到下面去。同一毫秒也算在前面：
+    说到一半断开时几行一起到，记的是同一毫秒，而前一家的重试总在换来源之前 */
+function replayBody(r: LiveReply) {
+  const convId = r.conversationId;
+  const replyId = r.replyId ?? '';
+  let retry = r.retry;
+  const replayRetry = () => {
+    if (!retry) return;
+    bus.emit('reply:retry', {
+      convId,
+      replyId,
+      attempt: retry.attempt,
+      max: retry.maxRetries,
+      status: retry.statusCode,
+      phase: retry.phase,
+      at: ms(retry.at),
+    });
+    retry = undefined;
+  };
+  const switches = [...(r.switches ?? [])];
+  const replaySwitches = (index: number) => {
+    while (switches.length && switches[0]!.part <= index) {
+      const { text, at } = switches.shift()!;
+      if (retry && ms(retry.at) <= ms(at)) replayRetry();
+      bus.emit('reply:switch', { convId, replyId, text, at: ms(at) });
+    }
+  };
+  r.parts.forEach((p, i) => {
+    replaySwitches(i);
+    replayPart(r, p, i);
+  });
+  replaySwitches(r.parts.length);
+  replayRetry();
+}
+
 /** 按现场重建「此刻」和状态：进行中的回复已有的文字、思考、工具都放回去，之后接着收增量 */
 function applySnapshot(live: Hello['live']) {
   lastSeq = live.seq;
@@ -258,17 +302,7 @@ function applySnapshot(live: Hello['live']) {
           tasks: r.tasks,
           replay: true,
         });
-      r.parts.forEach((p, i) => replayPart(r, p, i));
-      if (r.retry)
-        bus.emit('reply:retry', {
-          convId,
-          replyId: r.replyId ?? '',
-          attempt: r.retry.attempt,
-          max: r.retry.maxRetries,
-          status: r.retry.statusCode,
-          phase: r.retry.phase,
-          at: ms(r.retry.at),
-        });
+      replayBody(r);
       if (r.again) bus.emit('reply:queued', { convId, queuedFrom: r.queuedFrom });
       bus.emit('reply:state', {
         convId,
