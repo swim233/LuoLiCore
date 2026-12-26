@@ -79,7 +79,16 @@ function entriesOf(convId: string, unreadSeq: number | null): Entry[] {
       key: EMPTY_KEY,
       node: <Empty title="尚无消息">{EMPTY_OTHER}</Empty>,
     });
-  if (status.conv.has(convId)) out.push({ key: 'typing', node: <TypingView side="end" /> });
+  // 和消息一样套一层 .lm：气泡在纵向的 flex 里才能靠右
+  if (status.conv.has(convId))
+    out.push({
+      key: 'typing',
+      node: (
+        <div className="lm">
+          <TypingView side="end" />
+        </div>
+      ),
+    });
   return out;
 }
 
