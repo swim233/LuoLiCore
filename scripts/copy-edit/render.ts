@@ -35,12 +35,12 @@ function templateText(t: string, rawBreaks: boolean): string {
   return rawBreaks ? safe.split('\n').map(escapeHidden).join('\n') : escapeHidden(safe);
 }
 
-/** JSX 一句里的一段字：换行和注释照原来的留着，折行交给 prettier */
-function jsxText(old: string, comments: readonly string[], t: string): string {
+/** JSX 一句里的一段字：换行和注释照原来的留着，折行交给 prettier。mark：没有字时写 {''} */
+function jsxText(old: string, comments: readonly string[], t: string, mark: boolean): string {
   const head = /^\s*\n\s*/.exec(old)?.[0] ?? '';
   const tail = /\s*\n\s*$/.exec(old.slice(head.length))?.[0] ?? '';
   const note = comments.map((c) => (t.startsWith(' ') ? c : `${c}\n`)).join('');
-  if (t === '') return head + note + tail;
+  if (t === '') return head + note + (mark ? "{''}" : '') + tail;
   if (!plainInJsx(t)) return `${head}${note}{${quoted(t)}}${tail}`;
   // 首尾的空格挨着换行会被 JSX 折掉，那一头就不留换行
   return (t.startsWith(' ') && !note ? '' : head) + note + t + (t.endsWith(' ') ? '' : tail);
@@ -78,10 +78,12 @@ export function render(p: Parsed, edits: Edits): string {
     const texts = gapTexts(parts);
     const vars = parts.flatMap((x) => (typeof x === 'string' ? [] : [s.vars[x.v]!]));
     const rawBreaks = s.kind === 'template' && s.gaps.some((g) => source(g).includes('\n'));
+    // JSX 的一句里一个字都不剩了：在原来头一段有字的那里留一个 {''}，它才仍是一个位
+    const mark = texts.every((t) => t === '') ? s.gaps.find((g) => g.text !== '') : undefined;
     const gap = (old: Gap, t: string): string => {
       if (old.text === t) return source(old);
       if (s.kind === 'template') return templateText(t, rawBreaks);
-      if (s.kind === 'jsx') return jsxText(source(old), old.comments, t);
+      if (s.kind === 'jsx') return jsxText(source(old), old.comments, t, old === mark);
       if (s.kind === 'attr') return attrText(t);
       const tick = source(old).startsWith('`');
       return tick ? `\`${templateText(t, source(old).includes('\n'))}\`` : quoted(t);
@@ -130,7 +132,8 @@ export async function build(base: Parsed, edits: Edits, path: string): Promise<B
 
 const REFUSED = '写回后的代码与预期不符，未保存。';
 
-/** 用户交来的一句：合并挨着的字、去掉空的字，检查变量正好各出现一次；labels 是各个变量在输入框里的写法 */
+/** 用户交来的一句：合并挨着的字、去掉空的字，检查变量正好各出现一次；labels 是各个变量在输入框里的写法。
+    没有变量、只有空白的算空的，回 [] */
 export function checkParts(input: unknown, labels: readonly string[]): Part[] {
   const parts: Part[] = [];
   const seen = labels.map(() => 0);
@@ -147,13 +150,11 @@ export function checkParts(input: unknown, labels: readonly string[]): Part[] {
     seen[v]++;
     parts.push({ v });
   }
-  if (!parts.some((p) => typeof p === 'string' && p.trim() !== ''))
-    throw new Invalid('新文不能为空');
   const lost = seen.indexOf(0);
   if (lost >= 0) throw new Invalid(`缺少变量 ${labels[lost]}`);
   const twice = seen.findIndex((n) => n > 1);
   if (twice >= 0) throw new Invalid(`变量 ${labels[twice]} 重复`);
-  return parts;
+  return parts.some((p) => typeof p === 'object' || p.trim() !== '') ? parts : [];
 }
 
 const NBSP = '\u00a0';

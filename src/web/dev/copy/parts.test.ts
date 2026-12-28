@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Part } from './api';
-import { problems, spaceHints, toParts, toText } from './parts';
+import { isEmpty, problems, spaceHints, toParts, toText } from './parts';
 
 const v = (i: number): Part => ({ v: i });
 
@@ -39,17 +39,22 @@ describe('输入框的字和 Part[] 互相换', () => {
     expect(toParts('{n}{n.x}', ['{n}', '{n.x}'])).toEqual([v(0), v(1)]);
   });
 
-  it('没有字、只有空白、只剩变量的都是空的', () => {
-    expect(problems(toParts('', []), [])).toEqual(['新文不能为空']);
-    expect(problems(toParts(' \n　', []), [])).toEqual(['新文不能为空']);
-    expect(problems(toParts(' {n} ', ['{n}']), ['{n}'])).toEqual(['新文不能为空']);
-    expect(problems(toParts('', ['{n}']), ['{n}'])).toEqual(['缺少变量 {n}', '新文不能为空']);
+  it('空的、只剩变量的都能存；没有字、只有空白的是空的，只剩变量的不是', () => {
+    for (const text of ['', ' \n　']) {
+      expect(problems(toParts(text, []), [])).toEqual([]);
+      expect(isEmpty(toParts(text, []))).toBe(true);
+    }
+    expect(problems(toParts(' {n} ', ['{n}']), ['{n}'])).toEqual([]);
+    expect(isEmpty(toParts('{n}', ['{n}']))).toBe(false);
+    expect(problems(toParts('', ['{n}']), ['{n}'])).toEqual(['缺少变量 {n}']);
   });
 
-  it('原文首尾的空格丢了会提示', () => {
+  it('原文首尾的空格丢了会提示；新文是空的不提示，只剩变量的照旧', () => {
     expect(spaceHints([' 条'], ['条'])).toEqual(['原文以空格开头，新文没有。']);
     expect(spaceHints(['共 '], ['共'])).toEqual(['原文以空格结尾，新文没有。']);
     expect(spaceHints([v(0), ' 条'], [v(0), '条'])).toEqual([]);
     expect(spaceHints([' 条 '], [' 个 '])).toEqual([]);
+    expect(spaceHints([' 条 '], [])).toEqual([]);
+    expect(spaceHints(['共 ', v(0), ' '], [v(0)])).toEqual(['原文以空格结尾，新文没有。']);
   });
 });

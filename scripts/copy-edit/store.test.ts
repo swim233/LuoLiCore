@@ -118,6 +118,55 @@ describe('保存和撤销', () => {
     expect(read(A)).toBe(code);
   });
 
+  it('存成空的、只剩变量的：仍在列表里，重开以后也在，能再改；乱序撤销、全部撤销都准', async () => {
+    const pages = 'export const p = (n: number) => [`第 ${n} 页`, `余 ${n} 页`];\n';
+    put(B, pages);
+    const store = new Store(root);
+    await save(store, '第 ', [v(0)]);
+    await save(store, '余 ', [v(0)]);
+    await save(store, '甲句', []);
+    await save(store, '丙句', [' ']);
+    await save(store, '标题', []);
+    await save(store, '共 ', [v(1), v(0)]);
+    await save(store, '有未读', []);
+    expect(read(A)).toBe(
+      [
+        "export const list = ['', '乙句', ''];",
+        'export const P = ({ n, unread }: { n: number; unread: boolean }) => (',
+        '  <p title="">',
+        "    {''}",
+        "    {unread ? '' : '都读了'}",
+        '    {n}',
+        '  </p>',
+        ');',
+        '',
+      ].join('\n'),
+    );
+    const again = new Store(root);
+    expect(await again.state()).toEqual(await store.state());
+    expect((await look(again)).changes).toEqual([
+      '第 {n} 页 → {n}',
+      '余 {n} 页 → {n}',
+      '甲句 → ',
+      '丙句 → ',
+      '标题 → ',
+      '共 {n} 条，{变量 1} → {变量 1}{n}',
+      '有未读 → ',
+    ]);
+    const { entries, changes } = await again.state();
+    const bare = entries.filter((e) => !e.parts.some((p) => typeof p === 'string'));
+    expect(bare.map((e) => e.same)).toEqual([0, 0, 0, 0, 0, 0, 0]);
+
+    const [first, third] = bare.filter((e) => e.file === A);
+    expect(third!.original).toEqual(['丙句']);
+    await again.save(first!.id, first!.rev, first!.parts, ['甲新']);
+    for (const of of ['共 ', '丙句', '标题'])
+      await again.undo(changes.find((c) => c.original[0] === of)!.key);
+    expect(read(A)).toBe(CODE_A.replace('甲句', '甲新').replace('有未读', ''));
+    expect(await again.undoAll()).toEqual([]);
+    expect([read(A), read(B)]).toEqual([CODE_A, pages]);
+  });
+
   it('全部撤销时底稿原样写回，不重新排版', async () => {
     const messy = "export const a   = '甲句' ;\n";
     put(A, messy);
@@ -257,6 +306,25 @@ describe('文件被别的东西改过', () => {
       '丙句 → 丙新（已并入）（没有位）',
     ]);
     await expect(store.undo(failed[0]!)).rejects.toThrow(Conflict);
+  });
+
+  it('存成空的、只剩变量的并入以后认不出是哪一句：不撤，仍列在改动里', async () => {
+    const store = new Store(root);
+    await save(store, '甲句', []);
+    await save(store, '共 ', [v(0), v(1)]);
+    const theirs = `${read(A)}// 尾\n`;
+    put(A, theirs);
+    const changes = [
+      '甲句 → （已并入）（没有位）',
+      '共 {n} 条，{变量 1} → {n}{变量 1}（已并入）（没有位）',
+    ];
+    for (const s of [store, new Store(root)]) {
+      expect((await look(s)).changes).toEqual(changes);
+      const { key } = (await s.state()).changes[0]!;
+      await expect(s.undo(key)).rejects.toThrow(Conflict);
+      expect(await s.undoAll()).toHaveLength(2);
+    }
+    expect(read(A)).toBe(theirs);
   });
 
   it('已并入的一处没有了，剩下一句字一样的不是它：不撤', async () => {

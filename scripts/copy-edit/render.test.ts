@@ -43,8 +43,9 @@ describe('找出每一句', () => {
     ).toEqual([['第一行 第二行 ', 0, '\u00a0尾 <']]);
   });
 
-  it('全是变量、没有字的元素不是一句；属性写不写花括号是同一种', () => {
+  it('全是变量、没有字的元素不是一句，写着空的字面量的才是；属性写不写花括号是同一种', () => {
     expect(read('const a = <p title={"甲"}>\n  {x}\n  <b />\n</p>;')).toEqual([['甲']]);
+    expect(read("const a = <p>{''}<b>{x}{''}</b><i>{x}</i><u></u></p>;")).toEqual([[0, 1, 2], [0]]);
   });
 
   it('类型里的字面量、import 的路径、带标签的模板不算', () => {
@@ -102,6 +103,40 @@ describe('写回', () => {
     );
   });
 
+  /** 挨着的两个花括号，prettier 各折一行 */
+  const two = (a: string, b: string) => `const a = (\n  <p>\n    ${a}\n    ${b}\n  </p>\n);`;
+  it.each<[string, string, Part[], string]>([
+    ['字符串', "const a = '甲';", [], "const a = '';"],
+    ['不带变量的模板', 'const a = `甲`;', [], 'const a = ``;'],
+    ['属性', 'const a = <p title="甲" />;', [], 'const a = <p title="" />;'],
+    ['属性里的花括号', "const a = <p title={'甲'} />;", [], 'const a = <p title="" />;'],
+    ['JSX 的一句', 'const a = <p>甲</p>;', [], "const a = <p>{''}</p>;"],
+    ['模板，只剩变量', 'const a = `共 ${n} 条`;', [v(0)], 'const a = `${n}`;'],
+    ['JSX 的一句，只剩变量', 'const a = <p>共 {n} 条</p>;', [v(0)], two("{''}", '{n}')],
+    ['原来只有后面有字', 'const a = <p>{n} 条</p>;', [v(0)], two('{n}', "{''}")],
+    ['还有别的字的不加', 'const a = <p>共 {n} 条</p>;', [v(0), ' 条'], 'const a = <p>{n} 条</p>;'],
+    ['只剩变量和空格', 'const a = <p>共 {n} 条</p>;', [' ', v(0)], 'const a = <p> {n}</p>;'],
+  ])('改成空的、只剩变量：%s', async (_, code, parts, want) => {
+    expect(await write(code, { 0: parts })).toBe(`${want}\n`);
+  });
+
+  it('改成空的 JSX：注释留着，里外两层一起改也各是一句，别的位还是原来的编号', async () => {
+    const code = [
+      'const a = (',
+      '  <p>',
+      '    {/* 注 */}',
+      '    甲',
+      '    <b>乙</b>',
+      '    <i title="丙">丁</i>',
+      '  </p>',
+      ');',
+      '',
+    ].join('\n');
+    const now = await write(code, { 0: [v(0), v(1)], 1: [], 3: [] });
+    expect(now).toBe(code.replace(/甲|乙|丁/g, "{''}"));
+    expect(read(now)).toEqual([[0, 1], [], ['丙'], []]);
+  });
+
   it('模板里的换行：原来直接换行的照样直接换行，否则写成 \\n', async () => {
     expect(await write('const a = `甲\n${n}`;', { 0: ['乙\n丙', v(0)] })).toContain('乙\n丙');
     expect(await write('const a = `甲${n}`;', { 0: ['乙\n丙', v(0)] })).toContain('乙\\n丙');
@@ -132,9 +167,16 @@ describe('检查交来的字', () => {
     expect(checkParts(['甲', '', '乙', v(0), ''], ['{n}'])).toEqual(['甲乙', v(0)]);
   });
 
+  it('没有变量的可以是空的，只有空白的算空的；有变量的可以只剩变量，空白照留', () => {
+    for (const input of [[], [''], [' \n', '\u00a0\u3000']])
+      expect(checkParts(input, [])).toEqual([]);
+    expect(checkParts([v(1), v(0)], ['{n}', '{m}'])).toEqual([v(1), v(0)]);
+    expect(checkParts([' ', v(0), ' '], ['{n}'])).toEqual([' ', v(0), ' ']);
+  });
+
   it.each<[string, unknown]>([
-    ['新文不能为空', []],
-    ['新文不能为空', [' ', v(0), v(1)]],
+    ['缺少变量 {n}', []],
+    ['缺少变量 {n}', [' ']],
     ['缺少变量 {m}', ['甲', v(0)]],
     ['变量 {n} 重复', ['甲', v(0), v(0), v(1)]],
     ['请求内容无效', ['甲', v(0), v(1), v(2)]],

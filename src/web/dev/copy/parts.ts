@@ -49,14 +49,15 @@ export function varCounts(parts: readonly Part[], count: number): number[] {
 }
 
 /** 新的字不能保存的原因（给用户看的话，和服务端查的一样）；空数组就是能保存 */
-export function problems(parts: readonly Part[], labels: readonly string[]): string[] {
-  const out = varCounts(parts, labels.length).flatMap((n, v) => {
+export const problems = (parts: readonly Part[], labels: readonly string[]): string[] =>
+  varCounts(parts, labels.length).flatMap((n, v) => {
     if (n === 1) return [];
     return [n === 0 ? `缺少变量 ${labels[v]}` : `变量 ${labels[v]} 重复`];
   });
-  if (!parts.some((p) => typeof p === 'string' && p.trim() !== '')) out.push('新文不能为空');
-  return out;
-}
+
+/** 整句是空的：没有变量，也没有字（只有空白的算没有，服务端照空的存） */
+export const isEmpty = (parts: readonly Part[]): boolean =>
+  parts.every((p) => typeof p === 'string' && p.trim() === '');
 
 /** 两句是不是「文字相同」：字加变量在哪，不看变量叫什么，和服务端数 same 的比法一样 */
 export const textKey = (parts: readonly Part[]) =>
@@ -69,8 +70,9 @@ export const longestText = (parts: readonly Part[]) =>
     return t.length > best.length ? t : best;
   }, '');
 
-/** 原文首尾有空格、新文丢了的提示（能照样保存） */
+/** 原文首尾有空格、新文丢了的提示（能照样保存）；整句都空了就不提 */
 export function spaceHints(original: readonly Part[], next: readonly Part[]): string[] {
+  if (isEmpty(next)) return [];
   const startsSpaced = (p: readonly Part[]) => {
     const first = normalize(p)[0];
     return typeof first === 'string' && /^\s/.test(first);

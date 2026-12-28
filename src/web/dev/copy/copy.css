@@ -151,6 +151,10 @@ body {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
+/* 存成空的一句：画划掉的原文，不然这一行是空白的 */
+.cp-emptied {
+  color: var(--ll-fg-3);
+}
 .cp-meta {
   display: flex;
   align-items: center;

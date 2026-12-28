@@ -73,6 +73,10 @@ const savedOf = (f: FileState): Saved => ({
   hash: f.hash,
 });
 
+/** 有没有字：空的、只剩变量的没有 */
+const hasText = (parts: readonly Part[]) =>
+  parts.some((p) => typeof p === 'string' && p.trim() !== '');
+
 /** 列出来、没锁住的 */
 const canEdit = (p: Parsed, words: ReadonlySet<string>): Slot[] =>
   p.slots.filter((s) => isListed(s) && !isLocked(s, words));
@@ -463,7 +467,7 @@ export class Store {
         });
       });
     }
-    for (const e of out) e.same = count.get(textKey(e.parts))! - 1;
+    for (const e of out) if (hasText(e.parts)) e.same = count.get(textKey(e.parts))! - 1;
     return out;
   }
 

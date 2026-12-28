@@ -2,13 +2,25 @@ import { useLayoutEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { Button, Code, Dot, Tag } from '@luoli/ui/controls';
 import { Textarea } from '@luoli/ui/forms';
-import { longestText, problems, spaceHints, textKey, toParts, toText, varCounts } from './parts';
+import {
+  isEmpty,
+  longestText,
+  problems,
+  spaceHints,
+  textKey,
+  toParts,
+  toText,
+  varCounts,
+} from './parts';
 import { originalLabels } from './rows';
 import type { Draft, Row } from './rows';
 import { Sentence } from './Sentence';
 import { LOST, discard, edit, save, setFilter, undo } from './store';
 
 /* 下面的一块：选中的那一句 */
+
+const EMPTY =
+  '新文为空，此处不显示文字。原有的位置和间距可能保留；用作控件名称的，读屏软件将无法读出。';
 
 function Section({ name, children }: { name: string; children: ReactNode }) {
   return (
@@ -116,6 +128,8 @@ export function Detail({
               {lost ? LOST : note}
             </p>
           )}
+          {/* 带变量的整句清空了存不了，上面已经说缺哪个变量 */}
+          {isEmpty(next) && wrong.length === 0 && <p className="cp-warn">{EMPTY}</p>}
           {draft &&
             spaceHints(row.original, next).map((t) => (
               <p key={t} className="cp-warn">

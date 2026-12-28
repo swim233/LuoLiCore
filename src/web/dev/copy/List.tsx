@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Empty, RowButton, Tag } from '@luoli/ui/controls';
 import { Sentence } from './Sentence';
+import { originalLabels } from './rows';
 import type { Row } from './rows';
 import { select } from './store';
 
@@ -76,7 +77,13 @@ export function List({
                   onClick={() => select(row.key)}
                   title={
                     <span className="cp-clamp">
-                      <Sentence parts={row.parts} labels={row.labels} />
+                      {row.parts.length > 0 ? (
+                        <Sentence parts={row.parts} labels={row.labels} />
+                      ) : (
+                        <del className="cp-emptied">
+                          <Sentence parts={row.original} labels={originalLabels(row)} />
+                        </del>
+                      )}
                     </span>
                   }
                   sub={

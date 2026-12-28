@@ -70,6 +70,12 @@ describe('列表里列哪几行', () => {
     expect(shown.map((r) => r.key)).toEqual(['a.tsx#0', 'a.tsx#1']);
   });
 
+  it('存成空的一句，搜原文搜得到', () => {
+    const rows = buildRows(state([{ ...file('甲句')[0]!, parts: [] }, ...file('乙句')]), {});
+    const shown = filterRows(rows, { query: '甲', area: '', only: 'all', exact: null });
+    expect(shown.map((r) => r.original)).toEqual([['甲句']]);
+  });
+
   it('「已修改」里也有没保存的，找不回位置的草稿排在最前', () => {
     const [a, b] = file('甲', '乙');
     const rows = buildRows(state([a!, b!]), {

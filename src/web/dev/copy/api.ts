@@ -15,7 +15,7 @@ export interface Entry {
   line: number;
   /** 范围的 id，见 State.areas */
   area: string;
-  /** 现在的字 */
+  /** 现在的字；存成空的是 [] */
   parts: Part[];
   /** 没改过时的字 */
   original: Part[];
@@ -25,6 +25,7 @@ export interface Entry {
   context: string;
   /** 锁住的原因；没有就是能改 */
   locked?: string;
+  /** 另有几处文字相同；没有字的（空的、只剩变量的）一律是 0 */
   same: number;
   service: string[];
   tests: { file: string; line: number }[];

@@ -154,14 +154,17 @@ export function parse(file: string, text: string): Parsed {
     n.templateSpans.forEach((s) => visit(s.expression));
   };
 
-  /** 一个元素里的内容：至少有一段字才是一个位 */
+  /** 一个元素里的内容：至少有一段字，或者写着 {''}，才是一个位。改空了的一句写成 {''}，
+      它还得算一个位，不然后面的编号就错开了 */
   const children = (n: ts.JsxElement | ts.JsxFragment) => {
     const gaps: Gap[] = [];
     const vars: Var[] = [];
     const inner: ts.Node[] = [];
     let gap: Gap = { start: n.children.pos, end: 0, text: '', comments: [] };
+    let found = false;
     for (const c of n.children) {
       const lit = soleLiteral(c, sf);
+      if (lit) found = true;
       if (ts.isJsxText(c)) gap.text += jsxText(text.slice(c.pos, c.end));
       else if (lit) gap.text += lit.text;
       else if (ts.isJsxExpression(c) && !c.expression)
@@ -174,7 +177,7 @@ export function parse(file: string, text: string): Parsed {
       }
     }
     gaps.push({ ...gap, end: n.children.end });
-    if (gaps.some((g) => g.text !== ''))
+    if (found || gaps.some((g) => g.text !== ''))
       add('jsx', n, { start: n.children.pos, end: n.children.end }, gaps, vars);
     inner.forEach(visit);
   };
