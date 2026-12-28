@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import type { Readable, Writable } from 'node:stream';
+import type { Duplex, Readable, Writable } from 'node:stream';
 import { accessSync, constants, lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { FetchError } from '@luoli/plugin-api';
@@ -53,7 +53,8 @@ export type Sandbox = (obscuraArgs: readonly string[]) => Launch;
  * 起一个进程：程序和参数。给了 network 时，这个进程（沙箱）自己没有网络，起好以后由另一个程序（helper，正式的是
  * slirp4netns）给它接上，再放它往下走。约定的文件描述符：
  * - 沙箱：3 号写出一段 JSON，带 child-pid（bwrap 的 --info-fd 3）；4 号读到一个字节才往下走（--block-fd 4）；
- *   给了 data 时 5 号读 data（--ro-bind-data 5 …）
+ *   5 号读 data（--ro-bind-data 5 …），读完关上。3 号写在前、5 号读在后，中间沙箱配好自己的回环网卡：关上 5 号
+ *   就是「回环配好了」，这时才起 helper（为什么要等，见 runProcess 里起 helper 的地方）
  * - helper：3 号在网络准备好时写一个字节（slirp4netns 的 --ready-fd 3）；4 号被关上时退出（--exit-fd 4，
  *   核心服务被 kill -9 时它也跟着退出）
  * 给了 seccomp 时（和 network 无关），这个进程从 6 号读到它（bwrap 的 --seccomp 6）
@@ -64,7 +65,8 @@ export type Launch = {
   /** 编好的 seccomp 规则（见 seccomp.ts），从 6 号文件描述符给 */
   seccomp?: Uint8Array;
   network?: {
-    data?: string;
+    /** 沙箱从 5 号读的内容（正式的是 /etc/resolv.conf 的） */
+    data: string;
     /** 给沙箱接网络的程序；childPid 是沙箱里第一个进程在核心服务这边的 pid */
     helper: (childPid: number) => { file: string; args: string[] };
   };
@@ -220,8 +222,8 @@ function parseOutput(stdout: Buffer): RenderedPage | undefined {
 }
 
 /**
- * 进程的结果：退出了（带标准输出）、到了时限被杀、输出超过上限被杀、起不来、沙箱的网络没接上（helper 起不来、
- * 没准备好就退出、到时限还没准备好）
+ * 进程的结果：退出了（带标准输出）、到了时限被杀、输出超过上限被杀、起不来、沙箱的网络没接上（沙箱报了 child-pid、
+ * 还没放行的时候，它自己退出了，helper 起不来、没准备好就退出，或者到了时限）
  */
 export type RunResult =
   | { kind: 'exited'; code: number | null; stdout: Buffer }
@@ -255,22 +257,20 @@ export function runProcess(
     const { network, seccomp } = command;
     const stdio: Array<'ignore' | 'pipe'> = ['ignore', 'pipe', 'ignore'];
     if (network || seccomp) {
-      stdio.push(
-        network ? 'pipe' : 'ignore',
-        network ? 'pipe' : 'ignore',
-        network?.data !== undefined ? 'pipe' : 'ignore',
-      );
+      const forNetwork = network ? 'pipe' : 'ignore';
+      stdio.push(forNetwork, forNetwork, forNetwork);
     }
     if (seccomp) stdio.push('pipe');
     const child = spawn(command.file, command.args, { stdio, detached: true });
-    // 沙箱写 child-pid 的、等放行的、读 data 的（没有 network 时都没有）、读 seccomp 规则的
+    // 沙箱写 child-pid 的、等放行的、读 data 的（没有 network 时都没有）、读 seccomp 规则的。读 data 的两头都能收发：
+    // 沙箱那一头关上时，这一头读到尽头
     const info = child.stdio[3] as Readable | null | undefined;
     const block = child.stdio[4] as Writable | null | undefined;
-    const data = (child.stdio as unknown[])[5] as Writable | null | undefined;
+    const data = (child.stdio as unknown[])[5] as Duplex | null | undefined;
     const filter = (child.stdio as unknown[])[6] as Writable | null | undefined;
     let helper: ChildProcess | undefined;
     let helperClosed = false;
-    // starting：等沙箱报 child-pid；network：等 helper 接好网络；running：沙箱放行以后
+    // starting：等沙箱报 child-pid；network：等沙箱配好回环网卡、helper 接好网络；running：沙箱放行以后
     let phase: 'starting' | 'network' | 'running' = network ? 'starting' : 'running';
     const chunks: Buffer[] = [];
     let size = 0;
@@ -312,6 +312,7 @@ export function runProcess(
       void stopHelper().then(() => {
         if (killed === 'aborted') finish(aborted(signal));
         else if (killed) finish({ kind: killed });
+        else if (phase === 'network') finish({ kind: 'network-failed' });
         else finish({ kind: 'exited', code, stdout: Buffer.concat(chunks) });
       });
     };
@@ -347,19 +348,33 @@ export function runProcess(
     child.on('close', (code) => settle(code));
 
     if (!network) return;
-    if (data) data.end(network.data);
     let text = '';
+    let childPid: number | undefined;
+    let loopbackReady = false;
     info!.on('data', (chunk: Buffer) => {
       if (phase !== 'starting' || killed) return;
       text += chunk.toString('utf8');
-      const pid = childPidOf(text);
-      if (pid === undefined) return;
+      childPid = childPidOf(text);
+      if (childPid === undefined) return;
       phase = 'network';
-      startHelper(pid);
+      startHelper();
     });
+    data!.on('end', () => {
+      loopbackReady = true;
+      startHelper();
+    });
+    data!.resume();
+    data!.end(network.data);
 
-    const startHelper = (pid: number) => {
-      const { file, args } = network.helper(pid);
+    /**
+     * 起 helper：拿到 child-pid、沙箱也读完并关上 5 号才起，两件事谁先到都行，各叫一次，后到的那次起。
+     * 不等 5 号的话，两边会抢着给沙箱的回环网卡配 127.0.0.1：bwrap 报了 child-pid 才去配；slirp4netns 一进来就打开这张
+     * 网卡，内核随即自动配上。slirp4netns 抢先时，bwrap 看到地址已经有了就出错退出，沙箱起不来。bwrap 配完网卡没有
+     * 别的信号，但它配完才布置文件，读 5 号是其中一步，读完马上关上，所以关上就说明已经配好
+     */
+    const startHelper = () => {
+      if (childPid === undefined || !loopbackReady || killed) return;
+      const { file, args } = network.helper(childPid);
       const started = spawn(file, args, {
         stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'],
         detached: true,

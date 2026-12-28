@@ -1,4 +1,12 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
@@ -20,6 +28,9 @@ import { seccompProgram } from './seccomp.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'luoli-render-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const fake = join(dir, 'fake-obscura.mjs');
 writeFileSync(
@@ -33,6 +44,7 @@ const [mode, log, ...args] = argv;
 const record = (entry) => appendFileSync(log, JSON.stringify(entry) + '\\n');
 // 不理会 SIGTERM，一直不退出
 const hang = () => { process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); };
+const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 /** 读一个文件描述符直到读到 n 个字节或读完；没有这个描述符时是空的 */
 const readFd = (fd, limit = 1 << 20) => {
   const out = [];
@@ -41,7 +53,7 @@ const readFd = (fd, limit = 1 << 20) => {
   for (;;) {
     let n;
     try { n = readSync(fd, buffer); } catch (error) {
-      if (error.code === 'EAGAIN') { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10); continue; }
+      if (error.code === 'EAGAIN') { sleep(10); continue; }
       return Buffer.concat(out).toString('utf8');
     }
     if (n === 0) break;
@@ -58,7 +70,8 @@ const obscura = (mode, args) => {
   const wait = args[args.indexOf('--wait-until') + 1];
   const page = (u) => JSON.stringify({ url: u, title: '渲染的标题', html: '<html><body><p>渲染出来的内容</p></body></html>', truncated: false });
   switch (mode) {
-    case 'ok': process.stdout.write(page(url) + '\\n'); break;
+    case 'ok':
+    case 'read-first': process.stdout.write(page(url) + '\\n'); break;
     case 'idle-then-ok':
       if (wait === 'networkidle0') process.exit(1);
       process.stdout.write(page(url));
@@ -91,13 +104,44 @@ const obscura = (mode, args) => {
 if (role === 'obscura') obscura(mode, args);
 if (role === 'sandbox') {
   if (mode === 'die-early') process.exit(3);
-  const data = readFd(5);
-  writeSync(3, JSON.stringify({ 'child-pid': process.pid, 'net-namespace': 1 }, null, 4) + '\\n');
-  closeSync(3);
-  const released = readFd(4, 1);
-  record({ pid: process.pid, role: 'sandbox', data, released });
-  if (released !== '1') process.exit(9);
-  obscura(mode, args);
+  const report = () => {
+    writeSync(3, JSON.stringify({ 'child-pid': process.pid, 'net-namespace': 1 }, null, 4) + '\\n');
+    closeSync(3);
+  };
+  // 读完 5 号，记一行，再关上
+  const readData = () => {
+    record({ pid: process.pid, role: 'sandbox', data: readFd(5) });
+    closeSync(5);
+  };
+  if (mode === 'never-report') {
+    record({ pid: process.pid, role: 'sandbox' });
+    hang();
+  } else if (mode === 'die-unread') {
+    report();
+    record({ pid: process.pid, role: 'sandbox' });
+    process.exit(4);
+  } else if (mode === 'never-close') {
+    report();
+    // 读完了不关：被杀掉时 5 号才关上，那时不能再去起接网络的程序。没读就被杀的话，那一头收到的是出错，不是读到尽头，试不出来
+    readFd(5);
+    record({ pid: process.pid, role: 'sandbox' });
+    hang();
+  } else {
+    if (mode === 'read-first') {
+      readData();
+      report();
+    } else {
+      // 照 bwrap 的样子：先报 child-pid，过一会儿（这时在配回环网卡）才读 5 号
+      report();
+      sleep(50);
+      readData();
+    }
+    if (mode === 'die-read') process.exit(5);
+    const released = readFd(4, 1);
+    record({ pid: process.pid, role: 'sandbox', released });
+    if (released !== '1') process.exit(9);
+    obscura(mode, args);
+  }
 }
 if (role === 'helper') {
   record({ pid: process.pid, role: 'helper', target: args[0] });
@@ -128,19 +172,30 @@ function fakeSandbox(mode: string): { sandbox: Sandbox; log: string } {
     log,
   };
 }
-/** 照 Launch 的约定接网络的运行方式：假的沙箱（之后扮 obscura）加假的接网络的程序 */
-function networkSandbox(mode: string, helperMode: string): { sandbox: Sandbox; log: string } {
+/**
+ * 照 Launch 的约定接网络的运行方式：假的沙箱（之后扮 obscura）加假的接网络的程序。helperStarts 是每次起接网络的程序时，
+ * 沙箱读完 5 号了没有
+ */
+function networkSandbox(
+  mode: string,
+  helperMode: string,
+): { sandbox: Sandbox; log: string; helperStarts: boolean[] } {
   const log = newLog();
+  const helperStarts: boolean[] = [];
   return {
+    helperStarts,
     sandbox: (args) => ({
       file: process.execPath,
       args: [fake, 'sandbox', mode, log, ...args],
       network: {
         data: 'nameserver 10.0.2.3\n',
-        helper: (pid) => ({
-          file: process.execPath,
-          args: [fake, 'helper', helperMode, log, String(pid)],
-        }),
+        helper: (pid) => {
+          helperStarts.push(entries(log).some((entry) => entry.data !== undefined));
+          return {
+            file: process.execPath,
+            args: [fake, 'helper', helperMode, log, String(pid)],
+          };
+        },
       },
     }),
     log,
@@ -180,6 +235,35 @@ async function gone(pids: number[]): Promise<boolean> {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   return pids.every((pid) => !alive(pid));
+}
+
+/** 还在跑的假程序（照命令行里的日志文件认）：起来了、还没来得及记下自己的也算 */
+const running = (log: string) =>
+  readdirSync('/proc').filter((pid) => {
+    if (!/^\d+$/.test(pid)) return false;
+    try {
+      return readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes(log);
+    } catch {
+      return false;
+    }
+  });
+
+const realTimeout = setTimeout;
+/** 照真的时间等到日志里有了 role 那一行，最多 10 秒。中止、到时限都等走到了那一步再来：定死几百毫秒的话，机器忙时还没走到 */
+async function recorded(log: string, role: Entry['role']): Promise<void> {
+  for (let i = 0; i < 1000 && !entries(log).some((entry) => entry.role === role); i++) {
+    await new Promise((resolve) => realTimeout(resolve, 10));
+  }
+}
+/** 从这里起，时限的计时器是假的，用 expireAt 让它到 */
+const fakeTimeouts = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+/** 走到 role 那一步，让 ms 毫秒的时限到，换回真的计时器 */
+async function expireAt(log: string, role: Entry['role'], ms: number): Promise<void> {
+  await recorded(log, role);
+  // 沙箱先报 child-pid、后记的这一行：这里看到了那一行，child-pid 可能还没收到，再让出一轮
+  await new Promise((resolve) => setImmediate(resolve));
+  vi.advanceTimersByTime(ms);
+  vi.useRealTimers();
 }
 
 const signal = () => new AbortController().signal;
@@ -357,21 +441,48 @@ describe('渲染一个网址', () => {
 });
 
 describe('接网络（照 Launch 的约定：假的沙箱加假的接网络的程序）', () => {
-  it('沙箱报 child-pid，接网络的程序拿到这个 pid、准备好以后才放行；沙箱收到 data；结束以后接网络的程序也没了', async () => {
-    const { sandbox, log } = networkSandbox('ok', 'ok');
-    const outcome = await createRenderer({ sandbox }).render(url, signal());
-    expect(outcome).toMatchObject({ ok: true, page: { url, title: '渲染的标题' } });
-    const list = entries(log);
-    const box = list.find((entry) => entry.role === 'sandbox')!;
-    const helper = list.find((entry) => entry.role === 'helper')!;
-    expect(box).toMatchObject({ data: 'nameserver 10.0.2.3\n', released: '1' });
-    expect(helper.target).toBe(String(box.pid));
-    // 放行以后才跑 obscura
-    expect(list.findIndex((entry) => entry.role === 'obscura')).toBeGreaterThan(
-      list.findIndex((entry) => entry.role === 'helper'),
-    );
-    expect(await gone([box.pid, helper.pid])).toBe(true);
-  });
+  it.each([
+    ['先报 child-pid、再关上 5 号', 'ok'],
+    ['先关上 5 号、再报 child-pid', 'read-first'],
+  ])(
+    '沙箱%s：两样都有了才起接网络的程序，只起一次；它拿到这个 pid、准备好以后才放行；沙箱收到 data；结束以后接网络的程序也没了',
+    async (_name, mode) => {
+      const { sandbox, log, helperStarts } = networkSandbox(mode, 'ok');
+      const outcome = await createRenderer({ sandbox }).render(url, signal());
+      expect(outcome).toMatchObject({ ok: true, page: { url, title: '渲染的标题' } });
+      expect(helperStarts).toEqual([true]);
+      const list = entries(log);
+      const [box, released] = list.filter((entry) => entry.role === 'sandbox');
+      const helper = list.find((entry) => entry.role === 'helper')!;
+      expect(box!.data).toBe('nameserver 10.0.2.3\n');
+      expect(released!.released).toBe('1');
+      expect(helper.target).toBe(String(box!.pid));
+      // 放行以后才跑 obscura
+      expect(list.findIndex((entry) => entry.role === 'obscura')).toBeGreaterThan(
+        list.findIndex((entry) => entry.role === 'helper'),
+      );
+      expect(await gone([box!.pid, helper.pid])).toBe(true);
+    },
+  );
+
+  // 沙箱死了，5 号也就关上了，可能先看到它关上：这时拿去起接网络的程序的 pid 已经没了
+  it.each([
+    ['没读 5 号', 'die-unread'],
+    ['读完 5 号', 'die-read'],
+  ])(
+    '沙箱报了 child-pid 以后，%s就退出：算网络没接上，不等到时限，不留下进程',
+    async (_name, mode) => {
+      const { sandbox, log } = networkSandbox(mode, 'hang');
+      const result = await runProcess(sandbox([]), {
+        signal: signal(),
+        // 等到时限的话，这条用例先超时
+        timeoutMs: 60_000,
+        maxOutputBytes: 1000,
+      });
+      expect(result).toEqual({ kind: 'network-failed' });
+      expect(running(log)).toEqual([]);
+    },
+  );
 
   it('接网络的程序没准备好就退出：不放行，算不可用，不再换等法', async () => {
     const { sandbox, log } = networkSandbox('ok', 'fail');
@@ -389,7 +500,7 @@ describe('接网络（照 Launch 的约定：假的沙箱加假的接网络的�
     const sandbox: Sandbox = (args) => ({
       file: process.execPath,
       args: [fake, 'sandbox', 'ok', log, ...args],
-      network: { helper: () => ({ file: join(dir, 'no-such-helper'), args: [] }) },
+      network: { data: 'x', helper: () => ({ file: join(dir, 'no-such-helper'), args: [] }) },
     });
     expect(await createRenderer({ sandbox }).render(url, signal())).toMatchObject({
       ok: false,
@@ -399,10 +510,12 @@ describe('接网络（照 Launch 的约定：假的沙箱加假的接网络的�
 
   it('到时限还没接好网络：两个都杀掉，算不可用', async () => {
     const { sandbox, log } = networkSandbox('ok', 'hang');
-    const outcome = await createRenderer({ sandbox, timeoutMs: 1000 }).render(url, signal());
-    expect(outcome).toMatchObject({ ok: false, failure: 'unavailable' });
+    fakeTimeouts();
+    const rendering = createRenderer({ sandbox, timeoutMs: 1000 }).render(url, signal());
+    await expireAt(log, 'helper', 1000);
+    expect(await rendering).toMatchObject({ ok: false, failure: 'unavailable' });
     const helper = entries(log).find((entry) => entry.role === 'helper')!;
-    // 沙箱还在等放行，没记下自己（它的 pid 就是接网络的程序拿到的那个）
+    // 接网络的程序拿到的那个 pid 就是沙箱
     expect(await gone([helper.pid, Number(helper.target)])).toBe(true);
   });
 
@@ -421,13 +534,20 @@ describe('接网络（照 Launch 的约定：假的沙箱加假的接网络的�
   ])('运行中%s：沙箱（连同它起的子进程）和接网络的程序都杀掉', async (_name, how) => {
     const { sandbox, log } = networkSandbox('hang-family', 'ok');
     const controller = new AbortController();
-    if (how === 'aborted') setTimeout(() => controller.abort(), 500);
-    const result = await createRenderer({ sandbox, timeoutMs: how === 'timeout' ? 1500 : 25_000 })
+    if (how === 'timeout') fakeTimeouts();
+    const rendering = createRenderer({ sandbox, timeoutMs: how === 'timeout' ? 1500 : 25_000 })
       .render(url, controller.signal)
       .then(
         (outcome) => outcome,
         (error: unknown) => error,
       );
+    // 孙进程起来以后才算运行中
+    if (how === 'timeout') await expireAt(log, 'grandchild', 1500);
+    else {
+      await recorded(log, 'grandchild');
+      controller.abort();
+    }
+    const result = await rendering;
     if (how === 'timeout') expect(result).toMatchObject({ ok: false, failure: 'timeout' });
     else expect(result).toMatchObject({ kind: 'aborted' });
     const pids = entries(log).map((entry) => entry.pid);
@@ -454,10 +574,13 @@ describe('启动时查程序', () => {
   /** helperMode 给了时照约定接网络（接网络的程序是假的） */
   const check = (path: string, mode: string, versionTimeoutMs?: number, helperMode?: string) => {
     const seen: Programs[] = [];
-    const { sandbox, log } = helperMode ? networkSandbox(mode, helperMode) : fakeSandbox(mode);
+    const { sandbox, log, helperStarts } = helperMode
+      ? networkSandbox(mode, helperMode)
+      : { ...fakeSandbox(mode), helperStarts: [] };
     return {
       seen,
       log,
+      helperStarts,
       result: checkRenderer({
         path,
         signal: signal(),
@@ -472,23 +595,15 @@ describe('启动时查程序', () => {
     };
   };
 
-  afterEach(() => {
-    vi.useRealTimers();
-  });
   /**
    * 照约定接网络地查一次，走到 role 那一步（日志里有了它那一行）才到时限：时限管着整条路，照真的时间走的话，
    * 机器忙时前面几步就先到了
    */
   const checkTimingOutAt = async (role: Entry['role'], mode: string, helperMode: string) => {
-    const realTimeout = setTimeout;
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const { result, log } = check(all(), mode, 300, helperMode);
-    for (let i = 0; i < 1000 && !entries(log).some((entry) => entry.role === role); i++) {
-      await new Promise((resolve) => realTimeout(resolve, 10));
-    }
-    vi.advanceTimersByTime(300);
-    vi.useRealTimers();
-    return { result, log };
+    fakeTimeouts();
+    const { result, log, helperStarts } = check(all(), mode, 300, helperMode);
+    await expireAt(log, role, 300);
+    return { result, log, helperStarts };
   };
 
   it('都找到、整条路跑通、--version 的第一行是 obscura 加版本：可用，带版本那一行；运行 obscura 用的是解开链接以后的路径', async () => {
@@ -531,6 +646,13 @@ describe('启动时查程序', () => {
     expect(await gone([helper.pid, Number(helper.target)])).toBe(true);
   });
 
+  it('沙箱报了 child-pid、一直不关上 5 号：到时限也是无法联网；没有起过接网络的程序，沙箱杀掉', async () => {
+    const { result, log, helperStarts } = await checkTimingOutAt('sandbox', 'never-close', 'ok');
+    expect(await result).toEqual({ ok: false, reason: 'cannot-network' });
+    expect(helperStarts).toEqual([]);
+    expect(running(log)).toEqual([]);
+  });
+
   it.each([
     ['输出不对', 'version-bad', false],
     ['超时', 'version-hang', true],
@@ -542,10 +664,20 @@ describe('启动时查程序', () => {
     expect(await gone(entries(log).map((entry) => entry.pid))).toBe(true);
   });
 
-  it('沙箱起不来（没报 child-pid 就退出）：无法在 bwrap 中运行 obscura', async () => {
-    const { result } = check(all(), 'die-early', undefined, 'ok');
-    expect(await result).toEqual({ ok: false, reason: 'cannot-run' });
-  });
+  it.each([
+    ['没报 child-pid 就退出', 'die-early', false],
+    ['一直没报 child-pid，到了时限', 'never-report', true],
+  ])(
+    '沙箱起不来（%s）：无法在 bwrap 中运行 obscura，没有起过接网络的程序',
+    async (_name, mode, timesOut) => {
+      const { result, log, helperStarts } = timesOut
+        ? await checkTimingOutAt('sandbox', mode, 'ok')
+        : check(all(), mode, undefined, 'ok');
+      expect(await result).toEqual({ ok: false, reason: 'cannot-run' });
+      expect(helperStarts).toEqual([]);
+      expect(running(log)).toEqual([]);
+    },
+  );
 });
 
 describe('插件安装时查一次浏览器渲染（ADR-0030）', () => {
