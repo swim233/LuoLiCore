@@ -1383,13 +1383,30 @@ describe('随机操作', () => {
     return done;
   }
 
-  it('合并、撤销、换 owner、新建会话和各种改动混着来，每一步都和照规矩另写的一份相同；固定种子', async () => {
+  // 一个种子一条用例：一共要算近 3 秒，放在一条里，机器忙时会超过一条用例的时限
+  const seeds = Array.from({ length: 15 }, (_, index) => index + 1);
+  const runs = new Map<number, ReturnType<typeof run>>();
+  /** 每个种子只跑一次，最后数各种操作时接着用 */
+  const runOnce = (seed: number) => {
+    const started = runs.get(seed) ?? run(seed, 200);
+    runs.set(seed, started);
+    return started;
+  };
+
+  it.each(seeds)(
+    '合并、撤销、换 owner、新建会话和各种改动混着来，每一步都和照规矩另写的一份相同；种子 %i',
+    async (seed) => {
+      await runOnce(seed);
+    },
+  );
+
+  it('这些种子合起来，各种情况都真的走到了', async () => {
     const total: Record<string, number> = {};
-    for (let seed = 1; seed <= 15; seed++) {
-      const done = await run(seed, 200);
-      for (const [name, count] of Object.entries(done)) total[name] = (total[name] ?? 0) + count;
+    for (const seed of seeds) {
+      for (const [name, count] of Object.entries(await runOnce(seed))) {
+        total[name] = (total[name] ?? 0) + count;
+      }
     }
-    // 各种情况都真的走到了
     for (const name of [
       '撤销删除',
       '恢复留底',

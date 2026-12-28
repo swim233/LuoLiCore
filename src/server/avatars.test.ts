@@ -8,7 +8,6 @@ import {
   jpegBytes,
   openPanel,
   recordingLogger,
-  sleep,
   testService,
   waitUntil,
   type StreamPart,
@@ -351,8 +350,9 @@ describe('头像（Telegram，经核心服务）', () => {
 
     api.push({ chat: group, from: alice, text: 'nori 你好' });
     await waitUntil(() => api.delivered.some((item) => item.text === '好的'), 5000);
+    // 回复发出和开始下载头像没有先后，分别等到
+    await waitUntil(() => api.downloads.includes(`files/${photo}`), 5000);
     expect(await avatars()).toEqual({});
-    expect(api.downloads).toContain(`files/${photo}`);
 
     release();
     await waitUntil(async () => (await avatars())[String(alice.id)] !== undefined, 5000);
@@ -451,14 +451,15 @@ async function apiSetup() {
   const panel = await openPanel(service.request, (cleanup) => cleanups.push(cleanup));
   let taken = 1;
 
-  /** 头像都取完、事件都推完以后，又收到的事件（取走） */
+  /** 头像都取完、事件都推完以后，又收到的事件（取走）。事件照先后到：最后另推一个 mark，它到了，前面的就都到了 */
   const events = async (): Promise<Received[]> => {
     await service.avatars.settled();
     await service.relay.settled();
-    await sleep(20);
+    service.events.broadcast('mark' as 'avatar', {} as never);
+    await waitUntil(() => panel.received.slice(taken).some(({ event }) => event === 'mark'));
     const received = panel.received.slice(taken) as Received[];
     taken += received.length;
-    return received;
+    return received.slice(0, -1);
   };
   const json = async <T>(path: string) => (await service.request(path)).json() as Promise<T>;
   const rows = async () =>

@@ -37,6 +37,8 @@ import {
   textParts,
   toolCall,
   unauthorized,
+  walkTo,
+  walkUntil,
   type CallOptions,
   type StreamPart,
 } from './test-kit.js';
@@ -304,7 +306,7 @@ describe('一次调用', () => {
 });
 
 describe('整理记忆的 2 分钟每家一份', () => {
-  /** 压缩，时间一秒一秒走，做完为止；每家各有几次请求时记下过了多久 */
+  /** 开始压缩，从这里起计时器是假的；reach 走到每家各收到这么几次请求 */
   async function compacting(sources: [Source, ...Source[]]) {
     const { conversation, store, entries, ask } = open(sources, {
       timeouts: { firstChunkMs: 600_000, chunkMs: 600_000 },
@@ -313,22 +315,10 @@ describe('整理记忆的 2 分钟每家一份', () => {
     });
     await ask();
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: Date.now() });
-    const from = Date.now();
-    let done = false;
-    const compacted = conversation.compact({ by: alice }).finally(() => (done = true));
-    const seen: Array<[requests: number[], seconds: number]> = [];
-    while (!done && Date.now() - from < 600_000) {
-      const now = requests(...sources);
-      if (seen.at(-1)?.[0].join() !== now.join()) {
-        seen.push([now, Math.round((Date.now() - from) / 1000)]);
-      }
-      await vi.advanceTimersByTimeAsync(1000);
-      // 等着重试用的不是假的计时器
-      await new Promise((resolve) => setImmediate(resolve));
-    }
-    expect((await compacted).result).toBe('compacted');
-    const [, curate] = await store.calls();
-    return { seen, curate, entries };
+    const compacted = conversation.compact({ by: alice });
+    const reach = (...counts: number[]) =>
+      walkUntil(() => requests(...sources).join() === counts.join());
+    return { compacted, reach, store, entries };
   }
 
   it('第一家到时换下一家，重新算；下一家也到时才失败，摘要照常', async () => {
@@ -343,14 +333,32 @@ describe('整理记忆的 2 分钟每家一份', () => {
           init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason as Error)),
         ),
     });
+    const hung: AbortSignal[] = [];
     const hangs = ({ abortSignal }: CallOptions): Reply => {
+      hung.push(abortSignal!);
       const init = { method: 'POST', body: '{}', signal: abortSignal ?? null };
       recorder.fetch('http://mock.test', init).catch(() => {});
       return 'hang';
     };
     const a = source('a', answer('好'), hangs, answer('摘要'));
     const b = source('b', hangs);
-    const { seen, curate, entries } = await compacting([a, b]);
+    const { compacted, reach, store, entries } = await compacting([a, b]);
+    const stopped = () => hung.map(({ aborted }) => aborted);
+
+    await reach(2, 0);
+    await vi.advanceTimersByTimeAsync(119_000);
+    expect(stopped()).toEqual([false]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(stopped()[0]).toBe(true);
+
+    await reach(2, 1);
+    await vi.advanceTimersByTimeAsync(119_000);
+    expect(stopped()).toEqual([true, false]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(stopped()).toEqual([true, true]);
+
+    expect((await walkTo(compacted)).result).toBe('compacted');
+    expect(requests(a, b)).toEqual([3, 1]);
     await recorder.flush();
     expect(recorded).toMatchObject([
       {
@@ -363,14 +371,7 @@ describe('整理记忆的 2 分钟每家一份', () => {
       },
     ]);
 
-    const [, , switched, summarized] = seen;
-    expect(switched![0]).toEqual([2, 1]);
-    expect(switched![1]).toBeGreaterThanOrEqual(119);
-    // 机器忙时要多走几秒；比两家合用一份（到不了 120）、再加一份（240）都差得远
-    expect(switched![1]).toBeLessThan(180);
-    expect(summarized![0]).toEqual([3, 1]);
-    expect(summarized![1] - switched![1]).toBeGreaterThanOrEqual(119);
-    expect(summarized![1] - switched![1]).toBeLessThan(180);
+    const [, curate] = await store.calls();
     expect(curate).toMatchObject({ purpose: 'curate', outcome: 'failed', model: 'model-b' });
     expect(logsOf(entries, 'model.switch').map(({ fields }) => fields.failure)).toEqual([
       'timeout',
@@ -390,7 +391,17 @@ describe('整理记忆的 2 分钟每家一份', () => {
     });
     const a = source('a', answer('好'), busy, answer('摘要'));
     const b = source('b', answer('整理好了'));
-    const { curate } = await compacting([a, b]);
+    const { compacted, reach, store } = await compacting([a, b]);
+
+    // 等着重试用的不是假的计时器，这一等（59 秒）在测试里等不完
+    await reach(2, 0);
+    await vi.advanceTimersByTimeAsync(119_000);
+    expect(requests(a, b)).toEqual([2, 0]);
+    await vi.advanceTimersByTimeAsync(1000);
+    await reach(2, 1);
+
+    expect((await walkTo(compacted)).result).toBe('compacted');
+    const [, curate] = await store.calls();
     expect(curate).toMatchObject({ purpose: 'curate', outcome: 'completed', model: 'model-b' });
   });
 });

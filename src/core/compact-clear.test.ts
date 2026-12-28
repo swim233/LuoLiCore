@@ -21,7 +21,16 @@ import {
   clearedSection,
   wholeSegmentScope,
 } from './test-prompts.js';
-import { readAll, sleep, until, advance, unauthorized, promptOf, logsOf } from './test-kit.js';
+import {
+  readAll,
+  sleep,
+  until,
+  advance,
+  unauthorized,
+  promptOf,
+  logsOf,
+  walkTo,
+} from './test-kit.js';
 import { PromptFileError } from './prompt-files.js';
 import { createMemoryStore } from './storage/memory.js';
 import {
@@ -288,18 +297,23 @@ describe('手动压缩', () => {
       '等第一段输出超时',
       { text: '摘要', gate: never },
       { outcome: 'failed', error: 'TimeoutError' },
-      '等待模型输出超时：0.05 秒内没有收到第一段输出',
+      '等待模型输出超时：50 秒内没有收到第一段输出',
     ],
   ] as const)(
     '%s：抛出错误，段不变，模型调用表照现有规则记一行',
     async (_name, turn, row, message) => {
-      const { conversation, store, round } = setup({
+      const { conversation, model, store, round } = setup({
         turns: ['答1', turn],
-        timeouts: { firstChunkMs: 50 },
+        timeouts: { firstChunkMs: 50_000 },
       });
       await round('第1句');
+      // 从这里起计时器也是假的，只有摘要请求停住的时候才走得到 50 秒
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: Date.now() });
 
-      const error = await rejection(conversation.compact({ by: bob }));
+      const error = await walkTo(
+        rejection(conversation.compact({ by: bob })),
+        () => row.outcome === 'failed' && model.doStreamCalls.length === 2,
+      );
 
       expect(error).toBeInstanceOf(Error);
       if (message) expect((error as Error).message).toBe(message);
@@ -528,10 +542,14 @@ describe('手动操作与回复的先后', () => {
       const manualGate = gated();
       const base = createMemoryStore({ title: '读书会' });
       // 清空写新段时停一下，好在这时写进一条消息（归入清空的段）
+      let clearing = false;
       const store: ConversationStore = {
         ...base,
         addSegment: async (segment) => {
-          if (segment.startReason === 'clear') await manualGate.gate;
+          if (segment.startReason === 'clear') {
+            clearing = true;
+            await manualGate.gate;
+          }
           return base.addSegment(segment);
         },
       };
@@ -558,8 +576,7 @@ describe('手动操作与回复的先后', () => {
           : conversation.clear({ by: bob });
       const replying = readAll(conversation.reply());
       // 手动操作已经定好新段的起点（压缩发出了摘要请求、清空正在写新段）
-      if (operation === 'compact') await until(() => model.doStreamCalls.length === 4);
-      else await sleep(50);
+      await until(() => (operation === 'compact' ? model.doStreamCalls.length === 4 : clearing));
       await conversation.append({ author: alice, text: '第3句' });
       manualGate.release();
       await manual;
@@ -1275,14 +1292,15 @@ describe('清空', () => {
   it('日志不含对话正文与执行人的名字', async () => {
     const { conversation, entries, round } = setup({ turns: ['答1', '摘要', '答2'] });
     await round('早上好');
-    await conversation.compact({ by: bob });
+    // 名字用中文：日志里有随机的回复 id（16 位字母和数字），碰巧含有 Bob 的机会约万分之一
+    await conversation.compact({ by: { ...bob, name: '小波' } });
     await round('还在吗');
-    await conversation.clear({ by: carol });
+    await conversation.clear({ by: { ...carol, name: '小卡' } });
 
     const serialized = JSON.stringify(entries);
     expect(serialized).not.toContain('早上好');
-    expect(serialized).not.toContain('Bob');
-    expect(serialized).not.toContain('Carol');
+    expect(serialized).not.toContain('小波');
+    expect(serialized).not.toContain('小卡');
   });
 });
 

@@ -35,6 +35,7 @@ import {
   finish,
   textParts,
   httpError,
+  until,
   type StreamPart,
 } from './test-kit.js';
 
@@ -108,15 +109,6 @@ function scripted(script: Array<Reply | ((call: Call) => Reply)> = [], fallback 
 /** 让出去等别的异步走完（假时钟只换了 setTimeout，setImmediate 照常） */
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-/** 一轮轮让出去，直到 check 成立；数的是轮数，不是毫秒（假时钟换了 setTimeout，按毫秒等不了） */
-async function untilRounds(check: () => boolean | Promise<boolean>, rounds = 2000): Promise<void> {
-  for (let i = 0; i < rounds; i++) {
-    if (await check()) return;
-    await tick();
-  }
-  throw new Error('等待超时');
-}
-
 // ---- 看请求 ----
 
 /** 一个部件里的图：照数据算出编号，写成「«原图 #…»」 */
@@ -182,6 +174,12 @@ function setup({
   });
   const captioner: Captioner = createCaptioner({ storage, fileStore, prompts, settings, logger });
   cleanups.push(() => captioner.close());
+  const waits = vi.spyOn(captioner, 'wait').mock.calls;
+  /**
+   * 等到回复开始等描述：等的定时器这时设好了，才能拨假时钟、放行写描述的模型。模型收到写描述的请求不算，它常常比回复
+   * 走到这里早
+   */
+  const waiting = () => until(() => waits.length > 0);
 
   async function conversation({
     reply = scripted(),
@@ -246,7 +244,17 @@ function setup({
 
   const captionOf = async (url: string) => (await storage.imageCaptions([contentHashOf(url)!]))[0];
   const logs = (msg: string) => logsOf(entries, msg);
-  return { storage, fileStore, captioner, switches, conversation, picture, captionOf, logs };
+  return {
+    storage,
+    fileStore,
+    captioner,
+    switches,
+    conversation,
+    picture,
+    captionOf,
+    logs,
+    waiting,
+  };
 }
 
 /** 一次回复：触发的是 message（不给时没有触发的消息） */
@@ -623,7 +631,7 @@ describe('拼请求之前等描述', () => {
     await conversation.append({ author: alice, files: [photo], createdAt: at(1) });
     const asking = await conversation.append({ author: bob, text: '嗯', createdAt: at(2) });
     const done = round(conversation, asking);
-    await untilRounds(() => captionModel.doStreamCalls.length === 1);
+    await t.waiting();
     for (let i = 0; i < 20; i++) await tick();
     expect(reply.doStreamCalls).toHaveLength(0);
 
@@ -654,13 +662,11 @@ describe('拼请求之前等描述', () => {
     const photo = png(1);
     await conversation.append({ author: alice, files: [photo], createdAt: at(1) });
     const asking = await conversation.append({ author: bob, text: '嗯', createdAt: at(2) });
-    let ended = false;
-    const done = round(conversation, asking).then(() => (ended = true));
-    await untilRounds(() => captionModel.doStreamCalls.length === 1);
+    const done = round(conversation, asking);
+    await t.waiting();
     await vi.advanceTimersByTimeAsync(29_999);
     expect(reply.doStreamCalls).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1);
-    await untilRounds(() => ended);
     await done;
     expect(usersOf(reply.doStreamCalls[0]!).map(bodyOf)[0]).toBe(
       `«标签»|«原图 ${refOf(photo.data)}»|</message>`,
@@ -672,7 +678,7 @@ describe('拼请求之前等描述', () => {
     });
 
     writing.open();
-    await untilRounds(() => t.logs('caption.end').length === 1);
+    await until(() => t.logs('caption.end').length === 1);
     const next = await conversation.append({ author: bob, text: '再看', createdAt: at(3) });
     await round(conversation, next);
     expect(usersOf(reply.doStreamCalls[1]!).map(bodyOf)[0]).toBe(
@@ -695,7 +701,7 @@ describe('拼请求之前等描述', () => {
     const asking = await conversation.append({ author: bob, text: '嗯', createdAt: at(2) });
     const controller = new AbortController();
     const done = round(conversation, asking, { abortSignal: controller.signal });
-    await untilRounds(() => captionModel.doStreamCalls.length === 1);
+    await t.waiting();
     controller.abort();
     const chunks = await done;
     expect(chunks.map((chunk) => chunk.type)).toEqual(['start', 'abort']);
@@ -735,14 +741,14 @@ describe('拼请求之前等描述', () => {
     await conversation.append({ author: alice, files: [unqueued], createdAt: at(1) });
     t.switches.enabled = true;
     expect(await t.captioner.backfill({ conversationId: other.id, store: other.store })).toBe(5);
-    await untilRounds(() => captionModel.doStreamCalls.length === 2);
+    await until(() => captionModel.doStreamCalls.length === 2);
     const queued = png(2);
     await conversation.append({ author: alice, files: [queued], createdAt: at(2) });
 
     const asking = await conversation.append({ author: bob, text: '嗯', createdAt: at(3) });
     const done = round(conversation, asking);
     const url = await t.fileStore.save(unqueued);
-    await untilRounds(async () => (await t.captioner.lookup([url])).get(url)?.queued === true);
+    await until(async () => (await t.captioner.lookup([url])).get(url)?.queued === true);
     first.open();
     await done;
 
@@ -782,7 +788,7 @@ describe('拼请求之前等描述', () => {
       createdAt: at(2),
     });
     // 记下消息时放进去的那张（失败过 2 次的）先写完，再看回复时补放的
-    await untilRounds(() => t.logs('caption.end').length === 1);
+    await until(() => t.logs('caption.end').length === 1);
     const asking = await conversation.append({ author: bob, text: '嗯', createdAt: at(3) });
     await round(conversation, asking);
 
@@ -812,7 +818,7 @@ describe('这一次从头到尾同一份', () => {
       execute: async () => {
         // 第一步之后、第二步之前写好
         writing.open();
-        await untilRounds(() => t.logs('caption.end').length === 1);
+        await until(() => t.logs('caption.end').length === 1);
         return '查到了';
       },
     });
@@ -824,11 +830,9 @@ describe('这一次从头到尾同一份', () => {
     const photo = png(1);
     await conversation.append({ author: alice, files: [photo], createdAt: at(1) });
     const asking = await conversation.append({ author: bob, text: '查查', createdAt: at(2) });
-    let ended = false;
-    const done = round(conversation, asking).then(() => (ended = true));
-    await untilRounds(() => captionModel.doStreamCalls.length === 1);
+    const done = round(conversation, asking);
+    await t.waiting();
     await vi.advanceTimersByTimeAsync(30_000);
-    await untilRounds(() => ended);
     await done;
 
     expect(reply.doStreamCalls).toHaveLength(2);
@@ -1407,13 +1411,11 @@ describe('被回复的旧图', () => {
         createdAt: at(2),
       });
     }
-    let ended = false;
-    const done = round(conversation).then(() => (ended = true));
-    await untilRounds(() => hanging.doStreamCalls.length === 2);
+    const done = round(conversation);
+    await t.waiting();
     await vi.advanceTimersByTimeAsync(29_999);
     expect(reply.doStreamCalls).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1);
-    await untilRounds(() => ended);
     await done;
     expect(usersOf(reply.doStreamCalls[0]!).map(replyTextOf)).toEqual([
       `[图片 ${refOf(photo.data)}]`,

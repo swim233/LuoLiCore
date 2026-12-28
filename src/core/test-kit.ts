@@ -205,16 +205,47 @@ export async function afterTicks(lag: number): Promise<void> {
   for (let i = 0; i < lag; i++) await Promise.resolve();
 }
 
-/** 用真实时间轮询，直到 check 成立；超过 timeoutMs 毫秒抛错 */
+// 载入时就留下真的那两个：测试换上假时钟以后，until 仍按真实的时间等
+const realSetTimeout = globalThis.setTimeout;
+const realNow = performance.now.bind(performance);
+
+/** 用真实时间轮询，直到 check 成立；超过 timeoutMs 毫秒抛错。换了假时钟时也能用，假时钟不会因此走动 */
 export async function until(
   check: () => boolean | Promise<boolean>,
   timeoutMs = 2000,
 ): Promise<void> {
-  const deadline = performance.now() + timeoutMs;
+  const deadline = realNow() + timeoutMs;
   while (!(await check())) {
-    if (performance.now() > deadline) throw new Error('等待超时');
-    await sleep(5);
+    if (realNow() > deadline) throw new Error('等待超时');
+    await new Promise((resolve) => realSetTimeout(resolve, 5));
   }
+}
+
+/**
+ * 换了假时钟（Date、setTimeout、clearTimeout）时，走到 check 成立：默认一毫秒一毫秒地走，mock 模型吐每一段都要一个定时器。
+ * 每走一毫秒真的也过一毫秒，等真的读写（读提示词文件）时假时钟不会跑到前面去，把时限走完。
+ * hanging 给了时，它为真（模型停住不输出，见 hangUntilAbort）的时候改成一秒一秒地走，很快就到时限。
+ * 真的过了 10 秒还不成立就抛错：不停的话，用例超时以后它还在转，会拨到下一条用例的假时钟
+ */
+export async function walkUntil(
+  check: () => boolean,
+  hanging: () => boolean = () => false,
+): Promise<void> {
+  const deadline = realNow() + 10_000;
+  while (!check()) {
+    if (realNow() > deadline) throw new Error('等待超时');
+    await vi.advanceTimersByTimeAsync(hanging() ? 1000 : 1);
+    await new Promise((resolve) => realSetTimeout(resolve, 1));
+  }
+}
+
+/** 同 walkUntil，走到 promise 有结果，返回它的结果 */
+export async function walkTo<T>(promise: Promise<T>, hanging?: () => boolean): Promise<T> {
+  let settled = false;
+  const settle = () => (settled = true);
+  promise.then(settle, settle);
+  await walkUntil(() => settled, hanging);
+  return promise;
 }
 
 /** 把假的 Date 往后拨 */

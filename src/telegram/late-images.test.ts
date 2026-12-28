@@ -95,12 +95,14 @@ async function setup({
     info?.id ??
       (await storage.createConversation({ platform: 'telegram', platformConversationId: chatId })),
   );
-  const open = async () =>
+  // 后台补图时说了不检查空闲，照它说的：这些消息的时间早过去了，查了就会切段、去读提示词文件，settle 等不到读完
+  const open = (checkIdleOnCreate: boolean) =>
     createConversation({
       settings: fixedSettings({ model: new MockLanguageModelV4() }),
       prompts: testPrompts('你是测试助手'),
       store,
       fileStore,
+      checkIdleOnCreate,
     });
   const files: Record<string, Uint8Array> = {};
   const down = new Set<string>();
@@ -129,7 +131,7 @@ async function setup({
     db,
     storage,
     fileStore,
-    open,
+    open: async (_id, { checkIdleOnCreate }) => open(checkIdleOnCreate),
     download: via ?? download,
     settings: () => allowed,
     connected: () => link.connected,
@@ -138,7 +140,7 @@ async function setup({
     ...(timing ? { timing } : {}),
   });
   cleanups.push(() => late.stop());
-  const conversation = await open();
+  const conversation = open(false);
   /** 时间过去这么久，途中到点的依次做完 */
   const pass = async (ms: number) => {
     const end = time.clock.now() + ms;

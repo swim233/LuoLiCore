@@ -85,14 +85,10 @@ const movie = (seconds: number) =>
     ...box('moov', [...box('mvhd', [0, 0, 0, 0], u32(0), u32(0), u32(1000), u32(seconds * 1000))]),
   ]);
 
-/** 一个刚刚还能连、现在没有人听的本机端口 */
-async function closedPort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
+/**
+ * 一个没有东西在听的本地地址。小于 1024 的端口要有权限才能开，不会被别的用例占走；开一个再关掉的会
+ */
+const refusedURL = 'http://127.0.0.1:2';
 
 const docx = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
@@ -391,14 +387,13 @@ describe('准备网址', () => {
         '/forbidden': status(403),
       }),
     );
-    const port = await closedPort();
 
     const { files, failed } = await prepareUrls(
       [
         `${web.origin}/missing`,
         `${web.origin}/broken`,
         `${web.origin}/forbidden`,
-        `http://127.0.0.1:${port}/a.png`,
+        `${refusedURL}/a.png`,
       ],
       { requester: requester() },
     );

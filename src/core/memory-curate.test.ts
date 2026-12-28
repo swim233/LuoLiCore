@@ -26,6 +26,8 @@ import {
   textParts,
   httpError,
   hangUntilAbort,
+  walkTo,
+  walkUntil,
   type StreamPart,
 } from './test-kit.js';
 
@@ -50,6 +52,9 @@ afterAll(() => {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-20T02:00:00.000Z') });
 });
+/** 从这里起计时器也是假的，用 walkUntil、walkTo 走 */
+const fakeTimers = () =>
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: Date.now() });
 const opened: Conversation[] = [];
 afterEach(async () => {
   for (const conversation of opened.splice(0)) await conversation.close();
@@ -85,17 +90,23 @@ function callingTools(...list: Array<[string, unknown]>): StreamPart[] {
 /** 一次请求：段数组原样输出；Error 则请求失败；hang 是一直不输出，直到被中止 */
 type Attempt = StreamPart[] | Error | 'hang';
 
-function scripted(...attempts: Attempt[]): MockLanguageModelV4 {
+/** hanging() 是最近那次请求停住了不输出、还没被中止 */
+function scripted(...attempts: Attempt[]): MockLanguageModelV4 & { hanging: () => boolean } {
   let index = 0;
-  return new MockLanguageModelV4({
+  let hung: AbortSignal | undefined;
+  const model = new MockLanguageModelV4({
     doStream: async ({ abortSignal }) => {
       const next = attempts[index++];
       if (next === undefined) throw new Error('mock 模型没有更多脚本');
       if (next instanceof Error) throw next;
-      if (next === 'hang') return { stream: hangUntilAbort([], abortSignal) };
+      if (next === 'hang') {
+        hung = abortSignal;
+        return { stream: hangUntilAbort([], abortSignal) };
+      }
       return { stream: simulateReadableStream({ chunks: next }) };
     },
   });
+  return Object.assign(model, { hanging: () => hung !== undefined && !hung.aborted });
 }
 
 /** 一次请求的全部消息（含 system），每条写成「角色: 文字」，工具调用与结果写成一行标记 */
@@ -546,20 +557,16 @@ describe('整理的请求', () => {
     // 首段超时放宽到整理的时限以外
     const s = await setup({ model, timeouts: { firstChunkMs: 600_000, chunkMs: 600_000 } });
     await s.round();
-    // 从这里起计时器也是假的：一点点往前拨
-    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: Date.now() });
+    fakeTimers();
 
-    let done: Awaited<ReturnType<Conversation['compact']>> | undefined;
-    void s.conversation.compact({ by: alice }).then((outcome) => (done = outcome));
-    for (let i = 0; model.doStreamCalls.length < 2 && i < 100; i++) {
-      await vi.advanceTimersByTimeAsync(0);
-    }
-    expect(model.doStreamCalls).toHaveLength(2);
+    const compacting = s.conversation.compact({ by: alice });
+    await walkUntil(() => model.doStreamCalls.length === 2);
     await vi.advanceTimersByTimeAsync(119_000);
-    expect(model.doStreamCalls).toHaveLength(2);
-    for (let i = 0; done === undefined && i < 100; i++) await vi.advanceTimersByTimeAsync(1_000);
+    expect(model.hanging()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(model.hanging()).toBe(false);
 
-    expect(done?.result).toBe('compacted');
+    expect((await walkTo(compacting)).result).toBe('compacted');
     expect(model.doStreamCalls).toHaveLength(3);
     expect(s.logs('memory_curate.failed')[0]!.fields).toMatchObject({ errorType: 'TimeoutError' });
     expect((await s.store.calls()).map((call) => [call.purpose, call.outcome])).toEqual([
@@ -571,14 +578,16 @@ describe('整理的请求', () => {
 
   it('等第一段输出超时：memory_curate.failed 的错误写明是哪种超时、几秒，摘要照常', async () => {
     const model = scripted(answer('好'), 'hang', answer('摘要'));
-    const s = await setup({ model, timeouts: { firstChunkMs: 50 } });
+    const s = await setup({ model, timeouts: { firstChunkMs: 50_000 } });
     await s.round();
+    fakeTimers();
 
-    expect((await s.conversation.compact({ by: alice })).result).toBe('compacted');
+    const compacting = s.conversation.compact({ by: alice });
+    expect((await walkTo(compacting, model.hanging)).result).toBe('compacted');
 
     expect(s.logs('memory_curate.failed')[0]!.fields).toMatchObject({
       errorType: 'TimeoutError',
-      error: { type: 'TimeoutError', message: '等待模型输出超时：0.05 秒内没有收到第一段输出' },
+      error: { type: 'TimeoutError', message: '等待模型输出超时：50 秒内没有收到第一段输出' },
     });
     expect((await s.store.calls()).map((call) => [call.purpose, call.outcome])).toEqual([
       ['reply', 'completed'],

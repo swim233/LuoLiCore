@@ -310,7 +310,7 @@ describe('助手消息的 contextTokens', () => {
 
   it('出错、中止的回复不写（已完成的那一步报了输入也不写）；丢掉的回复不写入历史', async () => {
     const abort = new AbortController();
-    const { store, round } = await setup({
+    const { conversation, store, say, round } = await setup({
       calls: [
         rolls(100),
         unauthorized(),
@@ -326,11 +326,11 @@ describe('助手消息的 contextTokens', () => {
       tools: installTools([dice], {}).tools,
     });
     await round('掷个骰子');
-    const aborting = round('再掷一次', { abortSignal: abort.signal });
+    await say('再掷一次');
     // 第二步开始输出以后再中止
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    abort.abort();
-    await aborting;
+    for await (const chunk of conversation.reply({ abortSignal: abort.signal })) {
+      if (chunk.type === 'text-delta') abort.abort();
+    }
     await round('不用回', { discard: () => true });
 
     const metadata = await assistantMetadata(store);

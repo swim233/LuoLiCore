@@ -1,5 +1,5 @@
 import { chmodSync, existsSync, readFileSync, statSync } from 'node:fs';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSecrets } from '../../core/index.js';
 import { closeAll } from '../../net/test-server.js';
 import type { Env } from '../../shared/config.js';
@@ -30,6 +30,7 @@ const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
   await closeAll();
+  vi.useRealTimers();
 });
 
 async function setup(options: Partial<Parameters<typeof modelService>[0]> = {}) {
@@ -126,6 +127,8 @@ describe('没有单独存着来源时，由接口那七项合出一个', () => {
   });
 
   it('设置文件里已有网关的地址、key、附加请求头、模型，环境变量里另有一套：第一次改来源、重启以后，发出去的请求头和请求体都不变', async () => {
+    // 消息的 time 写到分钟：几次请求不停在同一刻，跨过一分钟就不同
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-24T02:00:00.000Z') });
     const server = await httpEndpoint((call) => answer(call, '好'));
     const env = {
       LUOLI_BASE_URL: 'https://other.example.com/v1',

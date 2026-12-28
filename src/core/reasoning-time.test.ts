@@ -1,5 +1,5 @@
 import { MockLanguageModelV4 } from 'ai/test';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
   createConversation,
@@ -12,9 +12,25 @@ import {
   type MessageChunk,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
-import { fixedSettings, finish, textParts, toolCall, type StreamPart } from './test-kit.js';
+import {
+  advance,
+  fixedSettings,
+  finish,
+  textParts,
+  toolCall,
+  until,
+  type StreamPart,
+} from './test-kit.js';
 
-/** 模型输出的一段；pause 停一会儿再接着，hang 一直等到请求被中止 */
+/** 模型吐出的、从回复里读到的思考各有几段增量 */
+const thoughts = { sent: 0, heard: 0 };
+// Date 是假的，只有模型想的时候往后拨，量出来的就是拨过去的数
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  Object.assign(thoughts, { sent: 0, heard: 0 });
+});
+
+/** 模型输出的一段；pause 是过了这么久（毫秒）再接着，hang 一直等到请求被中止 */
 type Item = StreamPart | { pause: number } | { hang: true };
 
 /** 一段思考，想 ms 毫秒 */
@@ -38,14 +54,18 @@ function scripted(...attempts: Item[][]): MockLanguageModelV4 {
           {
             async pull(controller) {
               for (let item = items.shift(); item !== undefined; item = items.shift()) {
-                if ('pause' in item) await new Promise((r) => setTimeout(r, item.pause));
-                else if ('hang' in item) {
+                if ('pause' in item) {
+                  // 模型吐出一段，到记下它的时间之间隔着几层流：等从回复里读到了再拨
+                  await until(() => thoughts.heard === thoughts.sent);
+                  advance(item.pause);
+                } else if ('hang' in item) {
                   await new Promise((_, reject) =>
                     abortSignal?.addEventListener('abort', () => reject(abortSignal.reason), {
                       once: true,
                     }),
                   );
                 } else {
+                  if (item.type === 'reasoning-delta') thoughts.sent++;
                   controller.enqueue(item);
                   return;
                 }
@@ -75,6 +95,7 @@ const tools = installTools(
 const opened: Conversation[] = [];
 afterEach(async () => {
   for (const conversation of opened.splice(0)) await conversation.close();
+  vi.useRealTimers();
 });
 
 async function replyWith(
@@ -93,6 +114,7 @@ async function replyWith(
   await conversation.append({ author: { name: 'Alice' }, text: '你好' });
   const controller = new AbortController();
   for await (const chunk of conversation.reply({ abortSignal: controller.signal })) {
+    if (chunk.type === 'reasoning-delta') thoughts.heard++;
     if (abortWhen?.(chunk)) controller.abort();
   }
   const messages = await conversation.messages();
@@ -109,10 +131,7 @@ describe('思考时长（metadata 的 reasoningMs）', () => {
     );
 
     expect(message?.parts.filter((part) => part.type === 'reasoning')).toHaveLength(2);
-    const [first, second] = message!.metadata!.reasoningMs!;
-    expect(first).toBeGreaterThanOrEqual(55);
-    expect(second).toBeGreaterThanOrEqual(15);
-    expect(second!).toBeLessThan(first!);
+    expect(message?.metadata?.reasoningMs).toEqual([60, 20]);
   });
 
   it('没有思考的回复没有这一项', async () => {
@@ -134,22 +153,20 @@ describe('思考时长（metadata 的 reasoningMs）', () => {
 
     expect(message?.metadata?.aborted).toBe(true);
     expect(message?.parts.filter((part) => part.type === 'reasoning')).toHaveLength(2);
-    const [done, open] = message!.metadata!.reasoningMs!;
-    expect(done).toBeGreaterThanOrEqual(25);
-    expect(open).toBeNull();
+    expect(message?.metadata?.reasoningMs).toEqual([30, null]);
   });
 
   it('出错时只写完成的步：时长也只有那几步的', async () => {
     const message = await replyWith(
       scripted(
         [...thinking('r', 20), ...toolCall('noop', {}, 'c1'), finish('tool-calls')],
-        [...thinking('r', 20), { type: 'error', error: { message: '服务端过载' } }],
+        [...thinking('r', 10), { type: 'error', error: { message: '服务端过载' } }],
       ),
     );
 
     expect(message?.metadata?.failed).toBe(true);
     expect(message?.parts.filter((part) => part.type === 'reasoning')).toHaveLength(1);
-    expect(message?.metadata?.reasoningMs).toHaveLength(1);
+    expect(message?.metadata?.reasoningMs).toEqual([20]);
   });
 
   it('流中途出错、重新生成：作废那次的思考不算，记的是重新生成的那段', async () => {
@@ -162,9 +179,7 @@ describe('思考时长（metadata 的 reasoningMs）', () => {
     );
 
     expect(message?.parts.filter((part) => part.type === 'reasoning')).toHaveLength(1);
-    const [only] = message!.metadata!.reasoningMs!;
-    expect(only).toBeGreaterThanOrEqual(5);
-    expect(only).toBeLessThan(80);
+    expect(message?.metadata?.reasoningMs).toEqual([10]);
   });
 });
 

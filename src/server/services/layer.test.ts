@@ -1,5 +1,4 @@
 import { unlinkSync, writeFileSync } from 'node:fs';
-import { createServer, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
@@ -31,14 +30,10 @@ beforeEach(() => {
   clock.now = new Date(2026, 10, 16, 10, 0);
 });
 
-/** 一个刚刚还能连、现在没有人听的本机端口 */
-async function closedPort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
+/**
+ * 一个没有东西在听的本地地址。小于 1024 的端口要有权限才能开，不会被别的用例占走；开一个再关掉的会
+ */
+const refusedURL = 'http://127.0.0.1:2';
 
 /**
  * 装上这些服务，建服务层：请求器只放行 127.0.0.1，feeds.db 默认在内存里，时间取 clock.now。
@@ -405,9 +400,7 @@ describe('响应', () => {
     const aborted = await failure(pending);
     expect([aborted.kind, aborted.message]).toEqual(['aborted', '对服务 demo 的调用已中止']);
 
-    const { layer: unreachable } = layerWith([
-      fakeService({ name: 'gone', baseUrl: `http://127.0.0.1:${await closedPort()}` }),
-    ]);
+    const { layer: unreachable } = layerWith([fakeService({ name: 'gone', baseUrl: refusedURL })]);
     const network = await failure(unreachable.call('gone', 'search'));
     expect(network.kind).toBe('network');
     expect(network.message).toMatch(/^服务 gone 请求出错：/);
@@ -721,7 +714,7 @@ describe('日志', () => {
       response.writeHead(503);
       response.end();
     });
-    const gone = fakeService({ name: 'gone', baseUrl: `http://127.0.0.1:${await closedPort()}` });
+    const gone = fakeService({ name: 'gone', baseUrl: refusedURL });
     const { layer, entries } = layerWith([service, gone]);
 
     await failure(layer.call('demo', 'search'));

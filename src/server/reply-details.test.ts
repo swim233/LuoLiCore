@@ -1,15 +1,8 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { defineTool, installTools, type ToolCall } from '../core/index.js';
-import {
-  finish,
-  openPanel,
-  scripted,
-  sleep,
-  testService,
-  toolCall,
-  waitUntil,
-} from './test-kit.js';
+import { advance, until } from '../core/test-kit.js';
+import { finish, gate, openPanel, scripted, testService, toolCall, waitUntil } from './test-kit.js';
 import { toolSummaries } from './tool-summary.js';
 import type { ChatChunk, LiveEvent, MessagesResponse, TodaySummary } from './types.js';
 import { toolDurations } from './views.js';
@@ -22,8 +15,8 @@ const tools = installTools(
       input: z.object({ url: z.string() }),
       summary: ({ input, output }) =>
         output === undefined ? input.url : `${input.url} · ${output}`,
-      execute: async () => {
-        await sleep(40);
+      execute: () => {
+        advance(40);
         return '标题';
       },
     }),
@@ -56,18 +49,25 @@ const tools = installTools(
 ).tools;
 
 const cleanups: Array<() => Promise<unknown>> = [];
+// Date 是假的，测试往后拨多少，量出来的时长就是多少。量时长的时候等东西用 until：waitUntil 每看一次会把 Date 拨 5 毫秒
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+});
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  vi.useRealTimers();
 });
 
 describe('回复的细节：思考秒数、工具摘要、工具耗时', () => {
   it('整理过的消息与实时事件里都有；网页会话的标题也进今天的汇总', async () => {
+    const [thought, ended] = [gate(), gate()];
     const model = scripted(
       [
         { type: 'reasoning-start', id: 'r' },
         { type: 'reasoning-delta', id: 'r', delta: '想' },
-        { pause: 50 },
+        { gate: thought.promise },
         { type: 'reasoning-end', id: 'r' },
+        { gate: ended.promise },
         ...toolCall('look', { url: 'https://a.test' }, 'c1'),
         ...toolCall('broken', { url: 'https://b.test' }, 'c2'),
         ...toolCall('plain', {}, 'c3'),
@@ -92,7 +92,14 @@ describe('回复的细节：思考秒数、工具摘要、工具耗时', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ text: '帮我看看这几个网址' }),
     });
-    await response.text();
+    // 想了 50 毫秒：读到这段思考，开始的时间就记下了，这时再拨；读到它结束才往下走，工具拨的不会算进来
+    for await (const piece of response.body!.pipeThrough(new TextDecoderStream())) {
+      if (piece.includes('"reasoning-delta"')) {
+        advance(50);
+        thought.open();
+      }
+      if (piece.includes('"reasoning-end"')) ended.open();
+    }
     const id = response.headers.get('x-conversation-id')!;
 
     const { messages } = (await (
@@ -100,11 +107,9 @@ describe('回复的细节：思考秒数、工具摘要、工具耗时', () => {
     ).json()) as MessagesResponse;
     const reply = messages.at(-1)!;
     // 思考秒数来自 metadata
-    expect(reply.message.metadata?.reasoningMs).toHaveLength(1);
-    expect(reply.message.metadata!.reasoningMs![0]).toBeGreaterThanOrEqual(45);
+    expect(reply.message.metadata?.reasoningMs).toEqual([50]);
     // 工具：摘要（有结果的按结果、出错的只按参数）、耗时取自工具调用表
-    expect(reply.tools.c1).toMatchObject({ summary: 'https://a.test · 标题' });
-    expect(reply.tools.c1!.durationMs).toBeGreaterThanOrEqual(35);
+    expect(reply.tools.c1).toMatchObject({ summary: 'https://a.test · 标题', durationMs: 40 });
     expect(reply.tools.c2).toMatchObject({ summary: '坏的 https://b.test' });
     expect(reply.tools.c2!.durationMs).toBeGreaterThanOrEqual(0);
     expect(reply.tools.c3).not.toHaveProperty('summary');
@@ -217,15 +222,18 @@ describe('对话的流里的工具摘要（data-tool-summary）', () => {
 
 describe('工具耗时：同一步里同一个工具调两次', () => {
   it('先调的慢、后调的快（同一毫秒开始、结果相同）：按调用 id 对上，不会对反', async () => {
+    const gates = { slow: gate(), fast: gate() };
+    let started = 0;
     const wait = installTools(
       [
         defineTool({
           name: 'wait',
           description: '等一会儿',
-          input: z.object({ ms: z.number() }),
-          execute: async ({ ms }) => {
-            await sleep(ms);
-            return `等了 ${ms}`;
+          input: z.object({ which: z.enum(['slow', 'fast']) }),
+          execute: async ({ which }) => {
+            started++;
+            await gates[which].promise;
+            return '等到了';
           },
         }),
       ],
@@ -233,8 +241,8 @@ describe('工具耗时：同一步里同一个工具调两次', () => {
     ).tools;
     const model = scripted(
       [
-        ...toolCall('wait', { ms: 400 }, 'slow'),
-        ...toolCall('wait', { ms: 40 }, 'fast'),
+        ...toolCall('wait', { which: 'slow' }, 'slow'),
+        ...toolCall('wait', { which: 'fast' }, 'fast'),
         finish('tool-calls'),
       ],
       [
@@ -251,18 +259,27 @@ describe('工具耗时：同一步里同一个工具调两次', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ text: '等两次' }),
     });
-    await response.text();
     const id = response.headers.get('x-conversation-id')!;
+    const store = await service.storage.openConversation(id);
+    // 都开始以后，快的过 40 毫秒做完、写进表里，慢的过 400 毫秒
+    await until(() => started === 2);
+    advance(40);
+    gates.fast.open();
+    await until(async () => (await store.toolCalls()).length === 1);
+    advance(360);
+    gates.slow.open();
+    await response.text();
 
     // 表里先写的是先结束的那次（fast）
-    const rows = await (await service.storage.openConversation(id)).toolCalls();
+    const rows = await store.toolCalls();
     expect(rows.map((row) => row.toolCallId)).toEqual(['fast', 'slow']);
+    expect(rows[0]!.startedAt).toBe(rows[1]!.startedAt);
     const { messages } = (await (
       await service.request(`/api/conversations/${id}/messages`)
     ).json()) as MessagesResponse;
     const { tools: details } = messages.at(-1)!;
-    expect(details.slow!.durationMs).toBeGreaterThanOrEqual(350);
-    expect(details.fast!.durationMs).toBeLessThan(300);
+    expect(details.slow!.durationMs).toBe(400);
+    expect(details.fast!.durationMs).toBe(40);
   });
 });
 

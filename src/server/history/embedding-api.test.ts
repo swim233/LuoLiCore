@@ -1,5 +1,4 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer as createNetServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -28,6 +27,10 @@ afterEach(async () => {
 });
 
 const embedKey = 'sk-embed-0123456789abcdef';
+/**
+ * 一个没有东西在听的本地地址。小于 1024 的端口要有权限才能开，不会被别的用例占走；开一个再关掉的会
+ */
+const refusedURL = 'http://127.0.0.1:2';
 const silent: Logger = { info: () => {}, warn: () => {}, error: () => {} };
 
 type Behavior = 'ok' | 'hang' | 'unauthorized' | 'garbage' | 'echo-key';
@@ -316,14 +319,9 @@ describe('测试连接', () => {
       error: '返回的不是向量',
     });
 
-    // 一个刚关掉的端口：拒绝连接
-    const closed = createNetServer();
-    await new Promise<void>((resolve) => closed.listen(0, '127.0.0.1', resolve));
-    const { port } = closed.address() as AddressInfo;
-    await new Promise((resolve) => closed.close(resolve));
     const unreachable = await t.testEmbedding({
       ...values,
-      LUOLI_EMBEDDING_BASE_URL: `http://127.0.0.1:${port}/v1`,
+      LUOLI_EMBEDDING_BASE_URL: `${refusedURL}/v1`,
     });
     // 拒绝连接：审过的「无法连接到接口地址」；日志里另记原始的原因
     expect(unreachable.body).toEqual({

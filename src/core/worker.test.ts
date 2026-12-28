@@ -40,6 +40,8 @@ import {
   unauthorized,
   until,
   usage,
+  walkTo,
+  walkUntil,
   type StreamPart,
 } from './test-kit.js';
 
@@ -63,6 +65,11 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
 });
+/** 计时器也换成假的，之后用 walkUntil、walkTo、clockTo 走。默认只换了 Date */
+function fakeTimers(): void {
+  vi.useRealTimers();
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now });
+}
 
 const minute = 60_000;
 const persona = '不该出现的人设';
@@ -81,18 +88,21 @@ const calls = (...parts: StreamPart[][]): StreamPart[] => [
 /** 一次请求的结果：正常输出这些段；请求就报错；什么都不输出直到被中止；输出这些段以后不再输出，或者连接断开 */
 type Attempt = StreamPart[] | Error | 'hang' | { parts: StreamPart[]; then: 'hang' | Error };
 
-/** 依次处理每次请求 */
-function scripted(...attempts: Attempt[]): MockLanguageModelV4 {
+/** 依次处理每次请求。hanging() 是最近那次请求停住了不再输出、还没被中止 */
+function scripted(...attempts: Attempt[]): MockLanguageModelV4 & { hanging: () => boolean } {
   let index = 0;
-  return new MockLanguageModelV4({
+  let hung: AbortSignal | undefined;
+  const model = new MockLanguageModelV4({
     doStream: async ({ abortSignal }) => {
       const next = attempts[index++];
       if (next === undefined) throw new Error('mock 模型没有更多脚本');
       if (next instanceof Error) throw next;
-      if (next === 'hang') return { stream: hangUntilAbort([], abortSignal) };
       if (Array.isArray(next)) return { stream: simulateReadableStream({ chunks: next }) };
-      const { parts, then } = next;
-      if (then === 'hang') return { stream: hangUntilAbort(parts, abortSignal) };
+      const { parts, then } = next === 'hang' ? { parts: [], then: next } : next;
+      if (then === 'hang') {
+        hung = abortSignal;
+        return { stream: hangUntilAbort(parts, abortSignal) };
+      }
       let sent = 0;
       const stream = new ReadableStream<StreamPart>({
         pull(controller) {
@@ -103,24 +113,17 @@ function scripted(...attempts: Attempt[]): MockLanguageModelV4 {
       return { stream };
     },
   });
-}
-
-/**
- * 用假时钟时，等到 check 成立：一毫秒一毫秒地走（mock 模型吐每一段都要一个定时器）。之后再用 clockTo 拨到时限。
- * 拨之前要等的那件事已经发生：等工具时等它真的开始执行，模型收到请求还不够，机器忙时工具开始得晚
- */
-async function walkUntil(check: () => boolean): Promise<void> {
-  while (!check()) {
-    await vi.advanceTimersByTimeAsync(1);
-    await new Promise((resolve) => setImmediate(resolve));
-  }
+  return Object.assign(model, { hanging: () => hung !== undefined && !hung.aborted });
 }
 
 /** 等到模型收到第 count 次请求（等输出的定时器在那之前就定好了） */
 const requested = (model: MockLanguageModelV4, count: number) =>
   walkUntil(() => model.doStreamCalls.length >= count);
 
-/** 把假时钟拨到开始以后 ms 毫秒。时限的定时器可能晚定下几毫秒，前后留出一秒，不卡在正好的那一刻 */
+/**
+ * 把假时钟拨到开始以后 ms 毫秒。时限的定时器可能晚定下几毫秒，前后留出一秒，不卡在正好的那一刻。
+ * 拨之前先等到要等的那件事：等工具时等它真的开始执行，模型收到请求还不够，机器忙时工具开始得晚
+ */
 const clockTo = (ms: number) => vi.advanceTimersByTimeAsync(now.getTime() + ms - Date.now());
 const second = 1000;
 
@@ -381,8 +384,7 @@ describe('上限', () => {
   });
 
   it('过了总时限再加 2 分钟还没结束：中止执行中的工具，按失败算；差一点时还在做', async () => {
-    vi.useRealTimers();
-    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now });
+    fakeTimers();
     const alpha = tool('alpha', () => new Promise(() => {}));
     const model = scripted(calls(toolCall('alpha')));
     const { worker, store } = await setup({
@@ -559,8 +561,7 @@ describe('放不下的内容能存到别处', () => {
   });
 
   it('改短时到了硬时限：照样存，算完成', async () => {
-    vi.useRealTimers();
-    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now });
+    fakeTimers();
     const { saved, overflow } = elsewhere();
     const model = scripted(answer(long('一')), 'hang', answer('不该请求'));
     const { worker } = await setup({
@@ -834,7 +835,8 @@ describe('断了接着做', () => {
     '模型服务多次中断，这一步不能再调用工具。请根据已有的结果写出结论，并写明未完成的部分。';
   const limitText =
     '已达到时间或步数的上限，这一步不能再调用工具。请根据已有的结果写出结论，并写明未完成的部分。';
-  const timeouts = { firstChunkMs: 40, chunkMs: 40 };
+  // 和 fakeTimers、walkTo 一起用：只有模型停住的时候才走得到时限
+  const timeouts = { firstChunkMs: 40 * second, chunkMs: 40 * second };
   const twoSteps = () => [calls(toolCall('alpha')), calls(toolCall('beta'))];
   const promptAt = (model: MockLanguageModelV4, call: number) => model.doStreamCalls[call]!.prompt;
 
@@ -865,6 +867,7 @@ describe('断了接着做', () => {
   ])(
     '断在第 3 步（%s）：同样的消息再请求一次，做完；前两步的工具不重做',
     async (_name, broken, errorType) => {
+      fakeTimers();
       const [alpha, beta] = [tool('alpha'), tool('beta')];
       const model = scripted(...twoSteps(), ...broken, answer('查到了'));
       const { worker, store, entries, heard, begun } = await setup({
@@ -874,7 +877,7 @@ describe('断了接着做', () => {
         maxRetries: 1,
       });
 
-      expect(await worker).toEqual({
+      expect(await walkTo(worker, model.hanging)).toEqual({
         workerId: 'worker-1',
         outcome: 'completed',
         conclusion: '查到了',
@@ -1007,6 +1010,7 @@ describe('断了接着做', () => {
   });
 
   it('合计断了 3 次（不在同一步）：再请求一次收尾步写结论，不许调用工具；每次断各记一行日志', async () => {
+    fakeTimers();
     const [alpha, beta] = [tool('alpha'), tool('beta')];
     const [first, second] = twoSteps();
     const model = scripted(first!, cut(), second!, 'hang', cut(), answer('只查到一半'));
@@ -1016,7 +1020,10 @@ describe('断了接着做', () => {
       timeouts,
     });
 
-    expect(await worker).toMatchObject({ outcome: 'completed', conclusion: '只查到一半' });
+    expect(await walkTo(worker, model.hanging)).toMatchObject({
+      outcome: 'completed',
+      conclusion: '只查到一半',
+    });
     expect(model.doStreamCalls.map(({ toolChoice }) => toolChoice!.type)).toEqual([
       ...Array<string>(5).fill('auto'),
       'none',
@@ -1044,6 +1051,7 @@ describe('断了接着做', () => {
   });
 
   it('收尾也断了：失败，不再请求；原因是最后一次的', async () => {
+    fakeTimers();
     const model = scripted(calls(toolCall('alpha')), cut(), cut(), cut(), 'hang');
     const { worker, store, entries } = await setup({
       model,
@@ -1051,7 +1059,7 @@ describe('断了接着做', () => {
       timeouts,
     });
 
-    expect(await worker).toMatchObject({
+    expect(await walkTo(worker, model.hanging)).toMatchObject({
       outcome: 'failed',
       reason: expect.stringContaining('超时') as string,
     });
@@ -1072,6 +1080,7 @@ describe('断了接着做', () => {
   ])(
     '一步都没做完就断到底（%s）：接着请求两次，不收尾，失败',
     async (_name, attempts, maxRetries, reason) => {
+      fakeTimers();
       const model = scripted(...attempts, answer('不该请求'));
       const { worker, store, entries } = await setup({
         model,
@@ -1080,7 +1089,7 @@ describe('断了接着做', () => {
         maxRetries,
       });
 
-      expect(await worker).toMatchObject({ outcome: 'failed', reason });
+      expect(await walkTo(worker, model.hanging)).toMatchObject({ outcome: 'failed', reason });
       expect(model.doStreamCalls.map(({ toolChoice }) => toolChoice!.type)).toEqual(
         attempts.map(() => 'auto'),
       );
@@ -1168,8 +1177,7 @@ describe('断了接着做', () => {
   });
 
   it('等输出时到了硬时限：不接着做；接着做不会把时限往后推', async () => {
-    vi.useRealTimers();
-    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now });
+    fakeTimers();
     const model = scripted(calls(toolCall('alpha')), 'hang', 'hang', answer('不该请求'));
     const { worker, entries, heard, begun } = await setup({
       model,
@@ -1324,8 +1332,7 @@ describe('改短时没做成：用手里最近一份完整的结论，算完成'
   });
 
   it('到了硬时限', async () => {
-    vi.useRealTimers();
-    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now });
+    fakeTimers();
     const model = scripted(answer(long), 'hang', answer('不该请求'));
     const { worker, store, entries } = await setup({
       model,

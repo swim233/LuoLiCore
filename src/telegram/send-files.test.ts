@@ -1,5 +1,5 @@
 import { MockLanguageModelV4 } from 'ai/test';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import type { TelegramChat, TelegramUser } from '@chat-adapter/telegram';
 import {
@@ -124,6 +124,7 @@ const fixtures: Record<string, TelegramUpload> = {
 const running: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const stop of running.splice(0).reverse()) await stop();
+  vi.restoreAllMocks();
 });
 
 /**
@@ -749,10 +750,15 @@ describe('失败', () => {
       [call({ groups: [['photo'], ['pdf']] }), finish('tool-calls')],
       answer('超时了。'),
     );
-    const { api, errors, results } = await start(model, { toolTimeoutMs: 300 });
+    // 时限的定时器不等它自己到：第一组真的传到了假接口再叫它到，机器忙时传得慢也不要紧
+    const toolTimeoutMs = 123_456;
+    const timers = vi.spyOn(globalThis, 'setTimeout').mock.calls;
+    const { api, errors, results } = await start(model, { toolTimeoutMs });
     const release = api.holdFileSends();
 
     api.push({ chat: group, from: alice, text: 'nori 发' });
+    await waitUntil(() => api.calls.some((item) => item.uploads));
+    timers.find(([, ms]) => ms === toolTimeoutMs)![0]();
     await waitUntil(() => errors.length === 1, 3000);
     release();
     await waitUntil(() => api.delivered.some((item) => item.text === '超时了。'));

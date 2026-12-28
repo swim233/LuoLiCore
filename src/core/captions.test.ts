@@ -753,7 +753,9 @@ describe('什么时候写', () => {
     expect(model.doStreamCalls).toHaveLength(1);
     expect(await t.captionOf(url)).toMatchObject({ kind: 'image', status: 'done' });
     expect(await t.captionOf(await t.save(attached))).toBeUndefined();
-    expect((await store.calls()).map((call) => call.purpose)).toEqual(['reply', 'caption']);
+    // 描述在后台写，和回复谁先做完没有先后
+    const purposes = (await store.calls()).map((call) => call.purpose);
+    expect(purposes.sort()).toEqual(['caption', 'reply']);
   });
 
   it('补写：只补当前段里缺描述的图（消息里的、工具结果里的），写好了、读不了、写不出的不补，失败过的补；移出了上下文的、只因为回复了它才记下的不补', async () => {

@@ -29,7 +29,7 @@ import {
   fakeEndpoints,
   type EndpointCall,
 } from '../settings/test-model.js';
-import { recordingLogger, testService } from '../test-kit.js';
+import { recordingLogger, testService, waitUntil } from '../test-kit.js';
 import { createDeliveries, createWebDeliverer, type DeliveryRequest } from './deliver.js';
 import { png, samples, utf8 } from './test-files.js';
 import {
@@ -777,7 +777,7 @@ describe('中止、超时', () => {
     const running = Promise.resolve(
       sendFile.execute({ urls: [site.url('/slow.png')] }, context(controller.signal)),
     );
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await waitUntil(() => site.paths.length === 1);
     controller.abort(new Error('工具执行超时'));
     const error = await running.then(
       () => undefined,

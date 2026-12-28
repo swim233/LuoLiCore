@@ -139,8 +139,10 @@ describe('登录通知', () => {
     const s = await setup();
     const device = fakePasskey();
 
-    // 每一步等这一条到了再走下一步（发送不等，几条同时在路上时先后不定）
-    const step = async (count: number) => until(() => s.received().length === count);
+    const notified = () => s.entries.filter((entry) => entry.msg === 'auth.notified').length;
+    // 每一步等这一条到了、也记了日志再走下一步：发送不等，几条同时在路上时先后不定；日志要等假接口的回应回来才写
+    const step = async (count: number) =>
+      until(() => s.received().length === count && notified() === count);
     // 密码登录
     const cookie = await s.loggedIn();
     await step(1);
@@ -188,7 +190,7 @@ describe('登录通知', () => {
     expect(s.api.delivered.every((message) => message.kind === 'plain')).toBe(true);
     expect(s.api.delivered.every((message) => message.entities === undefined)).toBe(true);
     expect(await s.service.storage.listConversations('telegram')).toEqual([]);
-    expect(s.entries.filter((entry) => entry.msg === 'auth.notified')).toHaveLength(5);
+    expect(notified()).toBe(5);
   });
 
   it('同一 IP 被锁、合计那一道停下：解除、恢复的钟点按时区，24 小时制', async () => {

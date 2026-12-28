@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
   createConversation,
@@ -21,7 +21,14 @@ import {
 } from '../index.js';
 import { testPrompts } from '../test-prompts.js';
 import { withRequestContext } from './capture.js';
-import { fixedSettings, readAll, recordingLogger, logsOf, type LogEntry } from '../test-kit.js';
+import {
+  fixedSettings,
+  readAll,
+  recordingLogger,
+  logsOf,
+  walkTo,
+  type LogEntry,
+} from '../test-kit.js';
 import { createMemoryStore } from '../storage/memory.js';
 
 const alice = { id: 'u-alice', name: 'Alice' };
@@ -31,6 +38,8 @@ const apiKey = 'sk-test-"secret"\\key';
 const opened: Array<{ close(): unknown }> = [];
 afterEach(async () => {
   for (const item of opened.splice(0)) await item.close();
+  vi.useRealTimers();
+  hung = undefined;
 });
 
 // ---- 假的服务端 ----
@@ -103,6 +112,14 @@ const errorResponse =
       headers: { 'content-type': 'application/json', 'retry-after-ms': '0' },
     });
 
+/** 最近停住的那次请求 */
+let hung: AbortSignal | undefined;
+/** 有一次请求停住、还没被中止 */
+const hanging = () => hung !== undefined && !hung.aborted;
+
+/** 计时器也换成假的，之后用 walkTo 走：只有请求停住的时候才走得到时限 */
+const fakeTimers = () => vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+
 /**
  * 分段发出的流：字符串原样发出；'hang' 之后不再发，直到请求被中止（中止时流以中止原因出错）。
  * 请求被中止时 fetch 的流会出错，假服务端照样做
@@ -118,7 +135,10 @@ function streaming(parts: Array<string | 'hang'>): Handler {
       async pull(controller) {
         const next = queue.shift();
         if (next === undefined) return controller.close();
-        if (next === 'hang') return new Promise<void>(() => {});
+        if (next === 'hang') {
+          hung = signal;
+          return new Promise<void>(() => {});
+        }
         controller.enqueue(encoder.encode(next));
       },
     });
@@ -433,37 +453,40 @@ describe('拒收图片后的重发', () => {
 
 describe('中止与超时', () => {
   it('响应头之后迟迟没有内容（首段超时）：failed，error 写明是首段超时', async () => {
+    fakeTimers();
     const t = setup({
-      timeouts: { firstChunkMs: 50 },
+      timeouts: { firstChunkMs: 50_000 },
       handlers: [streaming(['hang'])],
     });
 
-    await t.round('你好');
+    await walkTo(t.round('你好'), hanging);
     const [record] = await t.records();
 
     expect(record!.outcome).toBe('failed');
     expect(record!.response).toEqual({
       status: 200,
-      error: '等待模型输出超时：0.05 秒内没有收到第一段输出',
+      error: '等待模型输出超时：50 秒内没有收到第一段输出',
     });
   });
 
   it('服务端迟迟不回响应头（首段超时）：failed，没有状态码', async () => {
+    fakeTimers();
     const t = setup({
-      timeouts: { firstChunkMs: 50 },
+      timeouts: { firstChunkMs: 50_000 },
       handlers: [
         ({ signal }) =>
           new Promise<Response>((_resolve, reject) => {
+            hung = signal;
             signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
           }),
       ],
     });
 
-    await t.round('你好');
+    await walkTo(t.round('你好'), hanging);
     const [record] = await t.records();
 
     expect(record!.outcome).toBe('failed');
-    expect(record!.response).toEqual({ error: '等待模型输出超时：0.05 秒内没有收到第一段输出' });
+    expect(record!.response).toEqual({ error: '等待模型输出超时：50 秒内没有收到第一段输出' });
   });
 });
 
@@ -734,7 +757,8 @@ describe('worker 的请求', () => {
       input: z.object({}),
       execute: async () => '看到了',
     });
-    const result = await runWorker({
+    fakeTimers();
+    const working = runWorker({
       conversation: { id: 'c1' },
       replyId: 'reply-1',
       triggers: [],
@@ -747,7 +771,7 @@ describe('worker 的请求', () => {
           fetch: recorder.fetch,
         }),
         maxRetries,
-        timeouts: { firstChunkMs: 60, chunkMs: 30_000, toolMs: 60_000 },
+        timeouts: { firstChunkMs: 60_000, chunkMs: 30_000, toolMs: 60_000 },
       },
       prompts,
       instructions: '看一下',
@@ -756,6 +780,7 @@ describe('worker 的请求', () => {
       logger,
       workerId: 'worker-1',
     });
+    const result = await walkTo(working, hanging);
     await recorder.flush();
     expect(result).toMatchObject({ outcome: 'completed', conclusion: '好的' });
     const records = await requestLog.list({}, {});
@@ -872,6 +897,8 @@ describe('记录不影响回复', () => {
   });
 
   it('打开与关闭记录时：服务端收到的请求体逐字相同，回复的 UI 流相同', async () => {
+    // 消息的 time 写到分钟：两次不停在同一刻，跨过一分钟就不同
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-01T02:00:00.000Z') });
     const run = async (record: boolean) => {
       const t = setup({
         record,
@@ -888,10 +915,9 @@ describe('记录不影响回复', () => {
       });
       const chunks = await t.round('掷骰子');
       const replyId = (await t.store.list()).find((message) => message.role === 'assistant')!.id;
-      // 回复 id、时间、SDK 生成的文字段 id 每次不同，换成固定的再比较
+      // 回复 id、SDK 生成的文字段 id 每次不同，换成固定的再比较
       const ui = JSON.stringify(chunks)
         .replaceAll(replyId, 'R')
-        .replace(/"createdAt":"[^"]+"/g, '"createdAt":"T"')
         .replace(/aitxt-\w+/g, 'aitxt-X');
       return { bodies: t.server.bodies, ui, records: (await t.records()).length };
     };
