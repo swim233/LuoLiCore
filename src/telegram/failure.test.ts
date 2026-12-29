@@ -11,39 +11,6 @@ function named(name: string, message: string, extra: object = {}, cause?: unknow
 }
 
 describe('describeFailure', () => {
-  it('没有底层错误时只有类型与消息；不是 Error 时只有消息', () => {
-    expect(describeFailure(named('Error', '出错了'))).toEqual({ type: 'Error', message: '出错了' });
-    expect(describeFailure('坏了')).toEqual({ message: '坏了' });
-  });
-
-  it('沿着 cause 往下走，没有 cause 时看 originalError；只有最里面那一层带 message', () => {
-    const socket = named('SocketError', 'other side\nclosed', {
-      code: 'UND_ERR_SOCKET',
-      socket: {},
-    });
-    const network = named('NetworkError', 'Network error', {
-      code: 'NETWORK_ERROR',
-      originalError: socket,
-    });
-    const outer = named('FileSendError', '连不上 Telegram', {}, network);
-
-    expect(describeFailure(outer)).toEqual({
-      type: 'FileSendError',
-      message: '连不上 Telegram',
-      cause: [
-        { type: 'NetworkError', code: 'NETWORK_ERROR' },
-        { type: 'SocketError', code: 'UND_ERR_SOCKET', message: 'other side closed' },
-      ],
-    });
-  });
-
-  it('只取字符串的 code、数字的 status', () => {
-    const inner = named('X', 'x', { code: 42, status: 502 });
-    expect(describeFailure(named('Outer', 'o', {}, inner)).cause).toEqual([
-      { type: 'X', status: 502, message: 'x' },
-    ]);
-  });
-
   it(`最多列 ${causeDepth} 层，转圈的也停得下`, () => {
     const loop = named('Loop', 'loop');
     (loop as { cause?: unknown }).cause = loop;

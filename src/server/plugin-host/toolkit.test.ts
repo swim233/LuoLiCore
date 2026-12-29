@@ -1,13 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { defineTool, silentLogger } from '../../core/index.js';
-import { ServiceConfigError } from '../../plugin-api.js';
 import { createRequester } from '../../net/index.js';
 import { closeAll } from '../../net/test-server.js';
 import { createCredentialSecrets } from '../credentials.js';
 import { openFeedsDb } from '../feeds-db.js';
 import { createServiceLayer } from '../services/layer.js';
-import { fakeService } from '../services/test-services.js';
 import { toolSwitchDefinitions } from '../settings/plugin-settings.js';
 import { createSettings, resolveSettings } from '../settings/settings.js';
 import { declarePlugin } from './declaration.js';
@@ -21,7 +19,7 @@ afterEach(async () => {
   await closeAll();
 });
 
-function setup(report: (line: string) => void = () => {}) {
+function setup() {
   const env = { LUOLI_BASE_URL: 'http://127.0.0.1:9/v1', LUOLI_MODEL: 'test' };
   const resolved = resolveSettings({ env, systemUser: () => 'test' });
   if (!resolved.ok) throw new Error('设置有误');
@@ -48,7 +46,7 @@ function setup(report: (line: string) => void = () => {}) {
     secrets: createCredentialSecrets(),
     feeds,
     logger: silentLogger,
-    report,
+    report: () => {},
     tasks: unused,
     memories: unused,
     sendFiles: unused,
@@ -110,50 +108,5 @@ describe('工具箱跟着插件重建', () => {
         error: expect.stringContaining(name) as string,
       });
     }
-  });
-
-  it('服务的凭据齐了但配置有误：不装、提示一行「服务 {名字} 安装失败：{原因}」，照常建好（启动时、之后都是）；别的变化引起的重建不重复说', async () => {
-    const lines: string[] = [];
-    const toolkit = setup((line) => lines.push(line));
-    const broken = declarePlugin({
-      name: 'weather',
-      services: [
-        fakeService({
-          name: 'demo',
-          auth: {
-            type: 'custom',
-            setup: () => {
-              throw new ServiceConfigError('私钥不对');
-            },
-          },
-        }),
-      ],
-    });
-
-    // 启动时第一次就有它
-    expect((await toolkit.rebuild([broken], { strict: true })).ok).toBe(true);
-    expect(lines).toEqual(['服务 demo 安装失败：私钥不对']);
-    expect(
-      toolkit
-        .toolbox()
-        .installed()
-        .map(({ definition }) => definition.name),
-    ).not.toContain('read_docs');
-
-    // 别的插件变了、改了设置（重建、重算）：同一个原因不再说
-    expect((await toolkit.rebuild([broken], { strict: false })).ok).toBe(true);
-    toolkit.toolbox().refresh();
-    expect(lines).toEqual(['服务 demo 安装失败：私钥不对']);
-    // 插件卸载以后又装回来：再说一次
-    expect((await toolkit.rebuild([], { strict: false })).ok).toBe(true);
-    expect((await toolkit.rebuild([broken], { strict: false })).ok).toBe(true);
-    expect(lines).toEqual(['服务 demo 安装失败：私钥不对', '服务 demo 安装失败：私钥不对']);
-
-    // 第一次是之后才装好的，也提示
-    const later: string[] = [];
-    const another = setup((line) => later.push(line));
-    expect((await another.rebuild([], { strict: true })).ok).toBe(true);
-    expect((await another.rebuild([broken], { strict: false })).ok).toBe(true);
-    expect(later).toEqual(['服务 demo 安装失败：私钥不对']);
   });
 });

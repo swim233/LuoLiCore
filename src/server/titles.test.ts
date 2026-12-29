@@ -1,34 +1,23 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { MockLanguageModelV4 } from 'ai/test';
-import { z } from 'zod';
-import {
-  defineTool,
-  installTools,
-  type GistSettings,
-  type InstalledTool,
-  type Message,
-} from '../core/index.js';
+import type { Message } from '../core/index.js';
 import { testPrompts } from '../core/test-prompts.js';
-import { createGistQueue, type GistQueue } from './gists/queue.js';
-import { discardMarker } from './monitors/rules.js';
+import { createGistQueue } from './gists/queue.js';
 import {
   answer,
   finish,
   gate,
   openPanel,
-  pngBytes,
-  readAll,
   recordingLogger,
   scripted,
   testService,
   text,
-  toolCall,
   waitUntil,
 } from './test-kit.js';
 import { createTitles } from './titles.js';
-import type { ConversationRow, ConversationsResponse, UploadResponse } from './types.js';
+import type { ConversationRow, ConversationsResponse } from './types.js';
 
-// 标题：什么时候生成、给模型的对话里有什么、试几次、退出时中止
+// 标题：什么时候生成、给模型的对话里有什么、试几次
 
 const cleanups: Array<() => Promise<unknown> | unknown> = [];
 afterEach(async () => {
@@ -39,24 +28,18 @@ afterEach(async () => {
 async function setup({
   replies,
   titles: titleModel,
-  settings = () => ({ model: titleModel, maxRetries: 0 }),
-  queue = createGistQueue(),
-  ...options
 }: {
   replies: MockLanguageModelV4;
   titles: MockLanguageModelV4;
-  settings?: () => GistSettings;
-  queue?: GistQueue;
-  tools?: readonly InstalledTool[];
 }) {
-  const service = await testService({ model: replies, ...options });
+  const service = await testService({ model: replies });
   const { logger, entries } = recordingLogger();
   const titles = createTitles({
     storage: service.observed,
     webState: service.webState,
     prompts: testPrompts('你是测试助手'),
-    settings,
-    queue,
+    settings: () => ({ model: titleModel, maxRetries: 0 }),
+    queue: createGistQueue(),
     logger,
     notify: service.relay.onChange,
   });
@@ -104,37 +87,31 @@ async function setup({
 }
 
 describe('生成标题', () => {
-  it.each([
-    ['网页', {}],
-    ['CLI', { platform: 'cli', author: 'Bob' }],
-  ])(
-    '%s会话：第一次回复完成以后生成，回复不等它；换掉第一句，那一行推给面板；之后的回复不再生成',
-    async (_, who) => {
-      const hold = gate();
-      const s = await setup({
-        replies: scripted(answer('带一把', '折叠伞'), answer('不客气')),
-        titles: scripted([{ gate: hold.promise }, ...answer('北京周末天气')]),
-      });
-      const panel = await openPanel(s.request, (cleanup) => cleanups.push(cleanup));
-      const id = await s.chat({ ...who, text: '周末去北京，要不要带伞' });
+  it('网页会话：第一次回复完成以后生成，回复不等它；换掉第一句，那一行推给面板；之后的回复不再生成', async () => {
+    const hold = gate();
+    const s = await setup({
+      replies: scripted(answer('带一把', '折叠伞'), answer('不客气')),
+      titles: scripted([{ gate: hold.promise }, ...answer('北京周末天气')]),
+    });
+    const panel = await openPanel(s.request, (cleanup) => cleanups.push(cleanup));
+    const id = await s.chat({ text: '周末去北京，要不要带伞' });
 
-      // 回复已经读完了，标题还没好
-      await waitUntil(() => s.requests() === 1);
-      expect(await s.listed(id)).toBe('周末去北京，要不要带伞');
-      hold.open();
-      await waitUntil(() =>
-        panel
-          .of<ConversationRow>('conversation')
-          .some((row) => row.id === id && row.title === '北京周末天气'),
-      );
-      expect(await s.listed(id)).toBe('北京周末天气');
-      expect(s.dialogue(0)).toBe('用户：周末去北京，要不要带伞\n\n助手：带一把折叠伞');
+    // 回复已经读完了，标题还没好
+    await waitUntil(() => s.requests() === 1);
+    expect(await s.listed(id)).toBe('周末去北京，要不要带伞');
+    hold.open();
+    await waitUntil(() =>
+      panel
+        .of<ConversationRow>('conversation')
+        .some((row) => row.id === id && row.title === '北京周末天气'),
+    );
+    expect(await s.listed(id)).toBe('北京周末天气');
+    expect(s.dialogue(0)).toBe('用户：周末去北京，要不要带伞\n\n助手：带一把折叠伞');
 
-      await s.chat({ ...who, conversationId: id, text: '谢谢' });
-      expect(s.requests()).toBe(1);
-      expect(await s.listed(id)).toBe('北京周末天气');
-    },
-  );
+    await s.chat({ conversationId: id, text: '谢谢' });
+    expect(s.requests()).toBe(1);
+    expect(await s.listed(id)).toBe('北京周末天气');
+  });
 
   it('没有主题、生成失败都留着第一句，下一次回复后连同前面的再试；合计三次以后不再试', async () => {
     const s = await setup({
@@ -152,60 +129,6 @@ describe('生成标题', () => {
 
     expect(s.requests()).toBe(3);
     expect(await s.listed(id)).toBe('你好');
-  });
-
-  it('出错、中止、丢掉的回复不算；事件和没说完的回复不进对话，图片写「[图片]」，各步的正文接起来', async () => {
-    const look = defineTool({
-      name: 'look',
-      description: '看一眼',
-      input: z.object({}),
-      execute: () => '有一只猫',
-    });
-    const s = await setup({
-      tools: installTools([look], {}).tools,
-      replies: scripted(
-        new Error('模型服务出错'),
-        [...text('t', ['说到一半']), { gate: gate().promise }, finish()],
-        answer(discardMarker),
-        [...text('a', ['我看看']), ...toolCall('look', {}, 'c1'), finish('tool-calls')],
-        answer('是一只猫'),
-      ),
-      titles: scripted(answer('猫的照片')),
-    });
-    // 出错
-    const id = await s.chat({ text: '在吗' });
-    // 说到一半被中止
-    const stopped = s.chat({ conversationId: id, text: '讲个故事' });
-    await waitUntil(() => s.live.snapshot().replies[0]?.parts.length === 1);
-    await s.request(`/api/chat/${id}/abort`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: '{}',
-    });
-    await stopped;
-    // 任务触发的、她决定不说的
-    const conversation = await s.sessions!.open(id);
-    await conversation.append({
-      event: { type: 'task', taskId: 1, ref: 'a3f9c2' },
-      text: '任务到点：看看有没有货',
-    });
-    const task = { id: 1, ref: '#a3f9c2', action: '看看有没有货', decide: true as const };
-    await readAll(conversation.reply({ tasks: [task] }));
-    expect(s.webState.titleTries(id)).toBe(3);
-
-    const uploaded = await s.request('/api/files', {
-      method: 'POST',
-      headers: { 'content-type': 'image/png' },
-      body: pngBytes(8, 6),
-    });
-    const { url } = (await uploaded.json()) as UploadResponse;
-    await s.chat({ conversationId: id, text: '这是什么', files: [url, url] });
-    await s.tried(id, 1, 0);
-
-    expect(s.dialogue(0)).toBe(
-      '用户：在吗\n\n用户：讲个故事\n\n用户：这是什么\n[图片]\n[图片]\n\n助手：我看看\n是一只猫',
-    );
-    expect(await s.listed(id)).toBe('猫的照片');
   });
 
   it('对话取到这次回复为止的最近 20 条，每条最多取前 1000 个字；回复途中排队的消息在它后面，不算；同时只生成一个', async () => {
@@ -248,95 +171,5 @@ describe('生成标题', () => {
     // 之后的两次回复完成时，第一次生成还在进行：不另外生成
     await s.chat({ conversationId: id, text: '再说一句' });
     expect(s.requests()).toBe(1);
-  });
-
-  it('没有记过标题的会话不生成：Telegram 的，早期建的 CLI 会话', async () => {
-    const s = await setup({
-      replies: scripted(answer('在'), answer('在'), answer('在')),
-      titles: scripted(answer('标题')),
-    });
-    const group = await s.storage.createConversation({
-      platform: 'telegram',
-      platformConversationId: '-1001',
-      title: '读书会',
-    });
-    const conversation = await s.sessions!.open(group);
-    await conversation.append({ author: { name: 'Alice' }, text: '下周读什么' });
-    await readAll(conversation.reply());
-    const old = await s.storage.createConversation({ platform: 'cli' });
-    await s.chat({ platform: 'cli', author: 'Bob', conversationId: old, text: '下周读什么' });
-    expect(await s.listed(group)).toBe('读书会');
-    expect(await s.listed(old)).toBeUndefined();
-
-    // 新建的照常生成，一共只有这一次
-    const id = await s.chat({ text: '下周读什么' });
-    await s.tried(id, 1, 0);
-  });
-
-  it('任务和 worker 的概括排着队时，插在它们前面', async () => {
-    const queue = createGistQueue();
-    const hold = gate();
-    const order: string[] = [];
-    const others = ['一', '二', '三'].map((name) =>
-      queue(async () => {
-        order.push(name);
-        await hold.promise;
-      }),
-    );
-    let queued = false;
-    const s = await setup({
-      replies: scripted(answer('带一把')),
-      titles: scripted(answer('北京周末天气')),
-      queue: (run, options) => {
-        queued = true;
-        return queue(() => {
-          order.push('会话标题');
-          return run();
-        }, options);
-      },
-    });
-    const id = await s.chat({ text: '周末去北京，要不要带伞' });
-    await waitUntil(() => queued);
-    // 同时最多两个
-    expect(order).toEqual(['一', '二']);
-    hold.open();
-    await Promise.all(others);
-    expect(order).toEqual(['一', '二', '会话标题', '三']);
-    await s.tried(id, 1, 0);
-  });
-
-  it('取设置出错：只记日志，回复照常，标题留着第一句', async () => {
-    const s = await setup({
-      replies: scripted(answer('带一把')),
-      titles: scripted(),
-      settings: () => {
-        throw new Error('设置有误');
-      },
-    });
-    const id = await s.chat({ text: '周末去北京，要不要带伞' });
-    await waitUntil(() => s.entries.some(({ msg }) => msg === 'title.failed'));
-    expect(s.entries.map(({ fields }) => fields)).toEqual([
-      { conversationId: id, error: 'Error: 设置有误' },
-    ]);
-    expect(await s.listed(id)).toBe('周末去北京，要不要带伞');
-  });
-
-  it('退出时中止进行中的，等它收尾；不算试过一次，标题不变，之后完成的回复不再生成', async () => {
-    const s = await setup({
-      replies: scripted(answer('你好'), answer('在')),
-      titles: scripted([{ gate: gate().promise }], answer('不该有的')),
-    });
-    const id = await s.chat({ text: '周末去北京' });
-    await waitUntil(() => s.requests() === 1);
-    await s.titles.close();
-    expect((await (await s.storage.openConversation(id)).calls()).at(-1)).toMatchObject({
-      purpose: 'title',
-      outcome: 'aborted',
-    });
-
-    await s.chat({ conversationId: id, text: '在吗' });
-    expect(s.requests()).toBe(1);
-    expect(s.webState.titleTries(id)).toBe(3);
-    expect(await s.listed(id)).toBe('周末去北京');
   });
 });

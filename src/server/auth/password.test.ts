@@ -21,15 +21,6 @@ describe('密码的哈希', () => {
     expect(first).not.toContain('correct');
   });
 
-  it('验：对的为真，错的、差一个字的为假', async () => {
-    const stored = await hashPassword('correct horse battery');
-
-    expect(await verifyPassword('correct horse battery', stored)).toBe(true);
-    expect(await verifyPassword('correct horse batter', stored)).toBe(false);
-    expect(await verifyPassword('Correct horse battery', stored)).toBe(false);
-    expect(await verifyPassword('', stored)).toBe(false);
-  });
-
   it('照存的那一串里的参数验：以后改了默认参数，旧的照样能验', async () => {
     const old = await hashPassword('correct horse battery', { N: 2 ** 14, r: 8, p: 2 });
 

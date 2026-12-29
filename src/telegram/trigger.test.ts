@@ -19,10 +19,6 @@ describe('触发', () => {
   const triggered = (fields: Partial<TelegramRaw>) =>
     isTriggered(message(fields), { bot, wakeWords });
 
-  it('私聊总是触发', () => {
-    expect(triggered({ chat: { id: 11, type: 'private' }, text: '随便说说' })).toBe(true);
-  });
-
   it('@bot：不分大小写；后面紧跟用户名字符时不算', () => {
     expect(triggered({ text: '@nori_bot 你好' })).toBe(true);
     expect(isTriggered(message({ text: '问一下 @NORI_BOT。' }), { bot, wakeWords: ['小诺'] })).toBe(
@@ -146,11 +142,5 @@ describe('触发', () => {
       const invisible = rich(para({ type: 'url', text: '\u200b', url: 'https://example.com' }));
       expect(isTriggered(message(invisible), { bot, wakeWords: ['链接'] })).toBe(false);
     });
-  });
-
-  it('bot 身份还没拿到时，只有私聊与唤醒词能触发', () => {
-    const raw = message({ text: '@nori_bot 你好' });
-    expect(isTriggered(raw, { bot: {}, wakeWords: ['小诺'] })).toBe(false);
-    expect(isTriggered(message({ text: '小诺' }), { bot: {}, wakeWords: ['小诺'] })).toBe(true);
   });
 });

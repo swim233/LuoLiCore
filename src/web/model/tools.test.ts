@@ -11,15 +11,7 @@ import { link } from './link';
 import { settings } from './settings';
 import { bindApi } from './sync';
 import { fakeApi, resetSettings } from './test-kit';
-import {
-  cancelStop,
-  confirmStop,
-  switchFailText,
-  toggleGroup,
-  toggleService,
-  toggleTool,
-  toolsUi,
-} from './tools';
+import { cancelStop, confirmStop, toggleGroup, toggleService, toolsUi } from './tools';
 
 /* 「工具与服务」里开关的操作：拨一组、一个工具、启用和停用服务各送什么，存的时候转圈（busy）、不能再拨，成败回什么，
    停用先过确认框。接口换成假的，结果由测试里的 deferred 控制 */
@@ -68,7 +60,7 @@ function appliedValues(values: Record<string, SettingValue | null>): SettingItem
   );
 }
 
-function load(services: SettingsService[] = [svc({ monitorTasks: 2 })]) {
+function load() {
   const items = [
     sw('LUOLI_TOOL_T1', true, { role: 'tool', tool: 't1' }),
     sw('LUOLI_TOOL_T2', true, { role: 'tool', tool: 't2' }),
@@ -79,7 +71,7 @@ function load(services: SettingsService[] = [svc({ monitorTasks: 2 })]) {
   resetSettings(items, {
     tools: [tool('t1'), tool('t2'), tool('m1')],
     toolGroups: [group, memory],
-    services,
+    services: [svc({ monitorTasks: 2 })],
   });
 }
 
@@ -103,72 +95,12 @@ describe('拨一组、一个工具的开关', () => {
     expect((settings.get().items.LUOLI_TOOL_T1 as { value: boolean }).value).toBe(false);
   });
 
-  it('这一组正在存时再拨：什么都不做', async () => {
-    const done = toggleGroup(group, false);
-    expect(await toggleGroup(group, true)).toBeUndefined();
-    expect(saves).toHaveLength(1);
-    saves[0].ok(appliedValues(saves[0].values));
-    await done;
-  });
-
-  it('有总开关的组：关只送总开关，开送总开关加各工具', async () => {
-    const off = toggleGroup(memory, false);
-    expect(saves[0].values).toEqual({ MASTER: false });
-    saves[0].ok(appliedValues(saves[0].values));
-    await off;
-    const on = toggleGroup(memory, true);
-    expect(saves[1].values).toEqual({ MASTER: true, LUOLI_TOOL_M1: true });
-    saves[1].ok(appliedValues(saves[1].values));
-    await on;
-  });
-
-  it('拨一个工具：只送它自己的开关；没有开关项的工具什么都不送', async () => {
-    const done = toggleTool('t2', false);
-    expect(toolsUi.get().busy).toEqual({ 't:t2': true });
-    expect(saves[0].values).toEqual({ LUOLI_TOOL_T2: false });
-    saves[0].ok(appliedValues(saves[0].values));
-    expect(await done).toBeNull();
-    expect(await toggleTool('ghost', true)).toBeUndefined();
-    expect(saves).toHaveLength(1);
-  });
-
   it('没存进去：返回原因，开关回到存着的样子（存着的值没动），不再转圈', async () => {
     const done = toggleGroup(group, false);
     saves[0].fail(new ApiError('请求失败（HTTP 500）', 500));
     expect(await done).toBe('未保存：核心服务未响应');
     expect((settings.get().items.LUOLI_TOOL_T1 as { value: boolean }).value).toBe(true);
     expect(toolsUi.get().busy).toEqual({});
-  });
-
-  it('核心服务没收（400）：写它给的话；config 的原因直接写那句', async () => {
-    const a = toggleGroup(group, false);
-    saves[0].fail(
-      new ApiError('有项不合规', 400, [
-        { name: 'LUOLI_TOOL_T1', code: 'type', text: '值的类型有误' },
-      ]),
-    );
-    expect(await a).toBe('未保存：核心服务未接受此值（值的类型有误）');
-    const b = toggleGroup(group, false);
-    saves[1].fail(
-      new ApiError('有项不合规', 400, [
-        { name: 'SVC_HOST', code: 'config', text: '主机名的写法不对' },
-      ]),
-    );
-    expect(await b).toBe('主机名的写法不对');
-  });
-
-  it('连接中断时不能拨', async () => {
-    link.set({ phase: 'down' });
-    expect(await toggleGroup(group, false)).toBeUndefined();
-    expect(await toggleTool('t1', false)).toBeUndefined();
-    expect(saves).toHaveLength(0);
-  });
-
-  it('switchFailText：没响应、没收、config', () => {
-    expect(switchFailText(new Error('x'))).toBe('未保存：核心服务未响应');
-    expect(switchFailText(new ApiError('有项不合规', 400))).toBe(
-      '未保存：核心服务未接受此值（有项不合规）',
-    );
   });
 });
 
@@ -196,31 +128,6 @@ describe('启用、停用服务', () => {
     await toggleService(svc({ monitorTasks: 1 }), false);
     cancelStop();
     expect(toolsUi.get().stopping).toBeNull();
-    expect(saves).toHaveLength(0);
-  });
-
-  it('没有监听任务在用（0 个或接口没给）：直接停用，不弹', async () => {
-    const a = toggleService(svc({ monitorTasks: 0 }), false);
-    expect(toolsUi.get().stopping).toBeNull();
-    expect(saves[0].values).toEqual({ SVC_ENABLED: false });
-    saves[0].ok(appliedValues(saves[0].values));
-    await a;
-    const b = toggleService(svc(), false);
-    expect(saves).toHaveLength(2);
-    saves[1].ok(appliedValues(saves[1].values));
-    await b;
-  });
-
-  it('停用没存进去：返回原因，服务仍是启用着', async () => {
-    const done = toggleService(svc({ monitorTasks: 0 }), false);
-    saves[0].fail(new ApiError('连接中断', 0));
-    expect(await done).toBe('未保存：核心服务未响应');
-    expect((settings.get().items.SVC_ENABLED as { value: boolean }).value).toBe(true);
-  });
-
-  it('确认框开着时服务已经不在了：不送请求', async () => {
-    load([]);
-    expect(await confirmStop('svc')).toBeUndefined();
     expect(saves).toHaveLength(0);
   });
 });

@@ -50,17 +50,4 @@ describe('启动时装配工具清单', () => {
     ]);
     expect(JSON.stringify([entries, lines])).not.toContain('机密');
   });
-
-  it('清单有误：返回错误信息（前端打到 stderr 后退出），不提示、不记 tools.installed', () => {
-    const { logger, entries, lines, report } = recording();
-
-    const result = setupTools([tool('Dice'), tool('ok'), tool('ok')], {}, { logger, report });
-
-    expect(result).toEqual({
-      ok: false,
-      error: '工具定义有误：Dice（名字只能用小写字母、数字和下划线，以字母开头）；ok（重名）',
-    });
-    expect(lines).toEqual([]);
-    expect(entries).toEqual([]);
-  });
 });

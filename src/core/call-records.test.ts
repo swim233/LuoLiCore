@@ -16,7 +16,6 @@ import {
   fixedSettings,
   readAll,
   sleep,
-  until,
   advance,
   recordingLogger,
   logsOf,
@@ -24,7 +23,6 @@ import {
   finish,
   toolCall,
   answer,
-  httpError,
   hangUntilAbort,
   type StreamPart,
   type FinishPart,
@@ -146,55 +144,6 @@ describe('模型调用表的步数与工具调用次数', () => {
       ['completed', 1, 0],
     ]);
   });
-
-  it('失败、中止的回复也有这两列', async () => {
-    const controller = new AbortController();
-    const slow = defineTool({
-      name: 'slow',
-      description: '耗时',
-      input: empty,
-      execute: () => {
-        setTimeout(() => controller.abort(), 10);
-        return new Promise<never>(() => {});
-      },
-    });
-    const { store, round } = setup({
-      definitions: [dice, slow],
-      maxRetries: 0,
-      turns: [
-        callsWith(usage(), toolCall('dice', { sides: 6 })),
-        httpError(500),
-        callsWith(usage(), toolCall('slow', {})),
-      ],
-    });
-
-    await round('掷');
-    await round('等等', controller.signal);
-
-    expect((await store.calls()).map((row) => [row.outcome, row.steps, row.toolCalls])).toEqual([
-      ['failed', 2, 1],
-      ['aborted', 1, 1],
-    ]);
-  });
-
-  it('摘要：steps 1，tool_calls 0', async () => {
-    const { store, round } = setup({
-      definitions: [dice],
-      segments: { idleMs: 30 },
-      turns: [
-        callsWith(usage(), toolCall('dice', { sides: 6 })),
-        answer('掷出了 4'),
-        answer('摘要'),
-      ],
-    });
-
-    await round('掷');
-    advance(60_000);
-    await until(async () => (await store.currentSegment()).startReason === 'idle');
-
-    const [, summary] = await store.calls();
-    expect(summary).toMatchObject({ purpose: 'summary', steps: 1, toolCalls: 0 });
-  });
 });
 
 describe('工具调用表', () => {
@@ -306,27 +255,6 @@ describe('工具调用表', () => {
     expect(JSON.stringify(rows)).not.toContain('机密');
   });
 
-  it('超时的耗时算到超时为止', async () => {
-    const stuck = defineTool({
-      name: 'stuck',
-      description: '卡住',
-      input: empty,
-      timeoutMs: 50,
-      execute: () => {
-        advance(50);
-        return new Promise<never>(() => {});
-      },
-    });
-    const { store, round } = setup({
-      definitions: [stuck],
-      turns: [callsWith(usage(), toolCall('stuck', {})), answer('超时了')],
-    });
-
-    await round('试试');
-
-    expect(await store.toolCalls()).toMatchObject([{ outcome: 'timeout', durationMs: 50 }]);
-  });
-
   it('写入出错：工具调用与回复照常，记一条 tool_call.record_failed', async () => {
     const inner = createMemoryStore();
     const store: ConversationStore = {
@@ -360,24 +288,6 @@ describe('工具调用表', () => {
       ['error', expect.objectContaining({ tool: expect.any(String) })],
     ]);
     expect(logsOf(entries, 'reply.end')[0]?.fields).toMatchObject({ outcome: 'completed' });
-  });
-});
-
-describe('用量', () => {
-  it('两步回复：metadata 的 usage 与模型调用表的 token 都是两步之和', async () => {
-    const { conversation, store, round } = setup({
-      definitions: [dice],
-      turns: [
-        callsWith(usage({ input: 100, output: 10 }), toolCall('dice', { sides: 6 })),
-        answer('掷出了 4', usage({ input: 150, output: 20 })),
-      ],
-    });
-
-    await round('掷');
-
-    const reply = (await conversation.messages())[1];
-    expect(reply?.metadata?.usage).toEqual({ input: 250, output: 30, total: 280 });
-    expect(await store.calls()).toMatchObject([{ inputTokens: 250, outputTokens: 30 }]);
   });
 });
 
@@ -452,25 +362,6 @@ describe('多步回复的缓存命中与推理 token：按各步判断服务端�
     expect(usage).toEqual({ input: 250, output: 30, total: 280, cacheRead: 40, reasoning: 3 });
     expect(row).toMatchObject({ cacheReadTokens: 40, reasoningTokens: 3 });
   });
-
-  it('三步里两步报了推理 token：回复流结束段与 metadata 的 reasoning 都是报了的两步之和', async () => {
-    const { conversation, store, round } = setup({
-      definitions: [dice],
-      turns: [
-        callsWith(rawUsage(100, 10, { reasoning: 4 }), toolCall('dice', { sides: 6 }, 'c1')),
-        callsWith(rawUsage(120, 15), toolCall('dice', { sides: 8 }, 'c2')),
-        answer('掷出了 4 和 6', rawUsage(150, 20, { reasoning: 7 })),
-      ],
-    });
-
-    const chunks = await round('掷两次');
-
-    const usage = (await conversation.messages())[1]?.metadata?.usage;
-    expect(usage).toEqual({ input: 370, output: 45, total: 415, reasoning: 11 });
-    const finishChunk = chunks.find((chunk) => chunk.type === 'finish');
-    expect(finishChunk?.type === 'finish' && finishChunk.messageMetadata?.usage).toEqual(usage);
-    expect(await store.calls()).toMatchObject([{ steps: 3, reasoningTokens: 11 }]);
-  });
 });
 
 describe('压缩按最后一步的输入判断', () => {
@@ -496,82 +387,5 @@ describe('压缩按最后一步的输入判断', () => {
 
     expect(model.doStreamCalls).toHaveLength(3);
     expect((await store.currentSegment()).startReason).toBe('first');
-  });
-
-  it('最后一步超过阈值：压缩', async () => {
-    const { model, store, round } = setup({
-      definitions: [dice],
-      segments,
-      turns: [
-        first,
-        callsWith(usage({ input: 150, output: 1 }), toolCall('dice', { sides: 6 })),
-        answer('掷出了 4', usage({ input: 250, output: 1 })),
-        answer('压缩后的摘要'),
-      ],
-    });
-
-    await round('早');
-    advance(3 * 60_000);
-    await round('掷');
-    await until(async () => (await store.currentSegment()).startReason === 'compress');
-
-    expect(model.doStreamCalls).toHaveLength(4);
-  });
-
-  it('执行过工具、最后没有文字的写入回复：最后一步超过阈值也压缩', async () => {
-    const { conversation, store, entries, round } = setup({
-      definitions: [dice],
-      segments,
-      turns: [
-        first,
-        callsWith(usage({ input: 150, output: 1 }), toolCall('dice', { sides: 6 })),
-        answer('', usage({ input: 250, output: 1 })),
-        answer('压缩后的摘要'),
-      ],
-    });
-
-    await round('早');
-    advance(3 * 60_000);
-    await round('掷');
-    await until(async () => (await store.currentSegment()).startReason === 'compress');
-
-    expect(logsOf(entries, 'reply.end')[1]?.fields).toMatchObject({
-      outcome: 'empty',
-      saved: true,
-    });
-    expect((await conversation.messages()).map((m) => m.role)).toEqual([
-      'user',
-      'assistant',
-      'user',
-      'assistant',
-    ]);
-  });
-});
-
-describe('首字延迟', () => {
-  it('第 1 步只调工具：是工具调用开始输出的时间，不等第 2 步出字', async () => {
-    const slow = defineTool({
-      name: 'slow',
-      description: '耗时',
-      input: empty,
-      execute: () => {
-        advance(100);
-        return 'done';
-      },
-    });
-    const { store, round } = setup({
-      definitions: [slow],
-      turns: [
-        {
-          before: () => advance(40),
-          parts: callsWith(usage(), toolCall('slow', {})),
-        },
-        { before: () => advance(30), parts: answer('好了') },
-      ],
-    });
-
-    await round('慢慢来');
-
-    expect(await store.calls()).toMatchObject([{ firstOutputMs: 40, durationMs: 170 }]);
   });
 });

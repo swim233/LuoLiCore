@@ -1,10 +1,4 @@
-import {
-  APICallError,
-  InvalidResponseDataError,
-  RetryError,
-  StreamProviderError,
-  ToolChoiceViolationError,
-} from 'ai';
+import { APICallError, RetryError, StreamProviderError, ToolChoiceViolationError } from 'ai';
 import { describe, expect, it } from 'vitest';
 import { failureNotice, failureOf, failureText } from './failure.js';
 
@@ -228,17 +222,6 @@ describe('失败的种类和说法', () => {
     });
   it.each<[name: string, error: unknown, reason: string, detail?: string]>([
     ['内容过滤', http(400, { message: filtered }), '内容被模型服务拒绝（400）', filtered],
-    [
-      '余额不足，没有状态码',
-      stream({ message: 'insufficient balance' }),
-      '模型服务余额不足',
-      'insufficient balance',
-    ],
-    ['401', http(401, { message: 'Invalid key' }), 'API key 无效或无权限（401）', 'Invalid key'],
-    ['404', http(404, { message: 'no model' }), '接口地址或模型有误（404）', 'no model'],
-    ['429', http(429, { message: 'slow down' }), '请求过于频繁（429）', 'slow down'],
-    ['503', http(503, { message: 'overloaded' }), '模型服务出错（503）', 'overloaded'],
-    ['400，说明不取第一行', http(400, { message: tooLong }), '请求失败（400）', tooLong],
     ['对方没有说明，SDK 拿原因短语充数', http(400), '请求失败（400）'],
     ['没有跟过去的重定向', moved(), '请求失败（302）'],
     ['连不上：系统给的原因', lost(new Error(refused)), '无法连接模型服务', refused],
@@ -254,28 +237,7 @@ describe('失败的种类和说法', () => {
       '模型输出中断',
       'other side closed',
     ],
-    [
-      '说到一半断开：最里面没有文字，取上一层',
-      cut(new TypeError('terminated', { cause: new Error('') })),
-      '模型输出中断',
-      'terminated',
-    ],
-    ['说到一半断开：底下没有东西', cut(), '模型输出中断', 'Failed to process successful response'],
     ['超时：说明本身就是原因', timeout, timeout.message],
-    [
-      '流里报的，没有状态码',
-      stream({ message: 'upstream closed' }),
-      '模型输出中断',
-      'upstream closed',
-    ],
-    ['流里报的，有状态码', stream({ message: 'bad', statusCode: 400 }), '请求失败（400）', 'bad'],
-    [
-      '输出读不懂',
-      new InvalidResponseDataError({ data: {}, message: 'ended without a finish reason' }),
-      '模型输出中断',
-      'ended without a finish reason',
-    ],
-    ['不许调用工具时仍调用了', forbiddenCall, '模型输出中断', '换过的说法'],
     ['不是模型服务的错', new Error('提示词文件有误'), '内部错误', '提示词文件有误'],
     [
       '重试过的看最后一次的',

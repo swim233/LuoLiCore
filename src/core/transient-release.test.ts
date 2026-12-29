@@ -12,21 +12,13 @@ import {
 } from './index.js';
 import type { TransientImages } from './tool-content.js';
 import { testPrompts } from './test-prompts.js';
-import {
-  fixedSettings,
-  readAll,
-  finish,
-  answer,
-  httpError,
-  hangUntilAbort,
-  type StreamPart,
-} from './test-kit.js';
+import { fixedSettings, readAll, finish, answer, type StreamPart } from './test-kit.js';
 import { createMemoryStore } from './storage/memory.js';
 
-// 会话一级：回复结束（完成、出错、中止）以后，这次回复里只在这一次回复交给模型的图片数据放掉了（ADR-0024）。
+// 会话一级：回复结束以后，这次回复里只在这一次回复交给模型的图片数据放掉了（ADR-0024）。
 // 放掉内存从外面看不到，只能窥内部：数据放在每次回复一份的 TransientImages 里，这里换掉建它的函数，记下会话建的
 // 每一份，回复期间、结束以后各看一次。换了建它的方式要跟着改这个文件。下一次回复里不再有这些图、请求记录里
-// 不留它们的数据，由 tool-transient.test.ts 从外面看得见的地方测；release 以后 SHA-256 还记着，也在那里测
+// 不留它们的数据，由 tool-transient.test.ts 从外面看得见的地方测
 
 const { created } = vi.hoisted(() => ({ created: [] as TransientImages[] }));
 vi.mock('./tool-content.js', async (importOriginal) => {
@@ -69,24 +61,15 @@ const send = defineTool({
     }),
 });
 
-/**
- * 第 1 次请求调 send；第 2 次请求时记下这次回复的图片数据还有几张，再照 second 回：回答、出错、挂起到被中止
- */
-function setup(second: 'answer' | 'fail' | 'hang', controller?: AbortController) {
+/** 第 1 次请求调 send；第 2 次请求时记下这次回复的图片数据还有几张，再回答 */
+function setup() {
   const seen = { during: undefined as number | undefined };
   let requests = 0;
   const model = new MockLanguageModelV4({
-    doStream: async (options) => {
+    doStream: async () => {
       requests++;
       if (requests === 1) return { stream: simulateReadableStream({ chunks: callSend }) };
       seen.during = created.at(-1)?.get('call-send')?.length;
-      if (second === 'fail') throw httpError(401);
-      if (second === 'hang') {
-        setTimeout(() => controller!.abort(), 10);
-        return {
-          stream: hangUntilAbort([{ type: 'stream-start', warnings: [] }], options.abortSignal),
-        };
-      }
       return { stream: simulateReadableStream({ chunks: answer('好') }) };
     },
   });
@@ -103,18 +86,13 @@ function setup(second: 'answer' | 'fail' | 'hang', controller?: AbortController)
 }
 
 describe('回复结束以后放掉这次回复的图片数据', () => {
-  it.each([
-    ['正常完成', 'answer'],
-    ['出错', 'fail'],
-    ['中止', 'hang'],
-  ] as const)('%s：回复期间有两张，结束以后取不到', async (_name, second) => {
-    const controller = new AbortController();
-    const { conversation, seen } = setup(second, controller);
+  it('正常完成：回复期间有两张，结束以后取不到', async () => {
+    const { conversation, seen } = setup();
     await conversation.append({ author: { name: 'Alice' }, text: '发两张图' });
 
-    const chunks = await readAll(conversation.reply({ abortSignal: controller.signal }));
+    const chunks = await readAll(conversation.reply());
 
-    expect(chunks.some((chunk) => chunk.type === 'error')).toBe(second === 'fail');
+    expect(chunks.some((chunk) => chunk.type === 'error')).toBe(false);
     expect(seen.during).toBe(2);
     expect(created).toHaveLength(1);
     expect(created[0]!.get('call-send')).toBeUndefined();

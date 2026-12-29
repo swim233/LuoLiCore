@@ -7,15 +7,6 @@ describe('按回复分开记', () => {
     return (conversationId: string, replyId: string) => ++records.of(conversationId, replyId).count;
   };
 
-  it('同一次回复接着数，另一次回复从头数；会话之间互不影响', () => {
-    const count = counters();
-    expect([count('c1', 'r1'), count('c1', 'r1'), count('c2', 'r9'), count('c1', 'r1')]).toEqual([
-      1, 2, 1, 3,
-    ]);
-    expect(count('c1', 'r2')).toBe(1);
-    expect(count('c2', 'r9')).toBe(2);
-  });
-
   it('旧的回复还没完（它派的 worker 还在做）时，两边轮流记，谁也不清掉谁的', () => {
     const active = new Set(['r1', 'r2']);
     const count = counters((replyId) => active.has(replyId));

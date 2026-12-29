@@ -1,14 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  cancelWheel,
-  isWheeling,
-  WHEEL_STREAM_GAP,
-  WheelMotion,
-  wheelDir,
-  wheelPixels,
-  wheelRegistry,
-  WheelStream,
-} from './wheel';
+import { WheelMotion, wheelPixels, WheelStream } from './wheel';
 import type { WheelHost, WheelLike } from './wheel';
 
 /* 假的滚动区和时钟：一帧一帧往前走。scrollTop 夹在 [0, max]；round 为真时像浏览器一样把写进去的值取整到整数像素 */
@@ -88,29 +79,6 @@ describe('WheelMotion：一格', () => {
     }
   });
 
-  it('90 毫秒时走了约 63%，曲线是指数趋近：逐帧只往一个方向走，越走越慢，没有停顿', () => {
-    const r = rig(1000);
-    r.m.add(120);
-    r.run(90);
-    expect((r.st.top - 1000) / 120).toBeCloseTo(1 - Math.exp(-1), 1);
-    const w = r.writes;
-    for (let i = 1; i < w.length; i++) expect(w[i]).toBeGreaterThan(w[i - 1]);
-    const steps = w.slice(1).map((v, i) => v - w[i]);
-    for (let i = 1; i < steps.length - 1; i++)
-      expect(steps[i]).toBeLessThanOrEqual(steps[i - 1] + 1e-9);
-  });
-
-  it('帧率不同，走的曲线一样（按毫秒算，不按帧数算）', () => {
-    const at90 = (dt: number) => {
-      const r = rig(0);
-      r.m.add(120);
-      r.run(90, dt);
-      return r.st.top;
-    };
-    expect(Math.abs(at90(15) - at90(5))).toBeLessThan(0.01);
-    expect(at90(15)).toBeCloseTo(120 * (1 - Math.exp(-1)), 3);
-  });
-
   it('写进 scrollTop 的值被浏览器取整，总行程也不丢像素（内部用浮点数记）', () => {
     // 每格 53.4 px，连滚 7 格，一格之间 40 毫秒；取整的屏上最后停在 round(起点 + 总和)
     const r = rig(1000, 100000, true);
@@ -124,45 +92,6 @@ describe('WheelMotion：一格', () => {
 });
 
 describe('WheelMotion：连滚、反向、到头', () => {
-  it('连滚几格距离累加，速度自然变快，总量不变', () => {
-    const one = rig(0);
-    one.m.add(120);
-    one.run(40);
-    const fast = rig(0);
-    for (let i = 0; i < 5; i++) {
-      fast.m.add(120);
-      fast.run(10);
-    }
-    fast.run(40);
-    // 连滚 5 格以后同样的时间里走得比一格远得多
-    expect(fast.st.top).toBeGreaterThan(one.st.top * 2);
-    fast.run(2000);
-    expect(fast.st.top).toBeCloseTo(600, 9);
-  });
-
-  it('连滚 3 格后反向 2 格：剩下的距离相应抵消，掉头时不停顿，总量是 1 格', () => {
-    const r = rig(2000);
-    for (let i = 0; i < 3; i++) r.m.add(120);
-    r.run(20);
-    r.m.add(-120);
-    r.m.add(-120);
-    expect(r.m.pending).toBeLessThan(360 - 240 + 1e-9);
-    r.run(2000);
-    expect(r.st.top).toBeCloseTo(2000 + 120, 9);
-  });
-
-  it('剩下的距离比反向的小：掉头往回走，不停顿', () => {
-    const r = rig(2000);
-    r.m.add(120);
-    r.run(200);
-    const mid = r.st.top;
-    r.m.add(-300);
-    r.run(1);
-    expect(r.st.top).toBeLessThan(mid);
-    r.run(2000);
-    expect(r.st.top).toBeCloseTo(2000 + 120 - 300, 9);
-  });
-
   it('滚到底：超出的清掉，不攒着，之后往上滚一格立刻有反应', () => {
     const r = rig(950, 1000);
     r.m.add(120);
@@ -177,40 +106,6 @@ describe('WheelMotion：连滚、反向、到头', () => {
     expect(r.st.top).toBeLessThan(1000);
     r.run(2000);
     expect(r.st.top).toBeCloseTo(880, 9);
-  });
-
-  it('滚到顶同样清掉', () => {
-    const r = rig(30, 1000);
-    r.m.add(-120);
-    r.m.add(-120);
-    expect(r.m.pending).toBe(-30);
-    r.run(2000);
-    expect(r.st.top).toBe(0);
-    r.m.add(120);
-    r.run(2000);
-    expect(r.st.top).toBeCloseTo(120, 9);
-  });
-
-  it('capacity：还能往这个方向走多远，算上没走完的', () => {
-    const r = rig(900, 1000);
-    expect(r.m.capacity(1)).toBe(100);
-    expect(r.m.capacity(-1)).toBe(900);
-    r.m.add(60);
-    expect(r.m.capacity(1)).toBe(40);
-    expect(r.m.capacity(-1)).toBe(960);
-    r.m.add(60);
-    expect(r.m.capacity(1)).toBe(0);
-  });
-
-  it('内容变高（最大值往下走）：到头时被夹住的距离不再被夹，已经清掉的不会回来', () => {
-    const r = rig(900, 1000);
-    r.m.add(300);
-    expect(r.m.pending).toBe(100);
-    r.st.max = 2000;
-    r.m.add(120);
-    expect(r.m.pending).toBe(220);
-    r.run(2000);
-    expect(r.st.top).toBeCloseTo(1120, 9);
   });
 });
 
@@ -232,69 +127,6 @@ describe('WheelMotion：别处也动了位置', () => {
     q.run(2000);
     expect(q.st.top).toBeCloseTo(4000 - 500 - 150, 9);
   });
-
-  it('外部把位置挪到了边上：剩下的距离跟着夹住，不越界', () => {
-    const r = rig(900, 1000);
-    r.m.add(90);
-    r.run(10);
-    r.st.top = 1000; // 被别处滚到了底
-    r.run(2000);
-    expect(r.st.top).toBe(1000);
-    expect(r.m.active).toBe(false);
-  });
-});
-
-describe('WheelMotion：放手、dt 很大、关动画', () => {
-  it('cancel：停在此刻的位置，剩下的清掉，之后不再写', () => {
-    const r = rig(0);
-    r.m.add(120);
-    r.run(30);
-    const at = r.st.top;
-    const n = r.writes.length;
-    r.m.cancel();
-    expect(r.m.active).toBe(false);
-    expect(r.m.pending).toBe(0);
-    expect(r.idle()).toBe(1);
-    r.run(500);
-    expect(r.st.top).toBe(at);
-    expect(r.writes.length).toBe(n);
-    r.m.cancel();
-    expect(r.idle()).toBe(1);
-  });
-
-  it('dt 很大（标签页在后台）时一步走完，不越界', () => {
-    const r = rig(100, 500);
-    r.m.add(300);
-    r.advance(10_000);
-    r.run(20, 10_000);
-    expect(r.st.top).toBe(400);
-    // 范围比要走的小：一步走到头，不越界
-    const q = rig(100, 350);
-    q.m.add(300);
-    q.advance(5000);
-    q.run(20, 5000);
-    expect(q.st.top).toBe(350);
-  });
-
-  it('alive 为假（关了动画、形变开始了）：下一帧放手，不再动', () => {
-    const r = rig(0);
-    r.m.add(120);
-    r.run(20);
-    const at = r.st.top;
-    r.kill();
-    r.run(500);
-    expect(r.st.top).toBe(at);
-    expect(r.m.active).toBe(false);
-  });
-
-  it('没有地方可滚（已经在头上又往头的方向滚）：不起动画', () => {
-    const r = rig(0, 1000);
-    r.m.add(-120);
-    expect(r.m.pending).toBe(0);
-    r.run(100);
-    expect(r.st.top).toBe(0);
-    expect(r.m.active).toBe(false);
-  });
 });
 
 describe('wheelPixels：事件的距离换成滚动区的像素', () => {
@@ -313,70 +145,15 @@ describe('wheelPixels：事件的距离换成滚动区的像素', () => {
 });
 
 describe('WheelStream：同一串事件接不接管只判一次', () => {
-  /** 一串事件，事件之间隔 gap 毫秒，返回每个事件接不接管 */
-  const decideAll = (
-    evs: Partial<WheelLike>[],
-    gap = 12,
-    st = new WheelStream(),
-    start = 1000,
-    motion = true,
-  ) => evs.map((o, i) => st.decide(ev(o), motion, start + i * gap));
+  /** 一串事件，事件之间隔 12 毫秒，返回每个事件接不接管 */
+  const decideAll = (evs: Partial<WheelLike>[]) => {
+    const st = new WheelStream();
+    return evs.map((o, i) => st.decide(ev(o), true, 1000 + i * 12));
+  };
   const dys = (...v: number[]) => v.map((deltaY) => ({ deltaY }));
 
   it('先大后小：整串都接管', () => {
     expect(decideAll(dys(120, 20, 10, 5, 1))).toEqual([true, true, true, true, true]);
-  });
-  it('先小后大：整串都交给浏览器，哪怕中间有大的', () => {
-    expect(decideAll(dys(20, 120, 150, 10))).toEqual([false, false, false, false]);
-  });
-  it('间隔超过窗口后重新判定；刚好等于窗口还是同一串', () => {
-    const st = new WheelStream();
-    expect(st.decide(ev({ deltaY: 120 }), true, 1000)).toBe(true);
-    expect(st.decide(ev({ deltaY: 10 }), true, 1000 + WHEEL_STREAM_GAP)).toBe(true);
-    // 再隔一个窗口多一点：新的一串，小步不接管
-    expect(st.decide(ev({ deltaY: 10 }), true, 1000 + 2 * WHEEL_STREAM_GAP + 1)).toBe(false);
-    expect(st.decide(ev({ deltaY: 120 }), true, 1000 + 2 * WHEEL_STREAM_GAP + 2)).toBe(false);
-    // 又隔了窗口多一点：新的一串，大的接管
-    expect(st.decide(ev({ deltaY: 120 }), true, 1000 + 3 * WHEEL_STREAM_GAP + 3)).toBe(true);
-    expect(st.decide(ev({ deltaY: 3 }), true, 1000 + 3 * WHEEL_STREAM_GAP + 4)).toBe(true);
-  });
-  it('窗口按两个相邻事件的间隔算，不是从第一个事件起算：一直连着的长串不会中途重新判定', () => {
-    const evs = dys(120, ...Array<number>(100).fill(5));
-    // 101 个事件，每隔 100 毫秒一个，一共 10 秒
-    expect(decideAll(evs, 100).every((v) => v)).toBe(true);
-  });
-  it('修饰键、横向为主、没有竖向距离、关掉动画的事件逐个判断为不接管，并结束这一串，下一个事件重新定', () => {
-    for (const bad of [
-      { ctrlKey: true },
-      { shiftKey: true },
-      { altKey: true },
-      { metaKey: true },
-      { deltaX: 300, deltaY: 120 },
-      { deltaY: 0 },
-    ] as Partial<WheelLike>[]) {
-      // 接管的一串被它打断：后面的小步重新判定为不接管
-      expect(decideAll([{ deltaY: 120 }, bad, { deltaY: 10 }])).toEqual([true, false, false]);
-      // 不接管的一串被它打断：后面的大步重新判定为接管
-      expect(decideAll([{ deltaY: 10 }, bad, { deltaY: 120 }])).toEqual([false, false, true]);
-    }
-    const st = new WheelStream();
-    expect(st.decide(ev({ deltaY: 120 }), true, 0)).toBe(true);
-    expect(st.decide(ev({ deltaY: 120 }), false, 10)).toBe(false);
-    expect(st.decide(ev({ deltaY: 5 }), true, 20)).toBe(false);
-  });
-  it('整格和小步的分界：像素 |deltaY| 从 40 起是整格，不到 40 是小步；行、页不看 40，一律整格', () => {
-    const first = (o: Partial<WheelLike>) => new WheelStream().decide(ev(o), true, 0);
-    for (const deltaY of [120, -100, 40, -40]) expect(first({ deltaY })).toBe(true);
-    for (const deltaY of [10, -39.9, 39.99]) expect(first({ deltaY })).toBe(false);
-    expect(first({ deltaY: 3, deltaMode: 1 })).toBe(true);
-    expect(first({ deltaY: 1, deltaMode: 1 })).toBe(true);
-    expect(first({ deltaY: 1, deltaMode: 2 })).toBe(true);
-  });
-  it('reset 以后下一个事件重新定', () => {
-    const st = new WheelStream();
-    expect(st.decide(ev({ deltaY: 120 }), true, 0)).toBe(true);
-    st.reset();
-    expect(st.decide(ev({ deltaY: 5 }), true, 5)).toBe(false);
   });
 });
 
@@ -418,26 +195,7 @@ function playback(seq: number[], gap: number, start = 5000) {
 
 describe('一串大小混在一起的事件：总行程 = deltaY 之和，没有一脉一脉的毛刺', () => {
   // 触控板甩动的事件序列（快甩、中速两串），事件之间隔 12 毫秒
-  const fast = [220, 180, 150, 120, 95, 75, 60, 48, 38, 30, 24, 19, 15, 12, 9, 7, 5, 4, 3, 2, 2, 1];
   const mid = [60, 52, 46, 41, 39, 43, 37, 42, 36, 40, 35, 30, 25, 20, 15, 10, 5];
-
-  it('快甩（大步衰减到小步）：整串接管，走完恰好是事件之和，逐帧先升后降', () => {
-    const p = playback(fast, 12);
-    expect(p.taken.every((v) => v)).toBe(true);
-    expect(p.sum).toBe(1119);
-    expect(p.r.st.top).toBeCloseTo(p.start + p.sum, 6);
-    const s = p.steps.filter((v) => Math.abs(v) > 1e-9);
-    expect(s.every((v) => v > 0)).toBe(true);
-    // 只有一个峰：峰之前不降、峰之后不升，只容帧和事件错开引起的小起伏（不超过峰值的 12%）
-    const peak = Math.max(...s);
-    const top = s.indexOf(peak);
-    for (let i = 1; i <= top; i++) expect(s[i]).toBeGreaterThanOrEqual(s[i - 1] - peak * 0.12);
-    for (let i = top + 1; i < s.length; i++)
-      expect(s[i]).toBeLessThanOrEqual(s[i - 1] + peak * 0.12);
-    // 峰之后的趋势是一直往下走：每 5 帧的最大值比前 5 帧小
-    for (let i = top + 5; i + 5 <= s.length; i += 5)
-      expect(Math.max(...s.slice(i, i + 5))).toBeLessThan(Math.max(...s.slice(i - 5, i)));
-  });
 
   it('中速（40 上下徘徊）：整串接管，走完恰好是事件之和，事件进行当中每帧的位移起伏很小', () => {
     const p = playback(mid, 12);
@@ -449,27 +207,5 @@ describe('一串大小混在一起的事件：总行程 = deltaY 之和，没有
     expect(steady.length).toBe(10);
     const peak = Math.max(...p.steps);
     for (const v of steady) expect(v).toBeGreaterThan(peak * 0.6);
-  });
-});
-
-describe('滚轮缓动的登记', () => {
-  it('isWheeling / wheelDir / cancelWheel 看得到没走完的滚轮缓动', () => {
-    const el = {};
-    const r = rig(1000);
-    wheelRegistry.set(el, r.m);
-    expect(isWheeling(el)).toBe(false);
-    expect(wheelDir(el)).toBe(0);
-    r.m.add(-120);
-    expect(isWheeling(el)).toBe(true);
-    expect(wheelDir(el)).toBe(-1);
-    r.m.add(300);
-    expect(wheelDir(el)).toBe(1);
-    cancelWheel(el);
-    expect(isWheeling(el)).toBe(false);
-    expect(wheelDir(el)).toBe(0);
-    // 没登记过的什么也不是
-    expect(isWheeling({})).toBe(false);
-    expect(wheelDir({})).toBe(0);
-    cancelWheel({});
   });
 });

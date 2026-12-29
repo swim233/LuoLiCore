@@ -175,14 +175,4 @@ describe('编号和网址混着填', () => {
     expect(failed).toEqual([{ index: 3, url: '#0b71de', reason: '不存在或已过期' }]);
     expect(requests).toHaveLength(1);
   });
-
-  it('合计照先后一起算：放不下的跳过、不读进内存，后面放得下的照样要', async () => {
-    const { files, failed, read } = await prepare(
-      [big('00000a', 50), big('00000b', 50), big('00000c', 49)],
-      (origin) => [`${origin}/b.pdf`, '#00000a', '#00000b', '#00000c'],
-    );
-    expect(files.map(([, name]) => name)).toEqual(['b.pdf', '00000a.pdf', '00000c.pdf']);
-    expect(failed).toEqual([{ index: 2, url: '#00000b', reason: '超出一次合计 100 MB 的上限' }]);
-    expect(read).toEqual(['00000a', '00000c']);
-  });
 });

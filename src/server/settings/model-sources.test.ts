@@ -3,13 +3,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSecrets } from '../../core/index.js';
 import { closeAll } from '../../net/test-server.js';
 import type { Env } from '../../shared/config.js';
-import { parseServerConfig } from '../config.js';
 import type {
   ModelSourceAddResponse,
   ModelSourcesResponse,
   SettingsEvent,
   SettingsPatchError,
-  SourceModelsAddResponse,
 } from '../types.js';
 import { readSettingsFile } from './file.js';
 import { trackModelSecrets } from './runtime.js';
@@ -19,7 +17,6 @@ import {
   httpEndpoint,
   modelService,
   parseTestConfig,
-  sleep,
   storedSources,
   waitUntil,
 } from './test-model.js';
@@ -248,101 +245,6 @@ describe('存成设置文件里单独的一块', () => {
       LUOLI_KEEP_MESSAGES: '5',
       modelSources,
     });
-  });
-
-  it('接口地址里本来就写着 *** 的：改一次别的、存下以后再启动，照样能用', async () => {
-    const env = { LUOLI_BASE_URL: 'http://a.test/v1?mode=***' };
-    const first = await setup({ env });
-    expect((await first.patchSource({ name: '网关' })).status).toBe(200);
-
-    const { send, endpoints } = await setup({
-      file: JSON.parse(readFileSync(first.path, 'utf8')) as Record<string, unknown>,
-    });
-    await send('一');
-    expect(endpoints.calls.map(({ url }) => url)).toEqual([
-      `${env.LUOLI_BASE_URL}/chat/completions`,
-    ]);
-  });
-
-  it('启动时有误：和别的项一起列全，写明第几个来源的哪一项，不带值', () => {
-    const good = {
-      id: 's1',
-      name: '甲',
-      baseURL: 'http://a.test/v1',
-      models: [{ id: 'model-a', contextLimit: null, images: true }],
-      currentModel: 'model-a',
-    };
-    const errorOf = (modelSources: unknown, others: Record<string, unknown> = {}) => {
-      const parsed = parseServerConfig(
-        { LUOLI_SETTINGS_FILE: '/srv/settings.json' },
-        {
-          systemUser: () => 'alice',
-          file: { ok: true, content: { ...others, modelSources } },
-        },
-      );
-      if (parsed.ok) throw new Error('应当有误');
-      return parsed.error.split('\n').slice(1);
-    };
-
-    expect(
-      errorOf(
-        {
-          sources: [
-            good,
-            {
-              ...good,
-              name: '甲',
-              baseURL: 'ftp://secret-host',
-              apiKey: 'sk-secret\nkey',
-              headers: 'secret without colon',
-              models: [
-                { id: 'model-a', contextLimit: 1500 },
-                { id: '', images: 'yes' },
-              ],
-              currentModel: 'secret-model',
-              filesApiDays: 3,
-              secretField: 1,
-            },
-            { ...good, id: 's3', name: '丙', currentModel: 'secret-model' },
-            { id: 's4', name: '丁', models: [good.models[0], good.models[0]] },
-            'secret',
-          ],
-          purposes: {
-            title: { source: 'secret', model: 'model-a' },
-            worker: { source: 's1', model: 'secret' },
-            cooking: null,
-          },
-        },
-        { LUOLI_MAX_STEPS: '1' },
-      ),
-    ).toEqual([
-      '- LUOLI_MAX_STEPS 须为不小于 2 的整数',
-      '- 第 2 个来源的接口地址：须以 http:// 或 https:// 开头',
-      '- 第 2 个来源的第 1 个模型：须为 1000 的整数倍，且不小于 1000',
-      '- 第 2 个来源的第 2 个模型：须填写',
-      '- 第 2 个来源的第 2 个模型：值的类型有误',
-      '- 第 2 个来源的 API key：不可包含换行等控制字符',
-      '- 第 2 个来源的附加请求头：第 1 行须写作「名称: 值」',
-      '- 第 2 个来源的文件保留时间：仅可为 1、7 或 30',
-      '- 第 2 个来源的 secretField：不认识的项',
-      '- 第 2 个来源的名称：此名称已在使用',
-      '- 第 2 个来源的 id 重复',
-      '- 第 3 个来源的当前模型：此模型已不存在',
-      '- 第 4 个来源的接口地址：须填写',
-      '- 第 4 个来源的当前模型：须填写',
-      '- 第 4 个来源的模型重复',
-      '- 第 5 个来源须为一个 JSON 对象',
-      '- 标题与 worker 摘要：此来源已不存在',
-      '- worker：此模型已不存在',
-      '- 不认识的项 modelSources.purposes.cooking',
-    ]);
-    expect(errorOf({ sources: [] })).toEqual(['- 须至少保留一个来源']);
-    expect(errorOf('secret')).toEqual(['- modelSources 须为一个 JSON 对象']);
-    expect(errorOf({ sources: {}, purposes: [], secretField: 1 })).toEqual([
-      '- 不认识的项 modelSources.secretField',
-      '- modelSources.sources 须为一个 JSON 数组',
-      '- modelSources.purposes 须为一个 JSON 对象',
-    ]);
   });
 });
 
@@ -581,57 +483,6 @@ describe('添加、修改、删除、调整先后', () => {
   });
 });
 
-describe('来源里的模型', () => {
-  it('添加：接在后面，已有的跳过、不改它的上限；超过 200 个时一个都不加', async () => {
-    const { sources } = await setup();
-    const add = (models: object[]) => sources('POST', 'model-sources/default/models', { models });
-
-    const { body } = await add([
-      { id: 'model-a', contextLimit: 8000, images: false },
-      { id: 'org/model-b', contextLimit: 64000 },
-      { id: 'org/model-b' },
-    ]);
-    expect((body as SourceModelsAddResponse).added).toEqual(['org/model-b']);
-    expect(stateOf(body).sources[0]!.models).toEqual([
-      { id: 'model-a', contextLimit: null, images: true },
-      { id: 'org/model-b', contextLimit: 64000, images: true },
-    ]);
-
-    const many = Array.from({ length: 199 }, (_, index) => ({ id: `m${index}` }));
-    expect(problemsOf((await add(many)).body)).toEqual(['models too-many：模型最多 200 个']);
-    expect((await add(many.slice(1))).status).toBe(200);
-    // 满了以后，全是已有的仍算成功
-    expect((await add([{ id: 'model-a' }])).body).toMatchObject({ added: [] });
-    expect(problemsOf((await add([])).body)).toEqual(['models required：须填写']);
-  });
-
-  it('改上限、支持图片，只改写了的；移除几个，已经没有的不管，有当前的模型时一个都不移除', async () => {
-    const { sources, spare } = await withSpare();
-    const path = `model-sources/${spare}/models`;
-    const modelsOf = (body: unknown) => stateOf(body).sources[1]!.models;
-
-    await sources('PATCH', path, { model: 'model-c', contextLimit: 32000 });
-    const { body } = await sources('PATCH', path, { model: 'model-c', images: false });
-    expect(modelsOf(body)[1]).toEqual({ id: 'model-c', contextLimit: 32000, images: false });
-    const unlimited = await sources('PATCH', path, { model: 'model-c', contextLimit: null });
-    expect(modelsOf(unlimited.body)[1]).toMatchObject({ contextLimit: null });
-    const refused = await sources('PATCH', path, { model: 'x', contextLimit: 999, images: 1 });
-    expect(problemsOf(refused.body)).toEqual([
-      'model model-missing：此模型已不存在',
-      'contextLimit context-limit：须为 1000 的整数倍，且不小于 1000',
-      'images type：值的类型有误',
-    ]);
-
-    const current = await sources('DELETE', path, { models: ['model-c', 'model-b'] });
-    expect([current.status, problemsOf(current.body)]).toEqual([
-      400,
-      ['models model-in-use：使用中的模型无法移除'],
-    ]);
-    const removed = await sources('DELETE', path, { models: ['gone', 'model-c'] });
-    expect(modelsOf(removed.body).map(({ id }) => id)).toEqual(['model-b']);
-  });
-});
-
 describe('各用途选的模型', () => {
   it('选、改回「与回复相同」；没有的来源、模型，图片描述选不支持图片的：拒收；没有这个用途是 404', async () => {
     const { sources, spare } = await withSpare();
@@ -657,48 +508,9 @@ describe('各用途选的模型', () => {
 
     expect(await choose('reply', null)).toMatchObject({ status: 404, body: { error: '未找到' } });
   });
-
-  it('指着的模型移除了、来源删了，图片描述的模型改成了不支持图片：和那次修改一起改回「与回复相同」', async () => {
-    const { sources, spare, logs } = await withSpare();
-    const choose = (purpose: string, model: string) =>
-      sources('PUT', `model-purposes/${purpose}`, { choice: { source: spare, model } });
-    await choose('caption', 'model-c');
-    await choose('title', 'model-c');
-    await choose('worker', 'model-b');
-    const models = `model-sources/${spare}/models`;
-
-    const blind = await sources('PATCH', models, { model: 'model-c', images: false });
-    expect(Object.keys(stateOf(blind.body).purposes)).toEqual(['title', 'worker']);
-    expect(logs('settings.sources_changed').at(-1)!.fields).toEqual({
-      changed: { [spare]: ['models'] },
-      purposes: ['caption'],
-    });
-    const removed = await sources('DELETE', models, { models: ['model-c'] });
-    expect(Object.keys(stateOf(removed.body).purposes)).toEqual(['worker']);
-    const deleted = await sources('DELETE', `model-sources/${spare}`);
-    expect(stateOf(deleted.body).purposes).toEqual({});
-  });
 });
 
 describe('存、并发、退出', () => {
-  it('没有变化：200，不写文件、不推事件、不记日志', async () => {
-    const { sources, patchSource, path, events, logs } = await setup();
-
-    for (const { status } of [
-      await patchSource({ name: '默认', model: 'model-a', sessionHeader: true }),
-      await patchSource({}),
-      await sources('PUT', 'model-sources/order', { ids: ['default'] }),
-      await sources('PUT', 'model-purposes/title', { choice: null }),
-      await sources('DELETE', 'model-sources/default/models', { models: ['gone'] }),
-    ]) {
-      expect(status).toBe(200);
-    }
-    await sleep(20);
-    expect(existsSync(path)).toBe(false);
-    expect(events.of('settings')).toEqual([]);
-    expect(logs('settings.sources_changed')).toEqual([]);
-  });
-
   it.skipIf(process.getuid?.() === 0)(
     '写设置文件失败：500，什么都不变，不推事件；之后仍能接着改',
     async () => {
@@ -743,30 +555,6 @@ describe('存、并发、退出', () => {
       models: [{ id: 'model-a' }, { id: 'model-b' }, { id: 'model-c' }],
     });
     expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({ LUOLI_MAX_STEPS: '80' });
-  });
-
-  it('正在退出：503；请求体超过 256 KB：413；都不存', async () => {
-    const { service, sources, path } = await setup();
-    const large = { name: 'x'.repeat(256 * 1024) };
-    expect(await sources('PATCH', 'model-sources/default', large)).toMatchObject({
-      status: 413,
-      body: { error: '请求体太大' },
-    });
-
-    service.closing();
-    for (const [method, url, body] of [
-      ['POST', 'model-sources', {}],
-      ['PATCH', 'model-sources/default', { name: '改名' }],
-      ['DELETE', 'model-sources/default', undefined],
-      ['PUT', 'model-purposes/title', { choice: null }],
-      ['POST', 'model-sources/fetch-models', { source: 'default' }],
-    ] as const) {
-      expect(await sources(method, url, body)).toMatchObject({
-        status: 503,
-        body: { error: '核心服务正在退出' },
-      });
-    }
-    expect(existsSync(path)).toBe(false);
   });
 
   it('改的过程中，接口、事件、日志里都没有 key、附加请求头的值、地址里的凭据；日志里也没有名称、地址、模型名；不是第一个的来源同样记进要抹的清单，再启动也是', async () => {

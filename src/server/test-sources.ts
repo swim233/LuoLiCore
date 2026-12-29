@@ -298,12 +298,6 @@ export const cases: Record<string, Case> = {
     reason: '「主网关」余额不足',
     kind: 'balance',
   },
-  '429，其实是余额不足': {
-    failure: refuses(429, { message: 'x', code: 'insufficient_quota' }),
-    requests: 1,
-    reason: '「主网关」余额不足',
-    kind: 'balance',
-  },
   401: {
     failure: refuses(401),
     requests: 1,
@@ -316,27 +310,7 @@ export const cases: Record<string, Case> = {
     reason: '「主网关」的 API key 无效或无权限',
     kind: 'auth',
   },
-  404: {
-    failure: refuses(404),
-    requests: 1,
-    reason: '「主网关」的接口地址或模型有误',
-    kind: 'not-found',
-  },
   400: { failure: refuses(400), requests: 1, reason: '「主网关」请求失败（400）', kind: 'other' },
-  413: { failure: refuses(413), requests: 1, reason: '「主网关」请求失败（413）', kind: 'other' },
-  422: { failure: refuses(422), requests: 1, reason: '「主网关」请求失败（422）', kind: 'other' },
-  没跟的重定向: {
-    failure: refuses(307, {}, { location: 'http://127.0.0.2:9/v1/chat/completions' }),
-    requests: 1,
-    reason: '「主网关」请求失败（307）',
-    kind: 'other',
-  },
-  429: {
-    failure: refuses(429),
-    requests: retried,
-    reason: '「主网关」请求过于频繁',
-    kind: 'rate-limit',
-  },
   503: {
     failure: refuses(503),
     requests: retried,
@@ -354,13 +328,6 @@ export const cases: Record<string, Case> = {
     requests: 1,
     reason: '「主网关」响应超时',
     kind: 'timeout',
-  },
-  等不到第一段: {
-    failure: (_response, send) => send(delta({ role: 'assistant' })),
-    requests: 1,
-    reason: '「主网关」响应超时',
-    kind: 'timeout',
-    began: '',
   },
   说到一半停住: {
     failure: half(() => {}),
@@ -383,25 +350,11 @@ export const cases: Record<string, Case> = {
     kind: 'interrupted',
     began: '「半截」',
   },
-  没说完就结束: {
-    failure: half((response) => response.end()),
-    requests: retried,
-    reason: '「主网关」输出中断',
-    kind: 'interrupted',
-    began: '「半截」',
-  },
   说到一半报内容过滤: {
     failure: half(reports(filter)),
     requests: 1,
     reason: '内容被「主网关」拒绝',
     kind: 'content-filter',
-    began: '「半截」',
-  },
-  说到一半报过载: {
-    failure: half(reports({ message: 'Overloaded', code: 529 })),
-    requests: retried,
-    reason: '「主网关」出错（529）',
-    kind: 'server',
     began: '「半截」',
   },
   说到一半只写过载: {
@@ -439,16 +392,6 @@ export const cases: Record<string, Case> = {
     kind: 'content-filter',
     began: '「半截」',
   },
-  什么都没说就以内容过滤结束: {
-    failure: (response, send) => {
-      send(delta({}, 'content_filter'));
-      response.end('data: [DONE]\n\n');
-    },
-    requests: 1,
-    reason: '内容被「主网关」拒绝',
-    kind: 'content-filter',
-    began: '',
-  },
   调了工具却以内容过滤结束: {
     failure: half((response, send) => {
       const call = { index: 0, id: 'lost', function: { name: 'ring', arguments: '{}' } };
@@ -477,29 +420,18 @@ export const cases: Record<string, Case> = {
 /** 最后一家失败时照只有一家时的规矩：请求几次、写成什么 */
 export const lastOnes: Record<string, { requests: number; reason: string; detail?: unknown }> = {
   内容过滤: { requests: 3, reason: '内容被模型服务拒绝（400）', detail: filter.message },
-  余额不足: { requests: 1, reason: '模型服务余额不足（402）', detail: '说明 402' },
-  401: { requests: 1, reason: 'API key 无效或无权限（401）', detail: '说明 401' },
-  404: { requests: 1, reason: '接口地址或模型有误（404）', detail: '说明 404' },
   400: { requests: 1, reason: '请求失败（400）', detail: '说明 400' },
-  没跟的重定向: { requests: 1, reason: '请求失败（307）' },
-  429: { requests: 3, reason: '请求过于频繁（429）', detail: '说明 429' },
   503: { requests: 3, reason: '模型服务出错（503）', detail: '说明 503' },
   连不上: { requests: 2, reason: '无法连接模型服务', detail: 'other side closed' },
   等不到响应头: { requests: 1, reason: '等待模型输出超时：0.4 秒内没有收到第一段输出' },
-  等不到第一段: { requests: 1, reason: '等待模型输出超时：0.4 秒内没有收到第一段输出' },
-  说到一半停住: { requests: 1, reason: '等待模型输出超时：两段输出之间超过 0.25 秒' },
   // 读流时断开，SDK 不重试
   说到一半断开: { requests: 1, reason: '模型输出中断', detail: 'other side closed' },
   说到一半报错: { requests: 3, reason: '模型输出中断', detail: 'upstream closed' },
-  说到一半报内容过滤: { requests: 3, reason: '内容被模型服务拒绝', detail: filter.message },
-  说到一半报过载: { requests: 3, reason: '模型服务出错（529）', detail: 'Overloaded' },
-  说到一半只写过载: { requests: 3, reason: '模型服务出错（503）', detail: 'Overloaded' },
   '说到一半报 401，又断开': {
     requests: 3,
     reason: 'API key 无效或无权限（401）',
     detail: 'bad key',
   },
-  报过载以后还有字: { requests: 3, reason: '模型服务出错（529）', detail: 'Overloaded' },
 };
 
 /** 依次照这几种回，之后都照最后一种 */

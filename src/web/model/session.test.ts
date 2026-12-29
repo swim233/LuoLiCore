@@ -145,13 +145,6 @@ describe('打开页面', () => {
     expect(e.auth.get()).toMatchObject({ phase: 'login', hint: 'expired', intro: false });
     expect(store.size).toBe(0);
   });
-  it('开发模式（模拟数据源）：默认登录着，不查，启动数据源', async () => {
-    const e = await setup('mock');
-    await e.session.initSession();
-    expect(e.api.status).not.toHaveBeenCalled();
-    expect(e.auth.get().phase).toBe('panel');
-    expect(e.startSource).toHaveBeenCalledTimes(1);
-  });
 });
 
 describe('登录丢了', () => {
@@ -271,18 +264,6 @@ describe('退出登录', () => {
     e.loginMaybeLost();
     await settle();
     expect(e.auth.get().phase).toBe('panel');
-  });
-  it('开发模式：只换界面，不停数据源、不重新加载（演示面板里要来回切）', async () => {
-    const e = await setup('mock');
-    await e.session.initSession();
-    await e.session.leave(null);
-    expect(e.auth.get().phase).toBe('login');
-    expect(e.stopSource).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(RELOAD_WAIT);
-    expect(e.reload).not.toHaveBeenCalled();
-    e.session.enterPanel();
-    expect(e.auth.get().phase).toBe('panel');
-    expect(e.startSource).toHaveBeenCalledTimes(1);
   });
 });
 

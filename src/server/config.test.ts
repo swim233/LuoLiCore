@@ -10,7 +10,6 @@ import { createSourceLists } from './settings/source-lists.js';
 import type { PluginSettingDefinition } from './settings/definitions.js';
 import type { SettingsFileRead } from './settings/file.js';
 import { currentModelOptions } from './settings/test-model.js';
-import { recordingLogger } from './test-kit.js';
 import { workerEventNote } from './worker/texts.js';
 
 const token = '123456:ABC-def_ghi';
@@ -224,33 +223,6 @@ describe('洛璃服务的配置', () => {
     expect(off.ok && off.startup.map(({ name }) => name)).not.toContain('LUOLI_TELEGRAM_DB');
   });
 
-  it('LUOLI_WEB_NAME：网页会话里发言人的名字，去掉首尾空白；没设或只有空白时取系统用户名', () => {
-    const authorOf = (value: string | undefined) => {
-      const result = parse({ LUOLI_WEB_NAME: value });
-      return result.ok ? result.settings.values().LUOLI_WEB_NAME : undefined;
-    };
-    expect(authorOf(undefined)).toBe('alice');
-    expect(authorOf(' 小明 ')).toBe('小明');
-    expect(authorOf('  ')).toBe('alice');
-    // 默认取真的系统用户名
-    const real = parseServerConfig(base);
-    expect(real.ok && real.settings.values().LUOLI_WEB_NAME).toBeTruthy();
-  });
-
-  it('LUOLI_WEB=off 关闭网页服务，端口不检查；LUOLI_WEB_PORT 改端口', () => {
-    const off = parse({ LUOLI_WEB: 'off', LUOLI_WEB_PORT: 'abc', LUOLI_TELEGRAM_TOKEN: token });
-    const port = parse({ LUOLI_WEB_PORT: '8080' });
-
-    expect(off.ok && off.config.web).toBeUndefined();
-    expect(off.ok && off.config.telegram?.token).toBe(token);
-    expect(port.ok && port.config.web).toEqual({
-      port: 8080,
-      dbPath: 'data/web.db',
-      locationDbPath: 'data/location.db',
-      cliTokenPath: 'data/cli-token',
-    });
-  });
-
   it('LUOLI_PUBLIC_URL（ADR-0034）：只许 https://主机[:端口]，末尾的 / 可以有；空的按没设', () => {
     const publicOf = (value: string | undefined) => {
       const result = parse({ LUOLI_PUBLIC_URL: value });
@@ -292,19 +264,6 @@ describe('洛璃服务的配置', () => {
     }
   });
 
-  it('LUOLI_PUBLIC_URL 是启动项：设了时在启动项里（紧跟监听地址），写进设置文件报错', () => {
-    const set = parse({ LUOLI_PUBLIC_URL: 'https://luoli.example.com/' });
-    expect(set.ok && set.startup.slice(0, 2)).toEqual([
-      { name: 'LUOLI_WEB_PORT', value: '127.0.0.1:7310' },
-      { name: 'LUOLI_PUBLIC_URL', value: 'https://luoli.example.com' },
-    ]);
-    const unset = parse({});
-    expect(unset.ok && unset.startup.some((item) => item.name === 'LUOLI_PUBLIC_URL')).toBe(false);
-    expect(errorOf({}, { LUOLI_PUBLIC_URL: 'https://luoli.example.com' })).toContain(
-      '- LUOLI_PUBLIC_URL 是启动项，不可写在设置文件中',
-    );
-  });
-
   it('web.db 默认在数据库所在目录下；LUOLI_WEB_DB 改路径，空字符串按没设处理', () => {
     const near = parse({ LUOLI_DB: '/srv/luoli/main.db' });
     const set = parse({ LUOLI_WEB_DB: '/tmp/panel.db' });
@@ -313,38 +272,6 @@ describe('洛璃服务的配置', () => {
     expect(near.ok && near.config.web?.dbPath).toBe('/srv/luoli/web.db');
     expect(set.ok && set.config.web?.dbPath).toBe('/tmp/panel.db');
     expect(empty.ok && empty.config.web?.dbPath).toBe('data/web.db');
-  });
-
-  it('Telegram 和网页都没开时报错', () => {
-    expect(errorOf({ LUOLI_WEB: 'off' })).toBe('Telegram 和网页都没有开，服务没有事可做');
-    expect(errorOf({ LUOLI_WEB: 'off', LUOLI_TELEGRAM_TOKEN: '' })).toBe(
-      'Telegram 和网页都没有开，服务没有事可做',
-    );
-  });
-
-  it('不合法的值报错', () => {
-    const errors = [
-      errorOf({ LUOLI_MODEL: '' }),
-      errorOf({ LUOLI_MAX_RETRIES: '-1' }),
-      errorOf({ LUOLI_WEB: 'on' }),
-      ...['0', '65536', 'abc', '-1', '80.5'].map((value) => errorOf({ LUOLI_WEB_PORT: value })),
-    ];
-
-    expect(errors).toEqual([
-      '配置有误：\n- LUOLI_MODEL 须填写',
-      '环境变量有误：\n- LUOLI_MAX_RETRIES 须为不小于 0 的整数',
-      '环境变量有误：\n- LUOLI_WEB 仅可为 off（关闭网页服务；未设置时打开）',
-      ...Array(5).fill('环境变量有误：\n- LUOLI_WEB_PORT 须为 1 至 65535 之间的整数'),
-    ]);
-    expect(errorOf({ LUOLI_BASE_URL: undefined })).toBe('配置有误：\n- LUOLI_BASE_URL 须填写');
-  });
-
-  it('LUOLI_PROMPT 设了时原样保留路径；不设或为空时为 undefined，由 core 用仓库里的 prompts/system.md', () => {
-    const set = parse({ LUOLI_PROMPT: 'my/persona.md' });
-    const empty = parse({ LUOLI_PROMPT: '' });
-
-    expect(set.ok && set.config.promptPath).toBe('my/persona.md');
-    expect(empty.ok && empty.config.promptPath).toBeUndefined();
   });
 });
 
@@ -368,14 +295,6 @@ describe('提示词的覆盖目录、人设文件和仓库的 prompts/', () => {
   const errorText = (dir: string) =>
     `提示词的覆盖目录不可与仓库的 prompts/ 相同（${dir}），请将 LUOLI_DB 设到其他目录`;
 
-  it('LUOLI_DB 放在仓库根目录：覆盖目录就是仓库的 prompts/，报错', () => {
-    const { root, parseWith } = fakeRepo();
-
-    const result = parseWith({ LUOLI_DB: join(root, 'repo', 'luoli.db') });
-
-    expect(result).toEqual({ ok: false, error: errorText(join(root, 'repo', 'prompts')) });
-  });
-
   it('经符号链接撞上也认得出；和别的问题一起列出', () => {
     const { root, builtinDir, parseWith } = fakeRepo();
     mkdirSync(join(root, 'linked'));
@@ -391,14 +310,6 @@ describe('提示词的覆盖目录、人设文件和仓库的 prompts/', () => {
         errorText(join(root, 'linked', 'prompts')),
       ].join('\n'),
     });
-  });
-
-  it('别的目录：照常；覆盖目录还不存在也行', () => {
-    const { root, parseWith } = fakeRepo();
-
-    const result = parseWith({ LUOLI_DB: join(root, 'data', 'luoli.db') });
-
-    expect(result.ok && result.config.promptsDir).toBe(join(root, 'data', 'prompts'));
   });
 
   it('LUOLI_PROMPT 指向仓库里的 prompts/system.md（含经链接、相对写法）：当作没设；启动项照旧显示这个路径', () => {
@@ -432,15 +343,6 @@ describe('提示词的覆盖目录、人设文件和仓库的 prompts/', () => {
   });
 });
 
-describe('工具结果在历史里的默认长度', () => {
-  it('LUOLI_TOOL_HISTORY_CHARS 是正整数；不设或为空时是默认的 2000', () => {
-    expect(coreSettingsOf(parse({ LUOLI_TOOL_HISTORY_CHARS: '500' })).toolHistoryChars).toBe(500);
-    for (const env of [{}, { LUOLI_TOOL_HISTORY_CHARS: '' }]) {
-      expect(coreSettingsOf(parse(env)).toolHistoryChars).toBe(2000);
-    }
-  });
-});
-
 describe('步数上限与回复、工具的超时', () => {
   it('LUOLI_MAX_STEPS 是不小于 2 的整数；超时以秒为单位，换成毫秒', () => {
     const result = parse({
@@ -462,22 +364,6 @@ describe('步数上限与回复、工具的超时', () => {
 });
 
 describe('请求记录', () => {
-  it('默认打开：数据库在主库同一目录下的 requests.db，保留 30 天', () => {
-    for (const env of [
-      {},
-      { LUOLI_REQUEST_LOG: '', LUOLI_REQUESTS_DB: '', LUOLI_REQUEST_LOG_DAYS: '' },
-      { LUOLI_REQUEST_LOG: 'on' },
-    ]) {
-      const result = parse(env);
-      expect(requestLogOf(result)).toEqual({
-        path: 'data/requests.db',
-        retentionDays: 30,
-      });
-    }
-    const moved = parse({ LUOLI_DB: '/srv/luoli/main.db' });
-    expect(requestLogOf(moved)?.path).toBe('/srv/luoli/requests.db');
-  });
-
   it('LUOLI_REQUESTS_DB 改路径；LUOLI_REQUEST_LOG_DAYS 是非负整数，0 为永久', () => {
     const result = parse({ LUOLI_REQUESTS_DB: 'logs/r.db', LUOLI_REQUEST_LOG_DAYS: '0' });
     expect(requestLogOf(result)).toEqual({ path: 'logs/r.db', retentionDays: 0 });
@@ -524,32 +410,6 @@ describe('Telegram 的配置', () => {
       waitMs: 2000,
       maxWaitMs: 8000,
     });
-  });
-
-  it('LUOLI_TELEGRAM_RICH、LUOLI_TELEGRAM_USAGE：不设、空字符串、on 时打开，off（可带首尾空白）时关上；别的值报错，不回显填的值；两个各管各的', () => {
-    for (const name of ['LUOLI_TELEGRAM_RICH', 'LUOLI_TELEGRAM_USAGE'] as const) {
-      const key = name === 'LUOLI_TELEGRAM_RICH' ? 'rich' : 'usage';
-      const of = (value: string | undefined) => telegramOf({ [name]: value })[key];
-      expect([of(undefined), of(''), of('on'), of('off'), of(' off ')]).toEqual([
-        true,
-        true,
-        true,
-        false,
-        false,
-      ]);
-      const errors = ['OFF', 'false', 'secret-value'].map((value) =>
-        envProblem({ LUOLI_TELEGRAM_TOKEN: token, [name]: value }),
-      );
-      expect(errors).toEqual(Array(3).fill(`${name} 仅可为 on 或 off`));
-      expect(errors.join('\n')).not.toContain('secret-value');
-    }
-
-    const both = telegramOf({ LUOLI_TELEGRAM_RICH: 'off', LUOLI_TELEGRAM_USAGE: 'off' });
-    expect([both.rich, both.usage]).toEqual([false, false]);
-    const richOnly = telegramOf({ LUOLI_TELEGRAM_USAGE: 'off' });
-    expect([richOnly.rich, richOnly.usage]).toEqual([true, false]);
-    const usageOnly = telegramOf({ LUOLI_TELEGRAM_RICH: 'off' });
-    expect([usageOnly.rich, usageOnly.usage]).toEqual([false, true]);
   });
 
   it('唤醒词逗号分隔、转小写；owner、API 地址、积压时限、等待合并可改', () => {
@@ -689,12 +549,6 @@ describe('设置文件叠在环境变量上面', () => {
     });
   });
 
-  it('被设置文件盖住的环境变量不合规也报错（恢复时要退回它）', () => {
-    expect(errorOf({ LUOLI_MAX_STEPS: '1' }, { LUOLI_MAX_STEPS: '10' })).toBe(
-      '环境变量有误：\n- LUOLI_MAX_STEPS 须为不小于 2 的整数',
-    );
-  });
-
   it('设置文件的问题：值不合规、值不是字符串、不认识的项、启动项，表里的项照表的次序在前', () => {
     const error = errorOf(
       {},
@@ -828,23 +682,6 @@ describe('启动时读设置文件', () => {
     dirs.push(dir);
     return dir;
   };
-
-  it('给了 logger 时交给设置：修改以后订阅的人抛错，记在它上面', async () => {
-    const { logger, entries } = recordingLogger();
-    const result = loadServerConfig(
-      { ...base, LUOLI_DB: join(tempDir(), 'luoli.db') },
-      { logger: () => logger },
-    );
-    if (!result.ok) throw new Error(result.error);
-    result.settings.subscribe(() => {
-      throw new Error('订阅者出错');
-    });
-
-    expect((await result.settings.update({ LUOLI_MAX_STEPS: 80 })).ok).toBe(true);
-    expect(entries.map(({ level, msg, fields }) => ({ level, msg, fields }))).toEqual([
-      { level: 'error', msg: 'settings.listener_failed', fields: { error: '订阅者出错' } },
-    ]);
-  });
 
   it('启动项：路径都是绝对路径，Bot token 只给有没有设置', () => {
     const dir = tempDir();

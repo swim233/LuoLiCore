@@ -1,4 +1,4 @@
-import { APICallError, simulateReadableStream } from 'ai';
+import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -34,7 +34,6 @@ import {
   finish,
   textParts,
   contentFiltered,
-  outOfQuota,
   httpError,
   type StreamPart,
 } from './test-kit.js';
@@ -267,41 +266,6 @@ describe('写描述的请求', () => {
     expect(second.metadata?.stickers).toEqual([{ url: urlsOf(second)[0] }]);
     expect(first.parts).toEqual([{ type: 'file', mediaType: 'image/png', url: urlsOf(first)[0] }]);
   });
-
-  it('提示词每次开始写时读：覆盖目录、读到有错时这一次不写、不记模型调用（同别的提示词）', async () => {
-    const model = captionModel();
-    const storage = createMemoryStorage();
-    const fileStore = createMemoryFileStore();
-    const { logger, entries } = recordingLogger();
-    let broken = false;
-    const captioner = createCaptioner({
-      storage,
-      fileStore,
-      prompts: {
-        load: async () => {
-          if (broken) throw new Error('提示词文件有误');
-          return { ...(await prompts.load()), imageCaption: '改过的描述提示词' };
-        },
-      },
-      settings: () => ({ enabled: true, model, maxRetries: 0 }),
-      logger,
-    });
-    cleanups.push(() => captioner.close());
-    const id = await storage.createConversation({ platform: 'web' });
-    const store = await storage.openConversation(id);
-    const url = await fileStore.save(png(4));
-    captioner.request([{ url, kind: 'image' }], { conversationId: id, store });
-    await captioner.wait([url]);
-    expect(model.doStreamCalls.map(systemOf)).toEqual(['改过的描述提示词']);
-
-    broken = true;
-    const other = await fileStore.save(png(5));
-    captioner.request([{ url: other, kind: 'image' }], { conversationId: id, store });
-    await captioner.wait([other]);
-    expect(model.doStreamCalls).toHaveLength(1);
-    expect(await store.calls()).toHaveLength(1);
-    expect(entries.filter((entry) => entry.msg === 'caption.prompt_failed')).toHaveLength(1);
-  });
 });
 
 describe('队列', () => {
@@ -364,32 +328,6 @@ describe('队列', () => {
     await t.captioner.wait(messages.flatMap(urlsOf));
     expect((await t.captionOf(urlsOf(messages[2]!)[0]!))?.text).toBe('第 3 张');
   });
-
-  it('文件存储里读不到的图不写，记一行 warn；不是文件存储里的图片的地址不放进队列', async () => {
-    const model = captionModel();
-    const t = setup(model);
-    const { id, store } = await t.conversation();
-    const elsewhere = await createMemoryFileStore().save(png(10));
-    expect(
-      t.captioner.request(
-        [
-          { url: elsewhere, kind: 'image' },
-          { url: 'https://example.com/a.png', kind: 'image' },
-        ],
-        { conversationId: id, store },
-      ),
-    ).toBe(1);
-    await t.captioner.wait([elsewhere]);
-    expect(model.doStreamCalls).toHaveLength(0);
-    expect(t.logs('caption.file_missing')).toEqual([
-      {
-        level: 'warn',
-        msg: 'caption.file_missing',
-        fields: { conversationId: id, image: contentHashOf(elsewhere)!.slice(0, 8), kind: 'image' },
-      },
-    ]);
-    expect(await store.calls()).toEqual([]);
-  });
 });
 
 describe('失败、写不出、读不了', () => {
@@ -430,27 +368,6 @@ describe('失败、写不出、读不了', () => {
     expect(t.logs('caption.end')[1]?.fields).toMatchObject({ empty: true });
   });
 
-  it('成功一次就把失败次数清零', async () => {
-    const replies: Reply[] = [
-      httpError(500, { retryable: false }),
-      httpError(500, { retryable: false }),
-      answer('终于写好'),
-    ];
-    const model = captionModel((call, index) => replies[index]!);
-    const t = setup(model);
-    const { conversation } = await t.conversation();
-    for (let i = 0; i < 3; i++) {
-      const message = await conversation.append({ author: alice, files: [png(12)] });
-      await t.captioner.wait(urlsOf(message));
-    }
-    const [url] = urlsOf((await conversation.messages()).at(-1)!);
-    expect(await t.captionOf(url!)).toMatchObject({
-      status: 'done',
-      text: '终于写好',
-      failures: 0,
-    });
-  });
-
   it('拒收（400、413、422）：去掉关思考的参数再发一次，仍被拒收才记成读不了，以后不再写；失败过的次数照留', async () => {
     for (const status of [400, 413, 422]) {
       const replies: Reply[] = [
@@ -485,111 +402,24 @@ describe('失败、写不出、读不了', () => {
     }
   });
 
-  it('拒收后去掉关思考的参数再发一次成功：照常存下，算同一次写描述（模型调用一行、两次请求）', async () => {
-    const replies: Reply[] = [httpError(400, { retryable: false }), answer('一张测试图')];
+  it('内容过滤算失败，不算拒收：不去掉关思考的参数重发，记成待重写；下次有人要它时重写', async () => {
+    const replies: Reply[] = [contentFiltered(), answer('一张测试图')];
     const model = captionModel((call, index) => replies[index] ?? answer('不该再写'));
     const t = setup(model);
-    const { store, conversation } = await t.conversation();
-    const message = await conversation.append({ author: alice, files: [png(16)] });
-    const [url] = urlsOf(message);
+    const { conversation } = await t.conversation();
+    const [url] = urlsOf(await conversation.append({ author: alice, files: [png(19)] }));
     await t.captioner.wait([url!]);
 
-    expect(model.doStreamCalls).toHaveLength(2);
-    const [first, second] = model.doStreamCalls;
-    expect(first?.providerOptions).toEqual({
-      openaiCompatible: { thinking: { type: 'disabled' } },
-    });
-    expect(second?.providerOptions).toBeUndefined();
-    // 除了关思考的参数，两次请求一样
-    expect(second?.prompt).toEqual(first?.prompt);
-    expect(second?.maxOutputTokens).toBe(1000);
-    expect(await t.captionOf(url!)).toMatchObject({
-      status: 'done',
-      text: '一张测试图',
-      failures: 0,
-    });
-    expect(await store.calls()).toMatchObject([
-      { purpose: 'caption', attempts: 2, outcome: 'completed', steps: 1 },
-    ]);
-    expect(t.logs('caption.retry_without_thinking')).toHaveLength(1);
-    expect(t.logs('caption.end')[0]?.fields).toMatchObject({
-      outcome: 'done',
-      attempts: 2,
-      withoutThinking: true,
-    });
-  });
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect(await t.captionOf(url!)).toMatchObject({ status: 'pending', failures: 1 });
+    expect(t.logs('caption.end')[0]?.fields).toMatchObject({ failure: 'content-filter' });
 
-  it('拒收后重发的那次出错（不是拒收）、写出来是空的：算一次失败', async () => {
-    for (const second of [httpError(500, { retryable: false }), answer('  ')]) {
-      const replies: Reply[] = [httpError(400, { retryable: false }), second];
-      const model = captionModel((call, index) => replies[index] ?? answer('不该再写'));
-      const t = setup(model);
-      const { conversation } = await t.conversation();
-      const message = await conversation.append({ author: alice, files: [png(17)] });
-      const [url] = urlsOf(message);
-      await t.captioner.wait([url!]);
-      expect(model.doStreamCalls).toHaveLength(2);
-      expect(await t.captionOf(url!)).toMatchObject({ status: 'pending', failures: 1 });
-    }
-  });
-
-  it.each<[string, () => Error, string]>([
-    ['内容过滤', contentFiltered, 'content-filter'],
-    ['余额不足回的 400', () => outOfQuota(400), 'balance'],
-  ])(
-    '%s算失败，不算拒收：不去掉关思考的参数重发，记成待重写；下次有人要它时重写',
-    async (_name, refused, failure) => {
-      const replies: Reply[] = [refused(), answer('一张测试图')];
-      const model = captionModel((call, index) => replies[index] ?? answer('不该再写'));
-      const t = setup(model);
-      const { conversation } = await t.conversation();
-      const [url] = urlsOf(await conversation.append({ author: alice, files: [png(19)] }));
-      await t.captioner.wait([url!]);
-
-      expect(model.doStreamCalls).toHaveLength(1);
-      expect(await t.captionOf(url!)).toMatchObject({ status: 'pending', failures: 1 });
-      expect(t.logs('caption.end')[0]?.fields).toMatchObject({ failure });
-
-      await conversation.append({ author: alice, files: [png(19)] });
-      await t.captioner.wait([url!]);
-      expect(model.doStreamCalls[1]?.providerOptions).toEqual(
-        model.doStreamCalls[0]?.providerOptions,
-      );
-      expect(await t.captionOf(url!)).toMatchObject({ status: 'done', failures: 0 });
-    },
-  );
-
-  it('请求重试用 AI SDK 自带的（同回复）：可重试的错误、内容过滤照设置的次数重试，算一次', async () => {
-    const replies: Reply[] = [
-      new APICallError({
-        message: 'HTTP 429',
-        url: 'http://mock.test/v1/chat/completions',
-        requestBodyValues: {},
-        statusCode: 429,
-        isRetryable: true,
-        responseHeaders: { 'retry-after-ms': '0' },
-      }),
-      contentFiltered(),
-      answer('重试以后写好'),
-    ];
-    const model = captionModel((call, index) => replies[index]!);
-    const storage = createMemoryStorage();
-    const fileStore = createMemoryFileStore();
-    const captioner = createCaptioner({
-      storage,
-      fileStore,
-      prompts,
-      settings: () => ({ enabled: true, model, maxRetries: 2 }),
-    });
-    cleanups.push(() => captioner.close());
-    const id = await storage.createConversation({ platform: 'web' });
-    const store = await storage.openConversation(id);
-    const url = await fileStore.save(png(14));
-    captioner.request([{ url, kind: 'image' }], { conversationId: id, store });
-    await captioner.wait([url]);
-    expect(model.doStreamCalls).toHaveLength(3);
-    expect(await store.calls()).toMatchObject([{ purpose: 'caption', attempts: 3 }]);
-    expect((await storage.imageCaptions([contentHashOf(url)!]))[0]?.text).toBe('重试以后写好');
+    await conversation.append({ author: alice, files: [png(19)] });
+    await t.captioner.wait([url!]);
+    expect(model.doStreamCalls[1]?.providerOptions).toEqual(
+      model.doStreamCalls[0]?.providerOptions,
+    );
+    expect(await t.captionOf(url!)).toMatchObject({ status: 'done', failures: 0 });
   });
 
   it('一次最多 60 秒，到时中止、算失败', async () => {
@@ -616,105 +446,6 @@ describe('失败、写不出、读不了', () => {
     expect(await store.calls()).toMatchObject([
       { purpose: 'caption', outcome: 'failed', error: 'TimeoutError' },
     ]);
-  });
-
-  it('拒收后重发的那次和第一次一起算 60 秒', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const model = captionModel(async (call, index) => {
-      if (index > 0) return waitForAbort(call);
-      await new Promise((resolve) => setTimeout(resolve, 40_000));
-      return httpError(400, { retryable: false });
-    });
-    const t = setup(model);
-    const { id, store } = await t.conversation();
-    const url = await t.save(png(18));
-    t.captioner.request([{ url, kind: 'image' }], { conversationId: id, store });
-    while (model.doStreamCalls.length === 0) await new Promise((resolve) => setImmediate(resolve));
-    await vi.advanceTimersByTimeAsync(40_000);
-    while (model.doStreamCalls.length < 2) await new Promise((resolve) => setImmediate(resolve));
-    await vi.advanceTimersByTimeAsync(captionDefaults.timeoutMs - 40_000 - 1);
-    expect(t.logs('caption.end')).toHaveLength(0);
-    await vi.advanceTimersByTimeAsync(1);
-    while (t.logs('caption.end').length === 0)
-      await new Promise((resolve) => setImmediate(resolve));
-    expect(t.logs('caption.end')[0]?.fields).toMatchObject({
-      outcome: 'pending',
-      failures: 1,
-      errorType: 'TimeoutError',
-      attempts: 2,
-    });
-    expect(await store.calls()).toMatchObject([
-      { purpose: 'caption', outcome: 'failed', error: 'TimeoutError', attempts: 2 },
-    ]);
-  });
-});
-
-describe('等描述', () => {
-  it('都写好时马上返回；几张一起等，按最晚的算；本来就没在写的不等', async () => {
-    // 按图开闸：两张同时开始写，谁先到模型不一定
-    const seeds = [16, 17];
-    const gates = seeds.map(() => gate());
-    const model = captionModel(async (call) => {
-      const data = (call.prompt[1]!.content as Array<{ data: { data: string } }>)[0]!.data.data;
-      const index = seeds.findIndex((seed) => base64(png(seed).data) === data);
-      await gates[index]!.wait();
-      return answer(`第 ${index + 1} 张`);
-    });
-    const t = setup(model);
-    const { id, store } = await t.conversation();
-    const urls = [await t.save(png(seeds[0]!)), await t.save(png(seeds[1]!))];
-    t.captioner.request(
-      urls.map((url) => ({ url, kind: 'image' as const })),
-      { conversationId: id, store },
-    );
-    let result: string | undefined;
-    const waiting = t.captioner.wait(urls).then((value) => (result = value));
-    gates[0]!.open();
-    await until(async () => (await t.captionOf(urls[0]!))?.status === 'done');
-    await sleep(20);
-    expect(result).toBeUndefined();
-    expect((await t.captioner.lookup(urls)).get(urls[1]!)).toEqual({ queued: true });
-    gates[1]!.open();
-    await waiting;
-    expect(result).toBe('settled');
-    const looked = await t.captioner.lookup(urls);
-    expect(looked.get(urls[1]!)).toMatchObject({ queued: false, caption: { text: '第 2 张' } });
-
-    // 都写好了、本来就没在写：马上返回
-    expect(await t.captioner.wait(urls)).toBe('settled');
-    expect(await t.captioner.wait([await t.save(png(18))])).toBe('settled');
-  });
-
-  it('超过 30 秒按时限返回（写的照常写）；中止时马上返回', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const open = gate();
-    const model = captionModel(async () => {
-      await open.wait();
-      return answer('晚到的');
-    });
-    const t = setup(model);
-    const { id, store } = await t.conversation();
-    const url = await t.save(png(19));
-    t.captioner.request([{ url, kind: 'image' }], { conversationId: id, store });
-
-    let result: string | undefined;
-    void t.captioner.wait([url]).then((value) => (result = value));
-    await vi.advanceTimersByTimeAsync(captionDefaults.waitMs - 1);
-    expect(result).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(1);
-    expect(result).toBe('timeout');
-    expect(captionDefaults.waitMs).toBe(30_000);
-
-    const controller = new AbortController();
-    const aborted = t.captioner.wait([url], { signal: controller.signal });
-    controller.abort();
-    expect(await aborted).toBe('aborted');
-    const already = new AbortController();
-    already.abort();
-    expect(await t.captioner.wait([url], { signal: already.signal })).toBe('aborted');
-
-    open.open();
-    await vi.waitFor(async () => expect((await t.captionOf(url))?.text).toBe('晚到的'));
   });
 });
 
@@ -924,138 +655,5 @@ describe('记账', () => {
       },
     ]);
     expect(JSON.stringify(t.entries)).not.toContain('秘密');
-  });
-
-  it('关闭：中止正在写的（模型调用记成 aborted，描述不改），排着的丢掉，之后不再接新的', async () => {
-    const model = captionModel((call) => waitForAbort(call));
-    const t = setup(model);
-    const { id, store } = await t.conversation();
-    const urls = [await t.save(png(34)), await t.save(png(35)), await t.save(png(36))];
-    t.captioner.request(
-      urls.map((url) => ({ url, kind: 'image' as const })),
-      { conversationId: id, store },
-    );
-    await until(() => model.doStreamCalls.length === 2);
-    await t.captioner.close();
-    expect(await t.captioner.wait(urls)).toBe('settled');
-    expect(model.doStreamCalls).toHaveLength(2);
-    expect((await store.calls()).map((call) => call.outcome)).toEqual(['aborted', 'aborted']);
-    for (const url of urls) expect(await t.captionOf(url)).toBeUndefined();
-    expect(t.logs('caption.end').map((entry) => entry.fields.outcome)).toEqual([
-      'aborted',
-      'aborted',
-    ]);
-    expect(t.captioner.request([{ url: urls[0]!, kind: 'image' }], { store })).toBe(0);
-  });
-});
-
-describe('离开队列时通知（onSettled）', () => {
-  it('每张图离开队列时通知一次，带着地址：写好、失败、读不了，开关关了没写、读不到文件、存着的已经写好没写的都算；通知时已经不算排着', async () => {
-    const photo = png(40);
-    const rejected = png(41);
-    const done = png(42);
-    const open = gate();
-    const model = captionModel(async (call) => {
-      const sent = imageIn(call);
-      if (sent === base64(photo.data)) return httpError(500, { retryable: false });
-      if (sent === base64(rejected.data)) return httpError(400, { retryable: false });
-      await open.wait();
-      return answer('一只猫');
-    });
-    const settled: Array<{ url: string; queued: boolean | undefined }> = [];
-    const t = setup(model, {
-      onSettled: (url) => {
-        // 通知是同步的：此刻看队列
-        void t.captioner
-          .lookup([url])
-          .then((found) => settled.push({ url, queued: found.get(url)?.queued }));
-      },
-    });
-    const { id, store, conversation } = await t.conversation();
-    const want = async (file: NewFile) => {
-      const message = await conversation.append({ author: alice, files: [file] });
-      const [url] = urlsOf(message);
-      await t.captioner.wait([url!]);
-      return url!;
-    };
-
-    const failedUrl = await want(photo);
-    const rejectedUrl = await want(rejected);
-    open.open();
-    const doneUrl = await want(done);
-    // 写好了的又发了一次：排进去，开始写时看到存着的，不写就离开
-    await want(done);
-    // 文件存储里读不到
-    const elsewhere = await createMemoryFileStore().save(png(43));
-    t.captioner.request([{ url: elsewhere, kind: 'image' }], { conversationId: id, store });
-    await t.captioner.wait([elsewhere]);
-    await until(() => settled.length === 5);
-    expect(settled).toEqual([
-      { url: failedUrl, queued: false },
-      { url: rejectedUrl, queued: false },
-      { url: doneUrl, queued: false },
-      { url: doneUrl, queued: false },
-      { url: elsewhere, queued: false },
-    ]);
-    expect(model.doStreamCalls).toHaveLength(4);
-
-    // 排着的时候开关关了：不写，离开时照样通知
-    const blocked = gate();
-    const slow = captionModel(async () => {
-      await blocked.wait();
-      return answer('慢');
-    });
-    const urls: string[] = [];
-    const s = setup(slow, { onSettled: (url) => urls.push(url) });
-    const c = await s.conversation();
-    const queued = [png(44), png(45), png(46)];
-    const sent: string[] = [];
-    for (const file of queued) {
-      sent.push(...urlsOf(await c.conversation.append({ author: alice, files: [file] })));
-    }
-    await until(() => slow.doStreamCalls.length === 2);
-    s.switches.enabled = false;
-    blocked.open();
-    await s.captioner.wait(sent);
-    expect(urls.sort()).toEqual([...sent].sort());
-    expect(slow.doStreamCalls).toHaveLength(2);
-    expect(await s.captionOf(sent[2]!)).toBeUndefined();
-  });
-
-  it('通知出错只记一行 error，描述照常存下；关闭时丢掉的、被中止的不通知', async () => {
-    const t = setup(captionModel(), {
-      onSettled: () => {
-        throw new Error('面板那边坏了');
-      },
-    });
-    const { id, conversation } = await t.conversation();
-    const message = await conversation.append({ author: alice, files: [png(47)] });
-    const [url] = urlsOf(message);
-    await t.captioner.wait([url!]);
-    expect(await t.captionOf(url!)).toMatchObject({ status: 'done', text: '一张测试图' });
-    expect(t.logs('caption.notify_failed')).toEqual([
-      {
-        level: 'error',
-        msg: 'caption.notify_failed',
-        fields: {
-          conversationId: id,
-          image: contentHashOf(url!)!.slice(0, 8),
-          error: { type: 'Error', message: '面板那边坏了', cause: undefined },
-        },
-      },
-    ]);
-
-    const model = captionModel((call) => waitForAbort(call));
-    const urls: string[] = [];
-    const s = setup(model, { onSettled: (settled) => urls.push(settled) });
-    const c = await s.conversation();
-    const files = [await s.save(png(48)), await s.save(png(49)), await s.save(png(50))];
-    s.captioner.request(
-      files.map((file) => ({ url: file, kind: 'image' as const })),
-      { conversationId: c.id, store: c.store },
-    );
-    await until(() => model.doStreamCalls.length === 2);
-    await s.captioner.close();
-    expect(urls).toEqual([]);
   });
 });

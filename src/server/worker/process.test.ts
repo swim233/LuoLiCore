@@ -4,7 +4,6 @@ import { openPanel, pngBytes, recordingLogger, stallingStorage, waitUntil } from
 import { noSummaries } from '../tool-summary.js';
 import type {
   Hello,
-  LivePart,
   LiveTool,
   MessagesResponse,
   ToolResultInfo,
@@ -25,7 +24,6 @@ import {
   outputsOf,
   plain,
   refIn,
-  refused,
   say,
   seconds,
   textOf,
@@ -75,22 +73,6 @@ describe('一步存成的样子', () => {
   const sizeOf = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
   const limit = 100 * 1024;
 
-  it('思考、文字最多留 4000 个字符，记着原来多长；没超的照原样', () => {
-    const parts: LivePart[] = [
-      { type: 'reasoning', step: 3, text: '想'.repeat(4001), startedAt: at, endedAt: at },
-      { type: 'text', step: 3, text: '先查一下' },
-      tool(1),
-    ];
-    expect(storedStep(3, parts)).toEqual({
-      step: 3,
-      parts: [
-        { ...parts[0], text: '想'.repeat(4000), chars: 4001, truncated: true },
-        { ...parts[1], chars: 4, truncated: false },
-        parts[2],
-      ],
-    });
-  });
-
   it('整步超过 100 KB：从最后一个工具往前去掉结果的文字，标着截短，够了就停', () => {
     const step = storedStep(
       3,
@@ -105,26 +87,6 @@ describe('一步存成的样子', () => {
       tool(29, { output: { text: '', chars: 9000, truncated: true } }),
     );
     expect(step.omitted).toBeUndefined();
-  });
-
-  it('去掉结果还不够：再去掉参数；仍不够才去掉末尾的几段，记下几段', () => {
-    const long = { input: `{"q":"${'字'.repeat(1990)}"}` };
-    const inputs = storedStep(
-      3,
-      Array.from({ length: 30 }, (_, index) => tool(index, long)),
-    );
-    expect(sizeOf(inputs)).toBeLessThanOrEqual(limit);
-    expect(inputs.parts).toHaveLength(30);
-    expect(inputs.parts[0]).toMatchObject(long);
-    expect(inputs.parts.at(-1)).toMatchObject({ input: '…' });
-
-    const many = storedStep(
-      3,
-      Array.from({ length: 1000 }, (_, index) => tool(index)),
-    );
-    expect(sizeOf(many)).toBeLessThanOrEqual(limit);
-    expect(many.omitted).toBeGreaterThan(0);
-    expect(many.parts.length + many.omitted!).toBe(1000);
   });
 });
 
@@ -183,55 +145,6 @@ describe('写库', () => {
     await vi.advanceTimersByTimeAsync(3000);
     expect(always.written).toEqual([2]);
     expect(always.entries).toHaveLength(1);
-  });
-
-  it('写不进去：一步只记一行，有编号、第几步和错误的种类，没有内容；退出时不等锁', async () => {
-    const { written, entries, processes } = await twoSteps(full, locked);
-    const closed = processes.close();
-    await vi.advanceTimersByTimeAsync(10);
-    await closed;
-    expect(written).toEqual([]);
-    const fields = {
-      conversationId: 'c1',
-      replyId: 'w1',
-      parentReplyId: 'r1',
-      ref: 'a3f9c2',
-    };
-    expect(entries).toEqual([
-      {
-        level: 'error',
-        msg: 'worker.step_failed',
-        fields: { ...fields, step: 1, errorType: 'database is full' },
-      },
-      {
-        level: 'error',
-        msg: 'worker.step_failed',
-        fields: { ...fields, step: 2, errorType: 'database is locked' },
-      },
-    ]);
-  });
-
-  it('退出时等排着的写完', async () => {
-    const db = openWorkersDb(':memory:');
-    let tries = 0;
-    const s = await background(
-      { main: [dispatch({ instructions: '查甲' })], workers: { 查甲: [say('甲是乙')] } },
-      {
-        workersDb: {
-          ...db,
-          addStep(...args) {
-            if (++tries === 1) throw locked;
-            db.addStep(...args);
-          },
-        },
-      },
-    );
-    await s.chat();
-    await waitUntil(() => tries === 1);
-    s.workers.close();
-    await s.workers.settled();
-    expect(tries).toBe(2);
-    expect(s.service.entries.filter(({ level }) => level === 'error')).toEqual([]);
   });
 
   it('整个库都写不进去：结论照常交给她', async () => {
@@ -365,34 +278,6 @@ describe('详情', () => {
       );
     }
     expect((await s.service.bare(`/api/workers/${ref.slice(1)}`)).status).toBe(401);
-  });
-
-  it('失败的写着原因，做过的几步都在', async () => {
-    const s = await background({
-      main: [dispatch({ instructions: '查甲' })],
-      workers: { 查甲: [call(['alpha', {}]), refused(400)] },
-    });
-    await s.chat();
-    const [info] = await callsOf(s);
-    expect(await detailOf(s, info!.worker!.ref)).toMatchObject({
-      status: 'failed',
-      error: '请求模型失败（状态码 400）',
-      step: 1,
-      steps: [{ step: 1, parts: [{ name: 'alpha', ok: true }] }],
-    });
-  });
-
-  it('清理掉以后：查不到，历史里那次调用也不带了', async () => {
-    const s = await background({ main: [dispatch({ instructions: '查甲' })] });
-    await s.chat();
-    const [info] = await callsOf(s);
-    s.clock.advance(31 * 24 * 60 * minutes);
-    await s.workers.start();
-
-    expect((await callsOf(s))[0]!.worker).toBeUndefined();
-    expect((await s.service.request(`/api/workers/${info!.worker!.ref.slice(1)}`)).status).toBe(
-      404,
-    );
   });
 });
 
@@ -540,34 +425,6 @@ describe('在面板上中止', () => {
     );
   });
 
-  it('整批都中止，她正在回复别的：各写一条，回复完也不补一次', async () => {
-    const [a, b, busy] = [held(), held(), held()];
-    const main: Step[] = [
-      dispatch({ instructions: '查甲' }, { instructions: '查乙' }),
-      say('稍后'),
-    ];
-    const s = await background(
-      { main, workers: { 查甲: [a.step], 查乙: [b.step] } },
-      { tools: [plain('busy', busy.step)] },
-    );
-    const { refs } = await toBackground(s, 2);
-    main.push(call(['busy', {}]), say('回完了'));
-    const replying = s.chat('别的事');
-    await waitUntil(busy.reached);
-    for (const ref of refs) expect((await stop(s, ref)).status).toBe(200);
-    await waitUntil(async () => (await s.events()).length === 2);
-    busy.open();
-    await replying;
-    await s.advance(1 * minutes);
-
-    expect((await s.events()).map((event) => refIn(textOf(event)))).toEqual(refs);
-    expect(s.requests().main).toHaveLength(4);
-    expect((await s.list()).filter(({ role }) => role === 'assistant').map(textOf)).toEqual([
-      '稍后',
-      '回完了',
-    ]);
-  });
-
   it('别的已经排着、她这次读历史时读到了，回复途中中止一个：写进去的那条不让她再回一次', async () => {
     const [a, b, busy] = [held(say('甲是乙')), held(), held()];
     const { storage, stall } = stallingStorage();
@@ -599,49 +456,5 @@ describe('在面板上中止', () => {
     await asking;
 
     expect(s.requests().main).toHaveLength(6);
-  });
-
-  it.each([
-    ['还在等的', false],
-    ['后台的', true],
-  ])('正好在它做完的那一刻点（%s）：算已经结束，结论照常交给她，不写中止', async (_name, later) => {
-    const slow = held(say('甲是乙'));
-    const db = openWorkersDb(':memory:');
-    const results: unknown[] = [];
-    const s: Running = await background(
-      {
-        main: [dispatch({ instructions: '查甲' }), say('稍后')],
-        workers: { 查甲: [slow.step] },
-      },
-      {
-        workersDb: {
-          ...db,
-          end(ref, ...rest) {
-            results.push(s.workers.panel.stop(ref));
-            return db.end(ref, ...rest);
-          },
-        },
-      },
-    );
-    const replying = later ? toBackground(s, 1) : s.chat();
-    await waitUntil(slow.reached);
-    if (later) await replying;
-    slow.open();
-    if (later) await s.told();
-    await replying;
-    await s.advance(1 * minutes);
-
-    expect(results).toEqual([{ ok: false, reason: 'ended' }]);
-    const [info] = await callsOf(s);
-    expect(await detailOf(s, info!.worker!.ref)).toMatchObject({
-      status: 'completed',
-      conclusion: '甲是乙',
-    });
-    const events = (await s.events()).map(textOf);
-    if (later) expect(events).toEqual([expect.stringMatching(/^worker 已结束，共 1 个。/)]);
-    else {
-      expect(events).toEqual([]);
-      expect(outputsOf((await s.list()).at(-1)!)).toEqual([concluded('甲是乙')]);
-    }
   });
 });

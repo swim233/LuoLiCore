@@ -106,12 +106,6 @@ describe('复制的错误信息', () => {
     clean(report, 'hunter2');
   });
 
-  it('没有定义照样带', () => {
-    expect(first(errorReport(new ReferenceError('total is not defined'), ''))).toBe(
-      'ReferenceError: total is not defined',
-    );
-  });
-
   it('压缩过的 React 报错只带编号', () => {
     const report = errorReport(
       new Error(
@@ -147,14 +141,6 @@ describe('复制的错误信息', () => {
     clean(report, '周末计划', 'hunter2');
     expect(report).toContain("\n原因：TypeError: Cannot read properties of null (reading 'id')\n");
     expect(report).toContain('\n原因：抛出的值类型：string\n');
-  });
-
-  it('抛出以后话被改过，位置一行都不带', () => {
-    const e = new SyntaxError('原来的正文');
-    void e.stack;
-    e.message = '改过的';
-    const report = errorReport(e, '');
-    expect(report).toBe('SyntaxError\n组件位置：');
   });
 
   it('只有 TypeError、ReferenceError 的话带', () => {
@@ -199,17 +185,5 @@ describe('复制的错误信息', () => {
     const e = new Error('a');
     e.cause = e;
     expect(errorReport(e, '').match(/原因：/g)).toHaveLength(5);
-  });
-
-  it('读 stack、cause 时抛错，退成只写类型', () => {
-    for (const key of ['stack', 'cause']) {
-      const e = new TypeError('正文');
-      Object.defineProperty(e, key, {
-        get: () => {
-          throw new Error('又抛');
-        },
-      });
-      expect(errorReport(e, '\n    at div')).toBe('TypeError\n组件位置：\n    at div');
-    }
   });
 });

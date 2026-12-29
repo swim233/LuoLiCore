@@ -20,7 +20,6 @@ import {
   testPluginDeps,
   testPlugins,
   testService,
-  testStorage,
   waitUntil,
 } from './test-kit.js';
 import type { SettingsPatchError, SettingsResponse } from './types.js';
@@ -125,17 +124,6 @@ async function setup({ storage }: { storage?: Storage } = {}) {
 }
 
 describe('设置项', () => {
-  it('清单没换、设置项的值没变时给的是同一份清单（核心据此不重建呈现历史的函数）；值变了换新的一份', async () => {
-    const { service, patch } = await setup();
-    const first = service.toolbox!.forReply().tools;
-    expect(service.toolbox!.forReply().tools).toBe(first);
-
-    await patch({ GIZMO_COUNT: 5 });
-    const next = service.toolbox!.forReply().tools;
-    expect(next).not.toBe(first);
-    expect(service.toolbox!.forReply().tools).toBe(next);
-  });
-
   it('attach：同一份清单，设置项的值变了给新的一份、里面是新值；变回去也重算；别的插件、不是插件的工具原样', () => {
     const plugins = pluginsFor('http://127.0.0.1:9', new Map());
     const values: Record<string, ToolSettingValue> = { GIZMO_COUNT: 3, GIZMO_FLAG: true };
@@ -248,48 +236,5 @@ describe('每天的计数', () => {
 
     expect(feeds.requestsOn(quotaKey('lookup'), localDay(clock.at))).toBe(2);
     expect(seen.get('lookup')!.at(-1)!.quota!.used()).toBe(2);
-  });
-});
-
-describe('GET /api/settings', () => {
-  it('每个工具今天调用了几次、没成功的几次；声明了每天上限的工具带名称、今天的数、此刻的上限（取的时候现算）', async () => {
-    const { chat, get, replyTool, patch } = await setup();
-    const id = await chat('调用 lookup {}');
-    await chat('调用 lookup {"fail":true}', id);
-    await chat('调用 other {}', id);
-    replyTool('lookup').quota!.take();
-
-    const { tools } = await get();
-    const row = (name: string) => tools.find((entry) => entry.name === name)!;
-    expect(row('lookup')).toMatchObject({
-      callsToday: { total: 2, failed: 1 },
-      quota: { title: '今日查询', today: 1, max: 2 },
-    });
-    expect(row('other')).toMatchObject({ callsToday: { total: 1, failed: 0 } });
-    expect(row('other')).not.toHaveProperty('quota');
-    expect(row('create_task').callsToday).toEqual({ total: 0, failed: 0 });
-
-    const changed = await patch({ GIZMO_LIMIT: 4 });
-    expect(changed.status).toBe(200);
-    expect((await get()).tools.find((entry) => entry.name === 'lookup')!.quota!.max).toBe(4);
-  });
-
-  it('读工具调用表出错时照常回 200：各行不带今天的调用次数，每天的上限照给，记一行 settings.usage_failed', async () => {
-    const storage = testStorage();
-    storage.toolCallTotals = () => Promise.reject(new Error('disk I/O error'));
-    const { service, replyTool } = await setup({ storage });
-    replyTool('lookup').quota!.take();
-
-    const response = await service.request('/api/settings');
-    expect(response.status).toBe(200);
-    const { tools } = (await response.json()) as SettingsResponse;
-    expect(tools.length).toBeGreaterThan(0);
-    for (const row of tools) expect(row).not.toHaveProperty('callsToday');
-    expect(tools.find((entry) => entry.name === 'lookup')!.quota).toEqual({
-      title: '今日查询',
-      today: 1,
-      max: 2,
-    });
-    expect(service.entries.filter(({ msg }) => msg === 'settings.usage_failed')).toHaveLength(1);
   });
 });

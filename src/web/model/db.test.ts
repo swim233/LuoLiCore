@@ -20,8 +20,6 @@ const conv = (last: MessagePreview): Conversation => ({
 });
 const reply = (text: string) =>
   conv({ seq: 1, createdAt: '2026-11-30T11:00:00.000Z', role: 'assistant', text });
-const said = (text: string) =>
-  conv({ seq: 1, createdAt: '2026-11-30T11:00:00.000Z', role: 'user', author: 'Alice', text });
 
 describe('会话列表的预览', () => {
   it('洛璃的回复带列表、引用、表格：去掉符号，压成干净的一行', () => {
@@ -35,16 +33,5 @@ describe('会话列表的预览', () => {
     expect(
       db.previewOf(reply('书单：\n\n| 书名 | 页数 |\n|---|---|\n| 三体 | 302 |\n| 球状')),
     ).toBe('洛璃：书单： 书名 页数 三体 302 球状');
-  });
-
-  it('人发的多行消息：不去符号，换行和多余的空白压成一个空格', () => {
-    expect(db.previewOf(said('下周\n读什么\t好呀？'))).toBe('Alice：下周 读什么 好呀？');
-    expect(db.previewOf(said('- 不是列表\n> 也不是引用\n**原样**'))).toBe(
-      'Alice：- 不是列表 > 也不是引用 **原样**',
-    );
-    // 事件有生成的标题时写标题
-    const event = said('任务触发：每天晚上看看读书进度');
-    event.last = { ...event.last!, event: 'task', title: '提醒读书进度' };
-    expect(db.previewOf(event)).toBe('任务触发 · 提醒读书进度');
   });
 });

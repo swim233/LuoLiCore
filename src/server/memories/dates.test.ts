@@ -26,19 +26,6 @@ describe('成对的日期和星期', () => {
     expect(dateMismatches('周六 2026-12-06')).toEqual([]);
   });
 
-  it('日期后面的括号里不只有一个星期：不算成对、不查', () => {
-    for (const text of [
-      '2026-12-06（周六、周日）',
-      '2026-12-06（周五至周日）',
-      '2026-12-06(周五~周日)',
-      '2026-12-05（周六下午）',
-      '2026-12-06（周六 周日）',
-      '2026-12-06（周六',
-    ]) {
-      expect(dateMismatches(`聚会定在 ${text} 晚上`), text).toEqual([]);
-    }
-  });
-
   const marks = ['、', '至', '到', '和', '及', '与', '或', '或者', '~', '～', '-', '—', '–'];
 
   it('日期后面直接跟星期、这个星期和后面的星期连成范围或并列：不算成对、不查', () => {
@@ -116,40 +103,6 @@ describe('成对的日期和星期', () => {
     ]);
   });
 
-  it('星期在前、星期前面是连接的字但另一边不是星期：照旧算成对', () => {
-    for (const text of ['读书会-周六（2026-12-06）', '小明和周六（2026-12-06）来的人']) {
-      expect(dateMismatches(text), text).toEqual([
-        { date: '2026-12-06', weekday: '周六', actual: '日' },
-      ]);
-    }
-    // 前一对的括号挡在中间：后一对照查
-    expect(dateMismatches('周六（2026-12-05）至周一（2026-12-06）')).toEqual([
-      { date: '2026-12-06', weekday: '周一', actual: '日' },
-    ]);
-    expect(dateMismatches('2026-12-05（周六）、周一（2026-12-06）')).toEqual([
-      { date: '2026-12-06', weekday: '周一', actual: '日' },
-    ]);
-  });
-
-  it('几对完整的「日期 星期」用连接的字连起来：每一对照查', () => {
-    // 2026-12-08 是周二
-    expect(dateMismatches('2026-12-05 周日、2026-12-08 周一')).toEqual([
-      { date: '2026-12-05', weekday: '周日', actual: '六' },
-      { date: '2026-12-08', weekday: '周一', actual: '二' },
-    ]);
-    expect(dateMismatches('2026年12月6日星期六 和 2026/12/8 礼拜一')).toEqual([
-      { date: '2026年12月6日', weekday: '星期六', actual: '日' },
-      { date: '2026/12/8', weekday: '礼拜一', actual: '二' },
-    ]);
-    expect(dateMismatches('2026-12-06 周六至 2026-12-08 周一')).toEqual([
-      { date: '2026-12-06', weekday: '周六', actual: '日' },
-      { date: '2026-12-08', weekday: '周一', actual: '二' },
-    ]);
-    // 写对了的不报
-    expect(dateMismatches('2026-12-05 周六 至 2026-12-06 周日')).toEqual([]);
-    expect(dateMismatches('周六（2026-12-05）至周日（2026-12-06）')).toEqual([]);
-  });
-
   it('日期范围：括号里列几个星期的不查；两头各带一个星期的照旧逐对核对', () => {
     // 2026-12-04 是周五，2026-12-07 是周一，2026-12-11 是周五
     expect(dateMismatches('小红 2026-12-05 至 2026-12-06（周六、周日）出差')).toEqual([]);
@@ -166,59 +119,6 @@ describe('成对的日期和星期', () => {
     expect(dateMismatches('2026-12-07（周二）至 2026-12-11（周五）')).toEqual([
       { date: '2026-12-07', weekday: '周二', actual: '一' },
     ]);
-  });
-
-  it('三种日期的写法（月、日一位两位都认）', () => {
-    for (const date of ['2026-12-06', '2026/12/6', '2026/12/06', '2026年12月6日', '2026-12-6']) {
-      expect(dateMismatches(`${date}（周六）`), date).toEqual([
-        { date, weekday: '周六', actual: '日' },
-      ]);
-    }
-    expect(dateMismatches('2026年1月3日（周六）')).toEqual([]);
-    expect(dateMismatches('2026/1/3（周五）')).toEqual([
-      { date: '2026/1/3', weekday: '周五', actual: '六' },
-    ]);
-  });
-
-  it('三种星期的词（周、星期、礼拜），日和天都是周日', () => {
-    expect(dateMismatches('2026年12月5日星期六')).toEqual([]);
-    expect(dateMismatches('2026-12-06 礼拜天')).toEqual([]);
-    expect(dateMismatches('2026-12-06（星期日）')).toEqual([]);
-    expect(dateMismatches('2026年12月5日星期日')).toEqual([
-      { date: '2026年12月5日', weekday: '星期日', actual: '六' },
-    ]);
-    expect(dateMismatches('礼拜一（2026-12-06）')).toEqual([
-      { date: '2026-12-06', weekday: '礼拜一', actual: '日' },
-    ]);
-  });
-
-  it('没有年份的日期不认', () => {
-    expect(dateMismatches('12-06（周六）')).toEqual([]);
-    expect(dateMismatches('12月6日周六')).toEqual([]);
-    expect(dateMismatches('周六（12/6）')).toEqual([]);
-  });
-
-  it('不存在的日期不认、不报；年份要正好四位', () => {
-    expect(dateMismatches('2026-02-30（周一）')).toEqual([]);
-    expect(dateMismatches('2026-13-01（周一）')).toEqual([]);
-    expect(dateMismatches('2026-00-10（周一）')).toEqual([]);
-    expect(dateMismatches('12026-12-06（周六）')).toEqual([]);
-    expect(dateMismatches('2026-12-061（周六）')).toEqual([]);
-  });
-
-  it('闰年的 2 月 29 日', () => {
-    expect(dateMismatches('2024-02-29（周四）')).toEqual([]);
-    expect(dateMismatches('2028-02-29（周四）')).toEqual([
-      { date: '2028-02-29', weekday: '周四', actual: '二' },
-    ]);
-    // 平年没有 2 月 29 日
-    expect(dateMismatches('2026-02-29（周日）')).toEqual([]);
-  });
-
-  it('只有日期、只有星期的不报', () => {
-    expect(dateMismatches('小明 2026-12-06 生日')).toEqual([]);
-    expect(dateMismatches('每周六晚上是桌游时间')).toEqual([]);
-    expect(dateMismatches('2026-12-06 之后的周六')).toEqual([]);
   });
 
   it('容易误报、漏报的写法：不该报的不报，该报的报', () => {

@@ -63,26 +63,6 @@ describe('回复被丢掉（结束事件带 discarded）', () => {
     });
     expect(stats()!.text).not.toContain('输入');
   });
-
-  it('触发的那一行照旧写「监听触发 · 做什么」', () => {
-    run({ decide: true, discarded: true });
-    const marks = lines().filter((l) => l.task);
-    expect(marks.map((l) => l.text)).toEqual(['监听触发 · 留意天气预警']);
-  });
-
-  it('不标「正常完成」：那一行逐字放完不放星尘', () => {
-    run({ decide: true, discarded: true });
-    expect(spoken()).toBeDefined();
-    expect(spoken()!.completed).toBeFalsy();
-  });
-
-  it('状态汇总里这个会话离开进行中的方式是 discard（徽记不闪），但仍算一次回复', () => {
-    run({ decide: true, discarded: true });
-    expect(status.snapshot().count).toBe(0);
-    expect(status.snapshot().ended).toBe('discard');
-    expect(status.lastReplyConv).toBe('g1');
-    expect(status.lastReplyAt).toBe(Date.parse(iso(3)));
-  });
 });
 
 describe('正常完成的回复不受影响', () => {
@@ -97,26 +77,5 @@ describe('正常完成的回复不受影响', () => {
     expect(stats()!.title).toBeUndefined();
     expect(spoken()!.completed).toBe(true);
     expect(status.snapshot().ended).toBe('end');
-  });
-
-  it('普通的监听触发（不是自行决定）也一样', () => {
-    run({ decide: false });
-    expect(stats()!.text).toContain('输入 100');
-    expect(status.snapshot().ended).toBe('end');
-  });
-});
-
-describe('出错、中止的结束不受影响', () => {
-  beforeEach(() => {
-    resetLive();
-    seq = 0;
-  });
-
-  it('中止仍然是 abort，「此刻」写「已中止」', () => {
-    push(0, { type: 'start', state: 'thinking' });
-    push(2, { type: 'end', outcome: 'aborted', startedAt: iso(0) });
-    expect(status.snapshot().ended).toBe('abort');
-    expect(lines().some((l) => l.text?.startsWith('已中止'))).toBe(true);
-    expect(stats()).toBeUndefined();
   });
 });

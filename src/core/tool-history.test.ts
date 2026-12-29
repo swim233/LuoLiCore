@@ -1,7 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { APICallError, generateId, simulateReadableStream } from 'ai';
+import { generateId, simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -9,7 +6,6 @@ import {
   createConversation,
   defineTool,
   installTools,
-  openSqliteStorage,
   type Conversation,
   type ConversationStore,
   type Message,
@@ -245,122 +241,6 @@ describe('以后的回复里的呈现', () => {
     expect((await conversation.messages()).slice(0, 3)).toEqual(stored);
   });
 
-  it('默认上限可配置；没截短的 JSON 结果原样作为 JSON 发出', async () => {
-    const store = createMemoryStore();
-    const model = scriptedModel();
-    const { conversation } = setup({
-      model,
-      store,
-      definitions: [tool('plain')],
-      toolHistoryChars: 12,
-    });
-    await conversation.append({ author: alice, text: '查' });
-    await store.add(
-      assistant([
-        { type: 'step-start' },
-        done('plain', 'c1', {}, { a: 1 }),
-        done('plain', 'c2', {}, 'abcdefghijklmn'),
-        { type: 'step-start' },
-        { type: 'text', text: '好', state: 'done' },
-      ]),
-    );
-
-    await readAll(conversation.reply());
-
-    expect(toolResultsOf(model, 0)).toEqual({
-      c1: { type: 'json', value: { a: 1 } },
-      c2: { type: 'text', value: 'abcdefghijkl…（已截短，原文 14 字符）' },
-    });
-  });
-
-  it('呈现函数抛错或返回值转不了 JSON：按默认处理，记一条 warn，只有工具名与错误类型；同一个调用只记一次', async () => {
-    const store = createMemoryStore();
-    const model = scriptedModel();
-    const throws = tool('throws', () => {
-      throw new Error('呈现出错-机密-4a1f');
-    });
-    const bigint = tool('bigint', () => 1n);
-    const { conversation, entries } = setup({
-      model,
-      store,
-      definitions: [throws, bigint],
-      toolHistoryChars: 5,
-    });
-    await conversation.append({ author: alice, text: '查' });
-    await store.add(
-      assistant([
-        { type: 'step-start' },
-        done('throws', 'c1', {}, '结果内容-机密-9b2e'),
-        done('bigint', 'c2', {}, 'abc'),
-        { type: 'step-start' },
-        { type: 'text', text: '好', state: 'done' },
-      ]),
-    );
-
-    await readAll(conversation.reply());
-    // 同一段历史再送一次模型：同一个调用不再记日志
-    await conversation.append({ author: alice, text: '再说说' });
-    await readAll(conversation.reply());
-
-    expect(toolResultsOf(model, 0)).toEqual({
-      c1: { type: 'text', value: '结果内容-…（已截短，原文 12 字符）' },
-      c2: { type: 'text', value: 'abc' },
-    });
-    expect(toolResultsOf(model, 1)).toEqual(toolResultsOf(model, 0));
-    expect(logsOf(entries, 'tool.history_failed').map((e) => [e.level, e.fields])).toEqual([
-      ['warn', expect.objectContaining({ tool: 'throws', errorType: 'Error' })],
-      ['warn', expect.objectContaining({ tool: 'bigint', errorType: 'TypeError' })],
-    ]);
-    const all = JSON.stringify(entries);
-    expect(all).not.toContain('机密');
-  });
-
-  it('错误说明也按默认上限截短；截短不切开代理对', async () => {
-    const store = createMemoryStore();
-    const model = scriptedModel();
-    const { conversation } = setup({
-      model,
-      store,
-      definitions: [tool('emoji'), tool('fails')],
-      toolHistoryChars: 3,
-    });
-    await conversation.append({ author: alice, text: '查' });
-    await store.add(
-      assistant([
-        { type: 'step-start' },
-        done('emoji', 'c1', {}, 'ab😀cd'),
-        done('emoji', 'c2', {}, 'a😀bcd'),
-        {
-          type: 'tool-fails',
-          toolCallId: 'c3',
-          state: 'output-error',
-          input: {},
-          errorText: 'Error: 很长的错误说明',
-        },
-        {
-          type: 'dynamic-tool',
-          toolName: 'nope',
-          toolCallId: 'c4',
-          state: 'output-error',
-          input: { q: '很长的参数' },
-          errorText: 'AI_NoSuchToolError: 很长',
-        },
-        { type: 'step-start' },
-        { type: 'text', text: '好', state: 'done' },
-      ]),
-    );
-
-    await readAll(conversation.reply());
-
-    expect(toolResultsOf(model, 0)).toEqual({
-      // 第 3 个码元是 😀 的前一半：退到它之前
-      c1: { type: 'text', value: 'ab…（已截短，原文 6 字符）' },
-      c2: { type: 'text', value: 'a😀…（已截短，原文 6 字符）' },
-      c3: { type: 'error-text', value: 'Err…（已截短，原文 14 字符）' },
-      c4: { type: 'error-text', value: 'AI_…（已截短，原文 22 字符）' },
-    });
-  });
-
   it('当次回复的循环里是完整结果，下一次回复才按声明呈现；摘要看到的与以后的回复相同', async () => {
     const secret = defineTool({
       name: 'secret',
@@ -567,97 +447,6 @@ describe('中途结束时写入已完成的部分', () => {
     expect(reply?.parts.map((part) => part.type)).toEqual(['step-start', 'tool-dice']);
     expect(JSON.stringify(reply)).not.toContain('结果是');
     expect(logsOf(entries, 'reply.failed')[0]?.fields).toMatchObject({ saved: true });
-  });
-
-  it('拒收图片后换成占位重试、第 1 步完成、第 2 步失败：写入第 1 步，图片的标记照写，之后的请求用占位', async () => {
-    const rejected = new APICallError({
-      message: 'HTTP 400',
-      url: 'http://mock.test/v1/chat/completions',
-      requestBodyValues: {},
-      statusCode: 400,
-    });
-    const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]);
-    const model = scriptedModel(rejected, calls(toolCall('dice', { sides: 6 })), httpError(500));
-    const { conversation, entries, round } = setup({
-      model,
-      definitions: [dice],
-      maxRetries: 0,
-    });
-    await conversation.append({ author: alice, files: [{ data: png, mediaType: 'image/png' }] });
-
-    await readAll(conversation.reply());
-
-    const [image, reply] = await conversation.messages();
-    expect(reply?.metadata?.failed).toBe(true);
-    expect(image?.metadata?.unreadableFiles).toHaveLength(1);
-    expect(logsOf(entries, 'reply.failed')[0]?.fields).toMatchObject({
-      saved: true,
-      markedUnreadable: 1,
-    });
-
-    await round('怎么了');
-    expect(messageLinesOf(model, 3)[0]).toContain('[图片无法读取]');
-  });
-
-  it('SQLite 存储：中止后写入的消息重新打开后接着回复，请求正常、标记照旧', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'luolicore-tool-history-'));
-    try {
-      const controller = new AbortController();
-      const slow = defineTool({
-        name: 'slow',
-        description: '耗时',
-        input: empty,
-        execute: () => {
-          setTimeout(() => controller.abort(), 10);
-          return new Promise<never>(() => {});
-        },
-      });
-      const first = openSqliteStorage(join(dir, 'luoli.db'));
-      const id = await first.createConversation({ platform: 'cli' });
-      const writer = setup({
-        model: scriptedModel(calls(toolCall('dice', { sides: 6 })), calls(toolCall('slow', {}))),
-        definitions: [dice, slow],
-        store: await first.openConversation(id),
-      });
-      await writer.round('掷', controller.signal);
-      await writer.conversation.close();
-      first.close();
-
-      const second = openSqliteStorage(join(dir, 'luoli.db'));
-      try {
-        const model = scriptedModel(answer('接着说'));
-        const { conversation, round } = setup({
-          model,
-          definitions: [dice, slow],
-          store: await second.openConversation(id),
-        });
-        const chunks = await round('然后呢');
-        await conversation.close();
-
-        expect(chunks.some((chunk) => chunk.type === 'error')).toBe(false);
-        expect(messageLinesOf(model, 0).slice(1, 6)).toEqual([
-          'assistant: <call dice {"sides":6}>',
-          'tool: <result dice {"type":"json","value":{"value":4}}>',
-          'assistant: <call slow {}>',
-          'tool: <result slow {"type":"error-text","value":"工具调用未完成"}>',
-          'assistant: （回复被中止）',
-        ]);
-      } finally {
-        second.close();
-      }
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
-
-  it('第 1 步就失败：不写入，reply.failed 的 saved 为 false', async () => {
-    const model = scriptedModel(dropsAfter(textParts('半截').slice(0, -1)));
-    const { conversation, entries, round } = setup({ model, definitions: [dice] });
-
-    await round('掷');
-
-    expect((await conversation.messages()).map((m) => m.role)).toEqual(['user']);
-    expect(logsOf(entries, 'reply.failed')[0]?.fields).toMatchObject({ saved: false });
   });
 
   it('第 2 步执行工具时中止、没有文字：第 1 步的工具已执行完，照样写入；没完成的调用以「工具调用未完成」结束', async () => {

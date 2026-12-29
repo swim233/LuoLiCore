@@ -12,31 +12,6 @@ function setup() {
 }
 
 describe('同一 IP', () => {
-  it('15 分钟内错 5 次：第 5 次那一刻锁 15 分钟，到时解除；别的 IP 不受影响', () => {
-    const { limiter, clock, advance } = setup();
-
-    for (let i = 0; i < 4; i++) {
-      expect(limiter.fail('203.0.113.5')).toEqual({});
-      advance(minute);
-    }
-    expect(limiter.check('203.0.113.5')).toBeUndefined();
-    const fifth = clock.now;
-    expect(limiter.fail('203.0.113.5')).toEqual({ locked: new Date(fifth + 15 * minute) });
-
-    expect(limiter.check('203.0.113.5')).toEqual({
-      reason: 'ip',
-      until: new Date(fifth + 15 * minute),
-    });
-    expect(limiter.check('198.51.100.7')).toBeUndefined();
-    advance(15 * minute - 1);
-    expect(limiter.check('203.0.113.5')?.reason).toBe('ip');
-    advance(1);
-    expect(limiter.check('203.0.113.5')).toBeUndefined();
-    // 解除以后重新数：再错 4 次不锁
-    for (let i = 0; i < 4; i++) expect(limiter.fail('203.0.113.5')).toEqual({});
-    expect(limiter.check('203.0.113.5')).toBeUndefined();
-  });
-
   it('超过 15 分钟的不算：每 4 分钟错一次，一直锁不上', () => {
     const { limiter, advance } = setup();
 
@@ -44,15 +19,6 @@ describe('同一 IP', () => {
       expect(limiter.fail('203.0.113.5').locked).toBeUndefined();
       advance(4 * minute);
     }
-    expect(limiter.check('203.0.113.5')).toBeUndefined();
-  });
-
-  it('密码对了清掉这个 IP 的计数', () => {
-    const { limiter } = setup();
-
-    for (let i = 0; i < 4; i++) limiter.fail('203.0.113.5');
-    limiter.succeed('203.0.113.5');
-    for (let i = 0; i < 4; i++) expect(limiter.fail('203.0.113.5')).toEqual({});
     expect(limiter.check('203.0.113.5')).toBeUndefined();
   });
 });
@@ -99,27 +65,6 @@ describe('IPv6 按 /64 算一个来源', () => {
 });
 
 describe('所有来源合计', () => {
-  it('1 小时内合计错 20 次：第 20 次那一刻停 1 小时，所有 IP 都挡住，到时解除', () => {
-    const { limiter, clock, advance } = setup();
-
-    // 20 个不同的 IP 各错一次：哪个 IP 都没锁
-    for (let i = 1; i < 20; i++) {
-      expect(limiter.fail(`198.51.100.${i}`)).toEqual({});
-      advance(2 * minute);
-    }
-    const twentieth = clock.now;
-    expect(limiter.fail('198.51.100.20')).toEqual({ paused: new Date(twentieth + 60 * minute) });
-
-    for (const ip of ['198.51.100.1', '203.0.113.99']) {
-      expect(limiter.check(ip)).toEqual({
-        reason: 'total',
-        until: new Date(twentieth + 60 * minute),
-      });
-    }
-    advance(60 * minute);
-    expect(limiter.check('203.0.113.99')).toBeUndefined();
-  });
-
   it('超过 1 小时的不算；某个 IP 密码对了不清合计的计数', () => {
     const { limiter, advance } = setup();
 

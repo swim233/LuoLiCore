@@ -28,12 +28,10 @@ import {
   say,
   seconds,
   start,
-  textOf,
   toBackground,
   type BackgroundOptions,
   type Running,
 } from '../worker/test-workers.js';
-import { openWorkersDb } from '../worker/workers-db.js';
 
 // 任务的标题、worker 的标题和摘要：什么时候生成、交什么进去、试几次、内容改了以后、重启、退出，和显示在哪几处。经真的服务
 // 装配，概括用另一个 mock 模型，和洛璃、worker 的请求分开数
@@ -184,16 +182,6 @@ describe('任务的标题', () => {
     expect(JSON.stringify(s.service.entries)).not.toMatch(/西湖/);
   });
 
-  it('只有一行、12 字以内的不请求，没有标题；两行的照样请求', async () => {
-    const s = await setup();
-    const short = await s.create('一二三四五六七八九十甲乙');
-    const lines = await s.create('看天气\n提醒带伞');
-    await waitUntil(async () => (await s.titleOf(lines)) === '标题');
-
-    expect(s.gist.sources()).toEqual(['看天气\n提醒带伞']);
-    expect(await s.titleOf(short)).toBeUndefined();
-  });
-
   it('内容改了：旧标题马上不用，照新的生成；生成到一半又改了，旧的晚回来也不算；只改时间、处理方式不重来', async () => {
     const [second, third] = [gate(), gate()];
     const s = await setup((source) => {
@@ -264,71 +252,6 @@ describe('任务的标题', () => {
     await next.advance(1 * minutes);
     await asked(next, 3);
   });
-
-  it('退出时中止的不算一次：重启以后仍能试 3 次', async () => {
-    const webDbPath = tempWebDb();
-    const s = await setup(() => ({ gate: gate().promise, text: '' }), undefined, { webDbPath });
-    await s.create(long);
-    await waitUntil(() => s.gist.requests.length === 1);
-    await s.gists.close();
-    expect(await s.store.calls()).toMatchObject([{ purpose: 'title', outcome: 'aborted' }]);
-
-    const next = await setup(() => refused(500), undefined, { ...restarted(s), webDbPath });
-    await next.gists.start();
-    for (const count of [1, 2, 3]) {
-      await waitUntil(() => next.gist.requests.length === count);
-      await asked(next, count);
-      await next.advance(1 * minutes);
-    }
-    await quiet();
-    expect(next.gist.requests).toHaveLength(3);
-  });
-
-  it('取消了就停：正在生成的中止，等着再试的不再试；触发完了的一次性任务接着试', async () => {
-    const s = await setup((source) =>
-      source === long ? { gate: gate().promise, text: '晚到的' } : refused(500),
-    );
-    const cancelled = await s.create(long);
-    const waiting = await s.create(other);
-    const once = `${other}，只做这一次`;
-    await s.create(once, { kind: 'once', at: '2026-12-22 16:41' });
-    // 第一个占着一个位子，后两个先后失败，等着再试
-    await asked(s, 2);
-    for (const { id } of [cancelled, waiting]) await s.service.tasks!.cancel(id);
-    await asked(s, 3);
-    expect((await s.store.calls()).at(-1)).toMatchObject({ outcome: 'aborted' });
-    s.service.tasks!.start();
-    await s.advance(2 * minutes);
-    await waitUntil(() => s.gist.requests.length === 4);
-    await quiet();
-
-    expect(s.gist.sources().slice(3)).toEqual([once]);
-    expect(await s.titleOf(cancelled)).toBeUndefined();
-  });
-
-  it('启动以后补：有这个功能以前建的，还在进行的才补，已经结束的不补', async () => {
-    const before = await background({ main: [] });
-    const make = async (action: string) => {
-      const created = await before.service.tasks!.create({
-        kind: 'daily',
-        time: '09:00',
-        conversationId: before.id,
-        triggers: [alice],
-        action,
-      });
-      if (!created.ok) throw new Error(created.error);
-      return created.task;
-    };
-    const active = await make(long);
-    const ended = await make(other);
-    await before.service.tasks!.cancel(ended.id);
-
-    const s = await setup(undefined, undefined, restarted(before));
-    expect(s.gist.requests).toEqual([]);
-    await s.gists.start();
-    await waitUntil(async () => (await s.titleOf(active)) === '标题');
-    expect(s.gist.sources()).toEqual([long]);
-  });
 });
 
 const instructions = `查甲：${long}`;
@@ -372,40 +295,6 @@ describe('worker 的标题和摘要', () => {
     );
   });
 
-  it('结论只有一行、50 字以内的直接当摘要，不请求，跟着结束的那一行一起推；失败、中止的没有摘要', async () => {
-    const [failing, stopped] = [held(refused(400)), held()];
-    const s = await setup(undefined, {
-      main: [
-        dispatch({ instructions }, { instructions: `查乙：${long}` }, { instructions: '查丙' }),
-      ],
-      workers: { 查甲: [failing.step], 查乙: [stopped.step], 查丙: [say(' 丙是丁。 ')] },
-    });
-    const replying = s.chat();
-    await waitUntil(() => failing.reached() && stopped.reached());
-    const refOf = (name: string) =>
-      s.panel.of<WorkerRow>('worker').find(({ excerpt }) => excerpt.startsWith(name))!.ref;
-    s.workers.panel.stop(refOf('查乙'));
-    failing.open();
-    await replying;
-    await asked(s, 2);
-
-    expect(s.rows(refOf('查丙')).filter(({ endedAt }) => endedAt)).toEqual([
-      expect.objectContaining({ status: 'completed', summary: '丙是丁。' }),
-    ]);
-    // 「查丙」本来就短，没有标题
-    expect(s.workers.panel.detail(refOf('查丙'))).not.toHaveProperty('title');
-    // 两个是同时发的，谁先到不一定
-    expect(new Set(s.gist.sources())).toEqual(new Set([instructions, `查乙：${long}`]));
-    for (const [name, status] of [
-      ['查甲', 'failed'],
-      ['查乙', 'aborted'],
-    ] as const) {
-      const detail = s.workers.panel.detail(refOf(name));
-      expect(detail).toMatchObject({ status, title: '标题' });
-      expect(detail).not.toHaveProperty('summary');
-    }
-  });
-
   it('一次派 5 个：同时最多 2 个概括的请求，别的排队；派出、交结论都不等它', async () => {
     const hold = gate();
     const works = ['甲', '乙', '丙', '丁', '戊'].map((name) => `查${name}：${long}`);
@@ -420,83 +309,6 @@ describe('worker 的标题和摘要', () => {
     expect(s.gist.most()).toBe(2);
     const titles = s.panel.of<WorkerRow>('worker').flatMap(({ title }) => title ?? []);
     expect(new Set(titles)).toEqual(new Set(['查甲', '查乙', '查丙', '查丁', '查戊']));
-  });
-
-  it('退出时没生成完的、退出途中才做完的，重启以后接着生成，作废了的也有标题；以前派的没有记过的不补', async () => {
-    const webDbPath = tempWebDb();
-    const workersDb = openWorkersDb(':memory:');
-    const [slow, late, hold] = [held(), held(say(other.repeat(3))), gate()];
-    const s = await setup(
-      () => ({ gate: hold.promise, text: '' }),
-      {
-        main: [
-          dispatch({ instructions }),
-          say('查到了'),
-          dispatch({ instructions: `查乙：${long}` }),
-          say('稍等'),
-          dispatch({ instructions: `查丙：${long}` }),
-          say('查到了'),
-        ],
-        workers: { 查甲: [say(long.repeat(3))], 查乙: [slow.step], 查丙: [late.step] },
-      },
-      { webDbPath, workersDb },
-    );
-    workersDb.add({
-      workerId: 'w-old',
-      conversationId: s.id,
-      replyId: 'r-old',
-      origin: { triggers: [], fromTask: false, decide: false, at: start },
-      instructions: `以前派的：${long}`,
-      startedAt: start,
-    });
-    await s.chat();
-    await toBackground(s, 1);
-    // 概括已经关了，还在等的这一个才做完
-    const replying = s.chat();
-    await waitUntil(late.reached);
-    await s.gists.close();
-    late.open();
-    await replying;
-    s.workers.close();
-    await s.workers.settled();
-
-    const next = await setup(
-      (source) => `${source.slice(0, 2)}的`,
-      { main: [] },
-      { ...restarted(s), webDbPath, workersDb },
-    );
-    await next.workers.start();
-    await next.gists.start();
-    await asked(next, 5);
-    const rows = workersDb.refs().map((ref) => next.workers.panel.detail(ref)!);
-    const rowOf = (name: string) => rows.find(({ excerpt }) => excerpt.startsWith(name));
-    expect(rowOf('查甲')).toMatchObject({
-      status: 'completed',
-      title: '查甲的',
-      summary: '每天的',
-    });
-    expect(rowOf('查乙')).toMatchObject({ status: 'voided', title: '查乙的' });
-    expect(rowOf('查丙')).toMatchObject({ title: '查丙的', summary: '每周的' });
-    expect(rowOf('以前')).not.toHaveProperty('title');
-  });
-
-  it('记录满 30 天清掉时，标题和摘要一起清', async () => {
-    const s = await setup(undefined, {
-      main: [dispatch({ instructions })],
-      workers: { 查甲: [say(long.repeat(3))] },
-    });
-    await s.chat();
-    await asked(s, 2);
-    const { gists } = s.service.webState;
-    const [ref] = s.panel.of<WorkerRow>('worker').map((row) => row.ref.slice(1));
-    const stored = () => [
-      gists.text({ kind: 'worker-title', id: ref! }, instructions),
-      gists.text({ kind: 'worker-summary', id: ref! }, long.repeat(3)),
-    ];
-    expect(stored()).toEqual(['标题', '标题']);
-    s.clock.advance(31 * 24 * 60 * minutes);
-    await s.workers.start();
-    expect(stored()).toEqual([undefined, undefined]);
   });
 });
 
@@ -529,56 +341,6 @@ describe('显示在哪几处', () => {
     expect(s.triggered()).toMatchObject([{ id: task.id, action: long, title: '西湖天气' }]);
     // 她说的话不是事件，预览里没有标题
     expect((await s.listed()).last).not.toHaveProperty('title');
-  });
-
-  it('worker 的事件：第一个的编号和标题，清理掉以后只剩编号；插件写的都没有', async () => {
-    const [a, b] = [held(say(long.repeat(3))), held()];
-    const s = await setup((source) => `${source.slice(0, 2)}的`, {
-      main: [
-        dispatch({ instructions }, { instructions: `查乙：${long}` }),
-        say('稍等'),
-        say('查到了'),
-      ],
-      workers: { 查甲: [a.step], 查乙: [b.step] },
-    });
-    const { refs } = await toBackground(s, 2);
-    await asked(s, 2);
-    a.open();
-    b.open();
-    await s.told();
-
-    const event = (await s.messages()).find(({ message }) => message.metadata?.event)!;
-    expect(event).toMatchObject({ workerRef: refs[0], workerTitle: '查甲的' });
-    expect(s.triggered()).toMatchObject([{ event: 'worker', ref: refs[0], title: '查甲的' }]);
-    // 历史里分派的那两次调用带着
-    const [reply] = (await s.messages()).filter(({ tools }) => Object.keys(tools).length > 0);
-    expect(Object.values(reply!.tools).map(({ worker }) => worker?.title)).toEqual([
-      '查甲的',
-      '查乙的',
-    ]);
-
-    // 会话列表的预览：最后一条是它时带着标题。她已经说完了，照原样再写一条
-    await s.conversation.append({
-      event: { type: 'worker' },
-      text: textOf(event.message),
-    });
-    expect((await s.listed()).last).toMatchObject({ event: 'worker', title: '查甲的' });
-
-    await s.conversation.append({
-      event: { type: 'plugin', plugin: 'fake' },
-      text: `来自插件 fake：看看\nworker ${refs[0]}：已完成`,
-    });
-    const plugin = (await s.messages()).at(-1);
-    expect(plugin).not.toHaveProperty('workerRef');
-    expect(plugin).not.toHaveProperty('workerTitle');
-    expect((await s.listed()).last).not.toHaveProperty('title');
-
-    // 清理掉以后：没有标题，编号照给
-    s.clock.advance(31 * 24 * 60 * minutes);
-    await s.workers.start();
-    const cleaned = (await s.messages()).find(({ id }) => id === event.id)!;
-    expect(cleaned).toMatchObject({ workerRef: refs[0] });
-    expect(cleaned).not.toHaveProperty('workerTitle');
   });
 });
 

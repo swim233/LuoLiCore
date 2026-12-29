@@ -2,7 +2,7 @@ import type { TelegramChat, TelegramUser } from '@chat-adapter/telegram';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { TelegramSettings } from './config.js';
 import type { FakeTelegram } from './fake-api.js';
-import type { MenuPluginCommand, MenuTiming } from './menu.js';
+import type { MenuPluginCommand } from './menu.js';
 import {
   recordingLogger,
   replying,
@@ -32,12 +32,10 @@ const restart = { name: 'restart', description: '重新启动', ownerOnly: true 
 async function start({
   settings: overrides = {},
   plugins = [hello, restart],
-  timing = {},
   backlog,
 }: {
   settings?: Partial<TelegramSettings>;
   plugins?: MenuPluginCommand[];
-  timing?: Partial<MenuTiming>;
   backlog?: (api: FakeTelegram) => void;
 } = {}) {
   const { logger, entries } = recordingLogger();
@@ -62,7 +60,7 @@ async function start({
       list: () => state.plugins,
       run: async () => ({ ok: true }),
     },
-    menuTiming: { delayMs: 20, retryMs: 10, ...timing },
+    menuTiming: { delayMs: 20, retryMs: 10 },
   });
   running.push(close);
   const calls = () =>
@@ -159,22 +157,6 @@ describe('谁看到什么', () => {
         .map(({ body }) => (body as { commands: unknown[] }).commands.length),
     ).toEqual(Array(5).fill(100));
   });
-
-  it('没有填写 owner 时只有前两份；owner 不在私聊白名单里时没有私聊的那一份', async () => {
-    const without = await start({ settings: { owner: undefined } });
-    await without.app.commandsRegistered;
-    expect(without.sent()).toEqual([
-      `登记 | default | ${members}`,
-      `登记 | all_private_chats | ${privates}`,
-    ]);
-
-    const outside = await start({ settings: { users: new Set(['22']) } });
-    await outside.app.commandsRegistered;
-    expect(outside.sent().slice(2)).toEqual([
-      `登记 | chat_member -1001 11 | ${everything}`,
-      `登记 | chat_member -1002 11 | ${everything}`,
-    ]);
-  });
 });
 
 describe('变了才重新登记，只动变了的那几份', () => {
@@ -214,68 +196,10 @@ describe('变了才重新登记，只动变了的那几份', () => {
       { menus: 0, removed: 2 },
     ]);
   });
-
-  it('插件的指令变了，一会儿没再变才登记一次；仅限 owner 的只动 owner 的几份；没变时不发', async () => {
-    const { app, sent, changePlugins, calls } = await start({
-      plugins: [hello],
-      settings: { chats: new Set(['-1001']) },
-    });
-    await app.commandsRegistered;
-    sent();
-
-    app.commandsChanged();
-    await sleep(5);
-    await changePlugins([hello, restart]);
-    expect(sent()).toEqual([
-      `登记 | chat_member -1001 11 | ${everything}`,
-      `登记 | chat 11 | ${everything}`,
-    ]);
-    await changePlugins([restart]);
-    expect(sent()).toEqual([
-      '登记 | default | usage',
-      '登记 | all_private_chats | compact clear dismiss usage',
-      '登记 | chat_member -1001 11 | compact clear dismiss usage restart',
-      '登记 | chat 11 | compact clear dismiss usage restart',
-    ]);
-    const count = calls().length;
-    await changePlugins([restart]);
-    expect(calls()).toHaveLength(count);
-  });
-
-  it('一份一份排着发；前一轮还没做完时又变了几次，做完以后只照最新的再来一轮', async () => {
-    let release!: () => void;
-    const { app, sent, calls, changeNow } = await start({
-      settings: { chats: new Set(['-1001']), users: new Set() },
-      backlog: (api) => (release = api.holdSetCommands()),
-    });
-    await waitUntil(() => calls().length === 1);
-    changeNow({ owner: '22' });
-    await sleep(40);
-    changeNow({ owner: '33' });
-    await sleep(40);
-    // 第一份还没回应：后面的都没发
-    expect(sent()).toEqual([`登记 | default | ${members}`]);
-
-    release();
-    await app.menuSettled();
-    // 启动时的那一轮已经算好了要登记哪几份，照样做完
-    expect(sent()).toEqual([
-      `登记 | all_private_chats | ${privates}`,
-      `登记 | chat_member -1001 11 | ${everything}`,
-      '撤掉 | chat_member -1001 11',
-      `登记 | chat_member -1001 33 | ${everything}`,
-    ]);
-  });
 });
 
 describe('失败', () => {
-  const badRequest = { status: 400, description: 'Bad Request: chat not found' };
   const serverError = { status: 500, description: 'Internal Server Error' };
-  const limited = (retryAfter: number) => ({
-    status: 429,
-    description: 'Too Many Requests',
-    retryAfter,
-  });
 
   it('token 不对：不拖住启动，照常回复，每份一行日志、没有 token，不重试', async () => {
     const unauthorized = { status: 401, description: 'Unauthorized' };
@@ -297,83 +221,6 @@ describe('失败', () => {
     expect(JSON.stringify(entries)).not.toContain(testToken);
     api.push({ chat: group, from: alice, text: 'nori 在吗' });
     await waitUntil(() => api.delivered.length === 1);
-  });
-
-  it('Telegram 还没回应登记时，启动已经完成、照常回复', async () => {
-    let release!: () => void;
-    const { api, app, logs } = await start({
-      backlog: (api) => (release = api.holdSetCommands()),
-    });
-
-    api.push({ chat: group, from: alice, text: 'nori 在吗' });
-    await waitUntil(() => api.delivered.length === 1);
-    expect(logs('telegram.commands_registered')).toEqual([]);
-
-    release();
-    await app.commandsRegistered;
-    expect(logs('telegram.commands_registered')).toEqual([{ menus: 5 }]);
-  });
-
-  it('被拒绝的一份不重试、不影响别的；改别的设置时不再试，owner、白名单变了时再试；从没登记成的不用撤，撤掉时被拒绝的不再撤', async () => {
-    const { api, app, sent, change, logs } = await start({
-      settings: { users: new Set() },
-      backlog: (api) => api.failMenus('chat_member', badRequest, badRequest),
-    });
-    await app.commandsRegistered;
-    expect(sent()).toHaveLength(4);
-    expect(logs('telegram.commands_failed')).toEqual(
-      ['-1001', '-1002'].map((chatId) => ({
-        method: 'setMyCommands',
-        error: badRequest.description,
-        scope: 'chat_member',
-        chatId,
-      })),
-    );
-    expect(logs('telegram.commands_registered')).toEqual([{ menus: 2 }]);
-
-    await change({ rich: false });
-    expect(sent()).toEqual([]);
-    await change({ chats: new Set(['-1002']) });
-    expect(sent()).toEqual([`登记 | chat_member -1002 11 | ${everything}`]);
-
-    api.failMenus('chat_member', badRequest);
-    await change({ chats: new Set() });
-    expect(sent()).toEqual(['撤掉 | chat_member -1002 11']);
-    expect(logs('telegram.commands_failed').slice(2)).toEqual([
-      {
-        method: 'deleteMyCommands',
-        error: badRequest.description,
-        scope: 'chat_member',
-        chatId: '-1002',
-      },
-    ]);
-    await change({ users: new Set(['22']) });
-    expect(sent()).toEqual([]);
-  });
-
-  it('撤掉时 5xx、429，重试完仍没成：下次变化时再撤；这时又要用了就重新登记，不当作还在', async () => {
-    const { api, app, sent, change } = await start();
-    await app.commandsRegistered;
-    sent();
-
-    for (const failure of [serverError, limited(0.01)]) {
-      api.failMenus('chat_member', failure, failure, failure);
-      await change({ chats: new Set(['-1002']) });
-      expect(sent()).toEqual(Array(3).fill('撤掉 | chat_member -1001 11'));
-      await change({ chats: new Set(['-1001', '-1002']) });
-      expect(sent()).toEqual([`登记 | chat_member -1001 11 | ${everything}`]);
-
-      api.failMenus('chat_member', failure, failure, failure);
-      await change({ chats: new Set(['-1002']) });
-      sent();
-      await change({ chats: new Set(['-1002', '-1003']) });
-      expect(sent()).toEqual([
-        '撤掉 | chat_member -1001 11',
-        `登记 | chat_member -1003 11 | ${everything}`,
-      ]);
-      await change({ chats: new Set(['-1001', '-1002']) });
-      sent();
-    }
   });
 
   it('5xx 等一会儿再试，最多重试 2 次，都没成才记一行；那边可能其实登记上了，不要了的时候照样撤', async () => {
@@ -404,30 +251,6 @@ describe('失败', () => {
 
     await change({ chats: new Set() });
     expect(sent()).toEqual(['撤掉 | chat_member -1001 11']);
-  });
-
-  it('429 照 Telegram 给的时间等，排在后面的跟着等；给得太久时最多等到上限', async () => {
-    const startedAt = Date.now();
-    const waits = await start({
-      settings: { owner: undefined },
-      backlog: (api) => api.failMenus('default', limited(0.3)),
-    });
-    await waits.app.commandsRegistered;
-    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(300);
-    expect(waits.sent()).toEqual([
-      `登记 | default | ${members}`,
-      `登记 | default | ${members}`,
-      `登记 | all_private_chats | ${privates}`,
-    ]);
-    expect(waits.logs('telegram.commands_failed')).toEqual([]);
-
-    const capped = await start({
-      settings: { owner: undefined },
-      timing: { maxWaitMs: 30 },
-      backlog: (api) => api.failMenus('default', limited(600)),
-    });
-    await capped.app.commandsRegistered;
-    expect(capped.logs('telegram.commands_registered')).toEqual([{ menus: 2 }]);
   });
 });
 

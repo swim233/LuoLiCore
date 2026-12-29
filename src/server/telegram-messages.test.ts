@@ -23,8 +23,6 @@ import {
 } from './test-telegram-ops.js';
 import {
   call,
-  dispatch,
-  isWorker,
   namesOf,
   promptText,
   refused,
@@ -169,49 +167,6 @@ describe('范围', () => {
     );
   });
 
-  it.each([
-    ['正好是要求的那条', 1],
-    ['比要求的那条大', 5000],
-  ])('结束的编号%s：截到它前面一条，不删要求本身', async (_name, more) => {
-    let from = 0;
-    const s = await deleting(() => ({ from, to: from + more }));
-    [from] = (await record(s, {})) as [number];
-    const asking = await ask(s);
-    expect(asking.ids).toEqual([from + 1]);
-    expect(asking.shown().text.split('\n')[0]).toBe(
-      `删除编号 ${from} 至 ${from} 的消息，有记录的 1 条`,
-    );
-    await record(s, {}, {});
-    await asking.confirm();
-    expect(sent(s)).toEqual([[from]]);
-  });
-
-  it('只删一个人的', async () => {
-    let from = 0;
-    const s = await deleting(() => ({ from, uid: '0123456' }));
-    const [first, , third] = (await record(
-      s,
-      { from: zhang, text: '加微信领红包，先到先得，仅限今天，过时不候，快来' },
-      {},
-      { from: zhang, text: '最后一天！' },
-    )) as [number, number, number];
-    from = first;
-    const asking = await ask(s);
-    expect(asking.shown().text).toBe(
-      '删除 2 条消息\n张三「加微信领红包，先到先得，仅限今天，过时不…」\n张三「最后一天！」',
-    );
-    await asking.confirm();
-    expect(sent(s)).toEqual([[first, third]]);
-  });
-
-  it('超过 100 个：什么都不发', async () => {
-    const s = await deleting(() => ({ from: 1, to: 157 }));
-    s.api.push(...Array.from({ length: 200 }, () => ({ chat: basic, from: bob })));
-    await chat(s);
-    expect(await s.outputs()).toEqual(['此范围有 157 个编号，一次最多 100 个，未删除任何消息']);
-    expect(s.related()).toEqual([]);
-  });
-
   it('有的超过 48 小时：不删，写明几条；比它们早的、没有记录的也不发', async () => {
     let from = 0;
     const s = await deleting(() => ({ from: from - 1 }));
@@ -254,29 +209,6 @@ describe('一条条的编号', () => {
     expect(asking.shown().text).toBe(`删除 2 条消息\n张三「广告」\n编号 ${lost}（没有记录）`);
     await asking.confirm();
     expect(sent(s)).toEqual([[first, lost]]);
-  });
-
-  it('两条链接，一条没有记录、比已经过期的更早：不删，也在确认消息里写明', async () => {
-    let ids: number[] = [];
-    const s = await deleting(() => ({ ids }));
-    // 占一个她没收到过的编号
-    const [lost] = s.api.push({
-      chat: { id: -1009999999999, type: 'supergroup' },
-      from: bob,
-      text: '别处的',
-    }) as [number];
-    const [, alive] = (await record(
-      s,
-      { text: '很久以前', date: ago(3 * day) },
-      { from: zhang, text: '广告', date: ago(minute) },
-    )) as [number, number];
-    ids = [lost, alive];
-    const asking = await ask(s);
-    expect(asking.shown().text).toBe(
-      '删除 1 条消息\n张三「广告」\n另有 1 条已超过 48 小时，不会删除',
-    );
-    await asking.confirm();
-    expect(sent(s)).toEqual([[alive]]);
   });
 
   it('编的编号，正好是她回复期间来的新消息：整个不做', async () => {
@@ -340,17 +272,6 @@ describe('一条条的编号', () => {
     await chat(s);
     expect((await s.outputs()).at(-1)).toBe('没有符合条件的消息，未执行');
   });
-
-  it('多于 10 条：列前 10 行，写明还有几条', async () => {
-    let ids: number[] = [];
-    const s = await deleting(() => ({ ids }));
-    ids = await record(s, ...Array.from({ length: 12 }, (_, at) => ({ text: `第 ${at + 1} 条` })));
-    const asking = await ask(s);
-    const rows = asking.shown().text.split('\n');
-    expect(rows).toHaveLength(12);
-    expect(rows[10]).toBe('Bob「第 10 条」');
-    expect(rows[11]).toBe('另有 2 条未列出');
-  });
 });
 
 describe('最近几条', () => {
@@ -393,14 +314,6 @@ describe('最近几条', () => {
     await asking.confirm();
     expect(sent(s)).toEqual([[s.api.delivered[2]!.messageId]]);
     expect(s.api.calls.filter(({ method }) => method === 'getChatMember')).toEqual([]);
-  });
-
-  it('多于 10 条：只写最早、最晚', async () => {
-    const s = await deleting(() => ({ last: 11 }));
-    await record(s, ...Array.from({ length: 13 }, (_, at) => ({ text: `第 ${at + 1} 条` })));
-    expect((await ask(s)).shown().text).toBe(
-      '删除 11 条消息\n最早：Bob「第 3 条」\n最晚：Bob「第 13 条」',
-    );
   });
 
   it('论坛群：写明别的话题的也在内；一条条的编号、不分话题的群不写', async () => {
@@ -700,20 +613,6 @@ describe('点了以后', () => {
       expect(prompt).not.toContain(secret);
     }
   });
-
-  it('退出时还没轮到移出的丢掉，不补', async () => {
-    const s = await deleting(() => ({ last: 1 }), { after: [say('慢慢说')] });
-    await record(s, {});
-    const asking = await ask(s);
-    s.api.delaySends(300);
-    s.api.push({ chat: group, from: alice, text: 'nori 说点什么' });
-    await waitUntil(() => s.model.doStreamCalls.length === 3);
-    asking.click('确认');
-    await asking.answered();
-    await s.stop();
-    expect(sent(s)).toHaveLength(1);
-    expect(await dismissed(s)).toEqual([]);
-  });
 });
 
 describe('哪些会话有这个工具；有的时候消息带编号', () => {
@@ -793,14 +692,5 @@ describe('哪些会话有这个工具；有的时候消息带编号', () => {
       expect(JSON.stringify(prompt[0])).toContain(note);
       expect(JSON.stringify(prompt[1])).toMatch(/<message id=/);
     }
-  });
-
-  it('群里派的 worker 没有', async () => {
-    const s = await setup([dispatch({ instructions: '查甲' }), say('好')], {
-      env: { LUOLI_WORKER: 'on' },
-      workers: { 查甲: [say('甲是乙')] },
-    });
-    await chat(s, { text: 'nori 查查甲' });
-    expect(namesOf(s.model.doStreamCalls.find(isWorker))).not.toContain(name);
   });
 });

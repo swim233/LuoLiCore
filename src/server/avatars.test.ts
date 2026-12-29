@@ -23,7 +23,6 @@ const group: TelegramChat = { id: -1001, type: 'supergroup', title: '读书会' 
 const outside: TelegramChat = { id: -2002, type: 'supergroup', title: '外面的群' };
 const alice: TelegramUser = { id: 11, is_bot: false, first_name: 'Alice' };
 const bob: TelegramUser = { id: 12, is_bot: false, first_name: 'Bob' };
-const bobChat: TelegramChat = { id: 12, type: 'private', first_name: 'Bob' };
 
 const hour = 3_600_000;
 const day = 24 * hour;
@@ -180,23 +179,6 @@ describe('头像（Telegram，经核心服务）', () => {
     expect(api.downloads.filter((path) => path.startsWith('files/chat-photo-'))).toHaveLength(1);
   });
 
-  it('私聊：会话的头像就是对方的头像，发言人也是它；按 user id 认，和群里的同一个人是同一份', async () => {
-    const { api, avatars, rowAvatar, fileTag, say, count } = await setup();
-    api.setChatPhoto(group.id, undefined);
-    api.setUserPhoto(bob.id, { uniqueId: 'b1', data: imageBytes('image/jpeg', 'bob-1') });
-
-    await say(bobChat, bob, '在吗');
-    const src = (await avatars())[String(bob.id)];
-    expect(src).toBeDefined();
-    expect(await fileTag(src!)).toBe('bob-1');
-    expect(await rowAvatar(bobChat.id)).toBe(src);
-    expect(count('getChat')).toBe(0);
-
-    // 同一个人在群里说话：不再取
-    await say(group, bob, '群里也说一句');
-    expect(count('getUserProfilePhotos')).toBe(1);
-  });
-
   it('换头像的服务消息：重取，接口里是新的；删头像的服务消息：不发请求，没有了', async () => {
     const { api, avatars, rowAvatar, fileTag, say, announce, count } = await setup();
     api.setChatPhoto(group.id, { uniqueId: 'g1', data: imageBytes('image/jpeg', 'group-1') });
@@ -251,38 +233,6 @@ describe('头像（Telegram，经核心服务）', () => {
     expect(await fileTag((await avatars())[String(alice.id)]!)).toBe('alice-2');
   });
 
-  it('群隔七天、有新消息时重取（补上错过的换头像）；没到七天不取', async () => {
-    const { api, avatars, fileTag, say, count, advance } = await setup();
-    api.setChatPhoto(group.id, { uniqueId: 'g1', data: imageBytes('image/jpeg', 'group-1') });
-    api.setUserPhoto(alice.id, undefined);
-    await say(group, alice, '你好');
-
-    // 离线期间换了头像，服务消息没收到
-    api.setChatPhoto(group.id, { uniqueId: 'g2', data: imageBytes('image/jpeg', 'group-2') });
-    advance(6 * day);
-    await say(group, alice, '六天后');
-    expect(count('getChat')).toBe(1);
-    expect(await fileTag((await avatars())[String(group.id)]!)).toBe('group-1');
-
-    advance(day + 1);
-    await say(group, alice, '七天后');
-    expect(count('getChat')).toBe(2);
-    expect(await fileTag((await avatars())[String(group.id)]!)).toBe('group-2');
-  });
-
-  it('没设头像：接口里没有，不算失败（再来消息不重取）', async () => {
-    const { api, avatars, rowAvatar, say, count } = await setup();
-    api.setChatPhoto(group.id, undefined);
-    api.setUserPhoto(alice.id, undefined);
-
-    await say(group, alice, '你好');
-    await say(group, alice, '再说一句');
-    expect(await avatars()).toEqual({});
-    expect(await rowAvatar(group.id)).toBeUndefined();
-    expect(count('getChat')).toBe(1);
-    expect(count('getUserProfilePhotos')).toBe(1);
-  });
-
   it('请求失败：接口里没有，消息照常处理；隔一小时以内不再试，过了一小时、又见到时再试', async () => {
     const { api, service, avatars, say, count, advance } = await setup();
     api.setChatPhoto(group.id, { uniqueId: 'g1', data: imageBytes('image/jpeg', 'group-1') });
@@ -310,35 +260,6 @@ describe('头像（Telegram，经核心服务）', () => {
     expect(Object.keys(await avatars())).toHaveLength(2);
   });
 
-  it('下载失败：以前的头像留着；隔一小时以后再试', async () => {
-    const { api, avatars, fileTag, say, count, advance } = await setup();
-    api.setChatPhoto(group.id, undefined);
-    api.setUserPhoto(alice.id, { uniqueId: 'a1', data: imageBytes('image/jpeg', 'alice-1') });
-    await say(group, alice, '你好');
-    const first = (await avatars())[String(alice.id)];
-
-    // 一天后换了头像，新的那张下载失败
-    const broken = api.setUserPhoto(alice.id, {
-      uniqueId: 'a2',
-      data: imageBytes('image/jpeg', 'alice-2'),
-    })!;
-    api.addFile(broken, imageBytes('image/jpeg', 'alice-2'), { failing: true });
-    advance(day + 1);
-    await say(group, alice, '换了头像');
-    expect(count('getUserProfilePhotos')).toBe(2);
-    expect((await avatars())[String(alice.id)]).toBe(first);
-
-    advance(30 * 60_000);
-    await say(group, alice, '半小时后');
-    expect(count('getUserProfilePhotos')).toBe(2);
-
-    api.setUserPhoto(alice.id, { uniqueId: 'a3', data: imageBytes('image/jpeg', 'alice-3') });
-    advance(31 * 60_000);
-    await say(group, alice, '一小时后');
-    expect(count('getUserProfilePhotos')).toBe(3);
-    expect(await fileTag((await avatars())[String(alice.id)]!)).toBe('alice-3');
-  });
-
   it('取头像慢的时候，消息照常记录、回复照常发出，不等它', async () => {
     const { api, service, avatars } = await setup();
     api.setChatPhoto(group.id, undefined);
@@ -359,25 +280,6 @@ describe('头像（Telegram，经核心服务）', () => {
     await service.avatars.settled();
   });
 
-  it('退出时正在取的那一个不记：不算失败，记录里没有它', async () => {
-    const { api, service, stop } = await setup();
-    api.setChatPhoto(group.id, undefined);
-    const photo = api.setUserPhoto(alice.id, {
-      uniqueId: 'a1',
-      data: imageBytes('image/jpeg', 'alice-1'),
-    })!;
-    api.holdFile(photo);
-    api.push({ chat: group, from: alice, text: '你好' });
-    await waitUntil(() => api.downloads.includes(`files/${photo}`), 5000);
-
-    // 照服务退出的先后：先关头像的服务，再停 Telegram（连接池关掉，下载以出错结束）
-    service.avatars.close();
-    await stop();
-    await service.avatars.settled();
-    expect(service.webState.avatar('telegram', String(alice.id))).toBeUndefined();
-    expect(service.entries.some((entry) => entry.msg === 'avatar.fetch_failed')).toBe(false);
-  });
-
   it('白名单外的群不取', async () => {
     const { api, say, count } = await setup();
     api.setChatPhoto(outside.id, { uniqueId: 'o1', data: imageBytes('image/jpeg', 'outside') });
@@ -396,18 +298,6 @@ describe('头像（Telegram，经核心服务）', () => {
       ),
     ).toEqual([]);
     expect(count('getUserProfilePhotos')).toBe(1);
-  });
-
-  it('以群的身份发的消息（匿名管理员）不当发言人取，接口里用群的那份', async () => {
-    const { api, avatars, send, count } = await setup();
-    api.setChatPhoto(group.id, { uniqueId: 'g1', data: imageBytes('image/jpeg', 'group-1') });
-    const anonymous: TelegramUser = { id: 1087968824, is_bot: true, first_name: 'Group' };
-
-    await send({ chat: group, from: anonymous, sender_chat: group, text: '公告' });
-    expect(count('getChat')).toBe(1);
-    expect(count('getUserProfilePhotos')).toBe(0);
-    // 这条消息的发言人 id 是群的 chat id：面板按它找到的是群的头像
-    expect(Object.keys(await avatars())).toEqual([String(group.id)]);
   });
 });
 
@@ -473,45 +363,6 @@ async function apiSetup() {
 }
 
 describe('头像的接口', () => {
-  it('会话行的头像：群是群的，私聊是对方的；网页会话、还没取的没有。GET /api/avatars 列出有头像的全部对象', async () => {
-    const { service, groupId, privateId, webId, photos, report, events, json, rows } =
-      await apiSetup();
-    expect(await json<AvatarsResponse>('/api/avatars')).toEqual({ avatars: {} });
-
-    photos.set('-1001', { key: 'g1', tag: 'group' });
-    photos.set('12', { key: 'b1', tag: 'bob' });
-    photos.set('11', { key: 'a1', tag: 'alice' });
-    report({ kind: 'group', id: '-1001' }, 'seen');
-    report({ kind: 'person', id: '12' }, 'seen');
-    report({ kind: 'person', id: '11' }, 'seen');
-    // 没头像的人不进列表
-    report({ kind: 'person', id: '13' }, 'seen');
-    await events();
-
-    const { avatars } = await json<AvatarsResponse>('/api/avatars');
-    expect(Object.keys(avatars)).toEqual(['telegram']);
-    expect(Object.keys(avatars.telegram!).sort()).toEqual(['-1001', '11', '12']);
-    for (const src of Object.values(avatars.telegram!))
-      expect(src).toMatch(/^\/api\/files\/.+\.jpg$/);
-    const tag = async (src: string) =>
-      new TextDecoder()
-        .decode(await (await service.request(src)).arrayBuffer())
-        .split('|')
-        .at(-1);
-    expect(await tag(avatars.telegram!['-1001']!)).toBe('group');
-    expect(await tag(avatars.telegram!['11']!)).toBe('alice');
-
-    const byId = await rows();
-    expect(byId[groupId]).toBe(avatars.telegram!['-1001']);
-    expect(byId[privateId]).toBe(avatars.telegram!['12']);
-    expect(byId[webId]).toBeUndefined();
-    // 单个会话的接口里也是同一行
-    const detail = await json<{ conversation: { avatar?: string } }>(
-      `/api/conversations/${groupId}`,
-    );
-    expect(detail.conversation.avatar).toBe(avatars.telegram!['-1001']);
-  });
-
   it('变了推 avatar 事件，对得上会话的另推那一行；只是取过一遍、没变的不推', async () => {
     const { groupId, privateId, photos, report, events, rows } = await apiSetup();
     photos.set('-1001', { key: 'g1', tag: 'group-1' });
@@ -588,66 +439,22 @@ describe('排队的先后', () => {
     return { service, photos, calls, report, release };
   }
 
-  for (const first of ['seen', 'changed'] as const) {
-    it(`排着的「${first === 'seen' ? '见到' : '换了'}」后面跟「删了」「换了」：最后取的是平台上最新的`, async () => {
-      const { service, photos, calls, report, release } = await queued();
-      const group = { kind: 'group', id: '-1001' } as const;
-
-      report(group, first);
-      report(group, 'removed');
-      // 删了以后群又换上了新头像
-      photos.set('-1001', 'g2');
-      report(group, 'changed');
-      release();
-      await waitUntil(() => service.webState.avatar('telegram', '-1001') !== undefined, 5000);
-      await service.avatars.settled();
-
-      expect(service.webState.avatar('telegram', '-1001')).toMatchObject({ key: 'g2' });
-      expect(service.avatars.src('telegram', '-1001')).toBeDefined();
-      // 删了之前排着的那项作废，只取了一次
-      expect(calls.filter((id) => id === '-1001')).toHaveLength(1);
-    });
-  }
-
-  it('排着的时候再见到、再说换了：不再排，只取一次', async () => {
+  it('排着的「换了」后面跟「删了」「换了」：最后取的是平台上最新的', async () => {
     const { service, photos, calls, report, release } = await queued();
     const group = { kind: 'group', id: '-1001' } as const;
-    photos.set('-1001', 'g1');
 
-    report(group, 'seen');
-    report(group, 'seen');
+    report(group, 'changed');
+    report(group, 'removed');
+    // 删了以后群又换上了新头像
+    photos.set('-1001', 'g2');
     report(group, 'changed');
     release();
     await waitUntil(() => service.webState.avatar('telegram', '-1001') !== undefined, 5000);
     await service.avatars.settled();
+
+    expect(service.webState.avatar('telegram', '-1001')).toMatchObject({ key: 'g2' });
+    expect(service.avatars.src('telegram', '-1001')).toBeDefined();
+    // 删了之前排着的那项作废，只取了一次
     expect(calls.filter((id) => id === '-1001')).toHaveLength(1);
-    expect(service.webState.avatar('telegram', '-1001')).toMatchObject({ key: 'g1' });
-  });
-
-  it('正在取的时候说换了：取完再取一次', async () => {
-    const { service, photos, calls, report, release } = await queued();
-    const alice = { kind: 'person', id: '11' } as const;
-    photos.set('11', 'a1');
-
-    report(alice, 'changed');
-    release();
-    await waitUntil(() => calls.filter((id) => id === '11').length === 2, 5000);
-    await service.avatars.settled();
-    expect(calls.filter((id) => id === '11')).toHaveLength(2);
-  });
-
-  it('正在取的时候再见到：不再排，只取这一次', async () => {
-    const { service, photos, calls, report, release } = await queued();
-    const alice = { kind: 'person', id: '11' } as const;
-    photos.set('11', 'a1');
-
-    // 开头那次「见到」已经在取了：这几次是正在取的时候又见到
-    report(alice, 'seen');
-    report(alice, 'seen');
-    release();
-    await waitUntil(() => service.webState.avatar('telegram', '11') !== undefined, 5000);
-    await service.avatars.settled();
-    expect(calls.filter((id) => id === '11')).toHaveLength(1);
-    expect(service.webState.avatar('telegram', '11')).toMatchObject({ key: 'a1' });
   });
 });

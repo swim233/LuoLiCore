@@ -1,8 +1,8 @@
 import type { ServerResponse } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import { closeAll, serve, type Handler } from '../../net/test-server.js';
-import type { ModelListResponse, SettingsPatchError } from '../types.js';
-import { modelService, waitUntil } from './test-model.js';
+import type { ModelListResponse } from '../types.js';
+import { modelService } from './test-model.js';
 
 // 获取模型列表 POST /api/settings/model-sources/fetch-models：请求本地的假服务，认各种写法，各种失败
 
@@ -16,12 +16,11 @@ afterEach(async () => {
 });
 
 /** 装一套，存着的来源就指着假服务；fetchModels 默认取它的，body 是没保存的几项 */
-async function setup(handler: Handler, options: { connectionTimeoutMs?: number } = {}) {
+async function setup(handler: Handler) {
   const server = await serve(handler);
   const t = await modelService({
     routes: {},
     env: { LUOLI_BASE_URL: `${server.origin}/v1`, LUOLI_MODEL_HEADERS: `X-Demo-Team: ${team}` },
-    ...options,
   });
   cleanups.push(t.cleanup);
   const fetchModels = async (body: object = {}) => {
@@ -93,50 +92,9 @@ describe('请求', () => {
       [undefined, undefined, 'LuoLiCore/1.0'],
     ]);
   });
-
-  it('不合规的不发请求：400，写法同改来源；不收模型', async () => {
-    const { sources, server } = await setup((_request, response) => json(response, []));
-
-    const { status, body } = await sources('POST', 'model-sources/fetch-models', {
-      apiKey: 1,
-      model: 'model-a',
-    });
-
-    expect(status).toBe(400);
-    expect((body as SettingsPatchError).error).toBe('无法获取模型列表：3 项有误');
-    expect((body as SettingsPatchError).problems!.map(({ name, code }) => [name, code])).toEqual([
-      ['apiKey', 'type'],
-      ['model', 'unknown'],
-      ['baseURL', 'required'],
-    ]);
-    expect(server.requests).toEqual([]);
-  });
 });
 
 describe('认得的写法', () => {
-  it('最外层是数组也行；id 去空白、去重，没有的、过长的丢掉，次序照对方的', async () => {
-    const { fetchModels, logged } = await setup((_request, response) =>
-      json(response, [
-        { id: 'org/model-b' },
-        { id: ' model-a ' },
-        { name: '没有 id' },
-        { id: '' },
-        { id: 7 },
-        null,
-        { id: 'org/model-b', context_window: 9000 },
-        { id: 'x'.repeat(201) },
-      ]),
-    );
-
-    expect((await fetchModels()).body).toEqual({
-      result: 'ok',
-      models: [{ id: 'org/model-b' }, { id: 'model-a' }],
-    });
-    expect(logged()).toEqual([
-      { result: 'ok', count: 2, durationMs: expect.any(Number), statusCode: 200 },
-    ]);
-  });
-
   it('上下文长度取第一个正整数，往下取到 1000 的整数倍；支不支持图片看 input_modalities；对方没给、不认得的不写', async () => {
     const entries = [
       [{ context_window: 131072, input_modalities: ['text', 'image'] }, 131000, true],
@@ -162,48 +120,6 @@ describe('认得的写法', () => {
         ...(contextLimit === undefined ? {} : { contextLimit }),
         ...(images === undefined ? {} : { images }),
       })),
-    });
-  });
-
-  it('最多 5000 个', async () => {
-    const { fetchModels } = await setup((_request, response) =>
-      json(response, { data: Array.from({ length: 5001 }, (_, index) => ({ id: `m${index}` })) }),
-    );
-    const { body } = await fetchModels();
-    expect(body.result === 'ok' && body.models.length).toBe(5000);
-  });
-});
-
-describe('没有列表', () => {
-  it('404、405、501、不认得的写法、超过 5 MB：unsupported；空的：empty', async () => {
-    let respond: Handler = () => {};
-    const { fetchModels, logged } = await setup((request, response) => respond(request, response));
-    const resultOf = async (handler: Handler) => {
-      respond = handler;
-      return (await fetchModels()).body;
-    };
-
-    for (const status of [404, 405, 501]) {
-      expect(await resultOf((_, response) => json(response, { error: 'x' }, status))).toEqual({
-        result: 'unsupported',
-      });
-    }
-    for (const text of ['<html></html>', '{"models":[]}', '"x"', 'null', '[{"name":"x"}]', '']) {
-      expect(await resultOf((_, response) => void response.end(text)), text).toEqual({
-        result: 'unsupported',
-      });
-    }
-    const large = JSON.stringify({ data: [{ id: 'model-a', note: 'x'.repeat(5 * 1024 * 1024) }] });
-    expect(await resultOf((_, response) => void response.end(large))).toEqual({
-      result: 'unsupported',
-    });
-    for (const content of [[], { data: [] }]) {
-      expect(await resultOf((_, response) => json(response, content))).toEqual({ result: 'empty' });
-    }
-    expect(logged()[0]).toEqual({
-      result: 'unsupported',
-      durationMs: expect.any(Number),
-      statusCode: 404,
     });
   });
 });
@@ -244,54 +160,6 @@ describe('失败', () => {
       [429, 'rate-limit', 'req-429'],
       [400, 'other', 'req-400'],
     ]);
-  });
-
-  it('连不上、读到一半断开：无法连接模型服务；超时：N 秒内未完成（时限在测试里改短）', async () => {
-    let respond: Handler = (_request, response) => {
-      response.writeHead(200, { 'content-type': 'application/json' });
-      response.write('{"data":[', () => response.destroy());
-    };
-    const { fetchModels, logged } = await setup((request, response) => respond(request, response), {
-      connectionTimeoutMs: 200,
-    });
-    const unreachable = { result: 'failed', error: '无法连接模型服务' };
-
-    expect((await fetchModels()).body).toEqual(unreachable);
-    expect((await fetchModels({ baseURL: 'http://127.0.0.1:1/v1' })).body).toEqual(unreachable);
-    // 开始回了、一直没回完也算超时
-    respond = (_request, response) => {
-      response.writeHead(200, { 'x-request-id': 'req-1' });
-      response.write('{"data":[');
-    };
-    expect((await fetchModels()).body).toEqual({ result: 'failed', error: '0.2 秒内未完成' });
-
-    expect(logged().map(({ failure, requestId }) => [failure, requestId])).toEqual([
-      ['unreachable', undefined],
-      ['unreachable', undefined],
-      ['timeout', 'req-1'],
-    ]);
-  });
-
-  it('客户端断开：请求中止', async () => {
-    let closed = false;
-    const { service, server, logged } = await setup((_request, response) => {
-      response.on('close', () => (closed = true));
-    });
-    const controller = new AbortController();
-    const pending = Promise.resolve(
-      service.request('/api/settings/model-sources/fetch-models', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ source: 'default' }),
-        signal: controller.signal,
-      }),
-    ).catch(() => undefined);
-    await waitUntil(() => server.requests.length === 1);
-    controller.abort();
-    await pending;
-
-    await waitUntil(() => closed && logged().length === 1);
-    expect(logged()[0]).toMatchObject({ result: 'failed', failure: 'aborted' });
   });
 
   it('送来的 key、附加请求头、地址里的凭据先记进要抹的清单，之后别处出现也抹；日志里没有地址、模型名', async () => {

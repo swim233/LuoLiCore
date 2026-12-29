@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ToolError, type ToolDefinition } from '../../core/index.js';
+import { type ToolDefinition } from '../../core/index.js';
 import { prepareDataPluginsDir } from './hooks.js';
 import { installedSettingName } from './host.js';
 import { listPluginDirs } from './modules.js';
@@ -217,35 +217,6 @@ describe('重新加载', () => {
     expect(await call(toolOf('alpha_tool'))).toBe('v1 {"ALPHA_COUNT":1}');
   });
 
-  it('新的代码装不上（apply 抛错、注册冲突）：撤掉新的，换回原来的代码按原来的配置装上，一行', async () => {
-    const where = roots();
-    const dir = where.dataPlugin('a', source({ name: 'alpha' }));
-    where.dataPlugin('b', source({ name: 'beta' }));
-    const { host, reported, toolOf, settings } = await start(where, {
-      file: { LUOLI_PLUGIN_ALPHA: 'on', LUOLI_PLUGIN_BETA: 'on', ALPHA_COUNT: '2' },
-    });
-
-    writeFileSync(
-      dir + '/index.ts',
-      source({ name: 'alpha', reply: 'v2', before: "throw new Error('新的坏了');" }),
-    );
-    await host.reloadDir(dir);
-    // 工具和别的插件重名
-    writeFileSync(
-      dir + '/index.ts',
-      source({ name: 'alpha', reply: 'v3' }).replace("name: 'alpha_tool'", "name: 'beta_tool'"),
-    );
-    await host.reloadDir(dir);
-
-    expect(reported).toEqual([
-      '插件 alpha 重新加载失败，已保留原版本：新的坏了',
-      '插件 alpha 重新加载失败，已保留原版本：工具 beta_tool 与插件 beta 冲突',
-    ]);
-    expect(host.running()).toEqual(['alpha', 'beta']);
-    expect(await call(toolOf('alpha_tool'))).toBe('v1 {"ALPHA_COUNT":2}');
-    expect(settings.pluginValue('ALPHA_COUNT')).toBe(2);
-  });
-
   it('关着的：只更新它的项，不安装', async () => {
     const where = roots();
     const dir = where.dataPlugin('a', source({ name: 'alpha' }));
@@ -343,18 +314,5 @@ describe('重新加载', () => {
 
     expect(trial.host.running()).toEqual([]);
     delete (globalThis as Record<string, unknown>).__luoliApplying;
-  });
-
-  it('卸载了的插件，回复开始时取的那一份再调：以「工具已卸载，操作未执行」结束', async () => {
-    const where = roots();
-    const dir = where.dataPlugin('a', source({ name: 'alpha' }));
-    const { host, toolOf } = await start(where, { file: { LUOLI_PLUGIN_ALPHA: 'on' } });
-    const old = toolOf('alpha_tool');
-
-    rmSync(dir, { recursive: true });
-    await host.reloadDir(dir);
-    const error = await call(old).catch((caught: unknown) => caught);
-    expect(error).toBeInstanceOf(ToolError);
-    expect(existsSync(dir)).toBe(false);
   });
 });

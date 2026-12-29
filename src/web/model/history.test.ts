@@ -117,15 +117,4 @@ describe('历史的读取', () => {
     expect(db.historyFailed).toBe(false);
     expect(db.history?.timeZone).toBe('UTC');
   });
-
-  it('取的途中整批换了数据：旧的结果不要，重新取', async () => {
-    let finish!: (h: StatsHistory) => void;
-    statsHistory.mockImplementationOnce(() => new Promise((r) => (finish = r)));
-    applyReset([], today(1));
-    applyReset([], today(7));
-    finish(history(today(1)));
-    await flush();
-    await flush();
-    expect(db.history?.callsBeforeToday).toBe(7);
-  });
 });

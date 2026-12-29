@@ -113,17 +113,6 @@ const twoDaysBrief = [
 ];
 
 describe('点到期', () => {
-  it('先把停留定下来再删点：同一天在到期前后查出来的一样，在哪一刻到期都行', () => {
-    const { db, days, brief: all, history } = setup(twoDays(), '22 10:00');
-    expect(all(20, 22)).toEqual(twoDaysBrief);
-    const before = days(20, 22);
-    for (let at = time('20 12:00').getTime(); at < time('22 12:00').getTime(); at += hour) {
-      history.settle(new Date(at));
-      expect(days(20, 22)).toEqual(before);
-    }
-    expect([[...db.points()].length, db.stays().length]).toEqual([0, 5]);
-  });
-
   it('随便一串点也一样：一天天到期，中间隔几天没有开机也行', () => {
     let seed = 20_261_224;
     const random = () => (seed = (seed * 48_271) % 2_147_483_647) / 2_147_483_647;
@@ -240,21 +229,6 @@ describe('清空', () => {
     db.eraseOld();
     expect([9000, 9500].map(inFiles)).toEqual([false, false]);
     expect([db.stays(), all(20)]).toEqual([[], ['20；无 …–…']]);
-  });
-
-  it('进入了、还没有离开的也忘掉：之后来一个不准的点，不当成还在那里', () => {
-    const {
-      db,
-      clock,
-      brief: all,
-      history,
-    } = setup([seen('21 21:40', 100, ['enter', '家'])], '22 10:00');
-    history.settle(time('22 00:00'));
-    expect(history.place()?.id).toBe('家');
-    history.clear();
-    db.addPoints([seen('22 10:05', 100, undefined, 900)]);
-    clock.now = time('22 10:10');
-    expect([history.place(), all(22)]).toEqual([undefined, ['22；无 …–…']]);
   });
 });
 

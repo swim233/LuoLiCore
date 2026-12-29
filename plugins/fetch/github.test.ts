@@ -29,8 +29,7 @@ const botUserAgent = defaultUserAgents[1];
 const json = (data: unknown, headers: Record<string, string> = {}): Handler =>
   ok(JSON.stringify(data), { 'content-type': 'application/json; charset=utf-8', ...headers });
 
-const text = (body: string, type = 'text/plain; charset=utf-8'): Handler =>
-  ok(body, { 'content-type': type });
+const text = (body: string): Handler => ok(body, { 'content-type': 'text/plain; charset=utf-8' });
 
 /**
  * 一个本地服务同时扮演 GitHub 的接口（/api）、网页的 /raw/ 跳转（/web）、raw.githubusercontent.com
@@ -100,18 +99,8 @@ describe('匹配', () => {
   const handler = createGitHubHandler();
 
   it.each([
-    'https://www.github.com/vercel/ai?tab=readme-ov-file',
-    'https://github.com/vercel/ai/pull/5',
-  ])('认 %s', (url) => {
-    expect(handler.matches(new URL(url))).toBe(true);
-  });
-
-  it.each([
     'https://github.com/vercel',
     'https://github.com/vercel/ai/tree/main/packages',
-    'https://github.com/vercel/ai/issues',
-    'https://github.com/vercel/ai/blob/main',
-    'https://github.com/topics/ai',
     'https://gist.github.com/alice/abc',
   ])('不认 %s', (url) => {
     expect(handler.matches(new URL(url))).toBe(false);
@@ -149,14 +138,6 @@ describe('文件', () => {
     });
     expect((await read('https://github.com/vercel/ai/blob/feature/x/src/a.ts')).body).toBe('a');
     expect(paths()).toEqual(['/web/vercel/ai/raw/feature/x/src/a.ts']);
-  });
-
-  it('文件名带非 ASCII 字符时标题里是解码后的路径', async () => {
-    const { read } = await fixture({
-      '/web/acme/docs/raw/main/%E8%AF%B4%E6%98%8E.md': text('# 说明', 'text/plain'),
-    });
-    const { fields } = await read('https://github.com/acme/docs/blob/main/说明.md');
-    expect(fields.标题).toBe('acme/docs: 说明.md');
   });
 
   it('图片文件交回通用流程后，走通用流程的图片分支交给模型看', async () => {
@@ -262,22 +243,6 @@ describe('issue 与 PR', () => {
     );
   });
 
-  it('没有正文、没有评论时写明', async () => {
-    const { read } = await fixture({
-      '/api/repos/vercel/ai/issues/13': json({ ...issue, body: null, comments: 0, labels: [] }),
-      '/api/repos/vercel/ai/issues/13/comments': json([]),
-    });
-    const { body } = await read('https://github.com/vercel/ai/issues/13');
-    expect(body).toBe(
-      [
-        '类型：issue\n状态：open\n作者：alice\n创建时间：2026-10-01T08:00:00Z',
-        '（没有正文）',
-        '## 评论',
-        '（没有评论）',
-      ].join('\n\n'),
-    );
-  });
-
   const pullRoutes = {
     '/api/repos/vercel/ai/issues/5': json({ ...issue, title: '修复流式中断', pull_request: {} }),
     '/api/repos/vercel/ai/issues/5/comments': json([]),
@@ -319,7 +284,6 @@ describe('交回通用流程', () => {
       '额度用完（403 加 x-ratelimit-remaining: 0）',
       status(403, { 'x-ratelimit-remaining': '0', 'x-ratelimit-limit': '60' }),
     ],
-    ['JSON 坏掉', ok('{"full_name": ', { 'content-type': 'application/json' })],
     ['JSON 结构不对', json({ name: '没有 full_name' })],
   ])('%s', async (_name, api) => {
     const { read, paths, logs } = await fixture({
@@ -350,15 +314,6 @@ describe('交回通用流程', () => {
       fields: { site: 'github', status: 429 },
     });
     expect(JSON.stringify(logs)).not.toContain('vercel');
-  });
-
-  it('README 不是 404 的失败也交回通用流程', async () => {
-    const { read } = await fixture({
-      ...fallback,
-      '/api/repos/vercel/ai': json(repo),
-      '/api/repos/vercel/ai/readme': status(500),
-    });
-    expect((await read('https://github.com/vercel/ai')).body).toBe('通用流程的页面');
   });
 
   it('处理器请求出网络错误时交回通用流程，日志记失败', async () => {

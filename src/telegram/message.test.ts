@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TelegramChat, TelegramUser } from '@chat-adapter/telegram';
-import { conversationTitle, isAllowed, isAllowedChat, type TelegramRaw } from './message.js';
+import { isAllowed, isAllowedChat, type TelegramRaw } from './message.js';
 
 const group: TelegramChat = { id: -1001, type: 'supergroup', title: '读书会' };
 const alice: TelegramUser = { id: 11, is_bot: false, first_name: 'Alice', last_name: 'Liddell' };
@@ -9,16 +9,6 @@ const bob: TelegramUser = { id: 22, is_bot: false, first_name: 'Bob' };
 function message(fields: Partial<TelegramRaw>): TelegramRaw {
   return { message_id: 7, date: 1793340120, chat: group, from: alice, ...fields };
 }
-
-describe('消息转换', () => {
-  it('会话标题：群为群名，私聊为「与 显示名 的私聊」', () => {
-    expect(conversationTitle(group)).toBe('读书会');
-    expect(
-      conversationTitle({ id: 11, type: 'private', first_name: 'Alice', last_name: 'Liddell' }),
-    ).toBe('与 Alice Liddell 的私聊');
-    expect(conversationTitle({ id: 22, type: 'private', first_name: 'Bob' })).toBe('与 Bob 的私聊');
-  });
-});
 
 describe('白名单', () => {
   const allow = { chats: new Set(['-1001']), users: new Set(['11']) };

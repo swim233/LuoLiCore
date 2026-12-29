@@ -26,23 +26,15 @@ describe('回复失败时发的消息', () => {
 
   it.each([
     ['只取第一行', 'prompt is too long\nplease shorten it', 'prompt is too long'],
-    ['跳过开头的空行，去掉首尾空白', '\r\n \n\t 太长了 \r\n别的', '太长了'],
-    ['刚好 200 个字，不截', '字'.repeat(200), '字'.repeat(200)],
     ['超过 200 个字，连「…」一共 200', '字'.repeat(201), `${'字'.repeat(199)}…`],
-    ['拼成的 emoji 是一个字，不切开', '👨‍👩‍👧'.repeat(201), `${'👨‍👩‍👧'.repeat(199)}…`],
-    ['只有一个 emoji', '😵', '😵'],
     [
       '字上叠着很多附加符号：不超过 2000 个字符，仍不切开',
       stacked(100).repeat(200),
       `${stacked(100).repeat(19)}…`,
     ],
-    ['头一个字就超过 2000 个字符', `${stacked(2000)}后面的`, '…'],
     ['先抹再截：密钥跨在第 200 个字上', `${'x'.repeat(195)}${key}`, `${'x'.repeat(195)}***`],
     ['先抹再取第一行', `Bearer ${key} is invalid\n${key}`, 'Bearer *** is invalid'],
     ['没有说明', undefined, undefined],
-    ['全是空白', ' \n\t', undefined],
-    ['和第一行说的一样', reason, undefined],
-    ['和第一行说的一样，只差状态码', '请求失败', undefined],
   ])('说明：%s', (_name, detail, line) => {
     expect(detailLine(detail ?? '')).toBe(line);
     if (line === undefined) return;

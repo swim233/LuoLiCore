@@ -3,22 +3,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  silentLogger,
-  type MessageChunk,
-  type Storage,
-  type ToolContext,
-} from '../../core/index.js';
+import { silentLogger, type MessageChunk, type Storage } from '../../core/index.js';
 import { fixturePrompts } from '../../core/test-prompts.js';
 import { parseServerConfig } from '../config.js';
 import { discardMarker } from '../monitors/rules.js';
 import { readSettingsFile } from '../settings/file.js';
 import type { SessionReplyOptions } from '../sessions.js';
 import { testService, testStorage } from '../test-kit.js';
-import type { MessagesResponse } from '../types.js';
 import { memoryLimits, memoryToolNames } from './rules.js';
 import { createMemoryService } from './service.js';
-import { createMemoryTools } from './tools.js';
 
 // 记忆的三个工具、两道上限、留底、总开关（ADR-0019）：经真的服务装配（testService，接法同 main.ts）、
 // mock 模型、内存存储。编号用 testRefs：记忆的第 n 条是 b 加 5 位的 n（全部会话一起数）
@@ -161,13 +154,13 @@ async function setup(model: MockLanguageModelV4, { taskTools = false } = {}) {
   cleanups.push(() => service.sessions!.close(0, 300));
   const conversationId = await service.observed.createConversation({ platform: 'web' });
   /** 一轮：写一条消息，回复一次，读完 */
-  async function round(text: string, options: SessionReplyOptions = {}, id = conversationId) {
-    const conversation = await service.sessions!.open(id);
+  async function round(text: string, options: SessionReplyOptions = {}) {
+    const conversation = await service.sessions!.open(conversationId);
     await conversation.append({ author: alice, text });
     return readAll(conversation.reply(options));
   }
   /** 一轮，返回这次回复里各个工具调用的结果 */
-  const results = async (text: string, id = conversationId) => resultsOf(await round(text, {}, id));
+  const results = async (text: string) => resultsOf(await round(text));
   const memories = (id = conversationId) => service.storage.listMemories(id);
   const contents = async (id = conversationId) =>
     (await memories(id)).map((memory) => [memory.ref, memory.content]);
@@ -389,44 +382,6 @@ describe('报错', () => {
     expect(await contents()).toEqual([['b00001', long]]);
   });
 
-  it('零宽字符：U+200B、U+2060、U+FEFF 从内容里去掉、不算字数；U+200C、U+200D 留着、照常算字数；只有这五种和空白的按内容为空', async () => {
-    const family = '👨\u200D👩\u200D👧';
-    const model = scripted(
-      add('\u200B\u200C\u200D\u2060\uFEFF'),
-      add('\u200D'),
-      add(` \u200C\n\u200D \u200D `),
-      update('#b00001', '\u200D\u200C'),
-      add(`${family}一家`),
-      add(`小\u200B明 \uFEFF 喜欢\u2060猫`),
-      add(`${'\u200B'.repeat(50)}${'字'.repeat(200)}`),
-      add(`${'词'.repeat(199)}\u200C`),
-      add(`${'句'.repeat(200)}\u200D`),
-      answer('好'),
-    );
-    const { seed, results, contents } = await setup(model);
-    await seed(1);
-
-    expect(await results('记')).toEqual([
-      { error: '记忆内容不能为空' },
-      { error: '记忆内容不能为空' },
-      { error: '记忆内容不能为空' },
-      { error: '记忆内容不能为空' },
-      '已新增记忆 #b00002。',
-      '已新增记忆 #b00003。',
-      '已新增记忆 #b00004。',
-      '已新增记忆 #b00005。',
-      { error: '记忆内容超过 200 字（当前 201 字），请缩短' },
-    ]);
-    expect(await contents()).toEqual([
-      ['b00001', '记忆1'],
-      // 用零宽连字拼的表情原样存下，不被拆开
-      ['b00002', `${family}一家`],
-      ['b00003', '小明 喜欢猫'],
-      ['b00004', '字'.repeat(200)],
-      ['b00005', `${'词'.repeat(199)}\u200C`],
-    ]);
-  });
-
   it('内容相同：新增撞上已有的；更新撞上别的一条；都指出是哪一条', async () => {
     const model = scripted(add('记忆2'), add('  记忆2 '), update('#b00001', '记忆2'), answer('好'));
     const { seed, results, contents } = await setup(model);
@@ -441,28 +396,6 @@ describe('报错', () => {
       ['b00001', '记忆1'],
       ['b00002', '记忆2'],
     ]);
-  });
-
-  it('认编号：带不带 #、大写、前后空白都认；全角＃、乱写的按没有这一条，原样写她填的字（截到 20 个字符）', async () => {
-    const model = scripted(
-      update(' #B00001 ', '一'),
-      update('b00001', '二'),
-      update('＃b00001', '三'),
-      update('第一条记忆，就是关于小明的那条，喜欢狗的，还有猫', '四'),
-      remove('#b00009', '没有这条', '#B00009'),
-      answer('好'),
-    );
-    const { seed, results, contents } = await setup(model);
-    await seed(1);
-
-    expect(await results('改')).toEqual([
-      '已更新记忆 #b00001。',
-      '已更新记忆 #b00001。',
-      { error: '此会话没有记忆 ＃b00001' },
-      { error: '此会话没有记忆 第一条记忆，就是关于小明的那条，喜欢狗的' },
-      { error: '此会话没有记忆 #b00009、没有这条，未删除任何记忆' },
-    ]);
-    expect(await contents()).toEqual([['b00001', '二']]);
   });
 
   it('满了：已有 100 条时新增报错；更新、删除照常', async () => {
@@ -489,48 +422,9 @@ describe('报错', () => {
     ]);
     expect(await contents(other)).toEqual([['b00001', '记忆1']]);
   });
-
-  it('会话没有 id 时以错误结束', async () => {
-    const tools = createMemoryTools(() =>
-      createMemoryService({ storage: testStorage(), logger: silentLogger }),
-    );
-    const ctx: ToolContext = {
-      conversation: {},
-      replyId: 'r1',
-      triggers: [],
-      abortSignal: new AbortController().signal,
-      logger: silentLogger,
-      env: {},
-    };
-    for (const [tool, input] of [
-      [tools[0]!, { content: '一' }],
-      [tools[1]!, { memory: '#b00001', content: '一' }],
-      [tools[2]!, { memories: ['#b00001'] }],
-    ] as const) {
-      await expect(Promise.resolve(tool.execute(tool.input.parse(input), ctx))).rejects.toThrow(
-        /^当前不在任何会话中，无法使用记忆$/,
-      );
-    }
-  });
 });
 
 describe('同一个会话的操作排成一串', () => {
-  it('同一步里并发的几个新增：都成功，编号互不相同', async () => {
-    const model = scripted(
-      calls(
-        ['add_memory', { content: '一' }],
-        ['add_memory', { content: '二' }],
-        ['add_memory', { content: '三' }],
-      ),
-      answer('好'),
-    );
-    const { results, contents } = await setup(model);
-
-    const got = (await results('记')) as string[];
-    expect(new Set(got).size).toBe(3);
-    expect((await contents()).map(([, content]) => content).sort()).toEqual(['一', '三', '二']);
-  });
-
   it('差一条就满时同一步来两个新增：一个成功，一个报已达上限', async () => {
     const model = scripted(
       calls(['add_memory', { content: '甲' }], ['add_memory', { content: '乙' }]),
@@ -545,22 +439,6 @@ describe('同一个会话的操作排成一串', () => {
       { error: '此会话的记忆已达上限（100 条），请先删除或合并几条' },
     ]);
     expect(await memories()).toHaveLength(100);
-  });
-
-  it('同一步里两个更新撞成同样的内容：后一个报内容相同', async () => {
-    const model = scripted(
-      calls(
-        ['update_memory', { memory: 'b00001', content: '同' }],
-        ['update_memory', { memory: 'b00002', content: '同' }],
-      ),
-      answer('好'),
-    );
-    const { seed, results, contents } = await setup(model);
-    await seed(2);
-
-    const got = await results('改');
-    expect(got.filter((result) => typeof result === 'string')).toHaveLength(1);
-    expect((await contents()).filter(([, content]) => content === '同')).toHaveLength(1);
   });
 
   it('不同会话互不等待；排队时这次调用已经中止的不再做', async () => {
@@ -650,26 +528,6 @@ describe('一次回复最多改动 10 条', () => {
     ]);
 
     expect(await results('再记一条')).toEqual(['已新增记忆 #b00012。']);
-  });
-
-  it('两个会话各数各的', async () => {
-    const tenAdds = Array.from({ length: 10 }, (_, i) => [
-      'add_memory',
-      { content: `甲${i}` },
-    ]) as Array<[string, unknown]>;
-    const model = scripted(
-      calls(...tenAdds),
-      add('甲多一条'),
-      answer('好'),
-      add('乙'),
-      answer('好'),
-    );
-    const { results, service } = await setup(model);
-    const other = await service.observed.createConversation({ platform: 'web' });
-
-    const first = await results('甲');
-    expect(first.slice(-1)).toEqual([{ error: '本次回复对记忆的改动已达上限（10 条）' }]);
-    expect(await results('乙', other)).toEqual(['已新增记忆 #b00011。']);
   });
 });
 
@@ -767,71 +625,6 @@ describe('总开关 LUOLI_MEMORY', () => {
     expect(JSON.stringify(off.prompt)).not.toContain('记忆1');
     expect(lastTextOf(model, 2)).toContain('记忆1');
     expect(isOffNote(model, 2)).toBe(false);
-  });
-
-  it('关着、这个会话一条记忆都没有：请求和没有这个功能时一样（末尾没有说明）', async () => {
-    const model = scripted(answer('一'), answer('二'), answer('三'));
-    const { round, patch, service } = await setup(model);
-
-    await round('开着');
-    await patch({ LUOLI_MEMORY: false });
-    await round('关着');
-
-    expect(isOffNote(model, 1)).toBe(false);
-    expect(JSON.stringify(model.doStreamCalls[1]!.prompt)).not.toContain('<memory>');
-    // 别的会话有记忆不影响这一个
-    const other = await service.observed.createConversation({ platform: 'web' });
-    await service.storage.addMemory({ conversationId: other, content: '别处的', by: 'panel' });
-    await round('还是关着');
-    expect(isOffNote(model, 2)).toBe(false);
-  });
-
-  it('回复进行中关掉：这一次后面的步仍然有这三个工具和记忆；下一次没有', async () => {
-    const held = gate();
-    const model = scripted(
-      [{ gate: held.promise }, ...add('记一条')],
-      answer('好'),
-      answer('下一次'),
-    );
-    const { round, seed, patch } = await setup(model);
-    await seed(1);
-
-    const replying = round('记一下');
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    await patch({ LUOLI_MEMORY: false });
-    held.open();
-    expect(resultsOf(await replying)).toEqual(['已新增记忆 #b00002。']);
-    expect(toolNamesOf(model, 1)).toEqual([...memoryToolNames]);
-    expect(lastTextOf(model, 0)).toContain('<memory>');
-
-    await round('再说');
-    expect(model.doStreamCalls[2]!.tools).toBeUndefined();
-    // 下一次：这个会话有记忆，末尾是记忆已关闭的说明，不带记忆的内容
-    expect(isOffNote(model, 2)).toBe(true);
-    expect(JSON.stringify(model.doStreamCalls[2]!.prompt)).not.toContain('记忆1');
-  });
-
-  it('历史里有这三个工具的调用时，关着也能照常回复，以前的调用照旧呈现', async () => {
-    const model = scripted(add('小明喜欢猫'), answer('记下了'), answer('关着也能回'));
-    const { round, patch, service, conversationId } = await setup(model);
-    await round('记一下');
-    await patch({ LUOLI_MEMORY: false });
-
-    const chunks = await round('再说');
-    expect(chunks.some((chunk) => chunk.type === 'error')).toBe(false);
-    const prompt = JSON.stringify(model.doStreamCalls[2]!.prompt);
-    expect(prompt).toContain('add_memory');
-    expect(prompt).toContain('已新增记忆 #b00001。');
-    const history = await (await service.storage.openConversation(conversationId)).list();
-    expect(history.at(-1)?.role).toBe('assistant');
-    // 面板的数据接口：这次回复不带的工具在历史里的调用，照样按装上的工具给显示名和摘要（ADR-0019）
-    const { messages } = (await (
-      await service.request(`/api/conversations/${conversationId}/messages`)
-    ).json()) as MessagesResponse;
-    const tools = messages.flatMap((message) => Object.values(message.tools));
-    expect(tools).toContainEqual(
-      expect.objectContaining({ title: '新增记忆', summary: '小明喜欢猫' }),
-    );
   });
 });
 

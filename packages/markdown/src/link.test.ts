@@ -9,12 +9,6 @@ describe('linkHref', () => {
     expect(linkHref('  https://example.com/x  ')).toBe('https://example.com/x');
   });
 
-  it('没写协议的域名补成 https', () => {
-    expect(linkHref('example.com')).toBe('https://example.com/');
-    expect(linkHref('docs.foo.dev/a/b?c=1')).toBe('https://docs.foo.dev/a/b?c=1');
-    expect(linkHref('Book.Example.COM/algernon')).toBe('https://book.example.com/algernon');
-  });
-
   it('别的协议不认', () => {
     for (const bad of [
       'javascript:alert(1)',

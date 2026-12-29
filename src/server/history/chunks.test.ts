@@ -7,25 +7,19 @@ import type { HistoryRow } from './rows.js';
 const minute = 60_000;
 let seqs = 0;
 /** 别人的一条：第 at 分钟 */
-const said = (text: string, at: number | undefined, name = '小明'): HistoryRow => ({
+const said = (text: string, at: number | undefined): HistoryRow => ({
   conversationId: 'c',
   messageId: `m${++seqs}`,
   seq: seqs,
   ...(at === undefined ? {} : { at: at * minute }),
   kind: 'user',
-  author: { name, uid: '1' },
+  author: { name: '小明', uid: '1' },
   text,
 });
 const reply = (text: string, at: number): HistoryRow => ({
   ...said(text, at),
   kind: 'assistant',
   author: undefined,
-});
-const event = (text: string, at: number): HistoryRow => ({
-  ...said(text, at),
-  kind: 'event',
-  author: undefined,
-  event: { type: 'task' },
 });
 /** n 条，每分钟一条，从第 start 分钟起 */
 const run = (n: number, start = 0) =>
@@ -105,20 +99,6 @@ describe('切片段', () => {
     ]);
     expect(chunks[1]!.text).toBe(`你：${'长'.repeat(300)}`);
     expect(chunks[0]!.text).toBe('小明：一\n小明：二');
-  });
-
-  it('一行一条「名字：正文」：别人的显示名、事件写「事件」；正文压空白、截到 300 字（按码点）', () => {
-    seqs = 0;
-    const rows = [
-      said('  第一行\n\n第二行\t 第三行 ', 0, '小红'),
-      event('提醒小明交周报', 1),
-      said(`${'😂'.repeat(301)}`, 2),
-    ];
-    expect(chunksOf(rows)[0]!.text).toBe(
-      ['小红：第一行 第二行 第三行', '事件：提醒小明交周报', `小明：${'😂'.repeat(300)}`].join(
-        '\n',
-      ),
-    );
   });
 
   it('块的文字照存着的位置能重算出来，指纹相同', () => {

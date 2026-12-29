@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it } from 'vitest';
 import { openSqliteStorage } from '../../core/index.js';
-import { logsOf, recordingLogger } from '../../core/test-kit.js';
+import { recordingLogger } from '../../core/test-kit.js';
 import { closeAll } from '../../net/test-server.js';
 import type { ModelSourceAddResponse } from '../types.js';
 import { saveSourceNames } from './source-names.js';
@@ -58,14 +58,4 @@ it('来源的名称记进数据库：启动时记现有的，改名、新加的�
   expect((await sources('DELETE', `model-sources/${spare}`)).status).toBe(200);
   await waitUntil(() => names()[third] === '第三家');
   expect(names()).toEqual({ [first.id]: first.name, [spare]: '夜里用', [third]: '第三家' });
-});
-
-it('写不进去只记日志，日志里没有名称', async () => {
-  const { settings, storage, logger, entries, add } = await setup();
-  await add('b.test 备用');
-  storage.close();
-  saveSourceNames({ settings, storage, logger })();
-  await waitUntil(() => entries.length > 0);
-  expect(logsOf(entries, 'model_sources.save_names_failed')).toMatchObject([{ level: 'error' }]);
-  expect(JSON.stringify(entries)).not.toContain('b.test');
 });

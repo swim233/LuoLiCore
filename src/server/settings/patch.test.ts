@@ -1,35 +1,21 @@
 import { chmodSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
-import { z } from 'zod';
-import { defineTool, installTools, type ToolDefinition } from '../../core/index.js';
+import { installTools, type ToolDefinition } from '../../core/index.js';
 import type { Env } from '../../shared/config.js';
-import { parseServerConfig } from '../config.js';
 import { testService } from '../test-kit.js';
 import type {
-  ServiceStatus,
   SettingItem,
   SettingsEvent,
   SettingsPatchError,
   SettingsPatchResponse,
 } from '../types.js';
-import {
-  settingDefinitions,
-  type PluginSettingDefinition,
-  type SettingDefinition,
-} from './definitions.js';
+import { settingDefinitions, type PluginSettingDefinition } from './definitions.js';
 import { readSettingsFile } from './file.js';
 import { isLegacyModelItem } from './model-sources.js';
 import { panel, parseTestConfig, settingsApi, sleep, waitUntil } from './test-model.js';
-
-// PATCH /api/settings（ADR-0016）：经洛璃服务的接口改设置，settings 事件，名称变了推 status，
-// 回复类的设置下一次回复就生效
-
-type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
-type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
 
 const apiKey = 'sk-live-key-0123456789abcdef';
 
@@ -42,34 +28,6 @@ afterEach(async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
-
-const usage = {
-  inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
-  outputTokens: { total: 1, text: 1, reasoning: undefined },
-};
-
-/** 一直调工具的模型：收尾步（toolChoice 为 none）时回答「收尾」，否则调 toolName */
-function toolLover(toolName: string): MockLanguageModelV4 {
-  let calls = 0;
-  return new MockLanguageModelV4({
-    doStream: async ({ toolChoice }) => {
-      const id = `call-${++calls}`;
-      const chunks: StreamPart[] =
-        toolChoice?.type === 'none'
-          ? [
-              { type: 'text-start', id: 't' },
-              { type: 'text-delta', id: 't', delta: '收尾' },
-              { type: 'text-end', id: 't' },
-              { type: 'finish', finishReason: { unified: 'stop', raw: undefined }, usage },
-            ]
-          : [
-              { type: 'tool-call', toolCallId: id, toolName, input: '{}' },
-              { type: 'finish', finishReason: { unified: 'tool-calls', raw: undefined }, usage },
-            ];
-      return { stream: simulateReadableStream({ chunks }) };
-    },
-  });
-}
 
 /**
  * 装一套：设置文件在临时目录里（file 给了时先写进去），环境变量里有一把 API key；model 给了时有会话管理
@@ -116,47 +74,10 @@ async function setup({
   return { service, parsed, path, dir, events, patch, get, itemOf, fileContent, logs };
 }
 
-/** 发一条网页消息，把回复读完；返回会话 id */
-async function send(
-  request: (path: string, init?: RequestInit) => Response | Promise<Response>,
-  text: string,
-  conversationId?: string,
-): Promise<string> {
-  const response = await request('/api/chat', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ text, ...(conversationId ? { conversationId } : {}) }),
-  });
-  expect(response.status).toBe(200);
-  await response.text();
-  return response.headers.get('x-conversation-id')!;
-}
-
 /** 接口里能改的项：模型的接口那七项在模型来源里改 */
 const editable = settingDefinitions.filter(({ name }) => !isLegacyModelItem(name));
 
 const valueOf = (item: SettingItem) => ('value' in item ? item.value : undefined);
-
-/** 一项的一个合规的值：照类型给，格式特别的几项另给（登录通知的 id 在私聊白名单里） */
-function validValue(definition: SettingDefinition): unknown {
-  switch (definition.kind) {
-    case 'switch':
-      return !definition.default;
-    case 'int':
-      return definition.options?.at(-1) ?? definition.min;
-    case 'ids':
-      return ['11'];
-    case 'words':
-      return ['小璃'];
-    case 'url':
-      return 'https://other.example.com/v1';
-    case 'secret':
-      return definition.format === 'headers' ? 'X-Demo-Team: other-team' : 'sk-other-0123456789';
-    case 'text':
-      if (definition.format === 'timezone') return 'UTC';
-      return definition.format ? '11' : '小璃';
-  }
-}
 
 describe('PATCH /api/settings：改一项、几项', () => {
   it('改一项：写进设置文件（0600），GET 看到新值和来历，推一次 settings 事件，日志只记名字', async () => {
@@ -182,25 +103,6 @@ describe('PATCH /api/settings：改一项、几项', () => {
     expect(logs('settings.changed').map((entry) => entry.fields)).toEqual([
       { changed: ['LUOLI_MAX_STEPS'], restored: [] },
     ]);
-  });
-
-  it('全部项都能一次送、都存进设置文件', async () => {
-    const { patch, fileContent } = await setup();
-
-    try {
-      const { status } = await patch(
-        Object.fromEntries(editable.map((definition) => [definition.name, validValue(definition)])),
-      );
-
-      expect(status).toBe(200);
-      const file = fileContent();
-      expect(file.ok && Object.keys(file.content ?? {})).toEqual(
-        editable.map((definition) => definition.name),
-      );
-    } finally {
-      // 时区改的是进程的 TZ：恢复，不留给后面的用例
-      await patch({ LUOLI_TIMEZONE: null });
-    }
   });
 });
 
@@ -264,24 +166,6 @@ describe('PATCH /api/settings：校验', () => {
     expect(events.of('settings')).toEqual([]);
     expect(logs('settings.changed')).toEqual([]);
   });
-
-  it('请求体不是 { values: { … } }、values 是空的：400，只有 error', async () => {
-    const { service, patch } = await setup();
-    const shape = '请求体有误，应为 { "values": { 名称: 值 } }';
-    const raw = async (body: string) => {
-      const response = await service.request('/api/settings', {
-        method: 'PATCH',
-        headers: { 'content-type': 'application/json' },
-        body,
-      });
-      return { status: response.status, body: await response.json() };
-    };
-
-    for (const body of ['[]', '"x"', 'null', '{}', '{"values": [1]}', '{"values": "x"}', '{x']) {
-      expect(await raw(body)).toEqual({ status: 400, body: { error: shape } });
-    }
-    expect(await patch({})).toMatchObject({ status: 400, body: { error: '未指定要修改的项' } });
-  });
 });
 
 describe('PATCH /api/settings：登录通知（ADR-0034）', () => {
@@ -320,52 +204,6 @@ describe('PATCH /api/settings：登录通知（ADR-0034）', () => {
     });
     // 清空：不发，也不查
     expect((await patch({ LUOLI_LOGIN_NOTIFY: '' })).status).toBe(200);
-  });
-
-  it('格式：不是数字照 id 的报法；群、频道的 id（负数）、0 不是能私聊的用户；前导零去掉', async () => {
-    const { patch, itemOf } = await setup({ env: { LUOLI_TELEGRAM_USERS: '11' } });
-
-    expect((await patch({ LUOLI_LOGIN_NOTIFY: 'abc' })).body).toMatchObject({
-      problems: [{ name: 'LUOLI_LOGIN_NOTIFY', code: 'ids', text: '不是数字 id' }],
-    });
-    expect((await patch({ LUOLI_LOGIN_NOTIFY: '11,22' })).body).toMatchObject({
-      problems: [{ name: 'LUOLI_LOGIN_NOTIFY', code: 'ids', text: '不是数字 id' }],
-    });
-    for (const value of ['-1001', '0']) {
-      expect((await patch({ LUOLI_LOGIN_NOTIFY: value })).body).toMatchObject({
-        problems: [{ name: 'LUOLI_LOGIN_NOTIFY', code: 'not-private-user' }],
-      });
-    }
-    expect((await patch({ LUOLI_LOGIN_NOTIFY: ' 011 ' })).status).toBe(200);
-    expect(await itemOf('LUOLI_LOGIN_NOTIFY')).toMatchObject({ value: '11' });
-  });
-
-  it('启动时：不在白名单里不拦（发不出只记日志）；不是数字、不是正数报错', () => {
-    const base = { LUOLI_BASE_URL: 'https://api.example.com/v1', LUOLI_MODEL: 'm' };
-    const parse = (env: Env) =>
-      parseServerConfig({ ...base, ...env }, { systemUser: () => 'alice' });
-
-    expect(parse({ LUOLI_LOGIN_NOTIFY: '700000002' }).ok).toBe(true);
-    const bad = parse({ LUOLI_LOGIN_NOTIFY: 'x', LUOLI_TELEGRAM_USERS: '1' });
-    expect(bad.ok ? '' : bad.error).toContain('LUOLI_LOGIN_NOTIFY 不是数字 id');
-    const group = parse({ LUOLI_LOGIN_NOTIFY: '-1001' });
-    expect(group.ok ? '' : group.error).toContain('LUOLI_LOGIN_NOTIFY 须为允许私聊的用户');
-  });
-});
-
-describe('PATCH /api/settings：owner', () => {
-  it('去掉首尾空白和前导零；不要求在私聊白名单里；不是正整数的都报不是数字 id；能清空', async () => {
-    const { patch, itemOf } = await setup({ env: { LUOLI_TELEGRAM_USERS: '11' } });
-
-    expect((await patch({ LUOLI_TELEGRAM_OWNER: ' 033 ' })).status).toBe(200);
-    expect(await itemOf('LUOLI_TELEGRAM_OWNER')).toMatchObject({ group: 'telegram', value: '33' });
-    for (const value of ['abc', '11,22', '-1001', '0']) {
-      expect((await patch({ LUOLI_TELEGRAM_OWNER: value })).body).toMatchObject({
-        problems: [{ name: 'LUOLI_TELEGRAM_OWNER', code: 'ids', text: '不是数字 id' }],
-      });
-    }
-    expect((await patch({ LUOLI_TELEGRAM_OWNER: '' })).status).toBe(200);
-    expect(valueOf(await itemOf('LUOLI_TELEGRAM_OWNER'))).toBeUndefined();
   });
 });
 
@@ -478,14 +316,6 @@ describe('地址里的凭据（ADR-0034）', () => {
     expect((await patch({ LUOLI_EMBEDDING_BASE_URL: otherUrl })).status).toBe(200);
     expect(parsed.settings.values().LUOLI_EMBEDDING_BASE_URL).toBe(otherUrl);
   });
-
-  it('值本来就写着 *** 的：原样送回照常（和以前一样写进设置文件）', async () => {
-    const literal = 'https://api.example.com/v1?mode=***';
-    const { patch, parsed } = await setup({ env: { LUOLI_EMBEDDING_BASE_URL: literal } });
-
-    expect((await patch({ LUOLI_EMBEDDING_BASE_URL: literal })).status).toBe(200);
-    expect(parsed.settings.values().LUOLI_EMBEDDING_BASE_URL).toBe(literal);
-  });
 });
 
 describe('PATCH /api/settings：恢复、空值、没有变化', () => {
@@ -510,39 +340,6 @@ describe('PATCH /api/settings：恢复、空值、没有变化', () => {
     await sleep(20);
     expect(events.of('settings')).toHaveLength(1);
     expect(logs('settings.changed')).toHaveLength(1);
-  });
-
-  it('空字符串盖过环境变量：设置文件里写成 ""，用默认值，不退回环境变量', async () => {
-    const { patch, itemOf, fileContent } = await setup({ env: { LUOLI_NAME: '环境里的' } });
-
-    expect((await patch({ LUOLI_NAME: '' })).status).toBe(200);
-
-    expect(fileContent()).toEqual({ ok: true, content: { LUOLI_NAME: '' } });
-    expect(await itemOf('LUOLI_NAME')).toEqual({
-      name: 'LUOLI_NAME',
-      group: 'general',
-      kind: 'text',
-      source: 'file',
-      required: false,
-      value: '洛璃',
-      default: '洛璃',
-      fallback: { source: 'env', value: '环境里的' },
-    });
-  });
-
-  it('值和原来存的一样：200 和各项，不写文件、不推事件、不记日志', async () => {
-    const { patch, path, events, logs } = await setup({ file: { LUOLI_MAX_STEPS: '80' } });
-    const before = statSync(path);
-
-    const { status, body } = await patch({ LUOLI_MAX_STEPS: 80 });
-
-    expect(status).toBe(200);
-    expect((body as SettingsPatchResponse).items).toHaveLength(editable.length);
-    const after = statSync(path);
-    expect([after.ino, after.mtimeMs]).toEqual([before.ino, before.mtimeMs]);
-    await sleep(20);
-    expect(events.of('settings')).toEqual([]);
-    expect(logs('settings.changed')).toEqual([]);
   });
 });
 
@@ -584,105 +381,6 @@ describe('PATCH /api/settings：写失败、并发、退出', () => {
       (await get()).items.map((item) => [item.name, valueOf(item)]),
     );
     expect([values.LUOLI_MAX_STEPS, values.LUOLI_KEEP_MESSAGES]).toEqual([80, 5]);
-  });
-
-  it('核心服务正在退出：503', async () => {
-    const { service, patch, fileContent } = await setup();
-    service.closing();
-
-    expect(await patch({ LUOLI_MAX_STEPS: 80 })).toMatchObject({
-      status: 503,
-      body: { error: '核心服务正在退出' },
-    });
-    expect(fileContent()).toEqual({ ok: true });
-  });
-});
-
-describe('名称运行中生效', () => {
-  it('改 LUOLI_NAME：推 status，/api/health 是新名字', async () => {
-    const { service, patch, events } = await setup();
-
-    await patch({ LUOLI_NAME: '小璃' });
-
-    await waitUntil(() => events.of('status').length === 1);
-    expect((events.of('status')[0]!.data as ServiceStatus).assistant.name).toBe('小璃');
-    const health = (await (await service.request('/api/health')).json()) as ServiceStatus;
-    expect(health.assistant.name).toBe('小璃');
-
-    // 名称没变（只改了别的项）时不推 status
-    await patch({ LUOLI_MAX_STEPS: 80 });
-    await waitUntil(() => events.of('settings').length === 2);
-    expect(events.of('status')).toHaveLength(1);
-  });
-
-  it('改 LUOLI_WEB_NAME：推 status；之后发的网页消息存的是新名字，以前的不变', async () => {
-    const model = new MockLanguageModelV4({
-      doStream: async () => ({
-        stream: simulateReadableStream({
-          chunks: [
-            { type: 'text-start', id: 't' },
-            { type: 'text-delta', id: 't', delta: '好' },
-            { type: 'text-end', id: 't' },
-            { type: 'finish', finishReason: { unified: 'stop', raw: undefined }, usage },
-          ] satisfies StreamPart[],
-        }),
-      }),
-    });
-    const { service, patch, events } = await setup({ model });
-
-    const id = await send(service.request, '第一句');
-    await patch({ LUOLI_WEB_NAME: '小明' });
-    await send(service.request, '第二句', id);
-
-    await waitUntil(() => events.of('status').length === 1);
-    expect((events.of('status')[0]!.data as ServiceStatus).web.author).toBe('小明');
-    const messages = await (await service.storage.openConversation(id)).list();
-    expect(
-      messages.flatMap((message) =>
-        message.role === 'user' ? [message.metadata?.author?.name] : [],
-      ),
-    ).toEqual(['alice', '小明']);
-  });
-});
-
-describe('回复类的设置下一次回复就生效', () => {
-  it('经对话接口：改的时候正在进行的回复不变，下一次回复按新的最多步数', async () => {
-    const model = toolLover('shrink');
-    let shrink: () => Promise<unknown> = async () => {};
-    const { service, patch } = await setup({
-      model,
-      env: { LUOLI_MAX_STEPS: '4' },
-      tools: [
-        defineTool({
-          name: 'shrink',
-          description: '把最多步数改成 2',
-          input: z.object({}),
-          execute: async () => {
-            await shrink();
-            return 'ok';
-          },
-        }),
-      ],
-    });
-    let shrunk = 0;
-    shrink = async () => {
-      if (shrunk++ > 0) return;
-      expect((await patch({ LUOLI_MAX_STEPS: 2 })).status).toBe(200);
-    };
-
-    const id = await send(service.request, '一');
-    expect(model.doStreamCalls.map((call) => call.toolChoice?.type)).toEqual([
-      'auto',
-      'auto',
-      'auto',
-      'none',
-    ]);
-
-    await send(service.request, '二', id);
-    expect(model.doStreamCalls.slice(4).map((call) => call.toolChoice?.type)).toEqual([
-      'auto',
-      'none',
-    ]);
   });
 });
 

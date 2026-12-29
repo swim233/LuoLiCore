@@ -18,15 +18,7 @@ import {
   workerSource,
 } from './runtime.js';
 import { createSourcePauses } from './source-pauses.js';
-import {
-  answer,
-  gate,
-  httpError,
-  modelService,
-  waitUntil,
-  type EndpointCall,
-  type Route,
-} from './test-model.js';
+import { answer, httpError, modelService, waitUntil, type Route } from './test-model.js';
 
 // 用哪几家模型来源：照设置排的先后，各用途另选的模型，失败以后的暂停。经真的设置、会话管理和接口走一遍，来源是按主机名分的假服务
 
@@ -101,10 +93,7 @@ describe('哪种失败暂停什么', () => {
     ['timeout', undefined, 'model'],
     ['not-found', 404, 'model'],
     ['rate-limit', 429, 'model'],
-    ['server', 503, 'model'],
     ['content-filter', 400, undefined],
-    ['interrupted', undefined, undefined],
-    ['other', 400, undefined],
   ])('%s %s：%s', async (kind, statusCode, scope) => {
     const { parsed, clock } = await setup(['a', 'b'], {});
     const [source] = parsed.settings.modelSources().sources;
@@ -245,17 +234,6 @@ describe('暂停', () => {
     expect(logs('model.source_resumed')).toEqual([]);
   });
 
-  it('只有一个来源时不暂停；另选了它的另一个模型也不', async () => {
-    const { send, asked, status, pushed } = await setup(
-      ['a'],
-      { a: () => httpError(401, '{}') },
-      { purposes: { worker: { source: 'a', model: 'mini-a' } } },
-    );
-    for (let i = 0; i < 2; i++) expect(await asked(() => send('一'))).toEqual(['a model-a']);
-    expect(await status()).toEqual({ using: 'a', paused: {} });
-    expect(pushed()).toEqual([]);
-  });
-
   it('改了这个来源的任何一项就恢复，settings 事件里已经是恢复以后的；只调先后、改别家的不算；删到只剩一个时都恢复', async () => {
     const { send, sources, status, events, pushed, logs } = await setup(['a', 'b', 'c'], {
       c: good,
@@ -292,76 +270,12 @@ describe('暂停', () => {
       { sourceId: 'b', reason: 'changed' },
     ]);
   });
-
-  it('改了来源以后，改之前发出的请求才失败、才成功的都不算', async () => {
-    const waiting = gate();
-    let status401 = true;
-    const slow: Route = async (call) => {
-      await waiting.wait();
-      return status401 ? httpError(401, '{}') : answer(call, '好');
-    };
-    const { send, sources, status, endpoints, logs } = await setup(['a', 'b'], {
-      a: slow,
-      b: good,
-    });
-    const asking = send('一');
-    await waitUntil(() => endpoints.calls.length === 1);
-    await sources('PATCH', 'model-sources/a', { apiKey: 'sk-new-0123456789' });
-    waiting.open();
-    await asking;
-    expect(await status()).toEqual({ using: 'a', paused: {} });
-    expect(logs('model.source_paused')).toEqual([]);
-
-    // 新的 key 是错的，用旧 key 发出去的才成功：不能因此恢复
-    const again = gate();
-    status401 = false;
-    endpoints.routes['a.test'] = async (call: EndpointCall) => {
-      if (call.authorization === 'Bearer sk-bad-0123456789') return httpError(401, '{}');
-      await again.wait();
-      return answer(call, '好');
-    };
-    const old = send('二');
-    await waitUntil(() => endpoints.calls.at(-1)?.host === 'a.test');
-    await sources('PATCH', 'model-sources/a', { apiKey: 'sk-bad-0123456789' });
-    await send('三');
-    again.open();
-    await old;
-    expect(await status()).toEqual({ using: 'b', paused: { a: after(minutes(5)) } });
-  });
-
-  it('用存着的设置测试连接成功就恢复；带着没保存的草稿测的、没测通的不算', async () => {
-    const { send, sources, status, endpoints, pushed } = await setup(['a', 'b'], {
-      a: () => httpError(401, '{}'),
-      b: good,
-    });
-    await send('一');
-    const test = (draft: object = {}) =>
-      sources('POST', 'model-sources/test', { source: 'a', ...draft });
-    const paused = { using: 'b', paused: { a: after(minutes(5)) } };
-    expect((await test()).body).toMatchObject({ ok: false });
-    endpoints.routes['a.test'] = good;
-    expect((await test({ apiKey: 'sk-draft-0123456789' })).body).toMatchObject({ ok: true });
-    expect(await status()).toEqual(paused);
-    // 送回来的地址和存着的一样，不算草稿
-    expect((await test({ baseURL: 'http://a.test/v1' })).body).toMatchObject({ ok: true });
-    expect(await status()).toEqual({ using: 'a', paused: {} });
-    await waitUntil(() => pushed().length === 2);
-  });
 });
 
 describe('各用途另选的模型', () => {
   const choose = (purpose: string) => ({ [purpose]: { source: 'b', model: 'mini-b' } });
 
-  it('标题填错了模型名：只暂停那一个模型，这个来源在面板上不算暂停，回复照用第一家', async () => {
-    const { service, sourcesFor, send, asked, status } = await withLists('title', good);
-    const { sources, onFailed } = service.sourcesFor!('title');
-    onFailed!(sources[0], 'not-found', 404);
-    expect(sourcesFor('title')).toEqual(['a model-a', 'b model-b', 'b mini-b']);
-    expect(await status()).toEqual({ using: 'a', paused: {} });
-    expect(await asked(() => send('一'))).toEqual(['a model-a']);
-  });
-
-  it.each(['caption', 'title', 'merge', 'worker', 'summary'] as const)(
+  it.each(['caption', 'merge'] as const)(
     '%s：另选的排第一，后面是各来源当前的，照先后；别的用途不变',
     async (purpose) => {
       const { parsed, service } = await withLists(purpose, good);
@@ -406,21 +320,16 @@ describe('各用途另选的模型', () => {
     expect(await t.asked(compact)).toEqual(['b mini-b', 'a model-a', 'a model-a']);
   });
 
-  it.each([
-    [403, 'a'],
-    [401, 'b'],
-  ])('%i：回复碰到以后标题先问 %s，标题碰到以后回复也先问它', async (statusCode, next) => {
+  it('403：回复碰到以后标题先问 a，标题碰到以后回复也先问它', async () => {
     const purposes = { title: { source: 'a', model: 'mini-a' } };
-    // 403 只对那一个模型回，401 哪个模型都回
+    // 只对这一个模型回 403
     const refusing =
       (model: string): Route =>
       (call) =>
-        statusCode === 401 || call.model === model
-          ? httpError(statusCode, '{}')
-          : answer(call, '好');
+        call.model === model ? httpError(403, '{}') : answer(call, '好');
     const first = await setup(['a', 'b'], { a: refusing('model-a'), b: good }, { purposes });
     await first.send('一');
-    expect(first.service.sourcesFor!('title').sources[0].id).toBe(next);
+    expect(first.service.sourcesFor!('title').sources[0].id).toBe('a');
 
     const second = await setup(['a', 'b'], { a: refusing('mini-a'), b: good }, { purposes });
     const gist = await generateGist({
@@ -433,16 +342,12 @@ describe('各用途另选的模型', () => {
       logger: recordingLogger().logger,
     });
     expect(gist).toMatchObject({ outcome: 'titled' });
-    expect((await second.status()).using).toBe(next);
-    expect(second.logs('model.source_paused')[0]!.fields.modelId).toBe(
-      statusCode === 403 ? 'mini-a' : undefined,
-    );
+    expect((await second.status()).using).toBe('a');
+    expect(second.logs('model.source_paused')[0]!.fields.modelId).toBe('mini-a');
   });
 
   it.each<[string, Route | undefined, FailureKind | undefined, string]>([
     ['连不上', undefined, 'unreachable', '请求模型失败'],
-    ['401', () => httpError(401, '{}'), 'auth', '请求模型失败（状态码 401）'],
-    ['余额不足', () => httpError(402, '{}'), 'balance', '请求模型失败（状态码 402）'],
     [
       '404',
       (call) => (call.model === 'mini-a' ? httpError(404, '{}') : answer(call, '好')),

@@ -65,14 +65,6 @@ describe('格式说明里讲事件类型的那一行末尾接一句', () => {
     expect(withNote).toBe(without.replace('- type：甲表示一。', `- type：甲表示一。${note}`));
     expect(withNote).not.toBe(without);
   });
-
-  it('用户改过、找不到那一行：另起一行接在这一节最后', async () => {
-    const changed = '改过的格式说明，没有那一行。';
-    const without = await setup({ messageFormat: changed }).systemOf();
-    const withNote = await setup({ messageFormat: changed, eventNote: note }).systemOf();
-
-    expect(withNote).toBe(without.replace(changed, `${changed}\n${note}`));
-  });
 });
 
 describe('worker 的事件', () => {

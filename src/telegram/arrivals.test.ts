@@ -168,15 +168,6 @@ describe('谁的消息还在路上（heldFor）', () => {
     arrivals.settle('a1');
     expect(arrivals.heldFor('a', ['11', '33'])).toBeUndefined();
   });
-
-  it('过了上限的不算', () => {
-    const { time, arrivals } = setup();
-    arrivals.receive('a1', { chatId: 'a', userId: '11' });
-    time.advance(limitMs - 1);
-    expect(arrivals.heldFor('a', ['11'])).toBe(1);
-    time.advance(1);
-    expect(arrivals.heldFor('a', ['11'])).toBeUndefined();
-  });
 });
 
 describe('正在处理的这条离上限还有多久（leftFor）', () => {

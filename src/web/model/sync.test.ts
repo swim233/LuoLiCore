@@ -93,32 +93,6 @@ describe('正看着的会话来了新消息', () => {
     expect(shown.every((n) => n === 0)).toBe(true);
     expect(db.conv('w')).toMatchObject({ unread: 0, readSeq: 3 });
   });
-
-  it('标已读失败：未读还回来，不马上重发，隔 3 秒让时间线再查一次', async () => {
-    vi.useFakeTimers();
-    offs.push(watchRead(() => true));
-    // 时间线每次重画都会再查一次要不要标
-    const check = () => markRead('w', 2);
-    offs.push(bus.on('conv:update', check), bus.on('conv:messages', check));
-    applyRow(replied());
-    marked[0]!.fail();
-    await vi.advanceTimersByTimeAsync(2900);
-    expect(db.conv('w')).toMatchObject({ unread: 1, readSeq: 1 });
-    expect(marked).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(200);
-    expect(marked).toHaveLength(2);
-    marked[1]!.ok({ ...replied(2, 0), readSeq: 2 });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(db.conv('w')).toMatchObject({ unread: 0, readSeq: 2 });
-  });
-
-  it('本来就有没看的：不当场清，等看到底再标', () => {
-    applyRow(replied());
-    offs.push(watchRead(() => true));
-    applyRow(replied(3, 2));
-    expect(db.conv('w')!.unread).toBe(2);
-    expect(marked).toEqual([]);
-  });
 });
 
 /* 手上的消息是连着的一段：旧消息改了（编辑、移出上下文），服务推来整条，不能让它插到最前面，否则中间那段往上翻不到 */

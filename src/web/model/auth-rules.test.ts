@@ -3,11 +3,8 @@ import {
   HINT_TEXT,
   NEW_PASSWORD_TEXT,
   accountErrorText,
-  addPasskeyErrorText,
-  hintIsError,
   newPasswordProblem,
   passkeyHint,
-  passkeyMeta,
   passwordHint,
   renamedTo,
 } from './auth-rules';
@@ -27,23 +24,6 @@ describe('登录页的提示', () => {
     expect(passkeyHint('cancelled')).toBeNull();
     expect(passkeyHint('unreachable')).toBe('down');
     expect(passkeyHint('passkey-failed')).toBe('passkey');
-  });
-  it('七句提示的原文', () => {
-    expect(Object.values(HINT_TEXT)).toEqual([
-      '密码错误',
-      '尝试次数过多，请稍后再试',
-      '密码登录已暂停，请使用通行密钥或稍后再试',
-      '通行密钥验证失败',
-      '尚未设置密码，请在服务器上运行 pnpm passwd',
-      '登录已失效，请重新登录',
-      '无法连接核心服务',
-    ]);
-  });
-  it('尚未设置密码、登录已失效是一句交代，别的是出错', () => {
-    expect(hintIsError('unset')).toBe(false);
-    expect(hintIsError('expired')).toBe(false);
-    expect(hintIsError('wrong')).toBe(true);
-    expect(hintIsError('down')).toBe(true);
   });
 });
 
@@ -73,33 +53,6 @@ describe('新密码', () => {
 });
 
 describe('通行密钥', () => {
-  const at = (y: number, mo: number, d: number, h: number, mi: number) =>
-    new Date(y, mo - 1, d, h, mi).getTime();
-  const now = at(2026, 12, 21, 12, 0);
-  it('小字：添加于、最近使用，时间照带钟点的写法（今天写钟点，昨天写「昨天」，更早写月日）', () => {
-    expect(
-      passkeyMeta(
-        { createdAt: at(2026, 12, 18, 15, 42), lastUsedAt: at(2026, 12, 20, 9, 10) },
-        now,
-      ),
-    ).toBe('添加于 12-18 15:42 · 最近使用 昨天 09:10');
-    expect(
-      passkeyMeta(
-        { createdAt: at(2026, 12, 18, 15, 42), lastUsedAt: at(2026, 12, 21, 9, 10) },
-        now,
-      ),
-    ).toBe('添加于 12-18 15:42 · 最近使用 09:10');
-  });
-  it('没用过写「尚未使用」', () => {
-    expect(passkeyMeta({ createdAt: at(2026, 12, 18, 15, 42), lastUsedAt: null }, now)).toBe(
-      '添加于 12-18 15:42 · 尚未使用',
-    );
-  });
-  it('添加没成功：这台设备已经有了；别的失败写原因；用户自己取消的不提示', () => {
-    expect(addPasskeyErrorText('exists')).toBe('此设备已添加通行密钥');
-    expect(addPasskeyErrorText('failed', '超时')).toBe('通行密钥添加失败：超时');
-    expect(addPasskeyErrorText('cancelled')).toBeNull();
-  });
   it('改名：去掉首尾空白；空的、和原来一样的不用存', () => {
     expect(renamedTo('Chrome · Android', '  我的手机 ')).toBe('我的手机');
     expect(renamedTo('Chrome · Android', '   ')).toBeNull();

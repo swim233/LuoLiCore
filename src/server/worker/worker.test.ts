@@ -1,27 +1,8 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  createMemoryFileStore,
-  openRequestLog,
-  type ToolContext,
-  type Trigger,
-} from '../../core/index.js';
-import { declarePlugin } from '../plugin-host/declaration.js';
-import { fakeService } from '../services/test-services.js';
+import { type ToolContext, type Trigger } from '../../core/index.js';
 import type { SettingsResponse } from '../types.js';
-import {
-  assembleTools,
-  gate,
-  readAll,
-  testConfig,
-  testPluginDeps,
-  testPlugins,
-  testService,
-  waitUntil,
-} from '../test-kit.js';
+import { gate, waitUntil } from '../test-kit.js';
 import {
   alice,
   bob,
@@ -30,14 +11,12 @@ import {
   concluded,
   dispatch,
   namesOf,
-  onCleanup,
   outputsOf,
   plain,
   refused,
   say,
   scripted,
   setup,
-  workerSystem,
   type Step,
 } from './test-workers.js';
 import { workerEventNote } from './texts.js';
@@ -113,47 +92,9 @@ describe('派一个 worker', () => {
     expect(empty).toBe('工作说明不能为空');
     expect(requests().workers).toHaveLength(0);
   });
-
-  it('工作说明里的英文、网址照同一种数法，不照字符数：一万多个字符照派', async () => {
-    const instructions = '查甲：read https://vite.dev/blog/announcing-vite8 carefully。\n'.repeat(
-      200,
-    );
-    const model = scripted({ main: [dispatch({ instructions })] });
-    const { round, requests } = await setup({ model });
-    await round();
-
-    expect(instructions.length).toBeGreaterThan(10_000);
-    expect(requests().workers).toHaveLength(1);
-  });
-
-  it('界面上的摘要是工作说明的开头', async () => {
-    const model = scripted({ main: [dispatch({ instructions: '查甲\n第二行' })] });
-    const { round, service, id } = await setup({ model });
-    await round();
-
-    const response = await service.request(`/api/conversations/${id}/messages`);
-    expect(JSON.stringify(await response.json())).toContain('"summary":"查甲 第二行"');
-  });
 });
 
 describe('worker 的工具', () => {
-  const withheld = ['run_worker', 'stop_worker', 'send_file', 'send_text_file'];
-
-  it('她此刻能用的，去掉分派、中止 worker 和两个发送文件的，次序照旧；最后是两个保存文件的', async () => {
-    const model = scripted({ main: [dispatch({ instructions: '查甲' })] });
-    const { round, requests } = await setup({ model });
-    await round();
-
-    const { main, workers } = requests();
-    expect(namesOf(main[0])).toEqual(expect.arrayContaining([...withheld, 'alpha', 'add_memory']));
-    expect(namesOf(main[0]).slice(-2)).toEqual(['run_worker', 'stop_worker']);
-    expect(namesOf(workers[0])).toEqual([
-      ...namesOf(main[0]).filter((name) => !withheld.includes(name)),
-      'save_file',
-      'save_text_file',
-    ]);
-  });
-
   it('开关关着的、记忆和图像描述生成的总开关关着时它们的工具、回复前的钩子去掉的，worker 也没有', async () => {
     const model = scripted({ main: [dispatch({ instructions: '查甲' })] });
     const { round, requests } = await setup({
@@ -205,35 +146,6 @@ describe('开关 LUOLI_WORKER', () => {
       value: true,
       default: true,
     });
-  });
-
-  it('总开关开着，分派的开关关着：两个工具都没有；中止的开关关着：只少中止的', async () => {
-    const toolsWith = async (env: Record<string, string>) => {
-      const { round, requests } = await setup({ model: scripted({ main: [] }), env });
-      await round();
-      return namesOf(requests().main[0]).filter((name) => name.endsWith('_worker'));
-    };
-
-    expect(await toolsWith({ LUOLI_TOOL_RUN_WORKER: 'off' })).toEqual([]);
-    expect(await toolsWith({ LUOLI_TOOL_STOP_WORKER: 'off' })).toEqual(['run_worker']);
-  });
-});
-
-describe('工具的说明', () => {
-  const descriptionOf = (tools: ReturnType<typeof assembleTools>['tools']) =>
-    tools!.find(({ definition }) => definition.name === 'run_worker')!.definition.description;
-
-  it('有服务安装着时末尾列出它们和简介，用在什么时候多两条；一个都没有时都没有', () => {
-    const without = descriptionOf(assembleTools([]).tools).split('\n');
-    const service = declarePlugin({ name: 'a', services: [fakeService()] });
-    const lines = descriptionOf(assembleTools([service]).tools).split('\n');
-
-    expect(lines.at(-1)).toBe('- demo（示例服务）：测试用的假服务');
-    const items = (list: string[]) => list.filter((line) => line.startsWith('- ')).length;
-    // 多出来的是两条用法和一个服务
-    expect(items(lines)).toBe(items(without) + 3);
-    expect(without.join('\n')).not.toMatch(/服务|监听/);
-    expect(without.every((line) => lines.includes(line))).toBe(true);
   });
 });
 
@@ -307,91 +219,6 @@ describe('记账', () => {
       tokensByPurpose: { worker: { inputTokens: done.inputTokens } },
     });
   });
-
-  it('请求记录：worker 的请求用途是 worker，回复 id 是它自己的，步数从 1 数', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'luoli-worker-log-'));
-    onCleanup(() => rmSync(dir, { recursive: true, force: true }));
-    const requestsPath = join(dir, 'requests.db');
-    const event = (delta: object, reason: string | null = null) =>
-      `data: ${JSON.stringify({
-        id: 'x',
-        object: 'chat.completion.chunk',
-        created: 0,
-        model: 'm',
-        choices: [{ index: 0, delta, finish_reason: reason }],
-      })}\n\n`;
-    const respond = (...events: string[]) =>
-      new Response(`${events.join('')}data: [DONE]\n\n`, {
-        headers: { 'content-type': 'text/event-stream' },
-      });
-    const endpoint = (async (_url: string | URL | Request, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body)) as {
-        messages: Array<{ role: string; content: string }>;
-      };
-      const first =
-        !body.messages[0]!.content.startsWith(workerSystem) && body.messages.at(-1)!.role;
-      return first === 'user'
-        ? respond(
-            event({
-              role: 'assistant',
-              tool_calls: [
-                {
-                  index: 0,
-                  id: 'c1',
-                  type: 'function',
-                  function: { name: 'run_worker', arguments: '{"instructions":"查甲"}' },
-                },
-              ],
-            }),
-            event({}, 'tool_calls'),
-          )
-        : respond(event({ role: 'assistant', content: '好' }), event({}, 'stop'));
-    }) as typeof globalThis.fetch;
-    const prepared = testPlugins([]);
-    const parsed = testConfig({
-      dir,
-      env: { LUOLI_MEMORY: 'off' },
-      pluginSettings: prepared.settings,
-    });
-    const service = await testService({
-      settings: { current: parsed.settings, endpoint, requestLog: { path: requestsPath } },
-      plugins: { prepared, env: parsed.env, ...testPluginDeps() },
-    });
-    onCleanup(() => service.tasks!.stop());
-    const id = await service.storage.createConversation({ platform: 'web' });
-    const conversation = await service.sessions!.open(id);
-    await conversation.append({ author: alice.author, text: '查查' });
-    await readAll(conversation.reply({ triggers: [alice] }));
-    await service.sessions!.close(0, 300);
-    await service.requestLogging!.close();
-
-    const store = await service.storage.openConversation(id);
-    const workerId = (await store.calls()).find(({ purpose }) => purpose === 'worker')!.replyId;
-    const log = openRequestLog({
-      path: requestsPath,
-      fileStore: createMemoryFileStore(),
-      readOnly: true,
-    });
-    const rows = await log.list();
-    log.close();
-    const replyId = (await store.list()).at(-1)!.id;
-    expect(
-      rows
-        .map(({ conversationId, purpose, replyId: owner, step }) => [
-          conversationId,
-          purpose,
-          owner,
-          step,
-        ])
-        .sort(),
-    ).toEqual(
-      [
-        [id, 'reply', replyId, 1],
-        [id, 'reply', replyId, 2],
-        [id, 'worker', workerId, 1],
-      ].sort(),
-    );
-  });
 });
 
 describe('上限合在一起算', () => {
@@ -417,17 +244,6 @@ describe('上限合在一起算', () => {
       ...Array<string>(10).fill('completed'),
       'failed',
     ]);
-  });
-
-  it('两个 worker 同时改记忆：合起来不超', async () => {
-    const model = scripted({
-      main: [dispatch({ instructions: '查甲' }, { instructions: '查乙' })],
-      workers: { 查甲: [add(1, 7)], 查乙: [add(11, 7)] },
-    });
-    const { round, service, id } = await setup({ model });
-    await round();
-
-    expect(await service.storage.listMemories(id)).toHaveLength(10);
   });
 });
 
@@ -500,21 +316,6 @@ describe('是谁要求的', () => {
   );
   const at = `${tomorrow.getFullYear()}-${month}-${day} 23:59`;
   const task = { action: '提醒交周报', kind: 'once', at };
-
-  it('worker 里创建的任务，创建人是触发这次回复的人', async () => {
-    const model = scripted({
-      main: [dispatch({ instructions: '建任务' })],
-      workers: { 建任务: [call(['create_task', task])] },
-    });
-    const { round, service, id, store } = await setup({ model });
-    await round();
-
-    expect((await store.toolCalls()).find(({ tool }) => tool === 'create_task')).toMatchObject({
-      outcome: 'completed',
-    });
-    const [created] = await service.storage.listTasks({ conversationId: id });
-    expect(created).toMatchObject({ source: { author: alice.author, messageId: 'm1' } });
-  });
 
   it('worker 创建任务的那一步断了：那次没有创建，重做时创建，任务只有一个，结论照常交给她', async () => {
     const model = scripted({

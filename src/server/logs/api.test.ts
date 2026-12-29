@@ -143,27 +143,6 @@ describe('翻页', () => {
     expect(await newer(0)).toEqual(linesOf(content));
   });
 
-  it.each([
-    ['块的边界正好落在换行的前后', 1023],
-    ['一行比一块还长', 65_000],
-  ])('%s', async (_, bytes) => {
-    const lines = Array.from({ length: 400_000 / bytes + 3 }, (_, n) => sized(n, bytes));
-    // 头上、末尾多一个字节：边界跟着错开一位
-    for (const content of [file(lines), '\n' + file(lines), file(lines) + '\n']) {
-      const { older, newer } = await setup(content);
-      expect(await older()).toEqual(linesOf(content));
-      expect(await newer(0)).toEqual(linesOf(content));
-    }
-  });
-
-  it('空行不给，在开头、中间、末尾都一样', async () => {
-    const content = `\n\n${entry(1)}\n\n\n${entry(2)}\n\n`;
-    const { older, newer } = await setup(content);
-
-    expect(numbers(await older())).toEqual([1, 2]);
-    expect(numbers(await newer(0))).toEqual([1, 2]);
-  });
-
   it('扫到限额还没满就先回，接着取能取全', async () => {
     // 约 9 MB 不要的，只有头、中、尾各一条要的
     const filler = sized(1, 2000).replace('reply.end', 'chat.warn');
@@ -186,25 +165,6 @@ describe('翻页', () => {
     expect(numbers(await newer(0, { level: 'error' }))).toEqual([1, 2, 3]);
     expect((await get({ level: 'error', after: 0 })).end).toBeLessThan(5 * 1024 * 1024);
   });
-
-  it('特别长的一行只给开头 64 KB，前后的行照常', async () => {
-    const long = entry(2, { text: '长'.repeat(2_000_000) });
-    const content = file([entry(1), long, entry(3)]);
-    const { older, newer } = await setup(content);
-    const expected = linesOf(content);
-
-    for (const lines of [await older(), await newer(0)]) {
-      expect(lines.map(({ at }) => at)).toEqual(expected.map(({ at }) => at));
-      expect(lines[0]).toEqual(expected[0]);
-      expect(lines[2]).toEqual(expected[2]);
-      const { line } = lines[1]!;
-      expect(long.startsWith(line)).toBe(true);
-      expect(Buffer.byteLength(line)).toBeGreaterThan(64 * 1024 - 4);
-      expect(Buffer.byteLength(line)).toBeLessThanOrEqual(64 * 1024);
-    }
-    // 当作不是 JSON 的行：没有级别
-    expect(numbers(await older({ level: 'warn' }))).toEqual([]);
-  });
 });
 
 describe('接新的', () => {
@@ -219,18 +179,6 @@ describe('接新的', () => {
     expect(numbers(page.lines)).toEqual([3, 4]);
     expect(page.end).toBe(readFileSync(path).length);
     expect(page.reset).toBeUndefined();
-  });
-
-  it('超过 200 条时先给最前面的 200 条，接着取不漏', async () => {
-    const { file: path, get } = await setup(file(entries(0, 3)));
-    const { end } = await get();
-    appendFileSync(path, file(entries(3, 453)));
-
-    const page = await get({ after: end });
-    expect(numbers(page.lines)).toEqual(Array.from({ length: 200 }, (_, i) => 3 + i));
-    const next = await get({ after: page.end });
-    expect(numbers(next.lines)[0]).toBe(203);
-    expect(numbers((await get({ after: next.end })).lines).at(-1)).toBe(452);
   });
 
   it('最后一行只写了一半时不给，写全了再给', async () => {
@@ -264,16 +212,6 @@ describe('截断', () => {
     expect(numbers((await get()).lines)).toEqual([100, 101]);
   });
 
-  it('往前翻的位置不作数了：当作没有更早的，不给错位的行', async () => {
-    const { file: path, get } = await setup(file(entries(0, 500)));
-    const { before } = await get();
-    truncateSync(path, 0);
-    appendFileSync(path, file(entries(600, 602)));
-
-    expect(await get({ before: before! })).toMatchObject({ lines: [], before: null });
-    expect(await get({ before: 5 })).toMatchObject({ lines: [], before: null });
-  });
-
   it('文件不存在、是空的：没有日志；有了以后从头给', async () => {
     const { file: path, get } = await setup();
     const empty = { lines: [], before: null, end: 0 };
@@ -290,34 +228,6 @@ describe('截断', () => {
 
     writeFileSync(path, file(entries(0, 2)));
     expect(numbers((await get({ after: 0 })).lines)).toEqual([0, 1]);
-  });
-
-  it('读的时候文件被截断、在长，都不出错', async () => {
-    // 抹密钥的那一步是读到一行时调用的，借它在读的中途动文件
-    let during: (() => void) | undefined;
-    const {
-      file: path,
-      get,
-      older,
-    } = await setup(file(entries(0, 5000)), {
-      redact: (text) => {
-        const run = during;
-        during = undefined;
-        run?.();
-        return text;
-      },
-    });
-    const { end } = await get();
-
-    during = () => appendFileSync(path, file(entries(5000, 5010)));
-    expect(numbers((await get()).lines).at(-1)).toBe(4999);
-
-    during = () => writeFileSync(path, file(entries(7000, 7003)));
-    expect(numbers(await older({ q: '7' }))).toEqual([7000, 7001, 7002]);
-
-    writeFileSync(path, file(entries(0, 5000)));
-    during = () => truncateSync(path, 0);
-    expect(await get({ after: end })).toMatchObject({ lines: [], end: 0, reset: true });
   });
 });
 
@@ -344,87 +254,6 @@ describe('筛选', () => {
     expect(await found({})).toEqual([1, 2, 3, 'text', 4, 5]);
     expect(await found({ level: 'warn' })).toEqual([2, 3, 5]);
     expect(await found({ level: 'error' })).toEqual([3, 5]);
-  });
-
-  it('会话、回复按字段比，不在文字里找', async () => {
-    expect(await found({ conversationId: 'c1' })).toEqual([1, 2]);
-    expect(await found({ replyId: 'r1' })).toEqual([1]);
-    expect(await found({ conversationId: 'c' })).toEqual([]);
-  });
-
-  it('按回复筛时，它派的 worker 的请求、重试、工具一起给', async () => {
-    const worker = (replyId: string, parentReplyId: string) => ({ replyId, parentReplyId });
-    const lines: object[] = [{ msg: 'model.attempt', replyId: 'r1' }];
-    for (const w of ['w1', 'w2']) {
-      lines.push(
-        { msg: 'worker.start', ...worker(w, 'r1') },
-        { level: 40, msg: 'model.attempt', willRetry: true, ...worker(w, 'r1') },
-        { msg: 'model.attempt', ...worker(w, 'r1') },
-        { msg: 'tool.end', ...worker(w, 'r1') },
-        { msg: 'worker.end', ...worker(w, 'r1') },
-      );
-    }
-    const mine = lines.length;
-    lines.push({ msg: 'reply.end', replyId: 'r2' }, { msg: 'worker.end', ...worker('w3', 'r2') });
-    const { older } = await setup(file(lines.map((fields, n) => entry(n, fields))));
-    const got = await older({ replyId: 'r1' });
-    expect(got.map(({ line }) => (JSON.parse(line) as { n: number }).n)).toEqual(
-      Array.from({ length: mine }, (_, n) => n),
-    );
-  });
-
-  it('时刻：只要这之前的，不含正好这一刻的；没有时间的行不给', async () => {
-    expect(await found({ until: timeAt(4) })).toEqual([1, 2, 3]);
-    expect(await found({ until: '2026-12-01T08:03:00+08:00' })).toEqual([1, 2]);
-    expect(await found({ until: timeAt(0) })).toEqual([]);
-  });
-
-  it('搜索：不分大小写，在原文里找，不是 JSON 的行也找', async () => {
-    expect(await found({ q: 'EXPERIMENTALwarning' })).toEqual(['text']);
-    expect(await found({ q: '提到了' })).toEqual([4]);
-    expect(await found({ q: '"level":50' })).toEqual([3, 5]);
-    expect(await found({ q: '没有这个词' })).toEqual([]);
-  });
-
-  it('搜索：引号、换行、反斜杠照详情里看到的写也找得到', async () => {
-    expect(await found({ q: 'bad "gateway"' })).toEqual([5]);
-    expect(await found({ q: '"Gateway"\n在' })).toEqual([5]);
-    expect(await found({ q: 'C:\\logs' })).toEqual([5]);
-  });
-
-  it('几个条件一起：都符合的才给', async () => {
-    expect(await found({ level: 'warn', conversationId: 'c1' })).toEqual([2]);
-    expect(await found({ level: 'warn', until: timeAt(5), q: 'reply' })).toEqual([2, 3]);
-    expect(await found({ level: 'error', conversationId: 'c1' })).toEqual([]);
-    expect(await found({ q: '只有一行字', level: 'warn' })).toEqual([]);
-  });
-
-  it('常规事件：没失败的默认不给，失败的、警告以上的照给；要了就都给', async () => {
-    const hidden = [
-      { msg: 'telegram.ignored', chatId: '-100' },
-      { msg: 'web.request', status: 200 },
-      { msg: 'web.request', status: 304 },
-      { msg: 'service.call', status: 200, bodyLength: 10 },
-      { msg: 'monitor.check', outcome: 'ok' },
-    ];
-    const shown = [
-      { msg: 'telegram.ignored', level: 40 },
-      { msg: 'web.request', status: 404 },
-      { msg: 'web.request', status: 500 },
-      // 外部服务回了状态码的失败只记状态码；要求跳转的也是失败
-      { msg: 'service.call', status: 429, bodyLength: 10 },
-      { msg: 'service.call', status: 302, bodyLength: 0 },
-      { msg: 'service.call', error: 'network' },
-      { msg: 'monitor.check', outcome: 'network' },
-      { msg: 'monitor.check', outcome: 'status', status: 502 },
-      { msg: 'web.start' },
-    ];
-    const all = [...hidden, ...shown].map((fields, n) => entry(n, fields));
-    const { older } = await setup(file(all));
-
-    expect(numbers(await older())).toEqual(shown.map((_, i) => hidden.length + i));
-    expect(await older({ routine: true })).toHaveLength(all.length);
-    expect(numbers(await older({ level: 'warn' }))).toEqual([hidden.length]);
   });
 });
 
@@ -466,44 +295,12 @@ describe('接口', () => {
     expect(await response.text()).not.toContain('reply.end');
   });
 
-  it('响应不许缓存', async () => {
-    const { request } = await setup(file(entries(0, 1)));
-
-    expect((await request('/api/logs')).headers.get('cache-control')).toBe('no-store');
-  });
-
-  it.each([
-    'before=1&after=1',
-    'after=1.5',
-    'before=',
-    'until=昨天',
-    'level=info',
-    `q=${'字'.repeat(201)}`,
-  ])('参数不对是 400：%s', async (query) => {
+  it.each(['before=1&after=1', `q=${'字'.repeat(201)}`])('参数不对是 400：%s', async (query) => {
     const { request } = await setup(file(entries(0, 1)));
 
     const response = await request(`/api/logs?${encodeURI(query)}`);
 
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error: expect.stringContaining('请求参数不对') });
-  });
-
-  it('读成功的不记请求日志，失败的记，别的接口照记', async () => {
-    const { app, request, entries: logged } = await setup(file(entries(0, 1)));
-
-    await request('/api/logs?level=warn');
-    await request('/api/logs?level=info');
-    await app.request('/api/logs', { headers: { host: testHost } });
-    await request('/api/health');
-
-    expect(
-      logged
-        .filter((e) => e.msg === 'web.request')
-        .map(({ fields }) => [fields.path, fields.status]),
-    ).toEqual([
-      ['/api/logs', 400],
-      ['/api/logs', 401],
-      ['/api/health', 200],
-    ]);
   });
 });

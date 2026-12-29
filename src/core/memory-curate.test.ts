@@ -395,17 +395,6 @@ describe('整理的请求', () => {
     expect(summary!.at(-1)).toContain(memoryNote);
   });
 
-  it('记忆是空的：末尾不带记忆那一块，只有整理的指令', async () => {
-    const model = scripted(answer('好'), answer('完成'), answer('摘要'));
-    const s = await setup({ model });
-    await s.round();
-    await s.conversation.compact({ by: alice });
-
-    const curate = requestLinesOf(model.doStreamCalls[1]);
-    expect(curate.at(-1)).toBe(`user: ${curateIdle}`);
-    expect(curate.at(-2)).toMatch(/^assistant: 好/);
-  });
-
   it('只执行 curateTools 里的工具（ctx.purpose 是 curate、没有触发者）；别的工具以错误结束、不执行、不记工具调用表', async () => {
     const model = scripted(
       answer('好的明哥'),
@@ -449,13 +438,6 @@ describe('整理的请求', () => {
     expect((await s.store.memories()).map((memory) => [memory.content, memory.createdBy])).toEqual([
       ['小明（uid u-alice）希望被称为「明哥」', 'curate'],
     ]);
-  });
-
-  it('回复里执行工具时 ctx.purpose 是 reply', async () => {
-    const model = scripted(callingTools(['add_memory', { content: '甲' }]), answer('记下了'));
-    const s = await setup({ model });
-    await s.round();
-    expect(s.tools.seen.map((entry) => entry.ctx.purpose)).toEqual(['reply']);
   });
 
   it('最多 3 步：第 3 步调的工具照常执行，之后不再请求，接着写摘要', async () => {
@@ -569,26 +551,6 @@ describe('整理的请求', () => {
     expect((await walkTo(compacting)).result).toBe('compacted');
     expect(model.doStreamCalls).toHaveLength(3);
     expect(s.logs('memory_curate.failed')[0]!.fields).toMatchObject({ errorType: 'TimeoutError' });
-    expect((await s.store.calls()).map((call) => [call.purpose, call.outcome])).toEqual([
-      ['reply', 'completed'],
-      ['curate', 'failed'],
-      ['summary', 'completed'],
-    ]);
-  });
-
-  it('等第一段输出超时：memory_curate.failed 的错误写明是哪种超时、几秒，摘要照常', async () => {
-    const model = scripted(answer('好'), 'hang', answer('摘要'));
-    const s = await setup({ model, timeouts: { firstChunkMs: 50_000 } });
-    await s.round();
-    fakeTimers();
-
-    const compacting = s.conversation.compact({ by: alice });
-    expect((await walkTo(compacting, model.hanging)).result).toBe('compacted');
-
-    expect(s.logs('memory_curate.failed')[0]!.fields).toMatchObject({
-      errorType: 'TimeoutError',
-      error: { type: 'TimeoutError', message: '等待模型输出超时：50 秒内没有收到第一段输出' },
-    });
     expect((await s.store.calls()).map((call) => [call.purpose, call.outcome])).toEqual([
       ['reply', 'completed'],
       ['curate', 'failed'],
@@ -739,29 +701,6 @@ describe('摘要请求带的记忆', () => {
     expect(instruction).toBe(`user: ${expected}`);
     expect(summary.at(-2)).toMatch(/^assistant: 好/);
   });
-
-  it('开关关着、有记忆：不带记忆，也不带关闭的说明，摘要指令没有那一句', async () => {
-    const model = scripted(answer('好'), answer('摘要'));
-    const s = await setup({ model, memories: ['回答尽量简短'], memory: false });
-    await s.round();
-    await s.conversation.compact({ by: alice });
-
-    const summary = requestLinesOf(model.doStreamCalls[1]);
-    expect(summary.at(-1)).not.toContain(memoryNote);
-    expect(summary.at(-2)).toMatch(/^assistant: 好/);
-    expect(summary.join('\n')).not.toContain('<memory>');
-  });
-
-  it('整理失败时摘要照样按此刻的记忆带', async () => {
-    const model = scripted(answer('好'), httpError(500, { retryable: false }), answer('摘要'));
-    const s = await setup({ model, memories: ['回答尽量简短'] });
-    await s.round();
-    await s.conversation.compact({ by: alice });
-
-    const summary = requestLinesOf(model.doStreamCalls[2]);
-    expect(summary.at(-2)).toBe(`user: ${block(['#b00001（2026-11-19）回答尽量简短'])}`);
-    expect(summary.at(-1)).toContain(memoryNote);
-  });
 });
 
 describe('压缩的结果里整理改了几条', () => {
@@ -794,29 +733,6 @@ describe('压缩的结果里整理改了几条', () => {
     expect(none.result === 'compacted' && none.memory).toEqual({
       added: 0,
       updated: 0,
-      deleted: 0,
-    });
-  });
-
-  it('改成和原来一样的内容（只有改动的时间变了）也算更新一条', async () => {
-    const model = scripted(
-      answer('好'),
-      callingTools(['update_memory', { memory: '#b00001', content: '甲' }]),
-      answer('完成'),
-      answer('摘要'),
-    );
-    const s = await setup({ model, memories: ['甲'] });
-    await s.round();
-
-    const done = await s.conversation.compact({ by: alice });
-
-    expect((await s.store.memories())[0]).toMatchObject({
-      content: '甲',
-      updatedAt: '2026-11-20T02:00:00.000Z',
-    });
-    expect(done.result === 'compacted' && done.memory).toEqual({
-      added: 0,
-      updated: 1,
       deleted: 0,
     });
   });

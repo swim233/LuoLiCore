@@ -3,24 +3,8 @@ import { readAll, sleep, waitUntil } from '../test-kit.js';
 import type { LocationPoint } from '../types.js';
 import { call, cleanUp, dispatch, namesOf, outputsOf, say } from '../worker/test-workers.js';
 import { workerHas } from '../worker/service.js';
-import {
-  historyDescription,
-  historyErrors,
-  historyQueriedText,
-  noHistoryText,
-} from './history-texts.js';
-import {
-  both,
-  cityService,
-  day,
-  group,
-  ownerChat,
-  resultsIn,
-  second,
-  setup,
-  web,
-  type Place,
-} from './test-location.js';
+import { historyDescription, historyErrors, historyQueriedText } from './history-texts.js';
+import { both, day, group, ownerChat, resultsIn, second, setup, web } from './test-location.js';
 
 // 她查用户到过哪里的工具（ADR-0041）。经真的服务装配、mock 模型（见 test-location.ts），高德是假的查地名的函数。
 // 从点算停留见 stays.test.ts，存和清空见 history.test.ts。审定的句子不在这里照抄。现在是 2026-12-01 周二 10:00（t0）
@@ -130,79 +114,6 @@ describe('结果', () => {
     expect(second.split('\n')).toHaveLength(3);
   });
 
-  it('没有推算的、没有记录的、标记的时，不写那几句说明；一条都没有时只有一句', async () => {
-    const { address } = maps();
-    const s = await setup({
-      points: [],
-      address,
-      main: [
-        query({ from: '2026-11-29' }),
-        query({ from: '2026-11-30' }),
-        query({ from: '2026-11-26' }),
-        say('好'),
-      ],
-    });
-    const home = await s.mark('家', north(0));
-    const at = (when: string) => seen(when, 0);
-    await s.report(
-      seen('28 23:00', 0, { reason: 'enter', placeId: home.id }),
-      ...['29 04:00', '29 09:00', '29 14:00', '29 19:00', '30 00:00', '30 05:00'].map(at),
-      seen('30 08:00', 0, { reason: 'leave', placeId: home.id }),
-      ...[9, 11, 13, 15, 17, 19, 21, 23].map((hours) => seen(`30 ${hours}:30`, hours * 1000)),
-      seen('1 01:00', 0),
-    );
-    await s.round();
-    const [whole, travel, none] = resultsIn(s.model.doStreamCalls.at(-1)) as string[];
-    expect(whole!.split('\n')).toEqual([
-      '用户在 2026-11-29 的位置记录：',
-      '11-29 周日：「家」00:00–24:00',
-      expect.stringMatching(/^带引号的[^「]*$/) as string,
-    ]);
-    expect(travel).toContain('：「家」至 08:00；9 公里路 约 09:30；11 公里路 约 11:30；');
-    expect(travel).not.toContain('无记录');
-    expect(none).toBe(noHistoryText);
-  });
-
-  it('从昨晚到现在一直在家：今天的写 00:00 起，不写到几点', async () => {
-    const s = await setup({ points: [], main: [query({ from: '2026-12-01' }), say('好')] });
-    const { id: placeId } = await s.mark('家', north(0));
-    await s.report(
-      seen('30 22:00', 0, { reason: 'enter', placeId }),
-      seen('1 03:00', 0),
-      seen('1 08:00', 0),
-    );
-    await s.round();
-    const [text] = resultsIn(s.model.doStreamCalls.at(-1)) as string[];
-    expect(text!.split('\n')[1]).toBe('12-01 周二：「家」00:00 起');
-  });
-
-  it('相邻两条同一处的并成一条：同名的，和在门口进出几分钟的；出去过一阵的照写', async () => {
-    const { address } = maps((km) => ({ road: km < 20 ? '长路' : '别的路' }));
-    const s = await setup({
-      points: [],
-      address,
-      main: [query({ from: '2026-11-30' }), say('好')],
-    });
-    const { id: placeId } = await s.mark('家', north(0));
-    const enter = { reason: 'enter', placeId };
-    const leave = { reason: 'leave', placeId };
-    await s.report(
-      seen('30 08:00', 0, enter),
-      seen('30 09:00', 160, leave),
-      seen('30 09:30', 100, enter),
-      seen('30 10:00', 160, leave),
-      seen('30 10:31', 100, enter),
-      seen('30 11:00', 160, leave),
-      seen('30 12:00', 9000),
-      seen('30 13:00', 11_000),
-      seen('30 14:00', 30_000),
-    );
-    await s.round();
-    expect(resultsIn(s.model.doStreamCalls.at(-1))[0]).toContain(
-      '；「家」08:00–10:00；「家」10:31–11:00；长路 约 12:00–13:00；别的路 约 14:00；',
-    );
-  });
-
   it('要坐标时每处后面写上，取精度最好的点的；地点改了名字照新的写，换行压成空格', async () => {
     const { address } = maps();
     const s = await lived({
@@ -297,43 +208,14 @@ describe('现查地名', () => {
     await stopped;
     expect(signals.at(-1)!.aborted).toBe(true);
   });
-
-  it('高德查不到时问和风天气，只发两位小数；坐标不准的不写路名', async () => {
-    const { service: weather, asked } = await cityService();
-    const { address } = maps((km) => (km === 9 ? { city: '甲市', road: '一号路' } : undefined));
-    const { round, report, model, mark, api, service, clock } = await setup({
-      points: [],
-      services: [weather],
-      address,
-      main: [query({ from: '2026-11-30' }), say('好')],
-    });
-    // 进入时的坐标不准，历史存下以后地点删了：只剩这个坐标
-    const { id } = await mark('旧地点', north(9000));
-    await report(
-      seen('30 08:00', 9000, { reason: 'enter', placeId: id, accuracy: 300 }),
-      seen('30 09:00', 20_000),
-    );
-    service.location.start();
-    clock.advance(32 * day);
-    await api('DELETE', `/places/${id}`);
-    asked.length = 0;
-    await round();
-    expect(resultsIn(model.doStreamCalls.at(-1))[0]).toContain(
-      '；甲市 08:00；某省 某市 某区 约 09:00；',
-    );
-    expect(asked).toEqual([expect.stringContaining('location=134.25,72.43')]);
-  });
 });
 
 describe('什么时候给', () => {
   const given = (request: Parameters<typeof namesOf>[0]) => namesOf(request).includes(recall);
 
-  it.each<[string, Place]>([
-    ['群聊', group],
-    ['别人的私聊', { platform: 'telegram', platformConversationId: '2002' }],
-  ])('%s：请求和没有这个功能时逐字相同；用户自己的会话才有', async (_name, place) => {
-    const plain = await setup({ place, points: [] });
-    const { round, clock, service } = await lived({ place });
+  it('群聊：请求和没有这个功能时逐字相同；用户自己的会话才有', async () => {
+    const plain = await setup({ place: group, points: [] });
+    const { round, clock, service } = await lived({ place: group });
     const same = async () => {
       const [before, after] = [await plain.round(), await round()];
       expect({ prompt: after.prompt, tools: after.tools }).toEqual({

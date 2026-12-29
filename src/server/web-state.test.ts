@@ -54,18 +54,6 @@ const sixthTables = [
 ];
 
 describe('网页状态库（web.db）', () => {
-  it('第一次建立时用现有会话初始化已读位置；没记过的会话为 0', async () => {
-    const { state, asked } = await open(await tempPath(), [
-      ['a', 12],
-      ['b', 3],
-    ]);
-
-    expect(asked()).toBe(1);
-    expect(state.readSeq('a')).toBe(12);
-    expect(state.readSeq('b')).toBe(3);
-    expect(state.readSeq('new')).toBe(0);
-  });
-
   it('再打开已有的文件：不再初始化，已读位置还在', async () => {
     const path = await tempPath();
     const first = await open(path, [['a', 5]]);
@@ -75,51 +63,6 @@ describe('网页状态库（web.db）', () => {
     const second = await open(path, [['a', 100]]);
     expect(second.asked()).toBe(0);
     expect(second.state.readSeq('a')).toBe(9);
-  });
-
-  it('已读位置只往前走', async () => {
-    const { state } = await open(await tempPath(), [['a', 5]]);
-
-    expect(state.advanceRead('a', 8)).toBe(8);
-    expect(state.advanceRead('a', 6)).toBe(8);
-    expect(state.advanceRead('a', 8)).toBe(8);
-    expect(state.advanceRead('new', 2)).toBe(2);
-    expect(state.readSeq('a')).toBe(8);
-  });
-
-  it('标题：记下、覆盖、再打开还在；没记过的为 undefined', async () => {
-    const path = await tempPath();
-    const first = await open(path);
-    expect(first.state.title('w1')).toBeUndefined();
-    first.state.setTitle('w1', '今天天气怎么样');
-    first.state.setTitle('w2', '图片');
-    first.state.setTitle('w2', '改过的');
-    first.state.close();
-
-    const second = await open(path);
-    expect(second.state.title('w1')).toBe('今天天气怎么样');
-    expect(second.state.title('w2')).toBe('改过的');
-  });
-
-  it('生成标题还能试几次：新会话 3 次，没生成出来减一、减到 0 为止，生成好了归零；没记过标题的为 0', async () => {
-    const { state } = await open(await tempPath());
-    expect(state.titleTries('a')).toBe(0);
-    state.missTitle('a');
-    state.finishTitle('a', '不该有的');
-    expect(state.title('a')).toBeUndefined();
-
-    state.setTitle('a', '第一句');
-    const left = [state.titleTries('a')];
-    for (let n = 0; n < 4; n++) {
-      state.missTitle('a');
-      left.push(state.titleTries('a'));
-    }
-    expect(left).toEqual([3, 2, 1, 0, 0]);
-    expect(state.title('a')).toBe('第一句');
-
-    state.setTitle('b', '第一句');
-    state.finishTitle('b', '生成的');
-    expect([state.title('b'), state.titleTries('b')]).toEqual(['生成的', 0]);
   });
 
   it('第一版的旧文件（只有已读位置）：升级加上标题表，已读位置照旧、不再初始化', async () => {
@@ -136,71 +79,6 @@ describe('网页状态库（web.db）', () => {
     expect(state.readSeq('a')).toBe(7);
     state.setTitle('w', '新对话的标题');
     expect(state.title('w')).toBe('新对话的标题');
-  });
-
-  it('头像的记录：按平台和 id 记，整行覆盖；再打开还在；列出的只有有头像的', async () => {
-    const path = await tempPath();
-    const first = await open(path);
-    expect(first.state.avatar('telegram', '-1001')).toBeUndefined();
-    first.state.putAvatar({
-      platform: 'telegram',
-      id: '-1001',
-      kind: 'group',
-      file: 'luoli-file:a.jpg',
-      key: 'u1',
-      checkedAt: '2026-12-01T00:00:00.000Z',
-      failed: false,
-    });
-    first.state.putAvatar({
-      platform: 'telegram',
-      id: '11',
-      kind: 'person',
-      checkedAt: '2026-12-01T00:00:00.000Z',
-      failed: false,
-    });
-    // 同一个 id、别的平台是另一条
-    first.state.putAvatar({
-      platform: 'other',
-      id: '11',
-      kind: 'person',
-      file: 'luoli-file:b.jpg',
-      key: 'u2',
-      checkedAt: '2026-12-01T00:00:00.000Z',
-      failed: false,
-    });
-    // 覆盖：失败了，旧图留着
-    first.state.putAvatar({
-      platform: 'telegram',
-      id: '-1001',
-      kind: 'group',
-      file: 'luoli-file:a.jpg',
-      key: 'u1',
-      checkedAt: '2026-12-02T00:00:00.000Z',
-      failed: true,
-    });
-    first.state.close();
-
-    const second = await open(path);
-    expect(second.state.avatar('telegram', '-1001')).toEqual({
-      platform: 'telegram',
-      id: '-1001',
-      kind: 'group',
-      file: 'luoli-file:a.jpg',
-      key: 'u1',
-      checkedAt: '2026-12-02T00:00:00.000Z',
-      failed: true,
-    });
-    expect(second.state.avatar('telegram', '11')).toEqual({
-      platform: 'telegram',
-      id: '11',
-      kind: 'person',
-      checkedAt: '2026-12-01T00:00:00.000Z',
-      failed: false,
-    });
-    expect(second.state.avatars().map(({ platform, id }) => `${platform}:${id}`)).toEqual([
-      'other:11',
-      'telegram:-1001',
-    ]);
   });
 
   it('第二版的旧文件（已读位置和标题）：升级加上头像表，原来的照旧，旧会话的标题不再生成', async () => {

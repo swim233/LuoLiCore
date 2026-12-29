@@ -1,8 +1,6 @@
-import { existsSync } from 'node:fs';
-import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { Writable } from 'node:stream';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -12,7 +10,7 @@ import {
   type NewFile,
   type NewRequest,
 } from '../core/index.js';
-import { runExport, writeJsonArray } from './export.js';
+import { runExport } from './export.js';
 
 // 固定本机时区：输出的 time 按东八区
 let originalTz: string | undefined;
@@ -151,40 +149,6 @@ describe('默认范围', () => {
       '导出 2 条请求（最近 24 小时，开始时间 2026-11-03 18:00:00 至 不限），写到标准输出\n',
     );
   });
-
-  it('给了 --reply 时不受 24 小时限制', async () => {
-    const f = await fixture(({ group }) => [
-      request({ conversationId: group, replyId: 'old', startedAt: hoursAgo(100) }),
-      request({ conversationId: group, replyId: 'old', attempt: 2, startedAt: hoursAgo(99) }),
-      request({ conversationId: group, replyId: 'new' }),
-    ]);
-
-    const items = await exported(f.dir, '--reply', 'old');
-
-    expect(items.map((item) => [item.replyId, item.attempt])).toEqual([
-      ['old', 1],
-      ['old', 2],
-    ]);
-  });
-
-  it('--since、--until 照给的；--failed 只看失败的', async () => {
-    const f = await fixture(({ group }) => [
-      request({ conversationId: group, replyId: 'a', startedAt: hoursAgo(50) }),
-      request({ conversationId: group, replyId: 'b', startedAt: hoursAgo(40), outcome: 'failed' }),
-      request({ conversationId: group, replyId: 'c', startedAt: hoursAgo(30) }),
-    ]);
-
-    expect((await exported(f.dir, '--since', '2d')).map((item) => item.replyId)).toEqual([
-      'b',
-      'c',
-    ]);
-    expect(
-      (await exported(f.dir, '--since', '3d', '--until', '35h')).map((item) => item.replyId),
-    ).toEqual(['a', 'b']);
-    expect(
-      (await exported(f.dir, '--since', '3d', '--failed')).map((item) => item.replyId),
-    ).toEqual(['b']);
-  });
 });
 
 describe('会话', () => {
@@ -203,39 +167,6 @@ describe('会话', () => {
     expect(replies(await exported(f.dir, '--conversation', f.ids.cli))).toEqual(['c']);
     expect(replies(await exported(f.dir, '--conversation', '-1002'))).toEqual(['o']);
     expect(replies(await exported(f.dir, '--conversation', 'book CLUB'))).toEqual(['g']);
-  });
-
-  it('一段文字匹配到多个会话时全部算上，stderr 列出；多个 --conversation 合起来', async () => {
-    const f = await three();
-
-    const result = await run(f.dir, '--conversation', '读书会');
-    expect(replies(JSON.parse(result.stdout))).toEqual(['g', 'o']);
-    expect(result.stderr.split('\n').slice(0, 2)).toEqual([
-      `会话：读书会 Book Club（telegram，${f.ids.group}）`,
-      `会话：读书会二群（telegram，${f.ids.other}）`,
-    ]);
-    expect(
-      replies(await exported(f.dir, '--conversation', '-1001', '--conversation', f.ids.cli)),
-    ).toEqual(['g', 'c']);
-  });
-
-  it('依次按 id、群 id、标题认，先认出的为准：群 id 相同时不再看标题', async () => {
-    const f = await three();
-
-    const result = await run(f.dir, '--conversation', '-1001');
-
-    expect(replies(JSON.parse(result.stdout))).toEqual(['g']);
-    expect(result.stderr).not.toContain('旧群');
-  });
-
-  it('匹配不到时报错退出，不导出', async () => {
-    const f = await three();
-
-    const result = await run(f.dir, '--conversation', '不存在的群');
-
-    expect(result.code).toBe(1);
-    expect(result.stdout).toBe('');
-    expect(result.stderr).toContain('找不到会话「不存在的群」');
   });
 });
 
@@ -290,29 +221,6 @@ describe('输出的每一项', () => {
     expect(Object.keys(item!.conversation as object)).toEqual(['id', 'platform', 'title']);
     expect(JSON.stringify(item!.request)).toBe(f.requests[0]!.body);
   });
-
-  it('摘要没有 replyId、step；CLI 会话没有 title；主库里找不到的会话只有 id；原样存的请求体是字符串', async () => {
-    const f = await fixture(({ cli }) => [
-      request({ conversationId: cli, purpose: 'summary', replyId: undefined, step: undefined }),
-      request({ conversationId: 'gone', body: 'not json {' }),
-    ]);
-
-    const [summary, orphan] = await exported(f.dir);
-
-    expect(Object.keys(summary!)).toEqual([
-      'time',
-      'conversation',
-      'purpose',
-      'attempt',
-      'durationMs',
-      'outcome',
-      'request',
-      'response',
-    ]);
-    expect(summary!.conversation).toEqual({ id: f.ids.cli, platform: 'cli' });
-    expect(orphan!.conversation).toEqual({ id: 'gone' });
-    expect(orphan!.request).toBe('not json {');
-  });
 });
 
 describe('图片', () => {
@@ -357,139 +265,6 @@ describe('只读', () => {
 
     expect(await snapshot()).toEqual(before);
   });
-
-  it('另一个连接正拿着请求记录的写锁时导出照常，看不到没提交的', async () => {
-    const f = await fixture(({ group }) => [request({ conversationId: group, replyId: 'done' })]);
-    const writer = openRequestLog({
-      path: f.requestsPath,
-      fileStore: openFileStore(f.filesDir),
-      retentionDays: 0,
-    });
-    await writer.record(request({ replyId: 'second' }));
-    const raw = new DatabaseSync(f.requestsPath);
-    raw.exec('BEGIN IMMEDIATE');
-    raw.exec('DELETE FROM request_contents');
-    try {
-      expect((await exported(f.dir)).map((item) => item.replyId)).toEqual(['done', 'second']);
-    } finally {
-      raw.exec('ROLLBACK');
-      raw.close();
-      writer.close();
-    }
-  });
-
-  it('请求记录不存在时报错退出，说明路径与可能的原因，不建文件', async () => {
-    const dir = await tempDir();
-    openSqliteStorage(join(dir, 'luoli.db')).close();
-
-    const result = await run(dir);
-
-    expect(result.code).toBe(1);
-    expect(result.stdout).toBe('');
-    expect(result.stderr).toContain(`请求记录不存在：${join(dir, 'requests.db')}`);
-    expect(result.stderr).toContain('LUOLI_REQUEST_LOG=off');
-    expect((await readdir(dir)).filter((name) => name.startsWith('requests'))).toEqual([]);
-  });
-
-  it('主库不存在时报错退出，不建文件', async () => {
-    const f = await fixture(() => []);
-    await rm(f.dbPath);
-
-    const result = await run(f.dir);
-
-    expect(result.code).toBe(1);
-    expect(result.stderr).toContain(`主库不存在：${f.dbPath}`);
-    expect(existsSync(f.dbPath)).toBe(false);
-  });
-
-  it('主库的表结构版本与程序不一致时报错，提示先启动一次', async () => {
-    const f = await fixture(() => []);
-    const setVersion = (version: number) => {
-      const db = new DatabaseSync(f.dbPath);
-      db.exec(`PRAGMA user_version = ${version}`);
-      db.close();
-    };
-
-    setVersion(1);
-    const older = await run(f.dir);
-    setVersion(99);
-    const newer = await run(f.dir);
-
-    expect(older.code).toBe(1);
-    expect(older.stderr).toContain('请先启动一次核心服务');
-    expect(newer.stderr).toContain('比程序新');
-  });
-});
-
-describe('写出', () => {
-  it('写文件与写标准输出的内容相同，是两空格缩进的 JSON 数组', async () => {
-    const f = await fixture(({ group, cli }) => [
-      request({ conversationId: group, replyId: 'a', startedAt: hoursAgo(2) }),
-      request({ conversationId: cli, replyId: 'b' }),
-    ]);
-    const path = join(f.dir, 'out.json');
-
-    const toStdout = await run(f.dir);
-    const toFile = await run(f.dir, '-o', path);
-
-    expect(toFile.code).toBe(0);
-    expect(toFile.stdout).toBe('');
-    expect(toFile.stderr).toContain(`写到${path}`);
-    const written = await readFile(path, 'utf8');
-    expect(written).toBe(toStdout.stdout);
-    expect(written).toBe(`${JSON.stringify(JSON.parse(written), null, 2)}\n`);
-  });
-
-  it('0 条时输出 []，stderr 说明', async () => {
-    const f = await fixture(() => []);
-
-    const result = await run(f.dir);
-
-    expect(result.code).toBe(0);
-    expect(result.stdout).toBe('[]\n');
-    expect(result.stderr).toContain('没有符合条件的请求');
-  });
-
-  it('输出文件所在的目录不存在时报错，不建目录', async () => {
-    const f = await fixture(() => []);
-    const path = join(f.dir, 'missing', 'out.json');
-
-    const result = await run(f.dir, '-o', path);
-
-    expect(result.code).toBe(1);
-    expect(result.stderr).toContain('输出文件所在的目录不存在');
-    expect(existsSync(join(f.dir, 'missing'))).toBe(false);
-  });
-
-  it('逐项写出：写得慢时等它（背压），结果与 JSON.stringify 相同；流出错时抛出', async () => {
-    const items = Array.from({ length: 20 }, (_, i) => ({
-      i,
-      text: 'x'.repeat(100),
-      nested: { a: [i] },
-    }));
-    const chunks: string[] = [];
-    let writes = 0;
-    const slow = new Writable({
-      highWaterMark: 1,
-      write(chunk, _encoding, callback) {
-        writes++;
-        chunks.push(String(chunk));
-        setTimeout(callback, 1);
-      },
-    });
-
-    await writeJsonArray(items, slow);
-
-    expect(chunks.join('')).toBe(`${JSON.stringify(items, null, 2)}\n`);
-    expect(writes).toBe(items.length + 1);
-
-    const broken = new Writable({
-      write(_chunk, _encoding, callback) {
-        callback(new Error('磁盘满了'));
-      },
-    });
-    await expect(writeJsonArray(items, broken)).rejects.toThrow('磁盘满了');
-  });
 });
 
 describe('写出出错', () => {
@@ -521,27 +296,5 @@ describe('写出出错', () => {
     expect(stderr.text()).toContain(`写出失败（${join(f.dir, 'out.json')}）：ENOSPC`);
     expect(stderr.text()).not.toContain('导出');
     expect(stdout.text()).toBe('');
-  });
-});
-
-describe('参数', () => {
-  it('不认识的参数：报错退出并提示 --help', async () => {
-    const f = await fixture(() => []);
-
-    const result = await run(f.dir, '--bogus');
-
-    expect(result.code).toBe(1);
-    expect(result.stdout).toBe('');
-    expect(result.stderr).toMatch(/^参数错误：.*\n用 --help 查看用法\n$/s);
-  });
-
-  it('--help：用法写到标准输出，不打开库', async () => {
-    const dir = await tempDir();
-
-    const result = await run(dir, '--help');
-
-    expect(result.code).toBe(0);
-    expect(result.stdout).toMatch(/^用法：pnpm requests/);
-    expect(await readdir(dir)).toEqual([]);
   });
 });

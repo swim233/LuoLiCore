@@ -334,7 +334,6 @@ export async function modelService({
   routes,
   requestLog = false,
   tools = [],
-  connectionTimeoutMs,
   keyA = 'sk-key-a-0123456789',
   endpoint,
   memoryTools = false,
@@ -351,7 +350,6 @@ export async function modelService({
   routes: Record<string, Route>;
   requestLog?: boolean | string;
   tools?: ToolDefinition[];
-  connectionTimeoutMs?: number;
   keyA?: string;
   /** 模型对象、测试连接用的 fetch：默认是按 routes 回的假服务；真的本地 HTTP 服务（httpEndpoint）给全局的 fetch */
   endpoint?: typeof globalThis.fetch;
@@ -399,7 +397,6 @@ export async function modelService({
       current: parsed.settings,
       endpoint: endpoint ?? endpoints.fetch,
       ...(requestLog ? { requestLog: { path: requestsPath } } : {}),
-      connectionTimeoutMs,
     },
   });
   const events = await panel(service.request);

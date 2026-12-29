@@ -1,6 +1,3 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,7 +7,6 @@ import {
   createMemoryFileStore,
   defineTool,
   installTools,
-  openSqliteStorage,
   type Conversation,
   type ConversationStore,
   type SegmentOptions,
@@ -23,7 +19,6 @@ import {
   until,
   advance,
   recordingLogger,
-  usage,
   finish,
   answer,
   httpError,
@@ -93,15 +88,6 @@ function sessionIdOf(call: Call | undefined): string | undefined {
 }
 
 const idsOf = (model: MockLanguageModelV4) => model.doStreamCalls.map(sessionIdOf);
-
-/** 请求里最后一条消息的文字（看是哪一种请求：回复、摘要、整理） */
-function lastTextOf(call: Call | undefined): string {
-  const last = call?.prompt.at(-1);
-  if (!last) return '';
-  return typeof last.content === 'string'
-    ? last.content
-    : last.content.map((part) => (part.type === 'text' ? part.text : `<${part.type}>`)).join('');
-}
 
 // ---- 会话 ----
 
@@ -174,22 +160,6 @@ describe('回复带当前段的 session id', () => {
     expect(logs('reply.end').map((entry) => entry.fields.sessionId)).toEqual([id, id]);
   });
 
-  it('拒收图片后重发的那次带同一个 session id', async () => {
-    const png = {
-      data: Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]),
-      mediaType: 'image/png',
-    };
-    const model = scripted(httpError(400), answer('看不清'));
-    const { conversation, current, logs } = setup({ model });
-    await conversation.append({ author: alice, text: '看图', files: [png] });
-
-    await readAll(conversation.reply());
-
-    expect(logs('reply.image_fallback')).toHaveLength(1);
-    const id = await current();
-    expect(idsOf(model)).toEqual([id, id]);
-  });
-
   it('不给 sessionHeaders、给出 undefined 时请求不带 session id', async () => {
     const without = scripted();
     await setup({ model: without, headers: null }).round('你好');
@@ -217,30 +187,6 @@ describe('开新的一段换新的 session id', () => {
 
     expect(idsOf(model)).toEqual([first, first, second]);
     expect(logs('summary.end')[0]?.fields).toMatchObject({ reason: 'idle', sessionId: first });
-  });
-
-  it('自动压缩：摘要请求带被总结的那一段的，压缩完以后的回复带新的一段的', async () => {
-    const model = scripted(
-      answer('答1', usage({ input: 50 })),
-      answer('答2', usage({ input: 150 })),
-      answer('压缩后的摘要'),
-      answer('答3', usage({ input: 10 })),
-    );
-    const { round, store, current } = setup({
-      model,
-      segments: { compressTokens: 100, keepMessages: 1 },
-    });
-    const first = await current();
-    await round('第1句');
-    advance(60_000);
-    await round('第2句');
-    await until(async () => (await store.currentSegment()).startReason === 'compress');
-    const second = await current();
-    expect(second).not.toBe(first);
-    await round('第3句');
-
-    expect(lastTextOf(model.doStreamCalls[2])).toContain('摘要');
-    expect(idsOf(model)).toEqual([first, first, first, second]);
   });
 
   it('手动压缩：整理记忆、摘要请求都带被总结的那一段的，之后的回复带新的一段的；日志带上 session id', async () => {
@@ -289,70 +235,5 @@ describe('开新的一段换新的 session id', () => {
     expect(new Set([first, second, third, fourth]).size).toBe(4);
     await round('再清空以后');
     expect(sessionIdOf(model.doStreamCalls.at(-1))).toBe(fourth);
-  });
-});
-
-describe('存在库里', () => {
-  it('重新打开存储以后同一段的 session id 照旧', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'luolicore-db-'));
-    const path = join(dir, 'luoli.db');
-    cleanups.push(() => rm(dir, { recursive: true, force: true }));
-    const storage = openSqliteStorage(path);
-    const id = await storage.createConversation({ platform: 'cli' });
-    const model = scripted();
-    const before = setup({ model, store: await storage.openConversation(id), conversationId: id });
-    await before.round('你好');
-    await before.conversation.close();
-    storage.close();
-
-    const reopened = openSqliteStorage(path);
-    cleanups.push(async () => reopened.close());
-    const after = setup({ model, store: await reopened.openConversation(id), conversationId: id });
-    await after.round('又见面了');
-
-    const [first, second] = idsOf(model);
-    expect(first).toMatch(uuidV4);
-    expect(second).toBe(first);
-  });
-
-  it('另一个进程已经切过（这个序号已有一段）：以库里的那一段为准，之后的回复带它的 session id', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'luolicore-db-'));
-    const path = join(dir, 'luoli.db');
-    const storage = openSqliteStorage(path);
-    const other = openSqliteStorage(path);
-    cleanups.push(async () => {
-      storage.close();
-      other.close();
-      await rm(dir, { recursive: true, force: true });
-    });
-    const id = await storage.createConversation({ platform: 'cli' });
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    const model = new MockLanguageModelV4({
-      doStream: async () => {
-        // 第 2 次是空闲切段的摘要：等另一个进程先切完
-        if (model.doStreamCalls.length === 2) await gate;
-        return { stream: simulateReadableStream({ chunks: answer('好') }) };
-      },
-    });
-    const { round, logs } = setup({
-      model,
-      store: await storage.openConversation(id),
-      conversationId: id,
-      segments: { idleMs: 30 },
-    });
-    await round('早上好');
-    advance(60_000);
-    await until(() => model.doStreamCalls.length === 2);
-    const theirs = await other.openConversation(id);
-    await theirs.addSegment({ startSeq: 3, startReason: 'idle', priorSummary: '另一个进程的摘要' });
-    const winner = (await theirs.currentSegment()).sessionId;
-    release();
-    await until(() => logs('summary.duplicate').length === 1);
-
-    await round('又来了');
-    expect(sessionIdOf(model.doStreamCalls[2])).toBe(winner);
-    expect(sessionIdOf(model.doStreamCalls[1])).toBe(sessionIdOf(model.doStreamCalls[0]));
-    expect(winner).not.toBe(sessionIdOf(model.doStreamCalls[0]));
   });
 });

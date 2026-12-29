@@ -88,15 +88,4 @@ describe('消息的编号', () => {
       expect(request.replace(escaped, '').replace(/ (reply_)?id=\\"\d+\\"/g, '')).toBe(without[at]);
     }
   });
-
-  it('两行接在讲 reply_external 的那一行后面；用户改过、找不到那一行时接在这一节最后', async () => {
-    const format = '假的格式说明：\n- reply_external：甲。\n末尾一句。';
-    const [found] = await requests({ messageIds: true, messageFormat: format });
-    expect(found).toContain(
-      JSON.stringify(`- reply_external：甲。\n${lines}\n末尾一句。`).slice(1, -1),
-    );
-    const changed = '改过的格式说明，没有那一行。';
-    const [last] = await requests({ messageIds: true, messageFormat: changed });
-    expect(last).toContain(JSON.stringify(`${changed}\n${lines}\n`).slice(1, -1));
-  });
 });

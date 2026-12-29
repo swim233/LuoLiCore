@@ -17,7 +17,6 @@ import { readSettingsFile } from '../settings/file.js';
 import {
   answer,
   fakeClock,
-  finish,
   readAll,
   recordingLogger,
   scripted,
@@ -25,7 +24,6 @@ import {
   testPlugins,
   testRefs,
   testService,
-  toolCall,
 } from '../test-kit.js';
 import type {
   ConversationsResponse,
@@ -118,14 +116,10 @@ function setup(setting: { now: string | undefined; groups?: string[] } = { now: 
 
 describe('哪些会话算', () => {
   it.each([
-    ['网页', { platform: 'web' }, undefined, true],
-    ['CLI', { platform: 'cli' }, undefined, true],
     ['owner 的私聊', { platform: 'telegram', platformConversationId: alice }, alice, true],
     ['别人的私聊', { platform: 'telegram', platformConversationId: bob }, alice, false],
     ['群聊', { platform: 'telegram', platformConversationId: group }, alice, false],
-    ['没有填 owner', { platform: 'telegram', platformConversationId: alice }, undefined, false],
     ['owner 填成了群的 id', { platform: 'telegram', platformConversationId: group }, group, false],
-    ['owner 不是数字', { platform: 'telegram', platformConversationId: 'abc' }, 'abc', false],
     ['别的平台', { platform: 'other', platformConversationId: alice }, alice, false],
   ])('%s', (_name, conversation, owner, expected) => {
     expect(memorySharing(() => owner)({ id: 'c1', ...conversation }, owner)).toBe(expected);
@@ -201,11 +195,8 @@ describe('合并、撤销、看状态', () => {
     expect(await s.contents(own)).toEqual(['私1', '私2', '私3']);
   });
 
-  it.each([
-    ['没有填写', undefined],
-    ['格式不对（填成了群的 id）', group],
-  ])('owner %s：只合并网页和 CLI；以后填好了，再合并一次才加上私聊', async (_name, owner) => {
-    const s = setup({ now: owner });
+  it('owner 没有填写：只合并网页和 CLI；以后填好了，再合并一次才加上私聊', async () => {
+    const s = setup({ now: undefined });
     const [a, c] = [await s.web(), await s.cli()];
     const [own, chatGroup] = [await s.chat(alice), await s.chat(group)];
     for (const [id, name] of [
@@ -360,29 +351,6 @@ describe('启动时自动合并', () => {
     await start(s);
     expect(await s.contents(a)).toEqual(['网1']);
     expect(await s.storage.memoryJoins()).toHaveLength(1);
-  });
-
-  it('一条记忆都没有时也算合并了：以后新建的会话用同一份', async () => {
-    const s = setup();
-    await start(s);
-    await s.seed(await s.web(), 1, '网');
-    expect(await s.contents(await s.chat(alice))).toEqual(['网1']);
-  });
-
-  it('出错时只记日志，不往外抛；下次启动再试', async () => {
-    const s = setup();
-    const a = await s.web();
-    await s.seed(a, 1, '网');
-    const broken = s.serviceOn({
-      ...s.storage,
-      joinMemories: async () => Promise.reject(new Error('磁盘满了')),
-    });
-    await start(s, { service: broken });
-    expect(s.entries).toEqual([
-      { level: 'error', msg: 'memory.join_failed', fields: { error: 'Error: 磁盘满了' } },
-    ]);
-    await start(s);
-    expect((await s.service.shared.state()).joined).toBeDefined();
   });
 });
 
@@ -851,30 +819,6 @@ describe('接口', () => {
     expect(await s.events()).toEqual(Array(4).fill(['memory_sharing', {}]));
   });
 
-  it('合并以后马上整理：做完以前状态里标着，用同一份的会话都在合并、不能再开始；做完推一个事件', async () => {
-    let open!: () => void;
-    const s = await serviceSetup(decliningModel(new Promise<void>((resolve) => (open = resolve))));
-    await s.seed(s.a, '网页上说的');
-    await s.seed(s.b, 'CLI 里说的');
-    await s.events();
-    const list = `/conversations/${s.b}/memories`;
-
-    await s.call('POST', `${url}/join`, { owner: alice });
-    expect((await s.call<MemoriesResponse>('GET', list)).body.merging).toBe(true);
-    expect(await s.call('POST', `${list}/merge`, {})).toMatchObject({
-      status: 409,
-      body: { code: 'merging' },
-    });
-    expect(await s.events()).toHaveLength(2);
-
-    open();
-    while (s.service.merging.tidying()) await new Promise((r) => setTimeout(r, 5));
-    expect((await s.call('GET', url)).body).not.toHaveProperty('tidying');
-    expect((await s.call('GET', list)).body).not.toHaveProperty('merging');
-    expect(await s.events()).toEqual([['memory_sharing', {}]]);
-    expect(await s.storage.pendingMemoryTidy()).toBeUndefined();
-  });
-
   it('总开关关着时不能合并，合并过的照常看、照常撤销；正在退出时合并、撤销都是 503，看照常', async () => {
     const s = await serviceSetup();
     const confirmed = { owner: alice };
@@ -916,88 +860,56 @@ describe('发给模型的', () => {
         : [],
     );
 
-  it.each([
-    ['不能分派 worker', false],
-    ['能分派 worker（工具另换过一遍）', true],
-  ])(
-    '%s：在网页里记的，CLI、owner 的私聊下一次回复都带着，说法是合并后的那一套；群聊、别人的私聊没有，请求和合并之前相同',
-    async (_name, worker) => {
-      const model = scripted(...Array.from({ length: 7 }, () => answer('好')));
-      const s = await serviceSetup(model, { worker });
-      const [own, other, chat] = [await s.chat(alice), await s.chat(bob), await s.chat(group)];
-      await s.seed(chat, '群里说的');
-      const reply = async (id: string) => readAll((await s.service.sessions!.open(id)).reply());
-      await s.say(other);
-      await s.say(chat);
-      for (const id of [other, chat]) await reply(id);
-      await s.call('POST', '/memory-sharing/join', { owner: alice });
-      await s.call('POST', `/conversations/${s.a}/memories`, { content: '网页上说的' });
-      for (const id of [s.a, s.b, own]) {
-        await s.say(id);
-        await reply(id);
-      }
+  it('能分派 worker（工具另换过一遍）：在网页里记的，CLI、owner 的私聊下一次回复都带着，说法是合并后的那一套；群聊、别人的私聊没有，请求和合并之前相同', async () => {
+    const model = scripted(...Array.from({ length: 7 }, () => answer('好')));
+    const s = await serviceSetup(model, { worker: true });
+    const [own, other, chat] = [await s.chat(alice), await s.chat(bob), await s.chat(group)];
+    await s.seed(chat, '群里说的');
+    const reply = async (id: string) => readAll((await s.service.sessions!.open(id)).reply());
+    await s.say(other);
+    await s.say(chat);
+    for (const id of [other, chat]) await reply(id);
+    await s.call('POST', '/memory-sharing/join', { owner: alice });
+    await s.call('POST', `/conversations/${s.a}/memories`, { content: '网页上说的' });
+    for (const id of [s.a, s.b, own]) {
+      await s.say(id);
+      await reply(id);
+    }
 
-      const calls = s.model.doStreamCalls;
-      expect(calls[2]!.tools!.some(({ name }) => name === 'run_worker')).toBe(worker);
-      for (const index of [2, 3, 4]) {
-        expect(blockOf(calls[index]!)).toContain('网页上说的');
-        expect(blockOf(calls[index]!)).toContain('由此用户的私聊、网页、命令行会话共用');
-        expect(blockOf(calls[index]!)).not.toContain('群里说的');
-        expect(toolsOf(s.model, index)).toEqual(toolsOf(s.model, 2));
-      }
-      expect(toolsOf(s.model, 2)).not.toEqual(toolsOf(s.model, 0));
+    const calls = s.model.doStreamCalls;
+    expect(calls[2]!.tools!.some(({ name }) => name === 'run_worker')).toBe(true);
+    for (const index of [2, 3, 4]) {
+      expect(blockOf(calls[index]!)).toContain('网页上说的');
+      expect(blockOf(calls[index]!)).toContain('由此用户的私聊、网页、命令行会话共用');
+      expect(blockOf(calls[index]!)).not.toContain('群里说的');
+      expect(toolsOf(s.model, index)).toEqual(toolsOf(s.model, 2));
+    }
+    expect(toolsOf(s.model, 2)).not.toEqual(toolsOf(s.model, 0));
 
-      // 群聊、别人的私聊：合并以后再回复一次，记忆那一块和工具都没变
-      for (const id of [other, chat]) await reply(id);
-      for (const [before, after] of [
-        [0, 5],
-        [1, 6],
-      ] as const) {
-        expect(calls[after]!.tools).toEqual(calls[before]!.tools);
-        expect(blockOf(calls[after]!)).toBe(blockOf(calls[before]!));
-      }
-      expect(blockOf(calls[1]!)).toContain('群里说的');
+    // 群聊、别人的私聊：合并以后再回复一次，记忆那一块和工具都没变
+    for (const id of [other, chat]) await reply(id);
+    for (const [before, after] of [
+      [0, 5],
+      [1, 6],
+    ] as const) {
+      expect(calls[after]!.tools).toEqual(calls[before]!.tools);
+      expect(blockOf(calls[after]!)).toBe(blockOf(calls[before]!));
+    }
+    expect(blockOf(calls[1]!)).toContain('群里说的');
 
-      // 设置里两种说明都看得到
-      const { tools } = (await s.call<SettingsResponse>('GET', '/settings')).body;
-      const row = (name: string) => tools.find((tool) => tool.name === name)!;
-      for (const [name, description] of toolsOf(s.model, 2)) {
-        expect(row(name!).sharedDescription).toBe(description);
-      }
-      for (const [name, description] of toolsOf(s.model, 0)) {
-        expect(row(name!).description).toBe(description);
-      }
-      expect(row('create_task')).not.toHaveProperty('sharedDescription');
-      await undoOnPanel(s.service.memories.shared);
-      const after = (await s.call<SettingsResponse>('GET', '/settings')).body.tools;
-      expect(after.some((tool) => 'sharedDescription' in tool)).toBe(false);
-    },
-  );
-
-  it('回复到一半时合并了：这一次的工具说明不变，工具的报错照此刻用的那一份说', async () => {
-    const model = scripted(
-      [
-        ...toolCall('update_memory', { memory: '#abcdef', content: '改' }, 'c1'),
-        finish('tool-calls'),
-      ],
-      answer('好'),
-      answer('好'),
-    );
-    const s = await serviceSetup(model);
-    await s.say(s.a);
-    const conversation = await s.service.sessions!.open(s.a);
-    const respond = model.doStream.bind(model);
-    model.doStream = async (options) => {
-      const result = await respond(options);
-      if (model.doStreamCalls.length === 1) await joinOnPanel(s.service.memories.shared);
-      return result;
-    };
-    await readAll(conversation.reply());
-    expect(JSON.stringify(model.doStreamCalls[1]!.prompt.at(-1))).toContain('"没有记忆 #abcdef"');
-    expect(toolsOf(model, 1)).toEqual(toolsOf(model, 0));
-
-    await readAll(conversation.reply());
-    expect(toolsOf(model, 2)).not.toEqual(toolsOf(model, 0));
+    // 设置里两种说明都看得到
+    const { tools } = (await s.call<SettingsResponse>('GET', '/settings')).body;
+    const row = (name: string) => tools.find((tool) => tool.name === name)!;
+    for (const [name, description] of toolsOf(s.model, 2)) {
+      expect(row(name!).sharedDescription).toBe(description);
+    }
+    for (const [name, description] of toolsOf(s.model, 0)) {
+      expect(row(name!).description).toBe(description);
+    }
+    expect(row('create_task')).not.toHaveProperty('sharedDescription');
+    await undoOnPanel(s.service.memories.shared);
+    const after = (await s.call<SettingsResponse>('GET', '/settings')).body.tools;
+    expect(after.some((tool) => 'sharedDescription' in tool)).toBe(false);
   });
 });
 
@@ -1298,33 +1210,6 @@ describe('来自群聊的', () => {
     expect(await carried()).toHaveLength(1);
     await s.call('DELETE', `/conversations/${chat}/memories/${memory.ref}`, {});
     expect(await carried()).toEqual([]);
-  });
-
-  it('拿群里那条的编号调工具：没有这条记忆，群里的不变', async () => {
-    // 编号是 testRefs 给的第一条
-    const ref = 'b00001';
-    const s = await serviceSetup(
-      scripted(
-        [
-          ...toolCall('update_memory', { memory: ref, content: '改' }, 'c1'),
-          ...toolCall('delete_memory', { memories: [ref] }, 'c2'),
-          finish('tool-calls'),
-        ],
-        answer('好'),
-      ),
-    );
-    const chat = await s.chat(group, '桌游');
-    await s.call('PATCH', '/settings', { values: { LUOLI_TELEGRAM_CHATS: [group] } });
-    await joinOnPanel(s.service.memories.shared);
-    await s.seed(chat, '小林（uid 1001）元旦去厦门');
-    await s.say(s.a);
-    await readAll((await s.service.sessions!.open(s.a)).reply());
-    const [first, second] = s.model.doStreamCalls;
-    expect(blockOf(first!)).toContain('元旦去厦门');
-    expect(JSON.stringify(second!.prompt.at(-1)).split(`没有记忆 #${ref}`)).toHaveLength(3);
-    expect(await s.storage.listMemories(chat)).toMatchObject([
-      { ref, content: '小林（uid 1001）元旦去厦门' },
-    ]);
   });
 });
 

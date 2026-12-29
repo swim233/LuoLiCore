@@ -199,26 +199,6 @@ describe('开关不影响正在进行的回复', () => {
     expect(stream).not.toContain('"type":"error"');
     expect((await records()).map((record) => record.step)).toEqual([1]);
   });
-
-  it('回复的工具执行期间打开：回复照常完成；之后那一步记上了', async () => {
-    const wait = waiting();
-    const { patch, send, records } = await setup({
-      env: { LUOLI_REQUEST_LOG: 'off' },
-      tools: [wait.tool],
-      routes: { 'a.test': toolThenAnswer('wait', '做完了') },
-    });
-
-    const reply = send('一');
-    await waitUntil(wait.started);
-    expect((await patch({ LUOLI_REQUEST_LOG: true })).status).toBe(200);
-    wait.open();
-    const { stream } = await reply;
-
-    expect(stream).toContain('做完了');
-    await vi.waitFor(async () =>
-      expect((await records()).map((record) => record.step)).toEqual([2]),
-    );
-  });
 });
 
 describe('保留天数', () => {

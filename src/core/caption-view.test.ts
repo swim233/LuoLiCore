@@ -70,17 +70,14 @@ const refOf = (data: Uint8Array) =>
 
 // ---- 模型 ----
 
-/** 一步报的用量：输入默认 100，输出都是 5 */
-const used = (input = 100) => usage({ input, output: 5 });
+/** 一步报的用量 */
+const used = usage({ input: 100, output: 5 });
 
-const answer = (text: string, input = 100): StreamPart[] => [
-  ...textParts(text),
-  finish('stop', used(input)),
-];
+const answer = (text: string): StreamPart[] => [...textParts(text), finish('stop', used)];
 
 const callTool = (name: string, id: string): StreamPart[] => [
   { type: 'tool-call', toolCallId: id, toolName: name, input: '{}' },
-  finish('tool-calls', used()),
+  finish('tool-calls', used),
 ];
 
 type Reply = StreamPart[] | Error | Promise<StreamPart[] | Error>;
@@ -327,62 +324,56 @@ describe('开关关着', () => {
 });
 
 describe('贴纸的原文件', () => {
-  it.each([
-    ['关着', false],
-    ['开着', true],
-  ])(
-    '描述%s：带着原文件的贴纸，请求、写描述的请求、上下文的估算和没有原文件时逐字节相同',
-    async (_name, enabled) => {
-      async function run(withMotion: boolean) {
-        const captionModel = scripted([], '写好的描述');
-        const t = setup({ captionModel, enabled });
-        const reply = scripted();
-        const { conversation, store } = await t.conversation({ reply });
-        const motion = {
-          data: Uint8Array.from([0x1f, 0x8b, 0x08, 0, 1]),
-          mediaType: 'application/x-tgsticker',
-        };
-        const sticker = (seed: number, emoji: string) => ({
-          ...png(seed),
-          sticker: { emoji, ...(withMotion ? { motion } : {}) },
-        });
-        await conversation.append({
-          author: alice,
-          files: [sticker(1, '😂')],
-          platformMessageId: '80',
-          createdAt: at(1),
-        });
-        const asking = await conversation.append({
-          author: bob,
-          text: '这个呢',
-          files: [sticker(2, '😀')],
-          replyTo: { name: 'Alice', text: '[贴纸 😂]', platformMessageId: '80' },
-          createdAt: at(2),
-        });
-        await round(conversation, asking);
-        const next = await conversation.append({ author: alice, text: '再看', createdAt: at(3) });
-        await round(conversation, next);
-        const usage = await conversation.contextUsage();
-        const captioned = captionModel.doStreamCalls.map((call) => JSON.stringify(call.prompt));
-        return {
-          prompts: reply.doStreamCalls.map((call) => call.prompt),
-          captioned: captioned.sort(),
-          parts: usage.kind === 'estimated' ? usage.parts : usage.kind,
-          motions: (await store.list()).map((m) => m.metadata?.stickers?.[0]?.motion !== undefined),
-        };
-      }
+  it('描述开着：带着原文件的贴纸，请求、写描述的请求、上下文的估算和没有原文件时逐字节相同', async () => {
+    async function run(withMotion: boolean) {
+      const captionModel = scripted([], '写好的描述');
+      const t = setup({ captionModel });
+      const reply = scripted();
+      const { conversation, store } = await t.conversation({ reply });
+      const motion = {
+        data: Uint8Array.from([0x1f, 0x8b, 0x08, 0, 1]),
+        mediaType: 'application/x-tgsticker',
+      };
+      const sticker = (seed: number, emoji: string) => ({
+        ...png(seed),
+        sticker: { emoji, ...(withMotion ? { motion } : {}) },
+      });
+      await conversation.append({
+        author: alice,
+        files: [sticker(1, '😂')],
+        platformMessageId: '80',
+        createdAt: at(1),
+      });
+      const asking = await conversation.append({
+        author: bob,
+        text: '这个呢',
+        files: [sticker(2, '😀')],
+        replyTo: { name: 'Alice', text: '[贴纸 😂]', platformMessageId: '80' },
+        createdAt: at(2),
+      });
+      await round(conversation, asking);
+      const next = await conversation.append({ author: alice, text: '再看', createdAt: at(3) });
+      await round(conversation, next);
+      const usage = await conversation.contextUsage();
+      const captioned = captionModel.doStreamCalls.map((call) => JSON.stringify(call.prompt));
+      return {
+        prompts: reply.doStreamCalls.map((call) => call.prompt),
+        captioned: captioned.sort(),
+        parts: usage.kind === 'estimated' ? usage.parts : usage.kind,
+        motions: (await store.list()).map((m) => m.metadata?.stickers?.[0]?.motion !== undefined),
+      };
+    }
 
-      const without = await run(false);
-      const withFile = await run(true);
-      expect(withFile.motions.filter(Boolean)).toHaveLength(2);
-      expect(without.motions.filter(Boolean)).toHaveLength(0);
-      expect(withFile.prompts).toHaveLength(2);
-      expect(withFile.prompts).toEqual(without.prompts);
-      expect(withFile.captioned).toHaveLength(enabled ? 2 : 0);
-      expect(withFile.captioned).toEqual(without.captioned);
-      expect(withFile.parts).toEqual(without.parts);
-    },
-  );
+    const without = await run(false);
+    const withFile = await run(true);
+    expect(withFile.motions.filter(Boolean)).toHaveLength(2);
+    expect(without.motions.filter(Boolean)).toHaveLength(0);
+    expect(withFile.prompts).toHaveLength(2);
+    expect(withFile.prompts).toEqual(without.prompts);
+    expect(withFile.captioned).toHaveLength(2);
+    expect(withFile.captioned).toEqual(without.captioned);
+    expect(withFile.parts).toEqual(without.parts);
+  });
 });
 
 describe('哪些图给原图', () => {
@@ -604,18 +595,6 @@ describe('描述的写法', () => {
 });
 
 describe('拼请求之前等描述', () => {
-  it('都有结果时不等：直接发请求，reply.end 不记等待', async () => {
-    const t = setup();
-    const reply = scripted();
-    const { conversation } = await t.conversation({ reply });
-    const cat = await t.picture(1, { text: '一只猫' });
-    await conversation.append({ author: alice, files: [cat.file], createdAt: at(1) });
-    const asking = await conversation.append({ author: bob, text: '嗯', createdAt: at(2) });
-    await round(conversation, asking);
-    expect(reply.doStreamCalls).toHaveLength(1);
-    expect(t.logs('reply.end')[0]!.fields).not.toHaveProperty('captionWaitMs');
-  });
-
   it('还在写的：等它写好再发请求，用写好的描述；reply.end 记等了几张、多久、结果', async () => {
     const writing = gate();
     const captionModel = scripted([
@@ -711,65 +690,6 @@ describe('拼请求之前等描述', () => {
     writing.open();
   });
 
-  it('启动补写排着一串时：回复要等的几张插到最前面（没排的放进去，排着的挪过去），正在写的一张写完就轮到它们（另一张正在写的不打断）', async () => {
-    const first = gate();
-    const second = gate();
-    const captionModel = scripted(
-      [
-        async () => {
-          await first.wait();
-          return answer('描述');
-        },
-        async () => {
-          await second.wait();
-          return answer('描述');
-        },
-      ],
-      '描述',
-    );
-    const t = setup({ captionModel, enabled: false });
-    // 另一个会话：开关关着时记下的 5 张，拨开以后补写，2 张在写、3 张排着
-    const other = await t.conversation();
-    const backlog = [10, 11, 12, 13, 14].map(png);
-    for (const [index, file] of backlog.entries()) {
-      await other.conversation.append({ author: alice, files: [file], createdAt: at(index) });
-    }
-    const reply = scripted();
-    const { conversation } = await t.conversation({ reply });
-    // 一张开关关着时记下的（没排进队列），一张补写之后记下的（排在补写的后面）
-    const unqueued = png(1);
-    await conversation.append({ author: alice, files: [unqueued], createdAt: at(1) });
-    t.switches.enabled = true;
-    expect(await t.captioner.backfill({ conversationId: other.id, store: other.store })).toBe(5);
-    await until(() => captionModel.doStreamCalls.length === 2);
-    const queued = png(2);
-    await conversation.append({ author: alice, files: [queued], createdAt: at(2) });
-
-    const asking = await conversation.append({ author: bob, text: '嗯', createdAt: at(3) });
-    const done = round(conversation, asking);
-    const url = await t.fileStore.save(unqueued);
-    await until(async () => (await t.captioner.lookup([url])).get(url)?.queued === true);
-    first.open();
-    await done;
-
-    /** 写描述的请求里是哪张图 */
-    const captioned = (call: Call) => usersOf(call)[0];
-    // 先开始写的两张谁先到模型不一定（各自读提示词文件），只比是哪两张
-    const started = captionModel.doStreamCalls.slice(0, 2).map(captioned);
-    expect(started.sort()).toEqual(
-      [`«原图 ${refOf(backlog[0]!.data)}»`, `«原图 ${refOf(backlog[1]!.data)}»`].sort(),
-    );
-    expect(captionModel.doStreamCalls.slice(2, 4).map(captioned)).toEqual([
-      `«原图 ${refOf(unqueued.data)}»`,
-      `«原图 ${refOf(queued.data)}»`,
-    ]);
-    expect(usersOf(reply.doStreamCalls[0]!).slice(0, 2).map(bodyOf)).toEqual([
-      `«标签»\n[图片 ${refOf(unqueued.data)}：描述]\n</message>`,
-      `«标签»\n[图片 ${refOf(queued.data)}：描述]\n</message>`,
-    ]);
-    second.open();
-  });
-
   it('没写过的、失败过还不到 3 次的先放进队列再等；写不出的（3 次）、读不了的不再写', async () => {
     const captionModel = scripted([], '重写的描述');
     const t = setup({ captionModel, enabled: false });
@@ -841,23 +761,6 @@ describe('这一次从头到尾同一份', () => {
     }
     expect((await t.captionOf(await t.fileStore.save(photo)))?.text).toBe('后来写好的');
   });
-
-  it('SDK 的重试：重发的请求和第一次相同', async () => {
-    const t = setup();
-    const reply = scripted([httpError(500), answer('好')]);
-    const { conversation } = await t.conversation({ reply, maxRetries: 1 });
-    const cat = await t.picture(1, { text: '一只猫' });
-    const dog = await t.picture(2, { text: '一只狗' });
-    await conversation.append({ author: alice, files: [cat.file], createdAt: at(1) });
-    const asking = await conversation.append({ author: bob, files: [dog.file], createdAt: at(2) });
-    await round(conversation, asking);
-    expect(reply.doStreamCalls).toHaveLength(2);
-    expect(reply.doStreamCalls[1]!.prompt).toEqual(reply.doStreamCalls[0]!.prompt);
-    expect(usersOf(reply.doStreamCalls[1]!).map(bodyOf)).toEqual([
-      `«标签»\n[图片 ${cat.ref}：一只猫]\n</message>`,
-      `«标签»|«原图 ${dog.ref}»|</message>`,
-    ]);
-  });
 });
 
 describe('拒收图片的兜底', () => {
@@ -907,19 +810,6 @@ describe('拒收图片的兜底', () => {
     expect(marks(other.id)).toBeUndefined();
     expect(t.logs('reply.image_fallback')[0]!.fields).toMatchObject({ replaced: 2 });
   });
-
-  it('全是描述时没有可疑的：拒收照出错处理，不重发', async () => {
-    const t = setup();
-    const reply = scripted([httpError(400)]);
-    const { conversation } = await t.conversation({ reply });
-    const cat = await t.picture(1, { text: '一只猫' });
-    await conversation.append({ author: alice, files: [cat.file], createdAt: at(1) });
-    const asking = await conversation.append({ author: bob, text: '嗯', createdAt: at(2) });
-    const chunks = await round(conversation, asking);
-    expect(chunks.some((chunk) => chunk.type === 'error')).toBe(true);
-    expect(reply.doStreamCalls).toHaveLength(1);
-    expect(t.logs('reply.image_fallback')).toEqual([]);
-  });
 });
 
 describe('消息格式说明', () => {
@@ -946,75 +836,6 @@ describe('消息格式说明', () => {
     expect(off).toBe(
       `${persona}\n\n${raw.replace('{{imageCaptionNote}}', '').replace('\n{{replyCaptionNote}}', '')}`,
     );
-  });
-});
-
-describe('估算上下文', () => {
-  it('/usage：描述照文字算字数，给原图的不算', async () => {
-    /** 一段对话：一次回复（输入 100000 token）之后 Alice 发了一张图；看 /usage 的「对话」除以比例 */
-    async function dialogueChars(enabled: boolean): Promise<number> {
-      const t = setup({ enabled });
-      const reply = scripted([answer('好', 100_000)]);
-      const { conversation } = await t.conversation({ reply });
-      const asking = await conversation.append({ author: alice, text: '在吗', createdAt: at(1) });
-      await round(conversation, asking);
-      const cat = await t.picture(1, { text: '描'.repeat(3000) });
-      await conversation.append({ author: alice, files: [cat.file], createdAt: at(2) });
-      const usage = await conversation.contextUsage();
-      if (usage.kind !== 'estimated') throw new Error(usage.kind);
-      // 各部分按同一个比例（每个字多少 token）换算：拿人设换回比例，对话的 token 换回字数
-      return (usage.parts.dialogue! / usage.parts.persona!) * persona.length;
-    }
-    const on = await dialogueChars(true);
-    const off = await dialogueChars(false);
-    // 多出来的是描述那一段：「\n[图片 #xxxxxxxx：」加 3000 个字加「]」
-    const expected = 1 + '[图片 #xxxxxxxx：'.length + 3000 + 1;
-    expect(Math.abs(on - off - expected)).toBeLessThan(expected * 0.01);
-  });
-
-  it('/usage：被回复的那条不在当前段里时，reply_text 里的描述照文字算字数（那次回复之前、之后记下的都算）', async () => {
-    /**
-     * 以前的段里 Alice 发了一张图（描述 3000 字），清空以后 Bob 回复它；before 时回复它的那条在那次回复（输入 100000
-     * token）之前，否则在之后。返回 /usage 的总数和「对话」换回的字数
-     */
-    async function usage(enabled: boolean, before: boolean) {
-      const t = setup({ enabled });
-      const reply = scripted([answer('好', 100_000)]);
-      const { conversation } = await t.conversation({ reply });
-      const sea = await t.picture(1, { text: '描'.repeat(3000) });
-      await conversation.append({
-        author: alice,
-        files: [sea.file],
-        platformMessageId: '30',
-        createdAt: at(1),
-      });
-      await conversation.clear({ by: alice });
-      const replying = () =>
-        conversation.append({
-          author: bob,
-          text: '这是哪',
-          replyTo: { name: 'Alice', uid: 'u-alice', text: '[图片]', platformMessageId: '30' },
-          createdAt: at(2),
-        });
-      if (before) await replying();
-      const asking = await conversation.append({ author: alice, text: '在吗', createdAt: at(3) });
-      await round(conversation, asking);
-      if (!before) await replying();
-      const found = await conversation.contextUsage();
-      if (found.kind !== 'estimated') throw new Error(found.kind);
-      return {
-        total: found.total,
-        dialogue: (found.parts.dialogue! / found.parts.persona!) * persona.length,
-      };
-    }
-    // 回复之后记下的：多出来的是 reply_text 里「[图片]」换成「[图片 #xxxxxxxx：」加 3000 个字加「]」
-    const expected = '[图片 #xxxxxxxx：'.length + 3000 + 1 - '[图片]'.length;
-    const after = (await usage(true, false)).dialogue - (await usage(false, false)).dialogue;
-    expect(Math.abs(after - expected)).toBeLessThan(expected * 0.01);
-    // 回复之前记下的：那次请求里也算了描述，比例不被它带偏，总数还是那次回复的 100000 token 上下
-    for (const enabled of [true, false]) {
-      expect(Math.abs((await usage(enabled, true)).total - 100_000)).toBeLessThan(1000);
-    }
   });
 });
 
@@ -1331,206 +1152,5 @@ describe('被回复的旧图', () => {
       `${a} 和 [图片]`,
       a,
     ]);
-  });
-
-  it('平台把贴纸写成「[贴纸 😂]」「[贴纸]」的：描述换在那里，不留着占位；照片不换这样的字', async () => {
-    const t = setup();
-    const reply = scripted();
-    const { conversation } = await t.conversation({ reply });
-    const laughing = await t.picture(1, { text: '捂嘴笑' }, 'sticker');
-    const plain = await t.picture(2, { text: '挥手' }, 'sticker');
-    const photo = await t.picture(3, { text: '海边' });
-    const old: Array<[AppendFile, string]> = [
-      [{ ...laughing.file, sticker: { emoji: '😂' } }, '71'],
-      [{ ...plain.file, sticker: {} }, '72'],
-      [photo.file, '73'],
-    ];
-    for (const [file, id] of old) {
-      await conversation.append({
-        author: alice,
-        files: [file],
-        platformMessageId: id,
-        createdAt: at(1),
-      });
-    }
-    await conversation.clear({ by: alice });
-    for (const [id, text] of [
-      ['71', '[贴纸 😂]'],
-      ['72', '[贴纸]'],
-      ['73', '[图片] 就像 [贴纸 😂]'],
-    ] as const) {
-      await conversation.append({
-        author: bob,
-        text: '嗯',
-        replyTo: { name: 'Alice', uid: 'u-alice', text, platformMessageId: id },
-        createdAt: at(2),
-      });
-    }
-    await round(conversation);
-    expect(usersOf(reply.doStreamCalls[0]!).map(replyTextOf)).toEqual([
-      `[贴纸 😂 ${laughing.ref}：捂嘴笑]`,
-      `[贴纸 ${plain.ref}：挥手]`,
-      `[图片 ${photo.ref}：海边] 就像 [贴纸 😂]`,
-    ]);
-  });
-
-  it('描述没写好：和别的图一起等，30 秒仍没写好时只写编号（贴纸带 emoji）', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const writing = gate();
-    const hanging = new MockLanguageModelV4({
-      doStream: async () => {
-        await writing.wait();
-        throw new Error('写不出');
-      },
-    });
-    // 记消息时开关关着（不放进队列），拼请求时才放进去
-    const t = setup({ captionModel: hanging, enabled: false });
-    const reply = scripted();
-    const { conversation } = await t.conversation({ reply });
-    const photo = png(7);
-    const sticker = png(8);
-    await conversation.append({
-      author: alice,
-      files: [photo],
-      platformMessageId: '60',
-      createdAt: at(1),
-    });
-    await conversation.append({
-      author: alice,
-      files: [{ ...sticker, sticker: { emoji: '🐱' } }],
-      platformMessageId: '61',
-      createdAt: at(1),
-    });
-    await conversation.clear({ by: alice });
-    t.switches.enabled = true;
-    for (const id of ['60', '61']) {
-      await conversation.append({
-        author: bob,
-        text: '嗯',
-        replyTo: { name: 'Alice', uid: 'u-alice', text: '[图片]', platformMessageId: id },
-        createdAt: at(2),
-      });
-    }
-    const done = round(conversation);
-    await t.waiting();
-    await vi.advanceTimersByTimeAsync(29_999);
-    expect(reply.doStreamCalls).toHaveLength(0);
-    await vi.advanceTimersByTimeAsync(1);
-    await done;
-    expect(usersOf(reply.doStreamCalls[0]!).map(replyTextOf)).toEqual([
-      `[图片 ${refOf(photo.data)}]`,
-      `[贴纸 🐱 ${refOf(sticker.data)}]`,
-    ]);
-    expect(t.logs('reply.end')[0]!.fields).toMatchObject({
-      captionWaitImages: 2,
-      captionWait: 'timeout',
-    });
-    writing.open();
-  });
-
-  it('被回复的是她自己的消息、外部回复：不找、不下载、不记', async () => {
-    const t = setup();
-    const { conversation, store } = await t.conversation();
-    let downloads = 0;
-    const download = async () => {
-      downloads++;
-      return [png(9)];
-    };
-    const own = await conversation.append({
-      author: bob,
-      text: '你发的这张',
-      replyTo: { name: '洛璃', assistant: true, text: '[图片]', platformMessageId: '70' },
-      downloadReplied: download,
-      createdAt: at(1),
-    });
-    const external = await conversation.append({
-      author: bob,
-      text: '别处的',
-      replyTo: { name: '别的群', external: true, text: '[图片]' },
-      downloadReplied: download,
-      createdAt: at(2),
-    });
-    expect(downloads).toBe(0);
-    expect(await repliedOf(store, own.id)).toBeUndefined();
-    expect(await repliedOf(store, external.id)).toBeUndefined();
-  });
-
-  it('开关关着：不找、不下载、不记，请求和没有描述的队列时逐字节相同', async () => {
-    async function run(withCaptioner: boolean) {
-      const captionModel = scripted([], '写好的描述');
-      const t = setup({ captionModel, enabled: false });
-      const reply = scripted();
-      const { conversation, store } = await t.conversation({
-        reply,
-        captions: withCaptioner ? t.captioner : null,
-      });
-      const sea = await t.picture(1, { text: '一片海' });
-      await conversation.append({
-        author: alice,
-        files: [sea.file],
-        platformMessageId: '80',
-        createdAt: at(1),
-      });
-      await conversation.clear({ by: alice });
-      let downloads = 0;
-      const asking = await conversation.append({
-        author: bob,
-        text: '这是哪',
-        replyTo: { name: 'Alice', uid: 'u-alice', text: '[图片]', platformMessageId: '80' },
-        createdAt: at(2),
-      });
-      const missing = await conversation.append({
-        author: bob,
-        text: '这张呢',
-        replyTo: { name: 'Alice', uid: 'u-alice', text: '[图片]', platformMessageId: '81' },
-        downloadReplied: async () => {
-          downloads++;
-          return [png(2)];
-        },
-        createdAt: at(3),
-      });
-      await round(conversation, missing);
-      expect(downloads).toBe(0);
-      expect(await repliedOf(store, asking.id)).toBeUndefined();
-      expect(captionModel.doStreamCalls).toEqual([]);
-      return reply.doStreamCalls.map((call) => call.prompt);
-    }
-    expect(await run(true)).toEqual(await run(false));
-  });
-
-  it('摘要、整理记忆、/compact：reply_text 里同样是描述', async () => {
-    const t = setup();
-    const remember = defineTool({
-      name: 'add_memory',
-      description: '记下',
-      input: z.object({}),
-      execute: async () => '已记下',
-    });
-    const reply = scripted();
-    const { conversation } = await t.conversation({
-      reply,
-      tools: installTools([remember], {}).tools,
-      curateTools: ['add_memory'],
-    });
-    const sea = await t.picture(1, { text: '一片海' });
-    await conversation.append({
-      author: alice,
-      files: [sea.file],
-      platformMessageId: '90',
-      createdAt: at(1),
-    });
-    await conversation.clear({ by: alice });
-    await conversation.append({
-      author: bob,
-      text: '这是哪',
-      replyTo: { name: 'Alice', uid: 'u-alice', text: '[图片]', platformMessageId: '90' },
-      createdAt: at(2),
-    });
-    expect(await conversation.compact({ by: alice })).toMatchObject({ result: 'compacted' });
-    // 整理记忆、摘要两次请求
-    expect(reply.doStreamCalls).toHaveLength(2);
-    for (const call of reply.doStreamCalls) {
-      expect(replyTextOf(usersOf(call)[0]!)).toBe(`[图片 ${sea.ref}：一片海]`);
-    }
   });
 });

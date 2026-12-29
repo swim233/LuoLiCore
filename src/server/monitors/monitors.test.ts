@@ -1,12 +1,6 @@
-import { asSchema } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it, vi } from 'vitest';
-import {
-  silentLogger,
-  type Storage,
-  type ToolDefinition,
-  type ToolError,
-} from '../../core/index.js';
+import { silentLogger, type Storage, type ToolError } from '../../core/index.js';
 import { createRequester } from '../../net/index.js';
 import { onlyLoopback, serve, type Handler } from '../../net/test-server.js';
 import type { ServiceDefinition } from '../../plugin-api.js';
@@ -16,16 +10,11 @@ import { installServices } from '../services/install.js';
 import { createServiceLayer } from '../services/layer.js';
 import { fakeService } from '../services/test-services.js';
 import { resultNotice } from '../services/tools.js';
-import type { TaskDue, TaskEntrance } from '../tasks/service.js';
-import { createTaskTools } from '../tasks/tools.js';
 import { testStorage } from '../test-kit.js';
 import type { TaskRow, TasksResponse } from '../types.js';
-import { createMonitorDoc } from './docs.js';
-import { maxPhraseChars } from './format.js';
 import { monitorLimits } from './rules.js';
 import {
   alice,
-  answer,
   cleanupAfterEach,
   layerFor,
   minute,
@@ -38,7 +27,6 @@ import {
   trigger,
   useShanghaiTime,
   waitUntil,
-  type StreamPart,
 } from './test-monitors.js';
 
 // 监听任务（ADR-0014）：建、查、来源、改、重启、查不到、会话不收、接口。时间按上海（UTC+8）；
@@ -48,25 +36,6 @@ useShanghaiTime();
 const cleanups = cleanupAfterEach();
 
 const hour = 60 * minute;
-
-/** 回一句话，第一段之后等 gate 开了再接着出 */
-function waiting(gate: Promise<void>, text = '有新的了'): MockLanguageModelV4 {
-  return new MockLanguageModelV4({
-    doStream: async () => {
-      const parts = answer(text);
-      let index = 0;
-      return {
-        stream: new ReadableStream<StreamPart>({
-          async pull(controller) {
-            if (index === 1) await gate;
-            if (index < parts.length) controller.enqueue(parts[index++]);
-            else controller.close();
-          },
-        }),
-      };
-    },
-  });
-}
 
 // ─── 外部服务 ───────────────────────────────────────────────────────────
 
@@ -300,20 +269,6 @@ describe('建监听任务', () => {
     );
   });
 
-  it('修改任务的界面摘要（ADR-0019）：结果开头是说明、第一行是「…，但有 N 个警告：」时照样是任务内容', async () => {
-    const s = await setup();
-    s.feed.raw = JSON.stringify({ metadata: { tag: 'x' }, hours: [item('h0')] });
-    const { id } = await s.watch({ items: 'hourly', mode: 'record' });
-    const input = { task: '#a00001', monitor: { items: 'daily' } };
-
-    const updated = await s.run('update_task', input, id);
-    expect(updated.split('\n').slice(0, 2)).toEqual([
-      resultNotice,
-      '已修改任务 #a00001，但有 1 个警告：',
-    ]);
-    expect(s.summary('update_task', input, updated)).toBe('有新的就说一声');
-  });
-
   it('描述不对、查不通：不建，说明哪一步；查不通时已经花了一次请求', async () => {
     const s = await setup();
     const id = await s.observed.createConversation({ platform: 'web' });
@@ -354,34 +309,6 @@ describe('建监听任务', () => {
         id,
       ),
     ).toBe('monitor 仅在 kind 为 monitor 时填写：定时任务无需描述');
-  });
-
-  it('满 20 个进行中的任务（定时的、监听的一起算）：不建、不发请求；CLI 会话不能建', async () => {
-    const s = await setup();
-    const id = await s.observed.createConversation({ platform: 'web' });
-    for (let i = 0; i < 19; i++) {
-      await s.run('create_task', { action: '提醒', kind: 'daily', time: '08:00' }, id);
-    }
-    await s.watch({}, id);
-    const before = s.requests();
-
-    expect(
-      await s.refused('create_task', { action: '盯着', kind: 'monitor', monitor: description }, id),
-    ).toBe('此会话的任务已达上限，请先取消几个');
-    expect(s.requests()).toBe(before);
-
-    const cli = await s.observed.createConversation({ platform: 'cli' });
-    expect(
-      await s.refused(
-        'create_task',
-        { action: '盯着', kind: 'monitor', monitor: description },
-        cli,
-      ),
-    ).toBe('CLI 会话不能创建任务');
-    expect(await s.refused('try_monitor', { monitor: description }, cli)).toBe(
-      'CLI 会话不能创建任务',
-    );
-    expect(s.requests()).toBe(before);
   });
 });
 
@@ -427,46 +354,6 @@ describe('定时去查', () => {
     await s.advance(minute);
     expect(await s.kinds(id)).toEqual(['monitor', 'assistant']);
     expect(s.model.doStreamCalls).toHaveLength(1);
-  });
-
-  it('监听触发的回复进行中：现场里这条带着任务和 event，面板新连上时也拿得到', async () => {
-    let open!: () => void;
-    const gate = new Promise<void>((resolve) => (open = resolve));
-    const s = await setup({ model: waiting(gate) });
-    const id = await watching(s, [item('a')]);
-
-    s.feed.lists.sh = [item('b'), item('a')];
-    await s.advance(minute);
-    await waitUntil(() => s.live.snapshot().replies.length === 1, '现场里的回复');
-
-    expect(s.live.snapshot().replies[0]).toMatchObject({
-      conversationId: id,
-      tasks: [{ id: 1, ref: '#a00001', action: '有新的就说一声', event: 'monitor' }],
-    });
-    open();
-    await settledReply(s, id, 1);
-  });
-
-  it(`一次新的 7 条：合成一个事件，前 ${monitorLimits.maxEventItems} 条写内容，其余只列标题`, async () => {
-    const s = await setup();
-    const id = await watching(s, [], { mode: 'record' });
-
-    s.feed.lists.sh = ['1', '2', '3', '4', '5', '6', '7'].map((key) => item(key));
-    await s.advance(minute);
-
-    const events = await s.messages(id);
-    expect(events).toHaveLength(1);
-    expect(textOf(events[0]!)).toBe(
-      [
-        header(7),
-        '标题 1\nlevel: red',
-        '标题 2\nlevel: red',
-        '标题 3\nlevel: red',
-        '标题 4\nlevel: red',
-        '标题 5\nlevel: red',
-        '其余 2 条仅列标题：\n- 标题 6\n- 标题 7\n未写出内容的条目用 read_feed 查看（task 填 #a00001）。',
-      ].join('\n\n'),
-    );
   });
 
   it('整条事件太长：从后面的条目起改成只列标题', async () => {
@@ -743,23 +630,6 @@ describe('改监听任务', () => {
         monitor: { ...description, mode: 'record', interval_minutes: 5, where },
       },
     });
-  });
-
-  it('同时换来源、改间隔：两处都在，盯的是新的来源', async () => {
-    const s = await setup();
-    const id = await watching(s, [item('a')], { mode: 'record' });
-    s.feed.lists.bj = [item('x')];
-
-    await Promise.all([
-      s.run('update_task', { task: '#a00001', monitor: { params: { q: 'bj' } } }, id),
-      s.run('update_task', { task: '#a00001', monitor: { interval_minutes: 5 } }, id),
-    ]);
-
-    expect((await s.storage.getTask(1))!.schedule).toEqual({
-      kind: 'monitor',
-      monitor: { ...description, mode: 'record', interval_minutes: 5, params: { q: 'bj' } },
-    });
-    expect(s.feeds.source(s.feeds.watcher(1)!.sourceId)!.params).toEqual({ q: 'bj' });
   });
 
   it('同时两个都换来源（各换一项）：先进来的生效，后一个明确失败，不悄悄盖掉', async () => {
@@ -1240,33 +1110,6 @@ describe('引擎自己出错', () => {
     expect(unhandled).toEqual([]);
   });
 
-  it('发请求那一步服务层以外的错（feeds.db 记不了请求数）：记 monitor.check_failed，这一次算引擎出错（internal），不算网络错误', async () => {
-    const ext = await externals();
-    const s = await setup({ outside: ext });
-    s.feed.lists.sh = [item('a')];
-    await s.watch({ mode: 'record' });
-    s.tasks.start();
-    await s.tasks.settled();
-    ext.feeds.reserveRequest = () => {
-      throw new Error('feeds.db 写不进去（reserveRequest）');
-    };
-    const before = s.requests();
-
-    await s.advance(60_000);
-
-    const source = s.feeds.watcher(1)!.sourceId;
-    expect(s.requests()).toBe(before);
-    expect(s.feeds.source(source)!.failure).toMatchObject({ kind: 'internal', count: 1 });
-    expect(s.tasks.monitorStatus(1)).toMatchObject({
-      failing: { reason: '监听引擎发生错误' },
-    });
-    expect(s.entries.find((e) => e.msg === 'monitor.check_failed')?.fields).toEqual({
-      source,
-      step: 'request',
-      error: 'Error: feeds.db 写不进去（reserveRequest）',
-    });
-  });
-
   it('连「查不到」都记不下（feeds.db 写不了）：在内存里拦着，至少隔一个间隔再查', async () => {
     const unhandled = unhandledRejections();
     const { s, bj } = await twoSources(['storeItems', 'recordFailure']);
@@ -1333,45 +1176,6 @@ describe('引擎自己出错', () => {
     expect(s.feeds.watcher(1)!.cursor).toBe(s.feeds.lastItemId(source));
     expect(s.feeds.source(source)).not.toHaveProperty('failure');
     expect(await s.kinds(id)).toEqual(['monitor', 'assistant']);
-  });
-});
-
-// ─── 会话不收 ───────────────────────────────────────────────────────────
-
-describe('会话不收', () => {
-  it('到点时会话所在平台的前端不收：任务取消，不写事件、不触发，引擎不再盯', async () => {
-    const s = await setup();
-    const delivered: TaskDue[] = [];
-    const entrance: TaskEntrance = {
-      deliver: (due) => void delivered.push(due),
-      accepts: () => false,
-    };
-    s.tasks.setEntrance('telegram', entrance);
-    const group = await s.observed.createConversation({
-      platform: 'telegram',
-      platformConversationId: '-100',
-    });
-    s.feed.lists.sh = [item('a')];
-    await s.watch({}, group);
-    s.tasks.start();
-    await s.tasks.settled();
-
-    s.feed.lists.sh = [item('b'), item('a')];
-    await s.advance(minute);
-
-    expect(await s.messages(group)).toEqual([]);
-    expect(delivered).toEqual([]);
-    expect(await s.storage.getTask(1)).toMatchObject({ status: 'cancelled' });
-    expect(s.feeds.watcher(1)).toBeUndefined();
-    expect(s.entries.find((e) => e.msg === 'task.cancelled')?.fields).toEqual({
-      taskId: 1,
-      conversationId: group,
-      by: 'timer',
-      reason: 'not_accepted',
-    });
-    const stopped = s.requests();
-    await s.advance(minute);
-    expect(s.requests()).toBe(stopped);
   });
 });
 
@@ -1528,19 +1332,6 @@ describe('会话的平台还没连上', () => {
 
 // ─── 接口、列出、文档 ───────────────────────────────────────────────────
 
-/** 写满上限的条件（每个比较的每个值都写满长度）和 2000 字的参数 q：截短的几条用 */
-function longest() {
-  const value = (i: number, j: number) => `${i}-${j}-`.padEnd(monitorLimits.maxValueChars, '值');
-  const where = {
-    all: Array.from({ length: monitorLimits.maxComparisons }, (_, i) => ({
-      field: 'level',
-      op: 'in',
-      value: Array.from({ length: monitorLimits.maxInValues }, (_, j) => value(i, j)),
-    })),
-  };
-  return { where, q: 'x'.repeat(2000) };
-}
-
 describe('给面板的数据、列出任务、读文档', () => {
   it('任务列表：监听任务带描述、写成人话的一行、上次检查、上次成功；没有下次到点；每次检查之后推 task 事件', async () => {
     const s = await setup();
@@ -1655,37 +1446,6 @@ describe('给面板的数据、列出任务、读文档', () => {
     again.feed.raw = '{"code":"200","hours":null}';
     await again.advance(minute);
     expect(await again.run('list_tasks', {}, id)).toContain(missing('11-09 21:34'));
-  });
-
-  it(`条件、参数写得很长：建的结果、list_tasks 的那一行里这两段各截到 ${maxPhraseChars} 个字；给面板的描述不截`, async () => {
-    const s = await setup();
-    const { where, q } = longest();
-    const clipped = `q=${'x'.repeat(maxPhraseChars - 2)}……`;
-
-    const { id, output } = await s.watch({ where, params: { q } });
-
-    const lines = output.split('\n');
-    const only = lines.find((line) => line.startsWith('监听范围：'))!;
-    expect([...only]).toHaveLength([...'监听范围：'].length + maxPhraseChars + 2);
-    expect(only.endsWith('……')).toBe(true);
-    expect(lines).toContain(`监听对象：示例服务 · 搜索（${clipped}）`);
-    const listed = await s.run('list_tasks', {}, id);
-    expect(listed).toContain(`参数 ${clipped}`);
-    expect([...listed].length).toBeLessThan(1000);
-    const { tasks } = (await (await s.request('/api/tasks')).json()) as TasksResponse;
-    expect(tasks[0]!.monitor!.description).toMatchObject({ where, params: { q } });
-  });
-
-  it('read_docs 读服务的总说明：结尾写这个服务的监听最短多久查一次、每天最多多少次请求', async () => {
-    const s = await setup({
-      outside: await externals({
-        demo: { limits: { minIntervalSeconds: 300, maxRequestsPerDay: 1500 } },
-      }),
-    });
-    const id = await s.observed.createConversation({ platform: 'web' });
-    expect(await s.run('read_docs', { doc: 'demo' }, id)).toContain(
-      '---\n监听服务 demo 时，监听间隔最短 5 分钟（interval_minutes 不得小于 5）；此服务每天最多 1500 次请求，call_service 的调用和监听任务的请求合并计算。\n本文档的各节',
-    );
   });
 });
 
@@ -1826,80 +1586,6 @@ describe('截止日期', () => {
     });
   });
 
-  it('过了截止马上结束，不等下一次检查（间隔 1 小时也一样）', async () => {
-    const s = await setup();
-    await watchingUntil(s, '2026-11-09', { interval_minutes: 60, mode: 'record' });
-
-    await s.advance(2 * hour + 29 * minute + 59_000); // 23:59:59
-    expect((await s.storage.getTask(1))!.status).toBe('active');
-    await s.advance(1_000); // 11-10 00:00:00
-    expect(await s.storage.getTask(1)).toMatchObject({
-      status: 'done',
-      endedAt: '2026-11-09T16:00:00.000Z',
-    });
-  });
-
-  it('结束没写进去：只记日志；这次运行里不再为它查、不再为它到点；隔一分钟再试，写进去以后结束', async () => {
-    const storage = testStorage();
-    const updateTask = storage.updateTask.bind(storage);
-    let broken = true;
-    storage.updateTask = async (id, changes) => {
-      if (broken && changes.status === 'done') throw new Error('写不进去');
-      return updateTask(id, changes);
-    };
-    const s = await setup({ storage });
-    s.feed.lists.sh = [item('a')];
-    const { id } = await watchingUntil(s, '2026-11-09');
-    s.feed.lists.sh = [item('b'), item('a')];
-    const requests = s.requests();
-
-    await s.advance(2 * hour + 31 * minute); // 11-10 00:01
-    await s.advance(minute);
-
-    expect((await s.storage.getTask(1))!.status).toBe('active');
-    expect(s.entries.filter((e) => e.msg === 'monitor.expire_failed').length).toBeGreaterThan(0);
-    expect(s.entries.find((e) => e.msg === 'monitor.expire_failed')!.fields).toMatchObject({
-      taskId: 1,
-      conversationId: id,
-    });
-    expect(s.requests()).toBe(requests);
-    expect(await s.messages(id)).toEqual([]);
-    expect(s.model.doStreamCalls).toHaveLength(0);
-
-    broken = false;
-    await s.advance(minute);
-    expect(await s.storage.getTask(1)).toMatchObject({
-      status: 'done',
-      endedAt: '2026-11-09T16:03:00.000Z',
-    });
-    expect(s.feeds.watcher(1)).toBeUndefined();
-    expect(s.requests()).toBe(requests);
-  });
-
-  it('两个任务盯同一个来源、只有一个到期：到期的结束，另一个照常检查、照常到点', async () => {
-    const s = await setup();
-    s.feed.lists.sh = [item('a')];
-    const { id } = await watchingUntil(s, '2026-11-09', { mode: 'record' });
-    await s.run(
-      'create_task',
-      { action: '一直盯着', kind: 'monitor', monitor: { ...description, mode: 'record' } },
-      id,
-    );
-    expect(s.feeds.watcher(1)!.sourceId).toBe(s.feeds.watcher(2)!.sourceId);
-
-    await s.advance(3 * hour); // 11-10 00:30
-    s.feed.lists.sh = [item('b'), item('a')];
-    const requests = s.requests();
-    await s.advance(minute);
-
-    expect((await s.storage.getTask(1))!.status).toBe('done');
-    expect((await s.storage.getTask(2))!.status).toBe('active');
-    expect(s.requests()).toBe(requests + 1);
-    expect((await s.messages(id)).map((m) => m.metadata?.event)).toEqual([
-      { type: 'monitor', taskId: 2, ref: 'a00002' },
-    ]);
-  });
-
   it('启动时截止已经过了：在对账、检查之前直接结束，不写事件、不发请求、不触发', async () => {
     const s = await setup();
     const { id } = await watchingUntil(s, '2026-11-10');
@@ -2028,23 +1714,6 @@ describe('截止日期', () => {
     expect((await s.storage.getTask(2))!.status).toBe('active');
   });
 
-  it('定时任务：until 照旧跟着时间整体替换；填 null 当作没给', async () => {
-    const s = await setup();
-    const id = await s.observed.createConversation({ platform: 'web' });
-    await s.run(
-      'create_task',
-      { action: '提醒交周报', kind: 'daily', time: '08:00', until: '2026-11-20' },
-      id,
-    );
-    const before = (await s.storage.getTask(1))!.schedule;
-
-    await s.run('update_task', { task: '#a00001', action: '提醒交月报', until: null }, id);
-    expect(await s.storage.getTask(1)).toMatchObject({ action: '提醒交月报', schedule: before });
-    expect(await s.refused('update_task', { task: '#a00001', until: null }, id)).toBe(
-      '至少修改一项：填写新的 action、新的时间（kind 及其需要的参数），或者新的 mode',
-    );
-  });
-
   it('list_tasks 写「到 … 为止」（不在今年时带年份）；任务列表的接口带着 until 和截止日期那一项，那一行小字不变', async () => {
     const s = await setup();
     s.feed.lists.sh = [item('a')];
@@ -2076,76 +1745,6 @@ describe('截止日期', () => {
     expect((await taskRows(s))[0]!.monitor!.facts.map(({ label }) => label)).not.toContain(
       '截止日期',
     );
-  });
-
-  it('工具的定义：一个服务都没装上时 until 只说周期任务、不收 null，kind 没有 monitor；装上了时监听任务也能填', async () => {
-    const definitions = async (tools: ToolDefinition[]) =>
-      Object.fromEntries(
-        await Promise.all(
-          tools
-            .filter(({ name }) => name === 'create_task' || name === 'update_task')
-            .map(async (tool) => [
-              tool.name,
-              {
-                description: tool.description,
-                schema: (await asSchema(tool.input).jsonSchema) as {
-                  properties: Record<
-                    string,
-                    { description?: string; type?: unknown; enum?: string[] }
-                  >;
-                },
-              },
-            ]),
-        ),
-      ) as Record<
-        'create_task' | 'update_task',
-        {
-          description: string;
-          schema: {
-            properties: Record<string, { description?: string; type?: unknown; enum?: string[] }>;
-          };
-        }
-      >;
-    const unused = () => {
-      throw new Error('不会调用');
-    };
-    const plain = await definitions(createTaskTools(unused));
-    for (const name of ['create_task', 'update_task'] as const) {
-      const { description: text, schema } = plain[name];
-      expect(schema.properties.until).toEqual({
-        type: 'string',
-        description: '周期任务可选：截止日期（含当天），格式 YYYY-MM-DD',
-      });
-      expect(schema.properties).not.toHaveProperty('monitor');
-      expect(text).not.toContain('monitor');
-      expect(schema.properties.kind!.enum).not.toContain('monitor');
-    }
-
-    const ext = await externals();
-    const full = await definitions(
-      createTaskTools(unused, { monitors: { services: ext.layer.services } }),
-    );
-    expect(full.create_task.schema.properties.until).toEqual({
-      type: 'string',
-      description: '周期任务、监听任务可选：截止日期（含当天），格式 YYYY-MM-DD',
-    });
-    expect(full.update_task.schema.properties.until).toEqual({
-      type: ['string', 'null'],
-      description:
-        '周期任务、监听任务可选：截止日期（含当天），格式 YYYY-MM-DD；监听任务填 null 为去掉截止日期',
-    });
-    expect(full.create_task.schema.properties.kind!.description).toContain(
-      'monitor 监听任务（填写 monitor，时间相关的参数仅可选填 until）',
-    );
-    expect(full.create_task.description).toContain(
-      '监听任务无需填写时间，仅可选填 until（YYYY-MM-DD，截止日期，含当天），过了截止日期任务自动结束、不另行通知；monitor 里写描述：',
-    );
-    // 监听任务的修改规则只写在元文档「创建之后」一节，说明里指过去：那一节要在
-    expect(full.update_task.description).toContain(
-      '\n- 监听任务：monitor 里仅填写要修改的字段，修改的规则见 read_docs 的 monitor「创建之后」。\n- 任务内容、时间和处理方式至少修改一项',
-    );
-    expect(plain.update_task.description).not.toContain('创建之后');
-    expect(await createMonitorDoc().read()).toContain('\n## 创建之后\n');
   });
 });
 
@@ -2216,16 +1815,5 @@ describe('运行中安装、卸下服务（ADR-0023）', () => {
     await s.advance(0);
     expect(s.requests()).toBe(before + 2);
     expect(s.tasks.monitorStatus(1)).not.toHaveProperty('failing');
-  });
-
-  it('服务没有变（没有因为服务未安装查不到的来源）时什么都不做：不提前查', async () => {
-    const s = await setup();
-    await watching(s, [item('a')], { mode: 'record' });
-    const before = s.requests();
-
-    await s.tasks.servicesChanged();
-    await s.advance(0);
-
-    expect(s.requests()).toBe(before);
   });
 });

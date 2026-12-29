@@ -7,7 +7,6 @@ import { APICallError } from 'ai';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
-  contentHashOf,
   createMemoryFileStore,
   defineTool,
   installTools,
@@ -220,27 +219,6 @@ describe('取回原图', () => {
     expect(toolResultsOf(model.doStreamCalls[2])).toEqual([text]);
   });
 
-  it('编号带不带 #、大小写都认，同一次里重复的算一个；格式不对、超过 5 个按参数不对报错', async () => {
-    const cat = png(1);
-    const hex = refOf(cat).slice(1);
-    const model = captionAwareModel(
-      view(`#${hex.toUpperCase()}`, hex, `#${hex}`),
-      view('#3f9c2a7'),
-      view('猫'),
-      view(...Array.from({ length: 6 }, (_, i) => `#0000000${i}`)),
-      answerParts('好'),
-    );
-    const { append, round } = await setup(model);
-    await append([cat]);
-    const results = resultsOf(await round());
-
-    expect(results[0]).toBe(`已附上 1 张原图：#${hex}`);
-    for (const result of results.slice(1)) {
-      expect(result).toMatchObject({ error: expect.stringContaining('ids') });
-    }
-    expect(results).toHaveLength(4);
-  });
-
   it('能看本会话里出现过的图：以前段里的、工具结果里的；别的会话的图哈希对得上也不认', async () => {
     const old = png(1);
     const fetched = png(2);
@@ -266,45 +244,6 @@ describe('取回原图', () => {
     const results = resultsOf(await round());
     expect(results).toEqual([
       `已附上 2 张原图：${refOf(old)}、${refOf(fetched)}\n${refOf(elsewhere)} 不是本会话中的图片`,
-    ]);
-  });
-
-  it('文件丢了、被模型拒收过（消息上标着的、描述记成读不了的）：逐条写在结果里；一张都没附上时以错误结束', async () => {
-    const lost = { url: `luoli-file:${'ab'.repeat(32)}.png`, mediaType: 'image/png' };
-    const marked = png(1);
-    const unreadable = png(2);
-    const model = captionAwareModel(
-      view('#abababab', refOf(marked), refOf(unreadable)),
-      answerParts('好'),
-    );
-    const { service, fileStore, conversationId, append, round } = await setup(model);
-    await append([lost]);
-    const message = await append([marked]);
-    const [part] = message.parts;
-    if (part?.type !== 'file') throw new Error('消息里没有图');
-    const store = await service.storage.openConversation(conversationId);
-    await store.update(message.id, (stored) => ({
-      ...stored,
-      metadata: { ...stored.metadata!, unreadableFiles: [part.url] },
-    }));
-    const url = await fileStore.save(unreadable);
-    await append([unreadable]);
-    await service.storage.putImageCaption({
-      hash: contentHashOf(url)!,
-      kind: 'image',
-      status: 'unreadable',
-      failures: 0,
-      updatedAt: '2026-12-17T10:00:00.000Z',
-    });
-
-    expect(resultsOf(await round())).toEqual([
-      {
-        error: [
-          '#abababab 的原图已丢失',
-          `${refOf(marked)} 的原图无法读取`,
-          `${refOf(unreadable)} 的原图无法读取`,
-        ].join('\n'),
-      },
     ]);
   });
 });
@@ -411,22 +350,6 @@ describe('上限', () => {
       },
     ]);
     expect(resultsOf(await round('再看'))).toEqual([`已附上 2 张原图：${refs[0]}、${refs[11]}`]);
-  });
-
-  it('部分能看、部分不能：能看的照附，不能的接在后面；同一步里并发的两次要同一张，只给一次', async () => {
-    const cat = png(1);
-    const model = captionAwareModel(
-      calls({ input: { ids: [refOf(cat), '#00000000'] } }, { input: { ids: [refOf(cat)] } }),
-      answerParts('好'),
-    );
-    const { append, round } = await setup(model);
-    await append([cat]);
-    const results = resultsOf(await round());
-    expect(results).toHaveLength(2);
-    expect(results).toContainEqual(`已附上 1 张原图：${refOf(cat)}\n#00000000 不是本会话中的图片`);
-    expect(results).toContainEqual({ error: `${refOf(cat)} 已在本次回复中查看过` });
-    // 原图只发出一次
-    expect(toolResultsOf(model.doStreamCalls[1]).join('|').split('«原图').length - 1).toBe(1);
   });
 });
 

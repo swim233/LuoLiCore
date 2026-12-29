@@ -390,8 +390,8 @@ export async function testService({
    * 不再用）。
    * endpoint 是假的模型服务（fetch）：给了时模型对象照服务的接法从模型来源取，用 createModel 建（没变时
    * 不重建），测试连接也发给它；没给时模型对象总是 model，测试连接不能用。requestLog 给了时照服务的接法打开
-   * 请求记录（开关、保留天数取设置，跟着设置切换），回复的请求经它那一层。connectionTimeoutMs 是测试连接、
-   * 获取模型列表的时限（默认 30 秒）。startup、tools、services、requestsToday 是 GET 里只读的几样，默认空的
+   * 请求记录（开关、保留天数取设置，跟着设置切换），回复的请求经它那一层。startup、tools、
+   * services、requestsToday 是 GET 里只读的几样，默认空的
    */
   /**
    * 提示词（ADR-0016），照服务的接法：给了时会话的提示词从这几个目录读（每次回复、摘要开始时重读，覆盖目录里的
@@ -447,7 +447,6 @@ export async function testService({
     services?: SettingsService[];
     endpoint?: typeof globalThis.fetch;
     requestLog?: { path: string };
-    connectionTimeoutMs?: number;
     /** 测试凭据的时限（默认 30 秒） */
     probeTimeoutMs?: number;
     /** 插件的设置项的状态（插件经 ctx.statuses 报的，ADR-0030） */
@@ -595,15 +594,12 @@ export async function testService({
     });
     followRequestLog(settings.current, requestLogging);
   }
-  // 建过几个模型对象（来源的接口、模型都没变时不重建）
-  let modelsBuilt = 0;
   const endpoint = settings?.endpoint;
   const models =
     endpoint &&
-    modelCache((options: ModelOptions): Model => {
-      modelsBuilt++;
-      return createModel({ ...options, fetch: requestLogging?.fetch ?? endpoint });
-    });
+    modelCache((options: ModelOptions): Model =>
+      createModel({ ...options, fetch: requestLogging?.fetch ?? endpoint }),
+    );
   // 通过 Files API 发送图片：照服务的接法，开关开着时上传到同一个假的模型服务（storage 在下面包好以后才取）
   const uploadsOf =
     endpoint &&
@@ -1069,13 +1065,9 @@ export async function testService({
           if (!endpoint) throw new Error('测试里没有给假的模型服务（settings.endpoint）');
           return createModel({ ...options, fetch: endpoint });
         },
-        timeoutMs: settings.connectionTimeoutMs,
       }),
       // 获取模型列表用真的 fetch：假的模型服务只认聊天接口
-      listModels: createModelList({
-        secrets: secretSet,
-        timeoutMs: settings.connectionTimeoutMs,
-      }),
+      listModels: createModelList({ secrets: secretSet }),
       sourcePauses,
       // 检索历史消息：照服务的接法，索引的状态、向量服务的测试连接（假的向量服务是本地的 HTTP 服务，用全局的 fetch）
       history: {
@@ -1087,9 +1079,6 @@ export async function testService({
           secrets: secretSet,
           embed: createEmbed(),
           describe: describeFailure,
-          ...(settings.connectionTimeoutMs === undefined
-            ? {}
-            : { timeoutMs: settings.connectionTimeoutMs }),
         }),
         tested: () => history?.index?.vectors.retryNow(),
       },
@@ -1189,8 +1178,6 @@ export async function testService({
     secrets: secretSet,
     /** 给了 settings.requestLog 时的请求记录（测试结束时关掉） */
     requestLogging,
-    /** 建过几个模型对象 */
-    modelsBuilt: () => modelsBuilt,
     /** 给了 settings 时，各用途此刻排好的几家模型来源 */
     sourcesFor,
     /** 给了 captions 时的描述的队列（测试结束时关掉） */
@@ -1389,7 +1376,7 @@ export type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> 
 export type ScriptItem = StreamPart | { pause: number } | { gate: Promise<void> };
 
 /** 每次请求的用量：输入 10、输出 2 个 token，没有缓存、没有思考 */
-export const scriptUsage = {
+const scriptUsage = {
   inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
   outputTokens: { total: 2, text: 2, reasoning: undefined },
 };

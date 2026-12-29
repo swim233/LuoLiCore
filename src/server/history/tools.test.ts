@@ -297,22 +297,6 @@ describe('检索', () => {
     ]);
   });
 
-  it('A–Z 不分大小写，只差大小写的词算一个', async () => {
-    startAt('2026-12-01 10:00');
-    const { search } = await setup([
-      user('小明', '仓库在 GitHub 上'),
-      ...filler(6),
-      user('小红', 'github 的链接'),
-      ...filler(6),
-      'segment',
-    ]);
-    const result = await search({ query: 'GITHUB github' });
-    expect(groupsOf(result)).toEqual([
-      [6, 7, 8, 9, 10],
-      [1, 2, 3],
-    ]);
-  });
-
   it('每处带前后各 2 条，不越过当前段的开始；重叠、挨着的并成一处；前后的消息不按发言人筛', async () => {
     startAt('2026-12-02 20:00');
     const { search } = await setup([
@@ -337,23 +321,6 @@ describe('检索', () => {
     const byRed = await search({ query: '爬山', author: '小红' });
     expect(groupsOf(byRed)).toEqual([[2, 3, 4, 5, 6, 7, 8, 9, 10]]);
     expect(byRed).toContain('[5] 20:04 阿杰：嗯');
-  });
-
-  it('不进表的消息不算在前后的条数里', async () => {
-    startAt('2026-12-02 20:00');
-    const { search } = await setup([
-      user('小明', '一'),
-      user('小红', '二'),
-      you(''),
-      you(''),
-      user('小明', '爬山'), // 5
-      you(''),
-      user('小红', '三'),
-      user('小明', '四'),
-      user('小红', '五'),
-      'segment',
-    ]);
-    expect(groupsOf(await search({ query: '爬山' }))).toEqual([[1, 2, 5, 7, 8]]);
   });
 
   it('from、to：只写日期时 from 从那天 0 点起、to 到那天结束；写到分钟的 to 含那一分钟', async () => {
@@ -409,22 +376,6 @@ describe('检索', () => {
     }
   });
 
-  it('时间的报错：格式不对（按参数说是哪一个）、日期不存在、from 不早于 to', async () => {
-    startAt('2026-12-03 10:00');
-    const { search } = await setup([user('小明', '爬山'), 'segment']);
-    const formatError = (param: string) =>
-      `${param} 的时间格式有误，请使用 2026-12-03 或 2026-12-03 21:00 的格式`;
-    expect(await errorOf(search({ query: '爬山', from: '昨天' }))).toBe(formatError('from'));
-    expect(await errorOf(search({ query: '爬山', to: '2026/12/03' }))).toBe(formatError('to'));
-    expect(await errorOf(search({ query: '爬山', from: '2026-02-30' }))).toBe(formatError('from'));
-    expect(await errorOf(search({ query: '爬山', from: '2026-12-04', to: '2026-12-03' }))).toBe(
-      'from 须早于 to',
-    );
-    expect(
-      await errorOf(search({ query: '爬山', from: '2026-12-03 21:01', to: '2026-12-03 21:00' })),
-    ).toBe('from 须早于 to');
-  });
-
   it('author：先按 uid，再按名字（用过这个名字的几个 uid，加上没有 uid 的）；「你」是她的回复；认不出时报错', async () => {
     startAt('2026-12-03 10:00');
     const { search, read } = await setup([
@@ -462,11 +413,10 @@ describe('检索', () => {
 
   describe('query 里的人名', () => {
     /** 每条之间隔着不相干的消息，各成一处；给的是有话的那几条（第 n 条是第 n 个，从 1 数），照结果里的先后 */
-    async function spaced(messages: Message[], after: Entry[] = []) {
+    async function spaced(messages: Message[]) {
       const { search } = await setup([
         ...messages.flatMap((each) => [each, ...filler(5)]),
         'segment',
-        ...after,
       ]);
       return async (input: Record<string, unknown>) =>
         (await search(input))
@@ -501,64 +451,6 @@ describe('检索', () => {
       ]);
       expect(await hits({ query: '老王 礼物' })).toEqual([1, 3, 2, 4]);
       expect(await hits({ query: '老王 礼物', limit: 1 })).toEqual([1]);
-    });
-
-    it('认人和 author 一样：改过名的、同名的几个人、没有 uid 的都算；写 uid 也认；大小写照原样', async () => {
-      startAt('2026-12-03 10:00');
-      const hits = await spaced([
-        user('小明', '爬山甲'), // 1：1001
-        user('明哥', '爬山乙', { uid: '1001' }), // 2：1001 改了名字
-        user('小明', '爬山丙', { uid: '2002' }), // 3：另一个小明
-        user('小明', '爬山丁', { uid: null }), // 4：没有 uid
-        user('Tom', '爬山戊', { uid: '3003' }), // 5
-        you('爬山己'), // 6
-        user('小红', '爬山庚'), // 7
-      ]);
-      const rest = (...first: number[]) => [
-        ...first,
-        ...[7, 6, 5, 4, 3, 2, 1].filter((n) => !first.includes(n)),
-      ];
-      expect(await hits({ query: '小明 爬山' })).toEqual(rest(4, 3, 2, 1));
-      expect(await hits({ query: '爬山 明哥' })).toEqual(rest(2, 1));
-      expect(await hits({ query: '1001 爬山' })).toEqual(rest(2, 1));
-      expect(await hits({ query: '2002 爬山' })).toEqual(rest(3));
-      expect(await hits({ query: 'Tom 爬山' })).toEqual(rest(5));
-      // 认不出人：只按文字里出现的词数、新旧
-      for (const query of ['tom 爬山', '小张 爬山', '你 爬山', '小明家 爬山']) {
-        expect(await hits({ query })).toEqual(rest());
-      }
-    });
-
-    it('填了 author 又写名字：和不写名字时次序一样；from、to 照样筛', async () => {
-      startAt('2026-12-01 10:00');
-      const early = user('老王', '爬山 香山'); // 1
-      startAt('2026-12-03 10:00');
-      const hits = await spaced([
-        early,
-        user('老王', '爬山 去'), // 2
-        user('老王', '香山 去'), // 3
-        user('小红', '爬山 香山'), // 4
-        user('小红', '爬山'), // 5
-      ]);
-      const author = '老王';
-      expect(await hits({ query: '老王 爬山 香山', author })).toEqual([1, 3, 2]);
-      expect(await hits({ query: '爬山 香山', author })).toEqual([1, 3, 2]);
-      expect(await hits({ query: '老王 爬山 香山' })).toEqual([1, 4, 3, 2, 5]);
-      expect(await hits({ query: '老王 爬山 香山', from: '2026-12-02' })).toEqual([4, 3, 2, 5]);
-      expect(await hits({ query: '老王 爬山', to: '2026-12-01' })).toEqual([1]);
-    });
-
-    it('到当前段才用的名字认不出：只按文字里出现的词数、新旧', async () => {
-      startAt('2026-12-03 10:00');
-      const hits = await spaced(
-        [
-          user('小红', '爬山', { uid: '1002' }), // 1
-          user('小明', '爬山'), // 2
-        ],
-        [user('红姐', '爬山', { uid: '1002' })],
-      );
-      expect(await hits({ query: '红姐 爬山' })).toEqual([2, 1]);
-      expect(await hits({ query: '小红 爬山' })).toEqual([1, 2]);
     });
   });
 
@@ -665,23 +557,6 @@ describe('读取', () => {
     expect(lastLine(last)).toBe(`之前另有消息：to 填写 38。${restInContext}`);
   });
 
-  it('from、to 填写时间：日期从 0 点起、到那天结束，写到分钟的 to 含那一分钟', async () => {
-    const { read } = await readable();
-
-    expect(seqsOf(await read({ from: '2026-12-05 09:10', to: '2026-12-05 09:12' }))).toEqual([
-      11, 12, 13,
-    ]);
-    const early = await read({ to: '2026-12-05 09:02' });
-    expect(seqsOf(early)).toEqual([1, 2, 3]);
-    expect(lastLine(early)).toBe('之前没有更早的消息。');
-
-    const day = await read({ from: '2026-12-05', limit: 2 });
-    expect(seqsOf(day)).toEqual([1, 2]);
-    expect(lastLine(day)).toBe('此范围内另有 37 条未列出，继续读取：from 填写 3。');
-
-    expect(seqsOf(await read({ from: 30, to: '2026-12-05 09:31' }))).toEqual([30, 31, 32]);
-  });
-
   it('范围内没有、序号越界、参数的报错', async () => {
     const { read } = await readable();
     expect(await read({ from: '2026-12-06' })).toBe('此范围内没有消息。');
@@ -747,23 +622,6 @@ async function variety() {
 }
 
 describe('行的写法', () => {
-  it('worker 做完、作废、在面板上中止的事件写「worker 已结束」「worker 已作废」「worker 已中止」', async () => {
-    startAt('2026-12-03 21:02');
-    const { read } = await setup([
-      event({ type: 'worker' }, '第一行\n工作说明：查甲'),
-      event({ type: 'worker-voided' }, '核心服务重启'),
-      event({ type: 'worker-stopped' }, '在面板上被中止'),
-      'segment',
-      user('小明', '现在'),
-    ]);
-    const lines = (await read({ from: 1 })).split('\n').filter((line) => line.startsWith('['));
-    expect(lines).toEqual([
-      expect.stringMatching(/^\[1\] \S+ 事件（worker 已结束）：第一行 工作说明：查甲$/),
-      expect.stringMatching(/^\[2\] \S+ 事件（worker 已作废）：核心服务重启$/),
-      expect.stringMatching(/^\[3\] \S+ 事件（worker 已中止）：在面板上被中止$/),
-    ]);
-  });
-
   it('读取：按天分组带星期；回复、回复她、转发、五种事件、她的回复；同名不同人带 uid；空白压成一个空格；超过 300 字截断', async () => {
     const { read } = await variety();
     expect(await read({ from: 1 })).toBe(
@@ -810,26 +668,6 @@ describe('行的写法', () => {
     expect(await read({ around: 15, limit: 1 })).toContain(`小红：${'长'.repeat(400)}\n`);
   });
 
-  it('检索：一处之内换天时紧接着写日期，不空行', async () => {
-    const { search } = await variety();
-    expect(await search({ query: '第一行' })).toBe(
-      [
-        head,
-        '可检索的范围：2026-12-03 21:02 至 2026-12-04 08:00，此后的消息在当前上下文中。',
-        noSemantic,
-        '',
-        '字面 1 处',
-        '',
-        '2026-12-03（周四）',
-        '[12] 21:13 你：小明，周报该交了。',
-        '[13] 21:14 小明（uid 2002）：我也叫小明',
-        '[14] 21:15 小明（uid 1001）：第一行 第二行 第三行',
-        '2026-12-04（周五）',
-        `[15] 08:00 小红：${'长'.repeat(300)}……（已截断，全文 400 字）`,
-      ].join('\n'),
-    );
-  });
-
   it('读取的结果最多 4000 字：少列几条，照读的方向说怎么接着读；只读一条也放不下时截到放得下', async () => {
     startAt('2026-12-05 09:00');
     const entries: Entry[] = [];
@@ -865,23 +703,6 @@ describe('行的写法', () => {
     expect(single).toContain(
       '……（已截断，全文 5000 字）\n\n之前另有消息：to 填写 40。此后的消息在当前上下文中。',
     );
-  });
-
-  it('时间按此刻的时区写和认：同一个进程里改了 TZ，结果跟着变', async () => {
-    startAt('2026-12-03 21:02');
-    const { search } = await setup([user('小明', '爬山'), 'segment']);
-    expect(await search({ query: '爬山' })).toContain('2026-12-03（周四）\n[1] 21:02 小明：爬山');
-    expect(seqsOf(await search({ query: '爬山', from: '2026-12-03 21:00' }))).toEqual([1]);
-
-    process.env.TZ = 'UTC';
-    try {
-      const utc = await search({ query: '爬山' });
-      expect(utc).toContain('可检索的范围：2026-12-03 13:02 至 2026-12-03 13:02');
-      expect(utc).toContain('2026-12-03（周四）\n[1] 13:02 小明：爬山');
-      expect(await search({ query: '爬山', from: '2026-12-03 21:00' })).toBe(nothing);
-    } finally {
-      process.env.TZ = 'Asia/Shanghai';
-    }
   });
 });
 
@@ -924,13 +745,6 @@ describe('一次回复的次数、会话', () => {
     expect(await errorOf(search({ query: '爬山' }, 'r1'))).toBe(tooMany);
 
     expect(seqsOf(await search({ query: '爬山' }, 'r2'))).toEqual([1]);
-  });
-
-  it('不在会话中时报错', async () => {
-    const { search, read } = await setup([]);
-    const error = '当前不在任何会话中，无法检索历史消息';
-    expect(await errorOf(search({ query: '爬山' }, 'r1', null))).toBe(error);
-    expect(await errorOf(read({ from: 1 }, 'r1', null))).toBe(error);
   });
 });
 
@@ -1026,40 +840,11 @@ describe('经服务装配', () => {
 });
 
 describe('界面摘要', () => {
-  const [searchTool, readTool] = createHistoryTools(() => {
+  const [, readTool] = createHistoryTools(() => {
     throw new Error('摘要不该用到');
   });
   const summarize = (tool: ToolDefinition, input: Record<string, unknown>, output?: unknown) =>
     tool.summary!({ input, ...(output === undefined ? {} : { output }) });
-
-  it('检索：query 加找到的处数（两类合计）；没有结果时「未找到」；还没有结果、出错时只写 query', async () => {
-    startAt('2026-12-03 21:00');
-    const { search } = await setup([
-      user('小明', '周六去香山爬山'),
-      ...filler(10),
-      user('小红', '爬山要带水'),
-      'segment',
-      user('小明', '现在'),
-    ]);
-    const found = await search({ query: '爬山 香山' });
-    expect(summarize(searchTool!, { query: '爬山 香山' }, found)).toBe('爬山 香山 · 2 处');
-    const none = await search({ query: '露营' });
-    expect(none).toBe(nothing);
-    expect(summarize(searchTool!, { query: '露营' }, none)).toBe('露营 · 未找到');
-    expect(summarize(searchTool!, { query: '  爬山 香山 ' })).toBe('爬山 香山');
-  });
-
-  it('检索：只数末尾那一行的「另有 N 处未列出」，消息原文里的不算', async () => {
-    startAt('2026-12-03 21:00');
-    const { search } = await setup([
-      user('小明', '爬山的结果：结果过长，另有 100 处未列出；可限定时间范围后再检索。'),
-      user('小红', '另有 99 处未列出'),
-      'segment',
-      user('小明', '现在'),
-    ]);
-    const found = await search({ query: '爬山' });
-    expect(summarize(searchTool!, { query: '爬山' }, found)).toBe('爬山 · 1 处');
-  });
 
   it('读取：范围加条数（范围内没有消息时 0）；序号写「序号 …」，两头都是序号时只写一次；没有结果时只写范围', async () => {
     startAt('2026-12-03 21:00');

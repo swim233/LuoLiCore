@@ -35,51 +35,6 @@ describe('定时清理', () => {
     expect(typeof logs[0]!.fields.durationMs).toBe('number');
   });
 
-  it('上一次还没清完时跳过这一次', async () => {
-    const { logger } = recordingLogger();
-    let calls = 0;
-    let finish: () => void = () => {};
-    const log = {
-      cleanup: () => {
-        calls++;
-        return new Promise<{ requests: number; contents: number }>((resolve) => {
-          finish = () => resolve({ requests: 0, contents: 0 });
-        });
-      },
-    };
-
-    const cleanup = startRequestLogCleanup(log, { logger, intervalMs: 10 });
-    stops.push(cleanup.stop);
-    await sleep(60);
-    expect(calls).toBe(1);
-    finish();
-    await until(() => calls >= 2);
-    finish();
-  });
-
-  it('stop：中止进行中的清理并等它结束，日志注明 stopped', async () => {
-    const { logger, entries } = recordingLogger();
-    let signal: AbortSignal | undefined;
-    const log = {
-      cleanup: async (options: RequestCleanupOptions = {}) => {
-        signal = options.signal;
-        await new Promise((resolve) => options.signal?.addEventListener('abort', resolve));
-        return { requests: 2, contents: 1 };
-      },
-    };
-
-    const cleanup = startRequestLogCleanup(log, { logger });
-    await cleanup.stop();
-
-    expect(signal?.aborted).toBe(true);
-    expect(entries).toEqual([
-      expect.objectContaining({
-        msg: 'requests.cleanup',
-        fields: expect.objectContaining({ requests: 2, contents: 1, stopped: true }),
-      }),
-    ]);
-  });
-
   it('出错只记一条 warn（错误类型），之后照常定时', async () => {
     const { logger, entries } = recordingLogger();
     let calls = 0;

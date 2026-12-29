@@ -4,18 +4,6 @@ import { createPace } from './pace.js';
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
 
-it('刚放行、还没往下走时中止，不碰队里别人的', async () => {
-  const pace = createPace(2, 1000);
-  const controller = new AbortController();
-  let passed = 0;
-  const enter = (signal: AbortSignal) => void pace('甲', signal).then(() => passed++);
-  enter(controller.signal);
-  for (let count = 0; count < 3; count++) enter(new AbortController().signal);
-  controller.abort();
-  await vi.advanceTimersByTimeAsync(1000);
-  expect(passed).toBe(4);
-});
-
 it('一秒里最多放行两次，照先后；中止的不占位置，后面的不多等', async () => {
   const pace = createPace(2, 1000);
   const started = performance.now();

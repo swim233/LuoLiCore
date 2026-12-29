@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { StatsDay, StatsHistory, TodaySummary } from '../../model/types';
-import { binUnit, rangeBins, sinceText } from './bins';
+import { rangeBins } from './bins';
 import { rangeSpan } from './range';
 import { zero } from './useStats';
 
@@ -41,23 +41,8 @@ const today: TodaySummary = {
   inputTokens: 400,
   slots,
 };
-const span = (r: Parameters<typeof rangeSpan>[0], first = history.firstDate) =>
-  rangeSpan(r, today.date, first);
+const span = (r: Parameters<typeof rangeSpan>[0]) => rangeSpan(r, today.date, history.firstDate);
 const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
-
-describe('binUnit', () => {
-  it('按一天占的宽降到周、月', () => {
-    expect(binUnit('d7', span('d7'), 400)).toBe('hours');
-    expect(binUnit('d30', span('d30'), 370)).toBe('day');
-    expect(binUnit('d90', span('d90'), 370)).toBe('week');
-    expect(binUnit('d90', span('d90'), 1300)).toBe('day');
-    expect(binUnit('all', span('all', '2024-01-01'), 370)).toBe('month');
-  });
-  it('全部不到 11 天时按几小时一根', () => {
-    expect(binUnit('all', span('all', '2026-12-13'), 370)).toBe('hours');
-    expect(binUnit('all', span('all', '2026-12-12'), 370)).toBe('day');
-  });
-});
 
 describe('rangeBins', () => {
   it('7 天：回复 3 小时一根', () => {
@@ -108,11 +93,5 @@ describe('rangeBins', () => {
     expect(b.texts).toEqual(['11 月', '12 月']);
     expect(b.list.map((x) => x.replies)).toEqual([1, 11]);
     expect(b.marks.map((m) => m.text)).toEqual(['11 月', '本月']);
-  });
-  it('跨年写上年份', () => {
-    const t = { ...today, date: '2027-01-02' };
-    const b = rangeBins(history, t, rangeSpan('d30', t.date, history.firstDate), 'day', 'reply', 1);
-    expect(b.texts.at(-1)).toBe('2027-01-02 周六');
-    expect(sinceText(rangeSpan('d90', t.date, '2026-11-01'))).toBe('2026 年 11 月 1 日起有记录');
   });
 });

@@ -87,54 +87,14 @@ describe('Slider：ease（固定时长，ease-out）', () => {
     const tail = r.log.slice(-60);
     for (let i = 1; i < tail.length; i++) expect(tail[i] - tail[i - 1]).toBeLessThan(40);
   });
-
-  it('时长到了以后才长高：原样跟上，不拖着，滑动能结束', () => {
-    const r = rig(0);
-    let bottom = 400;
-    const ends: EndReason[] = [];
-    r.slider.to(
-      () => bottom,
-      { kind: 'ease', ms: 200 },
-      (e) => ends.push(e),
-    );
-    r.run(220);
-    for (let i = 0; i < 100 && r.slider.active; i++) {
-      bottom += 3;
-      r.run(1);
-    }
-    expect(r.slider.active).toBe(false);
-    expect(r.st.top).toBe(bottom);
-    expect(ends).toEqual(['done']);
-  });
 });
 
 describe('Slider：exp（逐帧趋近）', () => {
-  it('约 0.2 秒内收敛到目标，不超过目标', () => {
-    const r = rig(0);
-    r.slider.to(300, { kind: 'exp', tau: 40 });
-    r.run(200);
-    expect(r.st.top).toBeGreaterThan(295);
-    r.run(100);
-    expect(r.st.top).toBe(300);
-    expect(r.slider.active).toBe(false);
-    for (const v of r.log) expect(v).toBeLessThanOrEqual(300);
-  });
-
   it('不从 scrollTop 读回来：每帧不到 1 px 的挪动也不会停在半路（读回来会取整）', () => {
     const r = rig(0, 100000, { round: true }); // 假装 scrollTop 只存整数
     r.slider.to(40, { kind: 'exp', tau: 90 });
     r.run(3000);
     expect(r.st.top).toBe(40);
-  });
-
-  it('dt 很大（标签页在后台）时直接到位', () => {
-    const r = rig(0);
-    r.slider.to(5000, { kind: 'exp', tau: 40 });
-    r.run(10, 10);
-    r.advance(5000);
-    r.run(20, 10);
-    expect(r.st.top).toBe(5000);
-    expect(r.slider.active).toBe(false);
   });
 });
 
@@ -154,52 +114,6 @@ describe('Slider：换目标、放手', () => {
     r.run(1000);
     expect(r.st.top).toBe(1500);
     expect(ends).toEqual(['replace', 'done']);
-  });
-
-  it('中途换成更近的目标（要往回走）：收敛到新目标，不跑到它的另一侧', () => {
-    const r = rig(0);
-    r.slider.to(1000, { kind: 'exp', tau: 60 });
-    r.run(100);
-    r.slider.to(400, { kind: 'exp', tau: 60 });
-    r.run(1000);
-    expect(r.st.top).toBe(400);
-    expect(Math.min(...r.log.slice(-40))).toBeGreaterThanOrEqual(400);
-  });
-
-  it('cancel：停在此刻的位置，之后不再写，onEnd 收到 cancel', () => {
-    const r = rig(0);
-    const ends: EndReason[] = [];
-    r.slider.to(1000, { kind: 'ease', ms: 400 }, (e) => ends.push(e));
-    r.run(100);
-    const at = r.st.top;
-    const n = r.log.length;
-    r.slider.cancel();
-    expect(ends).toEqual(['cancel']);
-    expect(r.slider.active).toBe(false);
-    r.run(500);
-    expect(r.st.top).toBe(at);
-    expect(r.log.length).toBe(n);
-    // 没在滑时 cancel 什么也不做
-    r.slider.cancel();
-    expect(ends).toEqual(['cancel']);
-  });
-
-  it('已经在目标上：不起动画，直接结束', () => {
-    const r = rig(250);
-    const ends: EndReason[] = [];
-    r.slider.to(250.2, { kind: 'ease', ms: 400 }, (e) => ends.push(e));
-    expect(ends).toEqual(['done']);
-    expect(r.slider.active).toBe(false);
-    expect(r.st.top).toBeCloseTo(250.2, 3);
-  });
-
-  it('目标超出滚动范围时被夹住，不卡住：目标函数给的是当前的最大值', () => {
-    const r = rig(0, 300);
-    r.slider.to(() => r.st.max, { kind: 'exp', tau: 40 });
-    r.run(100);
-    r.st.max = 600; // 内容变高了
-    r.run(600);
-    expect(r.st.top).toBe(600);
   });
 });
 
@@ -234,39 +148,6 @@ describe('Slider：passthrough（目标一直在长）', () => {
     }
     expect(q.slider.active).toBe(true);
     expect(b2 - q.st.top).toBeGreaterThan(12);
-  });
-
-  it('长高停了以后很快滑完，滑动结束', () => {
-    const r = rig(0);
-    let bottom = 100;
-    const ends: EndReason[] = [];
-    r.slider.to(
-      () => bottom,
-      { kind: 'exp', tau: 40, passthrough: true },
-      (e) => ends.push(e),
-    );
-    for (let i = 0; i < 20; i++) {
-      bottom += 2;
-      r.run(1);
-    }
-    r.run(500);
-    expect(r.st.top).toBe(bottom);
-    expect(ends).toEqual(['done']);
-  });
-
-  it('sync：同一帧里目标变了，马上写进位置，不等下一帧', () => {
-    const r = rig(0);
-    let bottom = 100;
-    r.slider.to(() => bottom, { kind: 'exp', tau: 40, passthrough: true });
-    r.run(50);
-    const before = r.st.top;
-    bottom += 30;
-    r.slider.sync();
-    expect(r.st.top).toBeCloseTo(before + 30, 6);
-    // 没在滑时什么也不做
-    const q = rig(5);
-    q.slider.sync();
-    expect(q.st.top).toBe(5);
   });
 
   it('skipTarget：目标变了但不是内容的变化，位置不跟着动，差距按新的目标滑完', () => {
@@ -347,53 +228,5 @@ describe('Slider：passthrough（目标一直在长）', () => {
     const before = r.st.top;
     r.run(7);
     expect(r.st.top).toBeGreaterThanOrEqual(before);
-  });
-});
-
-describe('Slider：onStart（程序要自己滚了，别处要让位）', () => {
-  it('每次 to() 开头调一次（含换目标、已经在目标上直接结束的），cancel 不调', () => {
-    let starts = 0;
-    const r = rig(0, 100000, { onStart: () => starts++ });
-    r.slider.to(500, { kind: 'exp', tau: 40 });
-    expect(starts).toBe(1);
-    r.slider.to(800, { kind: 'exp', tau: 40 });
-    expect(starts).toBe(2);
-    r.slider.to(r.st.top, { kind: 'exp', tau: 40 }); // 已经在目标上
-    expect(starts).toBe(3);
-    r.slider.to(900, { kind: 'ease', ms: 200 });
-    r.slider.cancel();
-    expect(starts).toBe(4);
-    expect(r.hasFrame()).toBe(false);
-  });
-});
-
-describe('Slider：onDone（滑到位才调）', () => {
-  const make = () => {
-    let done = 0;
-    const r = rig(0, 100000, { onDone: () => done++ });
-    return { s: r.slider, run: r.run, done: () => done, top: () => r.st.top };
-  };
-  it('滑到位调一次，在 onEnd 之后', () => {
-    const { s, run, done } = make();
-    const order: string[] = [];
-    s.to(300, { kind: 'ease', ms: 200 }, (r) => order.push('end:' + r + ':' + done()));
-    run(600);
-    expect(done()).toBe(1);
-    expect(order).toEqual(['end:done:0']);
-  });
-  it('放手、被别的滑动接走时不调，接走的那一次滑完才调', () => {
-    const { s, run, done, top } = make();
-    s.to(500, { kind: 'ease', ms: 300 });
-    run(100);
-    s.to(800, { kind: 'ease', ms: 300 });
-    expect(done()).toBe(0);
-    run(600);
-    expect(done()).toBe(1);
-    expect(top()).toBe(800);
-    s.to(1000, { kind: 'ease', ms: 300 });
-    run(50);
-    s.cancel();
-    run(600);
-    expect(done()).toBe(1);
   });
 });

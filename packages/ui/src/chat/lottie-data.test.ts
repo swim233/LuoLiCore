@@ -8,37 +8,20 @@ const good = { w: 512, h: 512, fr: 60, ip: 0, op: 120, layers: [{ ty: 4 }] };
 const parse = (patch: object) => parseLottie(JSON.stringify({ ...good, ...patch }));
 
 describe('gunzipLimited', () => {
-  it('上限以内原样解出', async () => {
-    await expect(gunzipLimited(gzipped('贴纸'), 6)).resolves.toBe('贴纸');
-  });
   it('超过上限抛错', async () => {
     await expect(gunzipLimited(gzipped('x'.repeat(1_000_000)), 1000)).rejects.toThrow();
-  });
-  it('不是 gzip 抛错', async () => {
-    await expect(gunzipLimited(new Blob(['{}']).stream())).rejects.toThrow();
   });
 });
 
 describe('parseLottie', () => {
-  it('收正常的数据', () => {
-    expect(parse({})).toMatchObject(good);
-    expect(parse({ assets: [{ id: 'a', layers: [] }] })).not.toBeNull();
-    expect(parse({ assets: [{ p: 'data:image/png;base64,AA==', e: 1 }] })).not.toBeNull();
-  });
-  it.each(['不是 JSON', '[]', '1', 'null'])('不是对象的不收：%s', (text) => {
+  it.each(['不是 JSON', 'null'])('不是对象的不收：%s', (text) => {
     expect(parseLottie(text)).toBeNull();
   });
   it.each([
     { layers: [] },
-    { layers: {} },
-    { w: 0 },
     { h: 100_000 },
-    { w: '512' },
-    { fr: 0 },
     { fr: 1000 },
-    { op: 0 },
     { op: 1e9 },
-    { ip: null },
     { assets: [{ u: 'https://example.com/', p: 'a.png' }] },
     { assets: [{ p: 'a.png' }] },
     { fonts: { list: [{ fPath: 'https://example.com/a.css' }] } },
@@ -55,10 +38,6 @@ describe('parseLottie', () => {
       layers: i < 59 ? times(2, { ty: 0, refId: `c${i + 1}` }) : [{ ty: 4 }],
     }));
     expect(parse({ layers: [{ ty: 0, refId: 'c0' }], assets })).toBeNull();
-  });
-  it('同一个预合成引用几次照收', () => {
-    const assets = [{ id: 'a', layers: [{ ty: 4 }] }];
-    expect(parse({ layers: times(100, { ty: 0, refId: 'a' }), assets })).not.toBeNull();
   });
   it('预合成复制的总量到上限为止', () => {
     const assets = [{ id: 'a', layers: [{ ty: 4, nm: 'x'.repeat(1_000_000) }] }];

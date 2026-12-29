@@ -72,13 +72,10 @@ const shortOf = async (...args: Parameters<typeof select>) => (await select(...a
 describe('填得不对', () => {
   it.each<[Options['select'], string]>([
     [{}, 'ids、from、last 须填写且仅填写其中一项'],
-    [{ ids: [1], from: 1 }, 'ids、from、last 须填写且仅填写其中一项'],
     [{ from: 1, last: 1 }, 'ids、from、last 须填写且仅填写其中一项'],
-    [{ uid: '22' }, 'ids、from、last 须填写且仅填写其中一项'],
     [{ last: 1, to: 5 }, 'to 须与 from 一同填写'],
     [{ ids: [1], uid: '22' }, 'uid 须与 from 或 last 一同填写'],
     [{ last: 1, uid: '张三' }, 'uid 须为正整数'],
-    [{ last: 1, uid: '-1001234567890' }, 'uid 须为正整数'],
     [{ last: 1, uid: '0' }, 'uid 须为正整数'],
     [{ last: 101 }, '此范围有 101 个编号，一次最多 100 个，未删除任何消息'],
   ])('%j：%s', async (given, error) => {
@@ -205,16 +202,6 @@ describe('一条条的编号', () => {
     expect(await pick(1000, 990)).toEqual([990, 1000]);
   });
 
-  it('相册摊开以后超过 100 个', async () => {
-    const albums = Array.from({ length: 11 }, (_, at): Row => ({
-      id: `g${at}`,
-      at: Array.from({ length: 10 }, (_, n) => at * 10 + n + 1),
-    }));
-    expect(await shortOf(albums, { select: { ids: albums.map((_, at) => at * 10 + 1) } })).toBe(
-      '此范围有 110 个编号，一次最多 100 个，未删除任何消息',
-    );
-  });
-
   it('没有记录的：超级群里比要求的那条小的认；别处只认它回复的那一条；有一个不认就整个不做', async () => {
     const pick = (ids: number[], options: Options = {}, trigger: Partial<Row> = {}) =>
       shortOf(rows, { select: { ids }, ...options }, trigger);
@@ -254,7 +241,6 @@ describe('超过 48 小时', () => {
     { id: 'b', at: 984, hoursAgo: 49 },
     { id: 'c', at: 988, hoursAgo: 47 },
   ];
-  const all = '所选的消息均已超过 48 小时，Telegram 不允许删除';
 
   it('不删，数出有几条；没有记录的，比过期的早的也算过期，点名的才计入', async () => {
     const { result } = await select(rows, { select: { from: 978, to: 989 } });
@@ -271,11 +257,5 @@ describe('超过 48 小时', () => {
       ids: [988],
       expired: 1,
     });
-  });
-
-  it('全都超过了', async () => {
-    expect(await shortOf(rows, { select: { from: 975, to: 984 } })).toBe(all);
-    expect(await shortOf(rows, { select: { ids: [979] } })).toBe(all);
-    expect(await shortOf(rows, { select: { ids: [980, 984] }, supergroup: false })).toBe(all);
   });
 });

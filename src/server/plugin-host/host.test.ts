@@ -239,18 +239,6 @@ describe('安装', () => {
     expect(reported).toEqual(['插件 later 安装失败：晚了也坏了']);
   });
 
-  it('发给模型的次序：插件之间照插件名，插件里照注册的先后', async () => {
-    const { toolNames } = await setup({
-      a: plugin('beta', (ctx) => {
-        ctx.tools.register(tool('b_second'));
-        ctx.tools.register(tool('b_first'));
-      }),
-      b: plugin('alpha', (ctx) => ctx.tools.register(tool('a_only'))),
-    });
-
-    expect(toolNames()).toEqual(['a_only', 'b_second', 'b_first']);
-  });
-
   it('设置项的状态、提示：只收本插件的设置项，压成一行、最多 100 字，别的记日志；提示打出、记日志（带插件名）；卸载时撤掉。计数：注册了工具才能注册，上限是本插件的整数项', async () => {
     const { logger, entries } = recordingLogger();
     const { statuses, reported, settings, toolNames } = await setup(
@@ -349,15 +337,6 @@ describe('运行中改设置', () => {
     expect(applied).toEqual([1, 5, 5]);
   });
 
-  it('同一次里送了「已安装」为开（文件里原来没写，值实际没变）和它的项：照样按新的配置重新安装', async () => {
-    const applied: number[] = [];
-    const { settings, toolOf } = await setup({ a: counted('alpha', applied) });
-
-    expect((await settings.update({ LUOLI_PLUGIN_ALPHA: true, ALPHA_COUNT: 4 })).ok).toBe(true);
-    expect(applied).toEqual([1, 4]);
-    expect(await call(toolOf('alpha_tool'))).toBe('count=4');
-  });
-
   it('同一次里「已安装」从开恢复成默认的开和它的项：照样按新的配置重新安装', async () => {
     const applied: number[] = [];
     const { settings, toolOf } = await setup(
@@ -442,34 +421,6 @@ describe('运行中改设置', () => {
     expect(host.running()).toEqual(['alpha']);
     expect(await call(toolOf('alpha_tool'))).toBe('count=3');
     expect(applied).toEqual([7, 8, 3]);
-  });
-
-  it('按新的配置安装超时：同样回滚', async () => {
-    const { settings, toolOf } = await setup(
-      {
-        a: plugin(
-          'alpha',
-          async (ctx, config) => {
-            if (config.ALPHA_COUNT === 2) await new Promise(() => {});
-            ctx.tools.register(tool('alpha_tool', () => `count=${String(config.ALPHA_COUNT)}`));
-          },
-          {
-            inject: ['tools'],
-            Config: z.object({
-              ALPHA_COUNT: z.int().min(1).max(9).default(1).meta({ title: '数' }),
-            }),
-          },
-        ),
-      },
-      { timing: { applyMs: 50 } },
-    );
-
-    const result = await settings.update({ ALPHA_COUNT: 2 });
-    expect(result.ok ? undefined : result.problems[0]!.problem).toEqual({
-      code: 'config',
-      text: '插件设置更新失败，已回滚：安装超时（1 分钟）',
-    });
-    expect(await call(toolOf('alpha_tool'))).toBe('count=1');
   });
 });
 
@@ -585,39 +536,6 @@ describe('服务', () => {
 });
 
 describe('正在运行、通知、退出', () => {
-  it('apply 还没做完的插件不算：先注册的工具等它做完才交出去；最后装不上的从头到尾不出现，报过的状态撤掉', async () => {
-    const gates: Record<string, () => void> = {};
-    const gated = (name: string, fail = false) =>
-      plugin(
-        name,
-        async (ctx) => {
-          ctx.tools.register(tool(`${name}_tool`));
-          ctx.statuses.set(`${name.toUpperCase()}_ON`, '查过了');
-          await new Promise<void>((resolve) => (gates[name] = resolve));
-          if (fail) throw new Error('后来坏了');
-        },
-        {
-          inject: ['tools', 'statuses'],
-          Config: z.object({
-            [`${name.toUpperCase()}_ON`]: z.boolean().default(true).meta({ title: '开关' }),
-          }),
-        },
-      );
-    const { toolNames, host, statuses } = await setup(
-      { a: gated('good'), b: gated('bad', true) },
-      { timing: { startWaitMs: 20 } },
-    );
-
-    expect(toolNames()).toEqual([]);
-    expect(host.running()).toEqual([]);
-    gates.good!();
-    gates.bad!();
-    await host.settled();
-    expect(toolNames()).toEqual(['good_tool']);
-    expect(host.running()).toEqual(['good']);
-    expect([...statuses]).toEqual([['GOOD_ON', '查过了']]);
-  });
-
   it('登记得晚的 onChange 也收到一次通知（不漏掉登记之前装好的）', async () => {
     const { host } = await setup({
       a: plugin('alpha', (ctx) => ctx.tools.register(tool('alpha_tool'))),

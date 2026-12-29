@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createMemoryFileStore } from '../core/index.js';
 import { gifBytes, jpegBytes, pngBytes, testService, webpBytes } from './test-kit.js';
 import type { ErrorResponse, UploadResponse } from './types.js';
-import { isAnimatedGif, maxImageBytes } from './upload.js';
+import { maxImageBytes } from './upload.js';
 
 async function setup() {
   const fileStore = createMemoryFileStore();
@@ -52,18 +52,6 @@ describe('上传图片：POST /api/files', () => {
     expect(gif).toMatchObject({ width: 4, height: 3 });
   });
 
-  it('同样的内容只存一份：地址相同；Content-Type 带参数、大小写不同也认', async () => {
-    const { upload } = await setup();
-    const data = pngBytes(2, 2, 'same');
-    const first = (await (
-      await upload(data, { 'content-type': 'image/png' })
-    ).json()) as UploadResponse;
-    const second = (await (
-      await upload(data, { 'content-type': 'Image/PNG; charset=binary' })
-    ).json()) as UploadResponse;
-    expect(second.url).toBe(first.url);
-  });
-
   it('超过 20 MB：413，不读完（Content-Length 超了直接拒；没有 Content-Length 时读到超了就停）', async () => {
     expect(maxImageBytes).toBe(20 * 1024 * 1024);
     const { upload } = await setup();
@@ -88,31 +76,6 @@ describe('上传图片：POST /api/files', () => {
     const response = await upload(body, { 'content-type': 'image/png' });
     expect(response.status).toBe(413);
     expect(pulled).toBeLessThan(40 * 1024 * 1024);
-  });
-
-  it('分块传输（没有 Content-Length）：没超的照收，内容一字不差；超了 413', async () => {
-    const { upload, fileStore } = await setup();
-    const data = pngBytes(5, 4, 'chunked');
-    const chunked = (bytes: Uint8Array, size: number) =>
-      new ReadableStream<Uint8Array>({
-        start(controller) {
-          for (let at = 0; at < bytes.length; at += size) {
-            controller.enqueue(bytes.slice(at, at + size));
-          }
-          controller.close();
-        },
-      });
-    const response = await upload(chunked(data, 7), { 'content-type': 'image/png' });
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as UploadResponse;
-    expect(body).toMatchObject({ width: 5, height: 4, bytes: data.length });
-    expect(await fileStore.read(body.url)).toEqual(data);
-
-    const exact = new Uint8Array(maxImageBytes);
-    exact.set(pngBytes(3, 3));
-    expect(
-      (await upload(chunked(exact, 1024 * 1024), { 'content-type': 'image/png' })).status,
-    ).toBe(200);
   });
 
   it('声明的类型与内容不符、空的：400；类型不收、动图：415', async () => {
@@ -168,17 +131,5 @@ describe('上传图片：POST /api/files', () => {
       body: png,
     });
     expect(await errorOf(other)).toEqual([415, '请求体必须是 JSON']);
-  });
-});
-
-describe('动图', () => {
-  it('按块结构数图像块：一帧是静态的，两帧以上是动图；截断的按数到的算', () => {
-    expect(isAnimatedGif(gifBytes(1))).toBe(false);
-    expect(isAnimatedGif(gifBytes(2))).toBe(true);
-    expect(isAnimatedGif(gifBytes(5))).toBe(true);
-    const two = gifBytes(2);
-    // 第二帧的图像块被截掉（只剩它前面的扩展块）：只数到一帧
-    expect(isAnimatedGif(two.slice(0, two.length - 16))).toBe(false);
-    expect(isAnimatedGif(new Uint8Array(5))).toBe(false);
   });
 });

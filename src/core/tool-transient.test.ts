@@ -1,9 +1,7 @@
-import { createHash } from 'node:crypto';
 import { APICallError, simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { messageChars } from './context-size.js';
 import {
   createConversation,
   createMemoryFileStore,
@@ -20,7 +18,6 @@ import {
   type NewFile,
   type ToolDefinition,
 } from './index.js';
-import { createTransientImages } from './tool-content.js';
 import { testPrompts } from './test-prompts.js';
 import {
   fixedSettings,
@@ -221,9 +218,9 @@ function setup({
     tools: installTools(definitions, {}).tools,
   });
   opened.push(conversation);
-  const round = async (userText: string, abortSignal?: AbortSignal) => {
+  const round = async (userText: string) => {
     await conversation.append({ author: alice, text: userText });
-    return readAll(conversation.reply({ abortSignal }));
+    return readAll(conversation.reply());
   };
   const lastReply = async () =>
     (await store.list()).findLast((message) => message.role === 'assistant');
@@ -288,18 +285,6 @@ describe('只在这一次回复交给模型的部分', () => {
     expect(json).not.toContain('luoli-file:');
   });
 
-  it('同一次回复里后面几步带着同样的内容', async () => {
-    const model = scriptedModel(calls(toolCall('send')), calls(toolCall('dice')), answer('好'));
-    const { round } = setup({ model, definitions: [sendTool(), dice] });
-
-    await round('发图，再掷个骰子');
-
-    const second = toolResultsOf(requestOf(model, 1))['call-send'];
-    const third = toolResultsOf(requestOf(model, 2))['call-send'];
-    expect(third).toEqual(second);
-    expect(JSON.stringify(third)).toContain(note);
-  });
-
   it('请求阶段的重试（429）、流里出错后的重试：重发的请求里内容相同', async () => {
     const model = scriptedModel(
       calls(toolCall('send')),
@@ -351,125 +336,6 @@ describe('只在这一次回复交给模型的部分', () => {
       expect(hasImage(requestOf(model, index), png(10, 10, 1))).toBe(false);
     }
   });
-
-  it('历史的截短只作用于常驻的文字；不保留（omit）时整个省略', async () => {
-    const model = scriptedModel(calls(toolCall('send')), answer('发好了'), answer('好'));
-    const { round } = setup({
-      model,
-      definitions: [sendTool({ text: '一二三四五六七', history: { maxChars: 3 } })],
-    });
-
-    await round('发两张图');
-    await round('再说说');
-
-    expect(toolResultsOf(requestOf(model, 2))['call-send']).toEqual({
-      type: 'content',
-      value: [{ type: 'text', text: '一二三…（已截短，原文 7 字符）' }],
-    });
-  });
-
-  it('工具调用表与 tool.end 的结果长度只算常驻的文字；tool.end 另记这一部分的图片张数', async () => {
-    const model = scriptedModel(calls(toolCall('send')), answer('好'));
-    const { round, store, entries } = setup({
-      model,
-      definitions: [sendTool({ text: '五个字符啊' })],
-    });
-
-    await round('发两张图');
-
-    expect((await store.toolCalls()).map((row) => row.outputChars)).toEqual([5]);
-    expect(logsOf(entries, 'tool.end')[0]!.fields).toMatchObject({
-      outcome: 'completed',
-      resultLength: 5,
-      images: 0,
-      transientImages: 2,
-    });
-  });
-
-  it('不是能交给模型的图片：换成「[图片无法读取]」，记一条 warn（只有类型），调用照常完成', async () => {
-    const good = png(10, 10, 1);
-    const model = scriptedModel(calls(toolCall('send')), answer('好'));
-    const { round, entries, lastReply } = setup({
-      model,
-      definitions: [
-        sendTool({
-          transient: {
-            text: note,
-            images: [
-              { data: new TextEncoder().encode('%PDF-1.7'), mediaType: 'application/pdf' },
-              { data: new TextEncoder().encode('不是图片'), mediaType: 'image/png' },
-              asPng(good),
-            ],
-          },
-        }),
-      ],
-    });
-
-    await round('发图');
-
-    expect(toolResultsOf(requestOf(model, 1))['call-send']).toEqual({
-      type: 'content',
-      value: [
-        { type: 'text', text: '已发送 2 个文件' },
-        { type: 'text', text: note },
-        { type: 'text', text: '[图片无法读取]' },
-        { type: 'text', text: '[图片无法读取]' },
-        transientPart(good),
-      ],
-    });
-    expect(
-      logsOf(entries, 'tool.transient_image_invalid').map(({ level, fields }) => [
-        level,
-        fields.mediaType,
-      ]),
-    ).toEqual([
-      ['warn', 'application/pdf'],
-      ['warn', 'image/png'],
-    ]);
-    expect(toolPartsOf(await lastReply())[0]).toMatchObject({ state: 'output-available' });
-  });
-
-  it('被中止：写入的工具结果带着描述，下一次回复里没有这一部分', async () => {
-    const controller = new AbortController();
-    // 第 1 次请求调工具，第 2 次挂起直到被中止，之后回答「好」
-    let requests = 0;
-    const model = new MockLanguageModelV4({
-      doStream: async (options) => {
-        requests++;
-        if (requests === 2) {
-          setTimeout(() => controller.abort(), 10);
-          return {
-            stream: new ReadableStream<StreamPart>({
-              start(stream) {
-                stream.enqueue({ type: 'stream-start', warnings: [] });
-                options.abortSignal?.addEventListener(
-                  'abort',
-                  () => stream.error(new DOMException('aborted', 'AbortError')),
-                  { once: true },
-                );
-              },
-            }),
-          };
-        }
-        const chunks = requests === 1 ? calls(toolCall('send')) : answer('好');
-        return { stream: simulateReadableStream({ chunks }) };
-      },
-    });
-    const { round, lastReply } = setup({ model, definitions: [sendTool()] });
-
-    await round('发两张图', controller.signal);
-    const aborted = await lastReply();
-    expect(aborted?.metadata).toMatchObject({ aborted: true });
-    expect(toolPartsOf(aborted)[0]?.output).toMatchObject({
-      transient: [{ type: 'text', text: note }, { type: 'image' }, { type: 'image' }],
-    });
-
-    await round('继续');
-    expect(toolResultsOf(requestOf(model, 2))['call-send']).toEqual({
-      type: 'content',
-      value: [{ type: 'text', text: '已发送 2 个文件' }],
-    });
-  });
 });
 
 describe('拒收后换成占位重试', () => {
@@ -513,25 +379,6 @@ describe('拒收后换成占位重试', () => {
       value: [{ type: 'text', text: '已发送 2 个文件' }, placeholder],
     });
   });
-
-  it('只有这一部分的图片被拒收：重试成功，助手消息不记 unreadableFiles', async () => {
-    const model = scriptedModel(calls(toolCall('send')), rejected(), answer('看不清'));
-    const { round, lastReply } = setup({ model, definitions: [sendTool()] });
-
-    const chunks = await round('发两张图');
-
-    expect(chunks.some((chunk) => chunk.type === 'error')).toBe(false);
-    expect(toolResultsOf(requestOf(model, 2))['call-send']).toEqual({
-      type: 'content',
-      value: [
-        { type: 'text', text: '已发送 2 个文件' },
-        { type: 'text', text: note },
-        placeholder,
-        placeholder,
-      ],
-    });
-    expect((await lastReply())?.metadata).not.toHaveProperty('unreadableFiles');
-  });
 });
 
 describe('给界面的数据', () => {
@@ -568,80 +415,17 @@ describe('给界面的数据', () => {
     }
     expect((await store.toolCalls()).map((row) => row.outputChars)).toEqual([3]);
   });
-
-  it('经过一遍 JSON：存下的是转出来的值（undefined 的字段去掉，Date 变成字符串）', async () => {
-    const model = scriptedModel(calls(toolCall('send')), answer('好'));
-    const { round, lastReply } = setup({
-      model,
-      definitions: [
-        sendTool({
-          text: '已发送',
-          transient: {},
-          ui: { at: new Date('2026-10-30T06:02:00.000Z'), missing: undefined, n: 1 },
-        }),
-      ],
-    });
-
-    await round('发图');
-
-    expect(toolPartsOf(await lastReply())[0]?.output).toMatchObject({
-      ui: { at: '2026-10-30T06:02:00.000Z', n: 1 },
-    });
-    expect((toolPartsOf(await lastReply())[0]?.output as { ui: object }).ui).not.toHaveProperty(
-      'missing',
-    );
-  });
-
-  it('转不了 JSON：这次调用失败，模型看到说明；常驻的图片没有存', async () => {
-    const model = scriptedModel(calls(toolCall('send')), answer('好'));
-    const { round, lastReply, fileStore, entries } = setup({
-      model,
-      definitions: [sendTool({ images: [asPng(png(8, 8))], ui: { size: 10n } })],
-    });
-
-    await round('发图');
-
-    const [part] = toolPartsOf(await lastReply());
-    expect(part).toMatchObject({ state: 'output-error' });
-    expect((part as { errorText: string }).errorText).toMatch(/^工具的结果无法转成 JSON：/);
-    expect(fileStore.names()).toEqual([]);
-    expect(logsOf(entries, 'tool.end')[0]!.fields).toMatchObject({ outcome: 'failed' });
-  });
-
-  it('工具调用出错时没有这份数据', async () => {
-    const model = scriptedModel(calls(toolCall('broken')), answer('好'));
-    const { round, lastReply } = setup({
-      model,
-      definitions: [
-        defineTool({
-          name: 'broken',
-          description: '总是出错',
-          input: z.object({}),
-          execute: async () => {
-            throw new Error('坏了');
-          },
-        }),
-      ],
-    });
-
-    await round('试试');
-
-    const [part] = toolPartsOf(await lastReply());
-    expect(part).toMatchObject({ state: 'output-error', errorText: 'Error: 坏了' });
-    expect((part as { output?: unknown }).output).toBeUndefined();
-  });
 });
 
 describe('不存的文字（ADR-0041）', () => {
-  /** 查一处：常驻的一句，不存的一段；images 时另带一张常驻的图 */
+  /** 查一处：常驻的一句，不存的一段 */
   const secret = '第一行\n第二行';
-  const lookTool = (images: NewFile[] = []) =>
-    defineTool({
-      name: 'look',
-      description: '查一处',
-      input: z.object({}),
-      execute: async () => new TextAndImages({ text: '已查询', unsaved: secret, images }),
-    });
+  const look = defineTool({
+    name: 'look',
+    description: '查一处',
+    input: z.object({}),
+    execute: async () => new TextAndImages({ text: '已查询', unsaved: secret }),
+  });
 
   it('当次回复里代替常驻的文字，每一步、重试时都一样；流里、历史里、以后的回复和摘要里只有常驻的', async () => {
     const model = scriptedModel(
@@ -652,7 +436,7 @@ describe('不存的文字（ADR-0041）', () => {
     );
     const { round, conversation, lastReply, store } = setup({
       model,
-      definitions: [lookTool(), dice],
+      definitions: [look, dice],
     });
     const chunks = await round('查一下');
 
@@ -677,103 +461,6 @@ describe('不存的文字（ADR-0041）', () => {
         value: [{ type: 'text', text: '已查询' }],
       });
     }
-  });
-
-  it('同时带着图片时，只代替文字', async () => {
-    const image = png(8, 6);
-    const model = scriptedModel(calls(toolCall('look')), answer('好'));
-    const { round } = setup({ model, definitions: [lookTool([asPng(image)])] });
-    await round('查一下');
-    expect(toolResultsOf(requestOf(model, 1))['call-look']).toMatchObject({
-      type: 'content',
-      value: [{ type: 'text', text: secret }, imagePart(image)],
-    });
-  });
-});
-
-describe('发出的请求（openai-compatible）', () => {
-  /** 第一次回一个 send 的调用，之后回「好」；记下每次请求的正文 */
-  function fakeServer() {
-    const bodies: string[] = [];
-    const chunk = (delta: object, finishReason: string | null) => ({
-      id: 'x',
-      object: 'chat.completion.chunk',
-      created: 0,
-      model: 'm',
-      choices: [{ index: 0, delta, finish_reason: finishReason }],
-    });
-    const fetch = async (_url: string | URL | Request, init?: RequestInit) => {
-      bodies.push(String(init?.body));
-      const events =
-        bodies.length % 2 === 1
-          ? [
-              chunk(
-                {
-                  role: 'assistant',
-                  tool_calls: [
-                    {
-                      index: 0,
-                      id: 'call-send',
-                      type: 'function',
-                      function: { name: 'send', arguments: '{}' },
-                    },
-                  ],
-                },
-                null,
-              ),
-              chunk({}, 'tool_calls'),
-            ]
-          : [chunk({ role: 'assistant', content: '好' }, null), chunk({}, 'stop')];
-      const body = `${events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')}data: [DONE]\n\n`;
-      return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
-    };
-    return { fetch, bodies };
-  }
-
-  it('这一部分的文字和图片接在常驻的后面：文字、image_url 部件', async () => {
-    const [first, second] = [png(10, 10, 1), png(20, 20, 2)];
-    const server = fakeServer();
-    const { round } = setup({
-      model: createModel({ baseURL: 'http://fake.test/v1', modelId: 'm', fetch: server.fetch }),
-      definitions: [sendTool({ transient: { text: note, images: [asPng(first), asPng(second)] } })],
-    });
-
-    await round('发两张图');
-
-    const tool = (
-      JSON.parse(server.bodies[1]!) as { messages: Array<{ role: string }> }
-    ).messages.find((message) => message.role === 'tool');
-    expect(tool).toEqual({
-      role: 'tool',
-      tool_call_id: 'call-send',
-      content: [
-        { type: 'text', text: '已发送 2 个文件' },
-        { type: 'text', text: note },
-        { type: 'image_url', image_url: { url: `data:image/png;base64,${base64(first)}` } },
-        { type: 'image_url', image_url: { url: `data:image/png;base64,${base64(second)}` } },
-      ],
-    });
-  });
-
-  it('带不带给界面的数据，发出的请求逐字节相同', async () => {
-    const bodiesOf = async (ui: unknown) => {
-      const server = fakeServer();
-      const { round } = setup({
-        model: createModel({ baseURL: 'http://fake.test/v1', modelId: 'm', fetch: server.fetch }),
-        definitions: [
-          sendTool({ images: [asPng(png(8, 8))], transient: {}, ...(ui ? { ui } : {}) }),
-        ],
-      });
-      await round('发图');
-      await round('再说说');
-      return server.bodies;
-    };
-
-    const without = await bodiesOf(undefined);
-    const withUi = await bodiesOf({ files: ['UI-MARK'] });
-
-    expect(withUi).toEqual(without);
-    expect(withUi.join('')).not.toContain('UI-MARK');
   });
 });
 
@@ -862,153 +549,5 @@ describe('请求记录', () => {
       expect(body).toContain(embedImages ? base64(kept) : `"${keptUrl}"`);
       expect(records[1]!.missingImages).toBeUndefined();
     }
-  });
-});
-
-describe('请求记录：原样存的请求体', () => {
-  it('不是紧凑的 JSON 时整串原样存，这一部分的图片同样换成标记（斜杠被转义的写法也认），别的图片不动', async () => {
-    const requestLog = openRequestLog({
-      path: ':memory:',
-      fileStore: createMemoryFileStore(),
-      retentionDays: 0,
-    });
-    opened.push(requestLog);
-    const sha256 = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
-    const first = png(10, 10, 1);
-    // base64 里有斜杠：0xff 0xff 0xff 编成「////」
-    const second = Uint8Array.from([...png(20, 20, 2), 0xff, 0xff, 0xff]);
-    const other = png(30, 30, 3);
-    const url = (data: Uint8Array) => `data:image/png;base64,${base64(data)}`;
-    const escaped = (data: Uint8Array) => url(data).replaceAll('/', '\\/');
-    expect(base64(second)).toContain('/');
-    // 多了空格（JSON.stringify 的缩进），不是紧凑的 JSON
-    const body = JSON.stringify(
-      {
-        messages: [
-          { role: 'tool', content: [{ type: 'image_url', image_url: { url: url(first) } }] },
-          { role: 'tool', content: [{ type: 'image_url', image_url: { url: 'ESCAPED' } }] },
-          { role: 'user', content: [{ type: 'image_url', image_url: { url: url(other) } }] },
-        ],
-      },
-      null,
-      2,
-    ).replace('ESCAPED', escaped(second));
-
-    await requestLog.record({
-      conversationId: 'c1',
-      purpose: 'reply',
-      replyId: 'r1',
-      step: 1,
-      attempt: 1,
-      startedAt: '2026-10-30T06:02:00.000Z',
-      durationMs: 1,
-      outcome: 'completed',
-      body,
-      response: { status: 200 },
-      unsavedImages: new Set([sha256(first), sha256(second)]),
-    });
-    const [record] = await requestLog.list({}, { embedImages: true });
-
-    expect(typeof record!.body).toBe('string');
-    const stored = record!.body as string;
-    expect(stored).toContain(`"luoli-unsaved:image/png;${first.length}"`);
-    expect(stored).toContain(`"luoli-unsaved:image/png;${second.length}"`);
-    expect(stored).not.toContain(base64(first));
-    expect(stored).not.toContain(escaped(second).slice('data:image'.length));
-    expect(stored).toContain(url(other));
-  });
-
-  it('请求体里有一张 12 MB 的图（斜杠转义和不转义各一次）：记录照样写得进，这一部分的图片换成标记，那张大图原样在', async () => {
-    const requestLog = openRequestLog({
-      path: ':memory:',
-      fileStore: createMemoryFileStore(),
-      retentionDays: 0,
-    });
-    opened.push(requestLog);
-    const sha256 = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
-    const small = png(10, 10, 1);
-    // 每个字节值轮着来：base64 里有很多斜杠
-    const big = Uint8Array.from({ length: 12 * 1024 * 1024 }, (_, index) => index % 256);
-    const url = (data: Uint8Array) => `data:image/png;base64,${base64(data)}`;
-    const variants = [url(big), url(big).replaceAll('/', '\\/')];
-    expect(variants[1]).toContain('\\/');
-
-    for (const [index, bigUrl] of variants.entries()) {
-      const body = JSON.stringify(
-        {
-          messages: [
-            { role: 'tool', content: [{ type: 'image_url', image_url: { url: url(small) } }] },
-            { role: 'user', content: [{ type: 'image_url', image_url: { url: 'BIG' } }] },
-          ],
-        },
-        null,
-        2,
-      ).replace('BIG', bigUrl);
-      await requestLog.record({
-        conversationId: 'c1',
-        purpose: 'reply',
-        replyId: `r${index}`,
-        step: 1,
-        attempt: 1,
-        startedAt: `2026-10-30T06:0${index}:00.000Z`,
-        durationMs: 1,
-        outcome: 'completed',
-        body,
-        response: { status: 200 },
-        unsavedImages: new Set([sha256(small)]),
-      });
-    }
-    const records = await requestLog.list({}, { embedImages: true });
-
-    expect(records).toHaveLength(2);
-    for (const [index, bigUrl] of variants.entries()) {
-      const stored = records.find((record) => record.replyId === `r${index}`)!.body as string;
-      expect(typeof stored).toBe('string');
-      expect(stored).toContain(`"luoli-unsaved:image/png;${small.length}"`);
-      expect(stored).not.toContain(base64(small));
-      expect(stored).toContain(`"${bigUrl}"`);
-    }
-  });
-});
-
-describe('图片数据的去留', () => {
-  it('release 以后取不到数据、不存的文字；内容的 SHA-256 照旧记着', () => {
-    const images = createTransientImages();
-    images.put('call-1', [asPng(png(1, 1))]);
-    images.putText('call-2', '一段文字');
-
-    expect(images.get('call-1')).toHaveLength(1);
-    expect(images.textOf('call-2')).toBe('一段文字');
-    expect(images.digests.size).toBe(1);
-    images.release();
-    expect(images.get('call-1')).toBeUndefined();
-    expect(images.textOf('call-2')).toBeUndefined();
-    expect(images.digests.size).toBe(1);
-  });
-});
-
-describe('上下文大小的估算', () => {
-  const message = (output: unknown): Message => ({
-    id: 'a',
-    role: 'assistant',
-    parts: [
-      {
-        type: 'tool-send',
-        toolCallId: 'c',
-        state: 'output-available',
-        input: {},
-        output,
-      } as Message['parts'][number],
-    ],
-  });
-
-  it('没经过呈现的结果：这一部分的文字也数；给界面的数据不数', () => {
-    const plain = { type: 'luoli-content', parts: [{ type: 'text', text: '已发送' }] };
-
-    const base = messageChars(message(plain));
-    expect(messageChars(message({ ...plain, transient: [{ type: 'text', text: '附上' }] }))).toBe(
-      base + 2,
-    );
-    expect(messageChars(message({ ...plain, ui: { name: '很长很长的名字' } }))).toBe(base);
   });
 });

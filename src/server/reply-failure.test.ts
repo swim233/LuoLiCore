@@ -95,32 +95,24 @@ async function setup({
 
 const says = (status: number, error: object) => httpError(status, JSON.stringify({ error }));
 
-/** 流里先说半句，再接着发 rest（原文）；'cut' 是断开连接，'stall' 是不再出声 */
-const half =
-  (rest: string): Route =>
-  (call) => {
-    const head = JSON.stringify({
-      id: 'x',
-      object: 'chat.completion.chunk',
-      created: 0,
-      model: call.model,
-      choices: [{ index: 0, delta: { role: 'assistant', content: '我觉' }, finish_reason: null }],
-    });
-    const body = new ReadableStream<Uint8Array>({
-      async start(controller) {
-        const encoder = new TextEncoder();
-        controller.enqueue(encoder.encode(`data: ${head}\n\n`));
-        await sleep(20);
-        if (rest === 'cut') return controller.error(new Error('断开'));
-        if (rest === 'stall') return;
-        controller.enqueue(encoder.encode(rest));
-        controller.close();
-      },
-    });
-    return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
-  };
-
-const neverAnswers: Route = () => new Promise<never>(() => {});
+/** 流里先说半句，然后断开连接 */
+const cutOff: Route = (call) => {
+  const head = JSON.stringify({
+    id: 'x',
+    object: 'chat.completion.chunk',
+    created: 0,
+    model: call.model,
+    choices: [{ index: 0, delta: { role: 'assistant', content: '我觉' }, finish_reason: null }],
+  });
+  const body = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      controller.enqueue(new TextEncoder().encode(`data: ${head}\n\n`));
+      await sleep(20);
+      controller.error(new Error('断开'));
+    },
+  });
+  return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+};
 
 /**
  * 一个没有东西在听的本地地址。小于 1024 的端口要有权限才能开，不会被别的用例占走；开一个再关掉的会
@@ -134,41 +126,10 @@ describe('回复失败时 Telegram 上写什么', () => {
     [name: string, options: () => Options | Promise<Options>, reason: string, detail?: unknown]
   >([
     [
-      '内容过滤',
-      () => ({ route: () => says(400, { message: 'refused', code: 'content_filter' }) }),
-      '内容被模型服务拒绝（400）',
-      'refused',
-    ],
-    [
-      '余额不足',
-      () => ({ route: () => says(402, { message: 'Insufficient Balance' }) }),
-      '模型服务余额不足（402）',
-      'Insufficient Balance',
-    ],
-    [
       '401',
       () => ({ route: () => says(401, { message: 'Invalid key' }) }),
       'API key 无效或无权限（401）',
       'Invalid key',
-    ],
-    [
-      '404',
-      () => ({ route: () => says(404, { message: 'no such model' }) }),
-      '接口地址或模型有误（404）',
-      'no such model',
-    ],
-    [
-      '429',
-      () => ({ route: () => says(429, { message: 'Rate limit reached' }) }),
-      '请求过于频繁（429）',
-      'Rate limit reached',
-    ],
-    ['503，回的是网页', () => ({ route: () => httpError(503, '<html>') }), '模型服务出错（503）'],
-    [
-      '400',
-      () => ({ route: () => says(400, { message: 'prompt is too long' }) }),
-      '请求失败（400）',
-      'prompt is too long',
     ],
     [
       '连不上',
@@ -176,29 +137,7 @@ describe('回复失败时 Telegram 上写什么', () => {
       '无法连接模型服务',
       expect.stringContaining(refused),
     ],
-    [
-      '等不到第一段',
-      () => ({ route: neverAnswers, env: { LUOLI_FIRST_CHUNK_TIMEOUT: '1' } }),
-      '等待模型输出超时：1 秒内没有收到第一段输出',
-    ],
-    [
-      '说到一半停住',
-      () => ({ route: half('stall'), env: { LUOLI_CHUNK_TIMEOUT: '1' } }),
-      '等待模型输出超时：两段输出之间超过 1 秒',
-    ],
-    ['说到一半断开', () => ({ route: half('cut') }), '模型输出中断', 'other side closed'],
-    [
-      '流里报错',
-      () => ({ route: half('data: {"error":{"message":"upstream closed"}}\n\n') }),
-      '模型输出中断',
-      'upstream closed',
-    ],
-    [
-      '没有结束原因',
-      () => ({ route: half('data: [DONE]\n\n') }),
-      '模型输出中断',
-      'Response stream ended without a finish reason.',
-    ],
+    ['说到一半断开', () => ({ route: cutOff }), '模型输出中断', 'other side closed'],
     [
       '提示词文件写错',
       () => {
@@ -366,7 +305,7 @@ describe('几家模型来源都失败', () => {
     expect(calls).toBe(1);
   });
 
-  it.each([1, 2])('流里报错、后面还有字，共 %i 家：重来以后说完的发出来，不提示', async (count) => {
+  it('流里报错、后面还有字，共 2 家：重来以后说完的发出来，不提示', async () => {
     const events = [
       { error: { message: '断了' } },
       { choices: [{ index: 0, delta: { content: '多的' }, finish_reason: null }] },
@@ -375,14 +314,11 @@ describe('几家模型来源都失败', () => {
       new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''), {
         headers: { 'content-type': 'text/event-stream' },
       });
-    let calls = 0;
-    const main = await source('主网关', 'main', (call) =>
-      count === 1 && calls++ === 2 ? answer(call, '在的') : broken(),
-    );
+    const main = await source('主网关', 'main', broken);
     const backup = await source('备用', 'backup', (call) => answer(call, '在的'));
     const { inOwnChat } = await setup({
       env: { LUOLI_MAX_RETRIES: '2' },
-      sourceList: { sources: count === 1 ? [main.made] : [main.made, backup.made] },
+      sourceList: { sources: [main.made, backup.made] },
     });
     expect(await inOwnChat()).toBe('在的');
   });

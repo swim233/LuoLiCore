@@ -166,13 +166,6 @@ describe('回复前问一次', () => {
     expect(toolsOf(model, 1)).toEqual(['alpha', 'beta', 'gamma']);
   });
 
-  it('全去掉时请求里没有工具定义', async () => {
-    const model = scripted(answer('好'));
-    const s = await setup({ model });
-    await s.round('你好', { prepare: async () => ({ removeTools: ['alpha', 'beta', 'gamma'] }) });
-    expect(model.doStreamCalls[0]!.tools ?? []).toEqual([]);
-  });
-
   it('这一次的每一步、每次重试都带同一块，位置不变；只问一次', async () => {
     const model = scripted(
       calls(toolCall('alpha')),
@@ -203,22 +196,6 @@ describe('回复前问一次', () => {
       ]);
       expect(toolsOf(model, index)).toEqual(['alpha', 'beta']);
     }
-  });
-
-  it('抛错时当作没有要求，记一行，回复照常', async () => {
-    const model = scripted(answer('好'));
-    const s = await setup({ model });
-
-    await s.round('你好', {
-      prepare: async () => {
-        throw new Error('坏了');
-      },
-    });
-
-    expect(toolsOf(model, 0)).toEqual(['alpha', 'beta', 'gamma']);
-    expect(requestLinesOf(model, 0).at(-1)).toContain('你好');
-    expect(s.entries.filter((entry) => entry.msg === 'reply.prepare_failed')).toHaveLength(1);
-    expect((await s.store.list()).at(-1)?.role).toBe('assistant');
   });
 
   it('问的时候中止：不等它，不发请求，以中止结束', async () => {

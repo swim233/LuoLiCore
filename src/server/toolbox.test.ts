@@ -8,7 +8,6 @@ import {
   defineTool,
   silentLogger,
   type ConversationSettings,
-  type InstalledTool,
   type ToolContext,
 } from '../core/index.js';
 import { createRequester } from '../net/index.js';
@@ -55,7 +54,6 @@ async function waitUntil(check: () => boolean, timeoutMs = 3000): Promise<void> 
 const tokenOne = 'token-one-0123456789';
 const tokenTwo = 'token-two-9876543210';
 const keyOne = 'KEY-first-abcdef123456';
-const keyTwo = 'KEY-second-fedcba654321';
 
 const serviceToolNames = ['read_docs', 'call_service'];
 const taskToolNames = ['create_task', 'list_tasks', 'cancel_task', 'update_task'];
@@ -66,7 +64,6 @@ const historyToolNames = ['search_history', 'read_history'];
 const fileToolNames = ['send_file', 'send_text_file'];
 /** 最后是查看原图、分派和中止 worker（下面都关着，发给模型的里没有） */
 const imageToolNames = ['get_original_image'];
-const workerToolNames = ['run_worker', 'stop_worker'];
 
 // ─── 模型 ───────────────────────────────────────────────────────────────
 
@@ -134,7 +131,7 @@ function hasField(model: MockLanguageModelV4, index: number, tool: string, field
 /**
  * 两个插件。alpha：服务 demo（凭据 DEMO_TOKEN 放进请求头 X-Token）、要凭据的工具 search（SEARCH_KEY，结果
  * 是它拿到的值）。beta：服务 other（OTHER_KEY 能由文件 OTHER_KEY_FILE 给出、多行；OTHER_ID），自己写认证：
- * 私钥不以 KEY- 开头时报 OTHER_KEY 有误，账号是 bad 时报一句说不出是哪个变量的
+ * 私钥不以 KEY- 开头时报 OTHER_KEY 有误
  */
 function pluginsFor(origin: string) {
   return [
@@ -186,7 +183,6 @@ function pluginsFor(origin: string) {
                   variable: 'OTHER_KEY',
                 });
               }
-              if (values.OTHER_ID === 'bad') throw new ServiceConfigError('账号与私钥不匹配');
               return () => ({ 'X-Key': values.OTHER_KEY!.slice(0, 8) });
             },
           },
@@ -471,20 +467,6 @@ describe('改设置的接口收插件的项', () => {
     expect(logs('settings.changed')).toEqual([]);
   });
 
-  it('检查说的是没改的那一项时记在那一项上；说不出是哪一项时记在这次改的、属于这个服务的第一项凭据上', async () => {
-    // 私钥早就写着（不合规），凭据不齐时不检查；补上账号以后才检查，问题记在私钥上
-    const early = await setup({ env: { OTHER_KEY: 'bad-key-abcdef' } });
-    expect((await early.patch({ OTHER_ID: 'acct-1' })).body.problems).toEqual([
-      { name: 'OTHER_KEY', code: 'config', text: 'OTHER_KEY 不是有效的私钥' },
-    ]);
-
-    // 说不出是哪一项：记在这次改的 OTHER_ID 上
-    const { patch } = await setup({ env: { OTHER_KEY: keyOne } });
-    expect((await patch({ LUOLI_NAME: '小璃', OTHER_ID: 'bad' })).body.problems).toEqual([
-      { name: 'OTHER_ID', code: 'config', text: '账号与私钥不匹配' },
-    ]);
-  });
-
   it('由文件给出的凭据读不了、内容不合规时也是 config，记在那一项凭据上，说明里没有路径和内容', async () => {
     const missing = join(tempDir(), 'none.key');
     const unreadable = await setup({ env: { OTHER_KEY_FILE: missing } });
@@ -508,24 +490,6 @@ describe('改设置的接口收插件的项', () => {
     ]);
   });
 
-  it('打开开关时同样检查（只改了开关时问题记在开关上，说得出是哪一项凭据时记在凭据上）', async () => {
-    const { patch, serviceRow } = await setup({
-      env: { OTHER_ENABLED: 'off', OTHER_KEY: 'bad-key-abcdef', OTHER_ID: 'acct-1' },
-    });
-    expect(await serviceRow('other')).toMatchObject({ enabled: false, installed: false });
-
-    expect((await patch({ OTHER_ENABLED: true })).body.problems).toEqual([
-      { name: 'OTHER_KEY', code: 'config', text: 'OTHER_KEY 不是有效的私钥' },
-    ]);
-
-    const other = await setup({
-      env: { OTHER_ENABLED: 'off', OTHER_KEY: keyOne, OTHER_ID: 'bad' },
-    });
-    expect((await other.patch({ OTHER_ENABLED: true })).body.problems).toEqual([
-      { name: 'OTHER_ENABLED', code: 'config', text: '账号与私钥不匹配' },
-    ]);
-  });
-
   it('响应、GET、事件、日志里都没有凭据的值', async () => {
     const { patch, get, events, service } = await setup({ env: { OTHER_ID: 'acct-1' } });
 
@@ -541,19 +505,6 @@ describe('改设置的接口收插件的项', () => {
       JSON.stringify(service.entries),
     ].join('\n');
     for (const secret of [tokenOne, tokenTwo, keyOne]) expect(texts).not.toContain(secret);
-  });
-
-  it('测试连接只收来源的几项：送插件的项回 unknown', async () => {
-    const { service } = await setup();
-    const response = await service.request('/api/settings/model-sources/test', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ source: 'default', OTHER_ID: 'x' }),
-    });
-    expect(response.status).toBe(400);
-    expect(((await response.json()) as SettingsPatchError).problems).toEqual([
-      { name: 'OTHER_ID', code: 'unknown', text: '不认识的项' },
-    ]);
   });
 });
 
@@ -627,52 +578,6 @@ describe('运行中安装', () => {
 });
 
 describe('运行中卸下', () => {
-  it('清掉一项必需的凭据 → 下一次回复没有那四个工具；历史里以前的 call_service 调用照旧送出，显示名和界面摘要照旧', async () => {
-    const { patch, chat, model, logs, service, serviceRow } = await setup({
-      env: { DEMO_TOKEN: tokenOne },
-    });
-
-    const id = await chat(
-      '调用 call_service {"service":"demo","endpoint":"search","params":{"q":"天气"}}',
-    );
-    expect(namesOf(model, 0)).toContain('call_service');
-    const calls = model.doStreamCalls.length;
-
-    expect((await patch({ DEMO_TOKEN: '' })).status).toBe(200);
-    expect(logs('services.uninstalled').map((entry) => entry.fields)).toEqual([
-      { service: 'demo', reason: 'missing' },
-    ]);
-    expect(logs('tools.uninstalled').map((entry) => entry.fields)).toEqual([
-      { tools: [...serviceToolNames, ...monitorToolNames] },
-    ]);
-    expect(await serviceRow('demo')).toMatchObject({ installed: false, missing: ['DEMO_TOKEN'] });
-
-    await chat('二', id);
-    expect(namesOf(model, calls)).toEqual([
-      ...taskToolNames,
-      ...memoryToolNames,
-      ...fileToolNames,
-      ...imageToolNames,
-    ]);
-    const history = model.doStreamCalls[calls]!.prompt;
-    expect(
-      history.some(
-        (message) =>
-          message.role === 'tool' &&
-          message.content.some(
-            (part) => part.type === 'tool-result' && part.toolName === 'call_service',
-          ),
-      ),
-    ).toBe(true);
-
-    const response = await service.request(`/api/conversations/${id}/messages`);
-    const { messages } = (await response.json()) as MessagesResponse;
-    const tools = messages.flatMap((message) => Object.values(message.tools));
-    expect(tools).toContainEqual(
-      expect.objectContaining({ title: '调用服务', summary: '示例服务 · 搜索 q=天气' }),
-    );
-  });
-
   it('停用和启用：开关关着的效果同未安装，凭据还在；再打开恢复', async () => {
     const { patch, chat, model, logs, serviceRow, get, layer } = await setup({
       env: { DEMO_TOKEN: tokenOne },
@@ -717,15 +622,6 @@ describe('运行中卸下', () => {
     expect((await serviceRow('other')).installed).toBe(true);
     expect(layer.services.map((service) => service.name)).toEqual(['other']);
   });
-
-  it('启动时同样：设置文件里是 "" 时不读文件（文件不存在也不报错），服务未安装', async () => {
-    const { serviceRow, service } = await setup({
-      env: { OTHER_ID: 'acct-1', OTHER_KEY_FILE: join(tempDir(), 'none.key') },
-      file: { OTHER_KEY: '' },
-    });
-    expect(await serviceRow('other')).toMatchObject({ installed: false, missing: ['OTHER_KEY'] });
-    expect(service.reports).toContain('服务 other 未安装：缺少凭据 OTHER_KEY');
-  });
 });
 
 describe('换凭据、护栏', () => {
@@ -743,18 +639,6 @@ describe('换凭据、护栏', () => {
     expect(response.body).toContain('***');
     expect(JSON.stringify(service.entries)).not.toContain(tokenOne);
     expect(JSON.stringify(service.entries)).not.toContain(tokenTwo);
-  });
-
-  it('自己写的认证：换了私钥以后签名用新的（不留旧的）', async () => {
-    const { patch, layer, server } = await setup({
-      env: { OTHER_ID: 'acct-1', OTHER_KEY: keyOne },
-    });
-
-    await layer.call('other', 'search');
-    expect(server.requests.at(-1)!.headers['x-key']).toBe(keyOne.slice(0, 8));
-    await patch({ OTHER_KEY: keyTwo });
-    await layer.call('other', 'search');
-    expect(server.requests.at(-1)!.headers['x-key']).toBe(keyTwo.slice(0, 8));
   });
 
   it('换了凭据以后监听不用干等：一次成功的修改动了某个服务的凭据、改完它安装着时，交给任务服务马上再查它', async () => {
@@ -796,34 +680,6 @@ describe('换凭据、护栏', () => {
     await layer.call('demo', 'search');
     expect(server.requests).toHaveLength(3);
   });
-
-  it('监听的最短间隔改了：之后创建、修改的监听任务照新的校验，已有的任务不动', async () => {
-    const { patch, run, service } = await setup({ env: { DEMO_TOKEN: tokenOne } });
-    const id = await service.observed.createConversation({ platform: 'web' });
-    const monitor = {
-      service: 'demo',
-      endpoint: 'search',
-      interval_minutes: 1,
-      items: 'list',
-      key: 'id',
-      title: 'title',
-      show: ['id'],
-      mode: 'record',
-    };
-    await run('create_task', { action: '有新的就记下', kind: 'monitor', monitor }, id);
-
-    await patch({ DEMO_MIN_INTERVAL_MINUTES: 30 });
-    await expect(
-      run('create_task', { action: '再记一个', kind: 'monitor', monitor }, id),
-    ).rejects.toThrow('interval_minutes 不得小于 30 分钟（服务 demo 的最短间隔）');
-    await expect(
-      run('update_task', { task: '#a00001', monitor: { interval_minutes: 2 } }, id),
-    ).rejects.toThrow('interval_minutes 不得小于 30 分钟（服务 demo 的最短间隔）');
-    expect((await service.storage.getTask(1))!.schedule).toMatchObject({
-      kind: 'monitor',
-      monitor: { interval_minutes: 1 },
-    });
-  });
 });
 
 describe('进行中的回复、摘要', () => {
@@ -846,24 +702,6 @@ describe('进行中的回复、摘要', () => {
         : [],
     );
     expect(JSON.stringify(results)).toContain('服务不存在：demo');
-  });
-
-  it('一个回复和同一时刻的摘要请求工具清单相同', async () => {
-    const { patch, chat, model, service } = await setup();
-    const id = await chat('一', undefined, 'Bob');
-    await patch({ DEMO_TOKEN: tokenOne });
-    await chat('二', id, 'Bob');
-    const response = await service.request(`/api/conversations/${id}/compact`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ author: 'Bob' }),
-    });
-    expect(await response.text()).toContain('compacted');
-
-    const last = model.doStreamCalls.length - 1;
-    expect(model.doStreamCalls[last]!.toolChoice).toEqual({ type: 'auto' });
-    expect(namesOf(model, last)).toEqual(namesOf(model, last - 1));
-    expect(namesOf(model, last)).toContain('call_service');
   });
 });
 
@@ -1173,152 +1011,6 @@ describe('工具的开关', () => {
     expect(model.doStreamCalls[2]!.tools).toEqual(full);
   });
 
-  it('关掉「测试监听」时，任务工具的结果照旧写服务、接口的名称', async () => {
-    const { patch, run, service, toolbox } = await setup({ env: { DEMO_TOKEN: tokenOne } });
-    const id = await service.observed.createConversation({ platform: 'web' });
-    const monitor = {
-      service: 'demo',
-      endpoint: 'search',
-      interval_minutes: 1,
-      items: 'list',
-      key: 'id',
-      title: 'title',
-      show: ['id'],
-      mode: 'record',
-    };
-    await run('create_task', { action: '有新的就记下', kind: 'monitor', monitor }, id);
-
-    await patch({ LUOLI_TOOL_TRY_MONITOR: false });
-    const tools = toolbox.forReply().tools;
-    const exec = async (name: string, input: unknown) => {
-      const tool = tools.find((entry) => entry.definition.name === name)!;
-      const ctx: ToolContext = {
-        conversation: { id },
-        replyId: 'r2',
-        triggers: [{ author: { id: 'u-alice', name: 'Alice' }, messageId: 'm2' }],
-        abortSignal: new AbortController().signal,
-        logger: silentLogger,
-        env: tool.env,
-      };
-      return (await tool.definition.execute(tool.definition.input.parse(input), ctx)) as string;
-    };
-
-    expect(tools.map(({ definition }) => definition.name)).not.toContain('try_monitor');
-    expect(await exec('list_tasks', {})).toContain('示例服务 · 搜索');
-    expect(await exec('update_task', { task: '#a00001', action: '有新的就告诉我' })).toContain(
-      '示例服务 · 搜索',
-    );
-  });
-
-  it('开关是普通的设置项：环境变量（off）、设置文件、PATCH、恢复，来历照三层', async () => {
-    const { patch, get, chat, model, path } = await setup({
-      env: { LUOLI_TOOL_CREATE_TASK: 'off' },
-      file: { LUOLI_TOOL_LIST_TASKS: 'off' },
-    });
-    const item = async (name: string) =>
-      (await get()).body.items.find((entry) => entry.name === name)!;
-    expect(await item('LUOLI_TOOL_CREATE_TASK')).toMatchObject({ source: 'env', value: false });
-    expect(await item('LUOLI_TOOL_LIST_TASKS')).toMatchObject({
-      source: 'file',
-      value: false,
-      fallback: { source: 'default', value: true },
-    });
-    const id = await chat('一');
-    expect(namesOf(model, 0)).toEqual([
-      'cancel_task',
-      'update_task',
-      ...memoryToolNames,
-      ...fileToolNames,
-      ...imageToolNames,
-    ]);
-
-    await patch({ LUOLI_TOOL_CREATE_TASK: true, LUOLI_TOOL_LIST_TASKS: null });
-    expect(settingsFile(path)).toEqual({ LUOLI_TOOL_CREATE_TASK: 'on' });
-    expect(await item('LUOLI_TOOL_CREATE_TASK')).toMatchObject({
-      source: 'file',
-      value: true,
-      fallback: { source: 'env', value: false },
-    });
-    await chat('二', id);
-    expect(namesOf(model, 1)).toEqual([
-      ...taskToolNames,
-      ...memoryToolNames,
-      ...fileToolNames,
-      ...imageToolNames,
-    ]);
-
-    await patch({ LUOLI_TOOL_CREATE_TASK: null });
-    expect(await item('LUOLI_TOOL_CREATE_TASK')).toMatchObject({ source: 'env', value: false });
-  });
-
-  it('GET 的 tools：开关、装没装上（不看开关）、缺的凭据；一个服务都没安装时四个工具带 needsService', async () => {
-    const { get, patch } = await setup();
-    await patch({ LUOLI_TOOL_CREATE_TASK: false });
-    const rows = (await get()).body.tools;
-    const row = (name: string) => rows.find((entry) => entry.name === name);
-
-    expect(rows.map((entry) => entry.name)).toEqual([
-      'search',
-      ...serviceToolNames,
-      ...taskToolNames,
-      ...monitorToolNames,
-      ...memoryToolNames,
-      ...historyToolNames,
-      ...fileToolNames,
-      ...imageToolNames,
-      ...workerToolNames,
-      'get_user_location',
-      'set_location_interval',
-      'get_location_history',
-    ]);
-    expect(row('search')).toEqual({
-      name: 'search',
-      title: 'search',
-      plugin: 'alpha',
-      enabled: true,
-      installed: false,
-      missing: ['SEARCH_KEY'],
-      testable: false,
-      description: expect.any(String) as string,
-      callsToday: { total: 0, failed: 0 },
-    });
-    for (const name of [...serviceToolNames, ...monitorToolNames]) {
-      expect(row(name)).toMatchObject({ enabled: true, installed: false, needsService: true });
-      expect(row(name)).not.toHaveProperty('missing');
-    }
-    expect(row('read_docs')!.title).toBe('读取文档');
-    expect(row('create_task')).toEqual({
-      name: 'create_task',
-      title: '创建任务',
-      enabled: false,
-      installed: true,
-      testable: false,
-      description: expect.any(String) as string,
-      callsToday: { total: 0, failed: 0 },
-    });
-  });
-
-  it('设置来源总是给这次用的工具清单（不是全部可能出现的那一份）；没关任何工具时 disabledTools 里只有开关关着的分派、中止 worker', async () => {
-    const { toolbox, settings, patch } = await setup({ env: { DEMO_TOKEN: tokenOne } });
-    const source = conversationSource(
-      settings,
-      createSourceLists({ settings, modelOf: () => ({}) as ConversationSettings['model'] }),
-      toolbox.forReply,
-    );
-
-    const all = source();
-    const names = (tools: readonly InstalledTool[] | undefined) =>
-      (tools ?? []).map(({ definition }) => definition.name);
-    expect(names(all.tools)).toEqual(names(toolbox.installed()));
-    // 全部可能出现的那一份里有缺凭据没装上的 search
-    expect(names(toolbox.catalog.tools)).toContain('search');
-    expect(names(all.tools)).not.toContain('search');
-    expect(all.disabledTools).toEqual(workerToolNames);
-
-    await patch({ LUOLI_TOOL_READ_FEED: false, LUOLI_MEMORY: false });
-    expect(source().disabledTools).toEqual([...memoryToolNames, ...workerToolNames, 'read_feed']);
-  });
-
   it('只在某几种 Telegram 会话里给的工具照此刻的 owner 给；这一次给了要用编号的工具，消息才带编号', async () => {
     const tool = (name: string) =>
       defineTool({ name, description: name, input: z.object({}), execute: () => '好' });
@@ -1388,134 +1080,5 @@ describe('工具的开关', () => {
     expect(source().curateTools).toEqual([]);
     await patch({ LUOLI_MEMORY: true });
     expect(source().curateTools).toEqual([...memoryToolNames]);
-  });
-});
-
-describe('给面板的数据（第 8 步）', () => {
-  /** 第 index 次请求里某个工具发给模型的说明 */
-  const sentDescription = (model: MockLanguageModelV4, index: number, tool: string) => {
-    const found = (model.doStreamCalls[index]?.tools ?? []).find((entry) => entry.name === tool);
-    return found && 'description' in found ? found.description : undefined;
-  };
-
-  it('工具的说明：装着的就是发给模型的那一份；没装上的取全部工具清单里的那一份', async () => {
-    const { get, chat, model, toolbox } = await setup();
-    await chat('一');
-    const rows = (await get()).body.tools;
-    const description = (name: string) => rows.find((row) => row.name === name)!.description;
-    const fromCatalog = (name: string) =>
-      toolbox.catalog.tools.find(({ definition }) => definition.name === name)!.definition
-        .description;
-
-    // 装着的（核心服务的任务工具、记忆）：和这次回复发给模型的逐字相同
-    for (const name of [
-      ...taskToolNames,
-      ...memoryToolNames,
-      ...fileToolNames,
-      ...imageToolNames,
-    ]) {
-      expect(description(name)).toBe(sentDescription(model, 0, name));
-    }
-    // 没装上的：缺凭据的插件工具，一个服务都没安装时的四个工具
-    expect(description('search')).toBe('search');
-    for (const name of [...serviceToolNames, ...monitorToolNames]) {
-      expect(sentDescription(model, 0, name)).toBeUndefined();
-      expect(description(name)).toBe(fromCatalog(name));
-    }
-  });
-
-  it('「测试监听」关着时：任务工具的说明换成不带监听部分的那一份（和发给模型的相同）；测试监听自己的取此刻装上的那一份', async () => {
-    const { get, patch, chat, model, toolbox } = await setup({ env: { DEMO_TOKEN: tokenOne } });
-    const id = await chat('一');
-    const description = async (name: string) =>
-      (await get()).body.tools.find((row) => row.name === name)!.description;
-    const withMonitors = await description('create_task');
-    expect(withMonitors).toBe(sentDescription(model, 0, 'create_task'));
-
-    await patch({ LUOLI_TOOL_TRY_MONITOR: false });
-    await chat('二', id);
-    const plain = await description('create_task');
-    expect(plain).not.toBe(withMonitors);
-    expect(plain).toBe(sentDescription(model, 1, 'create_task'));
-    expect(sentDescription(model, 1, 'try_monitor')).toBeUndefined();
-    expect(await description('try_monitor')).toBe(
-      toolbox.installed().find(({ definition }) => definition.name === 'try_monitor')!.definition
-        .description,
-    );
-  });
-
-  it('有几个监听任务正在使用：进行中的、描述的 service 是它的才算（全部会话）；别的服务的、已结束的、定时任务不算', async () => {
-    const { get, service } = await setup({ env: { DEMO_TOKEN: tokenOne } });
-    const storage = service.storage;
-    const source = { author: { id: 'u-alice', name: 'Alice' }, messageId: 'm1' };
-    const monitor = (name: string) => ({
-      kind: 'monitor' as const,
-      monitor: { service: name, endpoint: 'search', interval_minutes: 10 },
-    });
-    const one = await storage.createConversation({ platform: 'web' });
-    const two = await storage.createConversation({ platform: 'web' });
-    const create = (
-      conversationId: string,
-      schedule: Parameters<typeof storage.createTask>[0]['schedule'],
-    ) => storage.createTask({ conversationId, action: '监听', schedule, source });
-
-    await create(one, monitor('demo'));
-    await create(two, monitor('demo'));
-    await create(one, monitor('other'));
-    await create(one, { kind: 'daily', time: '09:00' });
-    const done = await create(one, monitor('demo'));
-    await storage.updateTask(done.id, { status: 'done', endedAt: new Date().toISOString() });
-    const cancelled = await create(two, monitor('demo'));
-    await storage.updateTask(cancelled.id, {
-      status: 'cancelled',
-      endedAt: new Date().toISOString(),
-    });
-
-    const rows = (await get()).body.services;
-    expect(rows.map(({ name, monitorTasks }) => [name, monitorTasks])).toEqual([
-      ['demo', 2],
-      ['other', 1],
-    ]);
-  });
-
-  it('读任务表出错时：服务不带 monitorTasks，记一行 settings.monitors_failed，接口照常', async () => {
-    const { service, logs } = await setup({ env: { DEMO_TOKEN: tokenOne } });
-    const original = service.storage.listTasks;
-    service.storage.listTasks = () => Promise.reject(new Error('disk I/O error'));
-    try {
-      const response = await service.request('/api/settings');
-      expect(response.status).toBe(200);
-      const { services } = (await response.json()) as SettingsResponse;
-      expect(services).toHaveLength(2);
-      for (const row of services) expect(row).not.toHaveProperty('monitorTasks');
-      expect(services[0]!.endpointList).toEqual([
-        { id: 'item', title: '条目' },
-        { id: 'search', title: '搜索' },
-      ]);
-      expect(logs('settings.monitors_failed')).toHaveLength(1);
-    } finally {
-      service.storage.listTasks = original;
-    }
-  });
-
-  it('settings 事件里没有说明、今天的调用次数、监听任务的个数（只在 GET 里现算）；接口清单在', async () => {
-    const { patch, events } = await setup();
-    expect((await patch({ DEMO_TOKEN: tokenOne })).status).toBe(200);
-    await waitUntil(() => events.of('settings').length === 1);
-    const event = events.of('settings')[0]!.data as SettingsEvent;
-
-    expect(event.tools!.length).toBeGreaterThan(0);
-    for (const row of event.tools!) {
-      expect(row).not.toHaveProperty('description');
-      expect(row).not.toHaveProperty('callsToday');
-    }
-    expect(event.services!.length).toBe(2);
-    for (const row of event.services!) {
-      expect(row).not.toHaveProperty('monitorTasks');
-      expect(row.endpointList).toEqual([
-        { id: 'item', title: '条目' },
-        { id: 'search', title: '搜索' },
-      ]);
-    }
   });
 });

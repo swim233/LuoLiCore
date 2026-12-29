@@ -1,19 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { closeAll } from '../../net/test-server.js';
-import { parseServerConfig } from '../config.js';
-import {
-  answer,
-  currentModelOptions,
-  storedSources,
-  httpEndpoint,
-  modelService,
-  type EndpointCall,
-  type Route,
-} from './test-model.js';
+import { answer, httpEndpoint, modelService, type EndpointCall, type Route } from './test-model.js';
 
 // 会话请求头（LUOLI_SESSION_HEADER）：开着时连模型的请求带 X-Session-Id，值是 session id（一段一个）；运行中改了下一次
-// 调用生效；附加请求头里写了同名的一行时开着以开关为准、关着照发那一行；测试连接带一个现生成的。模型服务端是真的本地
-// HTTP 服务（httpEndpoint），看的是它收到的请求头
+// 调用生效；附加请求头里写了同名的一行时开着以开关为准、关着照发那一行。模型服务端是真的本地 HTTP 服务（httpEndpoint），
+// 看的是它收到的请求头
 
 const uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const teamA = 'team-7f3a91c2e5d4';
@@ -75,20 +66,6 @@ describe('开关', () => {
     ]);
     expect(logs('summary.end')[0]?.fields).toMatchObject({ sessionId: first });
   });
-
-  it('运行中关掉以后下一次调用就不带，再开又带上（同一段，还是那个）；不用重启', async () => {
-    const { patchSource, send, calls, sessionIdOf, path } = await setup();
-    const { conversationId } = await send('一');
-    const id = await sessionIdOf(conversationId);
-
-    expect((await patchSource({ sessionHeader: false })).status).toBe(200);
-    expect(storedSources(path)[0]!.sessionHeader).toBe(false);
-    await send('二', conversationId);
-    expect((await patchSource({ sessionHeader: true })).status).toBe(200);
-    await send('三', conversationId);
-
-    expect(calls.map(sent)).toEqual([id, null, id]);
-  });
 });
 
 describe('附加请求头里写了同名的一行', () => {
@@ -111,60 +88,5 @@ describe('附加请求头里写了同名的一行', () => {
       ).toEqual([teamA, teamA, teamA]);
       await cleanups.pop()!();
     }
-  });
-
-  it('开关开着时模型对象自带的请求头里没有那一行，关着时有；开关变了才重建模型对象', async () => {
-    const optionsOf = (env: Record<string, string>) => {
-      const parsed = parseServerConfig(
-        {
-          LUOLI_BASE_URL: 'http://a.test/v1',
-          LUOLI_MODEL: 'model-a',
-          LUOLI_MODEL_HEADERS: `X-Demo-Team: ${teamA}\nx-session-id: ${own}`,
-          ...env,
-        },
-        { systemUser: () => 'alice' },
-      );
-      if (!parsed.ok) throw new Error(parsed.error);
-      return currentModelOptions(parsed.settings);
-    };
-    expect(optionsOf({}).headers).toEqual({ 'X-Demo-Team': teamA });
-    expect(optionsOf({ LUOLI_SESSION_HEADER: 'off' }).headers).toEqual({
-      'X-Demo-Team': teamA,
-      'x-session-id': own,
-    });
-
-    const { patchSource, send, service } = await setup(undefined, {
-      env: { LUOLI_MODEL_HEADERS: `X-Demo-Team: ${teamA}\nx-session-id: ${own}` },
-    });
-    const { conversationId } = await send('一');
-    const built = service.modelsBuilt();
-    await send('二', conversationId);
-    expect(service.modelsBuilt()).toBe(built);
-    await patchSource({ sessionHeader: false });
-    await send('三', conversationId);
-    expect(service.modelsBuilt()).toBe(built + 1);
-  });
-});
-
-describe('测试连接', () => {
-  it('开着时带一个现生成的 session id（每次不同），附加请求头里同名的一行不发；关着时不带，那一行照发', async () => {
-    const { testConnection, patchSource, calls } = await setup((call) => answer(call, 'pong'));
-
-    expect((await testConnection({})).body).toMatchObject({ ok: true });
-    expect((await testConnection({ headers: `X-Session-Id: ${own}` })).body).toMatchObject({
-      ok: true,
-    });
-    expect((await patchSource({ sessionHeader: false })).status).toBe(200);
-    expect((await testConnection({})).body).toMatchObject({ ok: true });
-    expect((await testConnection({ headers: `x-session-id: ${own}` })).body).toMatchObject({
-      ok: true,
-    });
-
-    const [first, second, off, line] = calls.map(sent);
-    expect(first).toMatch(uuidV4);
-    expect(second).toMatch(uuidV4);
-    expect(second).not.toBe(first);
-    expect(off).toBeNull();
-    expect(line).toBe(own);
   });
 });

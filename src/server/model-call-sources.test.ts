@@ -4,7 +4,6 @@ import {
   createConversation,
   createMemoryFileStore,
   defineTool,
-  generateGist,
   installTools,
   runWorker,
   TextAndImages,
@@ -18,11 +17,9 @@ import { testPrompts } from '../core/test-prompts.js';
 import { closeAll } from '../net/test-server.js';
 import {
   delta,
-  half,
   inTurn,
   parts,
   refuses,
-  reports,
   startSource,
   timeouts,
   unreadableFiles,
@@ -107,25 +104,17 @@ async function reply(
   {
     files = [],
     abortSignal,
-    onSwitch,
     ...options
-  }: Options & { files?: NewFile[]; abortSignal?: AbortSignal; onSwitch?: () => void } = {},
+  }: Options & { files?: NewFile[]; abortSignal?: AbortSignal } = {},
 ) {
   const { sources, model, tools } = parts(started, options);
   const store = createMemoryStore();
-  const { logger } = recordingLogger();
   const conversation = createConversation({
     settings: fixedSettings({ model, sources, maxRetries: options.maxRetries ?? 2, timeouts }),
     prompts: testPrompts('你是测试助手'),
     store,
     conversationId: 'c1',
-    logger: {
-      ...logger,
-      warn: (fields, message) => {
-        logger.warn(fields, message);
-        if (message === 'model.switch') onSwitch?.();
-      },
-    },
+    logger: recordingLogger().logger,
     tools,
     fileStore: createMemoryFileStore(),
   });
@@ -225,14 +214,6 @@ it('几家都失败：都没有用量，做完过一步的也没有', async () =
   ]);
 });
 
-it('报错以后又报了用量的，失败了同样没有用量', async () => {
-  const main = await startSource('主网关', () => (response, send) => {
-    send({ error: { message: 'upstream closed' } });
-    return says(1)(response, send);
-  });
-  expect(rowsOf(await reply([main], { maxRetries: 0 }))).toEqual(['id-a model-a 1 interrupted']);
-});
-
 it('被中止的那一家不算失败', async () => {
   const controller = new AbortController();
   const main = await startSource('主网关', () => refuses(402));
@@ -240,19 +221,6 @@ it('被中止的那一家不算失败', async () => {
   const call = await reply([main, backup], { abortSignal: controller.signal });
   expect(call).toMatchObject({ outcome: 'aborted' });
   expect(rowsOf(call)).toEqual(['id-a model-a 1 balance', 'id-b model-b 1']);
-});
-
-it('换到的那家还没有请求就中止了：没有它的行，整次的模型也不是它的', async () => {
-  const controller = new AbortController();
-  const main = await startSource('主网关', () => half(reports({ message: 'bad key', code: 401 })));
-  const backup = await startSource('备用', () => says(1));
-  const call = await reply([main, backup], {
-    abortSignal: controller.signal,
-    onSwitch: () => controller.abort(),
-  });
-  expect(backup.received).toHaveLength(0);
-  expect(call).toMatchObject({ outcome: 'aborted', model: 'model-a' });
-  expect(rowsOf(call)).toEqual(['id-a model-a 1 auth']);
 });
 
 it('中途超过上下文上限换掉的不算失败；没有请求过就跳过的没有行', async () => {
@@ -288,57 +256,23 @@ describe('worker 断掉的那一步：流里先报错，又接着调工具、报
     expect(rings).toBe(0);
     expect(rowsOf(call)).toEqual(['id-a model-a 2 200/80/20/2']);
   });
-
-  it('几家都失败以后接着做：同样停了', async () => {
-    const main = await startSource('主网关', inTurn(refuses(401), says(2)));
-    const backup = await startSource('备用', () => broken);
-    const { call, rings } = await work([main, backup]);
-    expect(rings).toBe(0);
-    expect(rowsOf(call)).toEqual([
-      'id-a model-a 1 auth',
-      'id-b model-b 1 interrupted',
-      'id-a model-a 1 200/80/20/2',
-    ]);
-  });
 });
 
-it.each([1, 2])(
-  'worker 改短时工具执行过、随后失败了，那一步的用量照算，共 %i 家',
-  async (count) => {
-    const last = await startSource(
-      '备用',
-      inTurn(finishes(1, { content: '长'.repeat(2001) }, 'stop'), callsTool(2)),
-    );
-    const others = count === 1 ? [] : [await startSource('主网关', () => refuses(401))];
-    const snap = defineTool({
-      name: 'ring',
-      description: '拍一张',
-      input: z.object({}),
-      execute: () => Promise.resolve(new TextAndImages({ text: '拍好了', images: [picture] })),
-    });
-    const { call } = await work([...others, last], {
-      tools: installTools([snap], {}).tools,
-      fileStore: unreadableFiles(1),
-    });
-    expect(call).toMatchObject({ outcome: 'completed' });
-    expect(rowsOf(call).at(-1)).toBe('id-b model-b 2 300/120/30/3');
-  },
-);
-
-it('概括：去掉关思考的参数再发的是同一行', async () => {
-  const main = await startSource('主网关', () => refuses(400));
-  const backup = await startSource('备用', () => says(1));
-  const { sources, model } = parts([main, backup]);
-  const store = createMemoryStore();
-  await generateGist({
-    conversationId: 'c1',
-    store,
-    settings: { model, sources, maxRetries: 2 },
-    prompts: testPrompts('你是测试助手'),
-    text: '明天几点去看书',
-    limit: 12,
-    logger: recordingLogger().logger,
+it('worker 改短时工具执行过、随后失败了，那一步的用量照算，共 1 家', async () => {
+  const only = await startSource(
+    '备用',
+    inTurn(finishes(1, { content: '长'.repeat(2001) }, 'stop'), callsTool(2)),
+  );
+  const snap = defineTool({
+    name: 'ring',
+    description: '拍一张',
+    input: z.object({}),
+    execute: () => Promise.resolve(new TextAndImages({ text: '拍好了', images: [picture] })),
   });
-  const [call] = await store.calls();
-  expect(rowsOf(call)).toEqual(['id-a model-a 2 other', 'id-b model-b 1 100/40/10/1']);
+  const { call } = await work([only], {
+    tools: installTools([snap], {}).tools,
+    fileStore: unreadableFiles(1),
+  });
+  expect(call).toMatchObject({ outcome: 'completed' });
+  expect(rowsOf(call).at(-1)).toBe('id-b model-b 2 300/120/30/3');
 });

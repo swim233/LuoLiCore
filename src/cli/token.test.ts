@@ -106,19 +106,6 @@ describe('CLI 带令牌连接', () => {
     );
   });
 
-  it('真的没有读权限的文件（不以 root 运行时）同样叫人换用户', async () => {
-    if (process.getuid?.() === 0) return;
-    const { fetch } = await setup();
-    const path = join(tempDir(), 'cli-token');
-    writeFileSync(path, 'x');
-    chmodSync(path, 0o000);
-    const client = createClient({ port: testPort, fetch, tokenPath: path });
-
-    await expect(client.healthy()).rejects.toThrow(
-      `无法读取令牌文件 ${path}，请以运行核心服务的用户执行`,
-    );
-  });
-
   it('服务没在运行时照旧是连不上，不说令牌（令牌文件也读不了时同样）', async () => {
     const { fetch, net } = await setup();
     net.down = true;

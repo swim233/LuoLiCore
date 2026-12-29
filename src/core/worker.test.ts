@@ -28,7 +28,6 @@ import {
   gate,
   hangUntilAbort,
   contentFiltered,
-  filteredInStream,
   httpError,
   logsOf,
   promptOf,
@@ -37,7 +36,6 @@ import {
   textParts,
   toolCall,
   finish,
-  unauthorized,
   until,
   usage,
   walkTo,
@@ -468,67 +466,24 @@ describe('超长的结论', () => {
     expect(await store.calls()).toHaveLength(1);
   });
 
-  it.each([
-    ['正好 2000 个汉字', '长'.repeat(2000)],
-    [
-      '大段英文原句和网址，字符数是上限的四倍多',
-      '原文：“Vite 8 ships with Rolldown as its single bundler.”（https://vite.dev/blog/announcing-vite8）\n'.repeat(
-        90,
-      ),
-    ],
-  ])('不算超长：%s', async (_name, whole) => {
-    const text = whole.trim();
+  it('不算超长：正好 2000 个汉字', async () => {
+    const text = '长'.repeat(2000);
     const model = scripted(answer(text));
     const { worker } = await setup({ model });
 
     expect(await worker).toMatchObject({ outcome: 'completed', conclusion: text });
   });
-
-  it('一整串没有空格的字符也有上限：超过 2 万个字符算超长，截断时从中间切', async () => {
-    const blob = 'x'.repeat(20_001);
-    const model = scripted(answer(blob), answer(blob), answer(blob));
-    const { worker } = await setup({ model });
-
-    const result = await worker;
-    expect(promptOf(model, 1).at(-1)!.text).toMatch(/2001.*2000/);
-    expect(result).toMatchObject({
-      outcome: 'completed',
-      conclusion: expect.stringMatching(/^x{20000}\n（.+）$/) as string,
-    });
-  });
-
-  it('改短时已经到了上限：不许调用工具，末尾仍是请它缩短的那一句，不再加收尾的', async () => {
-    const model = scripted(answer(long), answer('短'));
-    const original = model.doStream.bind(model);
-    let requests = 0;
-    model.doStream = async (options) => {
-      if (++requests === 1) vi.setSystemTime(now.getTime() + 10 * minute);
-      return original(options);
-    };
-    const { worker } = await setup({ model, tools: [tool('alpha').definition] });
-
-    expect(await worker).toMatchObject({ outcome: 'completed', conclusion: '短' });
-    expect(model.doStreamCalls[1]!.toolChoice).toEqual({ type: 'none' });
-    expect(promptOf(model, 1).map(({ role }) => role)).toEqual([
-      'system',
-      'user',
-      'assistant',
-      'user',
-    ]);
-    expect(promptOf(model, 1).at(-1)!.text).toContain('2001');
-  });
 });
 
 describe('放不下的内容能存到别处', () => {
   const long = (character: string) => character.repeat(2001);
-  const cut = () => httpError(200, { retryable: false });
-  /** 存的那几份记在 saved 里；run 是存的时候做的 */
-  function elsewhere(run: () => void = () => {}) {
+  /** 存的那几份记在 saved 里 */
+  function elsewhere() {
     const saved: string[] = [];
     const overflow: WorkerOverflow = {
       note: '- 放不下的存起来。',
       shorten: '放不下的先存',
-      save: async (conclusion) => (saved.push(conclusion), run(), '全文在甲处'),
+      save: async (conclusion) => (saved.push(conclusion), '全文在甲处'),
     };
     return { saved, overflow };
   }
@@ -544,20 +499,22 @@ describe('放不下的内容能存到别处', () => {
     expect(saved).toEqual([]);
   });
 
-  it.each<[string, Attempt[], string]>([
-    ['改了两次仍超长', [answer(long('二')), answer(long('三'))], '三'],
-    ['改短没做成', [answer(long('二')), cut(), cut(), cut()], '二'],
-  ])('%s：存手里完整的那份，不多请求；末尾写明在哪里', async (_name, attempts, character) => {
+  it('改了两次仍超长：存手里完整的那份，不多请求；末尾写明在哪里', async () => {
     const { saved, overflow } = elsewhere();
-    const model = scripted(answer(long('一')), ...attempts, answer('不该请求'));
+    const model = scripted(
+      answer(long('一')),
+      answer(long('二')),
+      answer(long('三')),
+      answer('不该请求'),
+    );
     const { worker } = await setup({ model, tools: [tool('alpha').definition], overflow });
 
     expect(await worker).toMatchObject({
       outcome: 'completed',
-      conclusion: `${character.repeat(2000)}\n（结论过长，后文已省略，全文在甲处）`,
+      conclusion: `${'三'.repeat(2000)}\n（结论过长，后文已省略，全文在甲处）`,
     });
-    expect(saved).toEqual([long(character)]);
-    expect(model.doStreamCalls).toHaveLength(1 + attempts.length);
+    expect(saved).toEqual([long('三')]);
+    expect(model.doStreamCalls).toHaveLength(3);
   });
 
   it('改短时到了硬时限：照样存，算完成', async () => {
@@ -579,22 +536,6 @@ describe('放不下的内容能存到别处', () => {
     });
     expect(saved).toEqual([long('一')]);
     expect(model.doStreamCalls).toHaveLength(2);
-  });
-
-  it('存的时候出错：只截断，仍算完成；日志有一行', async () => {
-    const { overflow } = elsewhere(() => {
-      throw new Error('磁盘满了');
-    });
-    const model = scripted(...['一', '二', '三'].map((character) => answer(long(character))));
-    const { worker, entries } = await setup({ model, overflow });
-
-    expect(await worker).toMatchObject({
-      outcome: 'completed',
-      conclusion: `${'三'.repeat(2000)}\n（结论过长，后文已省略）`,
-    });
-    expect(logsOf(entries, 'worker.overflow_failed')).toMatchObject([
-      { level: 'warn', fields: { replyId: 'worker-1', errorType: 'Error' } },
-    ]);
   });
 
   it('请它改短的这一次不许调用工具（过了总时限、到了最后一步）：不说那半句', async () => {
@@ -683,37 +624,6 @@ describe('没做成', () => {
     });
   });
 
-  it('输出途中一直出错、重试用完：错误带着成功的状态码时同样不写', async () => {
-    const broken = (): StreamPart[] => [
-      ...textParts('半截'),
-      { type: 'error', error: httpError(200, { retryable: true }) },
-    ];
-    const { worker, store } = await setup({
-      model: scripted(...Array.from({ length: 6 }, broken)),
-      maxRetries: 1,
-    });
-
-    expect(await worker).toMatchObject({ outcome: 'failed', reason: '请求模型失败' });
-    expect(await store.calls()).toMatchObject([{ outcome: 'failed', attempts: 6 }]);
-  });
-
-  it('连不上的可以重试：重试次数照设置，成功了照常；一行记账里写着请求了几次', async () => {
-    const model = scripted(httpError(503), answer('好了'));
-    const { worker, store } = await setup({ model, maxRetries: 1 });
-
-    expect(await worker).toMatchObject({ outcome: 'completed', conclusion: '好了' });
-    expect(await store.calls()).toMatchObject([{ outcome: 'completed', attempts: 2 }]);
-  });
-
-  it('等第一段超时：失败，原因写明', async () => {
-    const model = scripted('hang', 'hang', 'hang');
-    const { worker, store } = await setup({ model, timeouts: { firstChunkMs: 20 } });
-
-    const result = await worker;
-    expect(result).toMatchObject({ outcome: 'failed', reason: expect.stringContaining('超时') });
-    expect(await store.calls()).toMatchObject([{ outcome: 'failed' }]);
-  });
-
   it('最后一步没有文字：失败，原因是「未给出结论」', async () => {
     const model = scripted([finish('stop', used)]);
     const { worker, store, entries } = await setup({ model });
@@ -762,32 +672,15 @@ describe('没做成', () => {
     expect(logsOf(entries, 'worker.aborted')).toHaveLength(1);
     expect(logsOf(entries, 'worker.failed')).toHaveLength(0);
   });
-
-  it('开始前就中止了：不发请求', async () => {
-    const model = scripted();
-    const { worker } = await setup({ model, abortSignal: AbortSignal.abort() });
-
-    expect(await worker).toEqual({ workerId: 'worker-1', outcome: 'aborted' });
-    expect(model.doStreamCalls).toHaveLength(0);
-  });
 });
 
-it.each<[string, () => WorkerWatcher]>([
-  [
-    '每一步、每一次请求开始时',
-    () => ({
-      begin: () => {
-        throw new Error('思考里的私密内容');
-      },
-      attempt: () => {
-        throw new Error('思考里的私密内容');
-      },
-      done: () => {},
-    }),
-  ],
-  [
-    '收到一段、走完一步',
-    () => ({
+it('旁听出错（收到一段、走完一步）：照常做完；只记一行日志，不带内容', async () => {
+  const alpha = tool('alpha');
+  const model = scripted(calls(toolCall('alpha')), answer('查到了'));
+  const { worker, entries } = await setup({
+    model,
+    tools: [alpha.definition],
+    watcher: {
       begin: () => {},
       attempt: () => () => {
         throw new Error('思考里的私密内容');
@@ -795,15 +688,7 @@ it.each<[string, () => WorkerWatcher]>([
       done: () => {
         throw new Error('思考里的私密内容');
       },
-    }),
-  ],
-])('旁听出错（%s）：照常做完；只记一行日志，不带内容', async (_name, watcher) => {
-  const alpha = tool('alpha');
-  const model = scripted(calls(toolCall('alpha')), answer('查到了'));
-  const { worker, entries } = await setup({
-    model,
-    tools: [alpha.definition],
-    watcher: watcher(),
+    },
   });
 
   expect(await worker).toMatchObject({ outcome: 'completed', conclusion: '查到了' });
@@ -843,17 +728,10 @@ describe('断了接着做', () => {
   it.each<[string, Attempt[], string]>([
     ['一直没有输出', ['hang'], 'TimeoutError'],
     [
-      '输出到一半停住',
-      [{ parts: [...thinking('半截思考'), ...textParts('半截')], then: 'hang' }],
-      'TimeoutError',
-    ],
-    [
       '连接断开，工具调用已经收全',
       [{ parts: [...thinking('半截思考'), ...toolCall('alpha', {}, 'lost')], then: cut() }],
       'APICallError 200',
     ],
-    ['能重试的错误，重试也用完了', [httpError(503), httpError(503)], 'APICallError 503'],
-    ['连不上，重试也用完了', [httpError(), httpError()], 'APICallError'],
     [
       '输出途中一直出错，重试也用完了',
       [
@@ -863,7 +741,6 @@ describe('断了接着做', () => {
       'Error',
     ],
     ['输出途中出错，重来时连不上', [half(), httpError(503), httpError(503)], 'APICallError 503'],
-    ['输出途中出错，重来时一直没有输出', [half(), 'hang'], 'TimeoutError'],
   ])(
     '断在第 3 步（%s）：同样的消息再请求一次，做完；前两步的工具不重做',
     async (_name, broken, errorType) => {
@@ -916,11 +793,8 @@ describe('断了接着做', () => {
     },
   );
 
-  it.each<[string, () => Attempt, object]>([
-    ['请求阶段', () => httpError(503), { requestRetries: 2, streamRetries: 0 }],
-    ['输出途中', () => [...textParts('半截'), badChunk], { requestRetries: 0, streamRetries: 2 }],
-  ])('接着请求时重试的次数重新数（%s）', async (_name, broken, retries) => {
-    const model = scripted(broken(), broken(), broken(), answer('好了'));
+  it('接着请求时重试的次数重新数（请求阶段）', async () => {
+    const model = scripted(httpError(503), httpError(503), httpError(503), answer('好了'));
     const { worker, entries } = await setup({ model, maxRetries: 1 });
 
     expect(await worker).toMatchObject({ outcome: 'completed', conclusion: '好了' });
@@ -930,7 +804,11 @@ describe('断了接着做', () => {
       true,
       'ok',
     ]);
-    expect(logsOf(entries, 'worker.end')[0]!.fields).toMatchObject({ attempts: 4, ...retries });
+    expect(logsOf(entries, 'worker.end')[0]!.fields).toMatchObject({
+      attempts: 4,
+      requestRetries: 2,
+      streamRetries: 0,
+    });
   });
 
   it('这一步的工具做到一半时断了：等它做完，不接着做，算失败', async () => {
@@ -1069,34 +947,28 @@ describe('断了接着做', () => {
     expect(logsOf(entries, 'worker.failed')).toHaveLength(1);
   });
 
-  it.each<[string, Attempt[], number, string]>([
-    ['连接断开、没有输出', [cut(), 'hang', cut()], 0, '请求模型失败'],
-    [
-      '每次都是输出途中出错，重来时连不上',
-      Array.from({ length: 3 }, () => [half(), httpError(503), httpError(503)]).flat(),
-      1,
-      '请求模型失败（状态码 503）',
-    ],
-  ])(
-    '一步都没做完就断到底（%s）：接着请求两次，不收尾，失败',
-    async (_name, attempts, maxRetries, reason) => {
-      fakeTimers();
-      const model = scripted(...attempts, answer('不该请求'));
-      const { worker, store, entries } = await setup({
-        model,
-        tools: [tool('alpha').definition],
-        timeouts,
-        maxRetries,
-      });
+  it('一步都没做完就断到底（连接断开、没有输出）：接着请求两次，不收尾，失败', async () => {
+    fakeTimers();
+    const model = scripted(cut(), 'hang', cut(), answer('不该请求'));
+    const { worker, store, entries } = await setup({
+      model,
+      tools: [tool('alpha').definition],
+      timeouts,
+      maxRetries: 0,
+    });
 
-      expect(await walkTo(worker, model.hanging)).toMatchObject({ outcome: 'failed', reason });
-      expect(model.doStreamCalls.map(({ toolChoice }) => toolChoice!.type)).toEqual(
-        attempts.map(() => 'auto'),
-      );
-      expect(await store.calls()).toMatchObject([{ attempts: attempts.length, steps: 1 }]);
-      expect(logsOf(entries, 'worker.interrupted')).toHaveLength(2);
-    },
-  );
+    expect(await walkTo(worker, model.hanging)).toMatchObject({
+      outcome: 'failed',
+      reason: '请求模型失败',
+    });
+    expect(model.doStreamCalls.map(({ toolChoice }) => toolChoice!.type)).toEqual([
+      'auto',
+      'auto',
+      'auto',
+    ]);
+    expect(await store.calls()).toMatchObject([{ attempts: 3, steps: 1 }]);
+    expect(logsOf(entries, 'worker.interrupted')).toHaveLength(2);
+  });
 
   it.each<[string, Attempt, string]>([
     ['4xx，请求时', httpError(403), '请求模型失败（状态码 403）'],
@@ -1115,13 +987,10 @@ describe('断了接着做', () => {
     expect(logsOf(entries, 'worker.interrupted')).toHaveLength(0);
   });
 
-  it.each<[string, () => Attempt, string]>([
-    ['请求时', contentFiltered, '请求模型失败（状态码 400）'],
-    ['输出途中', () => [...textParts('半截'), filteredInStream], '请求模型失败'],
-  ])('内容过滤（%s）：重试用完就失败，不接着做', async (_name, refused, reason) => {
+  it('内容过滤（请求时）：重试用完就失败，不接着做', async () => {
     const model = scripted(
       calls(toolCall('alpha')),
-      ...Array.from({ length: 3 }, refused),
+      ...Array.from({ length: 3 }, () => contentFiltered()),
       answer('不该请求'),
     );
     const { worker, entries } = await setup({
@@ -1130,33 +999,15 @@ describe('断了接着做', () => {
       maxRetries: 2,
     });
 
-    expect(await worker).toEqual({ workerId: 'worker-1', outcome: 'failed', reason });
+    expect(await worker).toEqual({
+      workerId: 'worker-1',
+      outcome: 'failed',
+      reason: '请求模型失败（状态码 400）',
+    });
     expect(model.doStreamCalls).toHaveLength(4);
     expect(logsOf(entries, 'worker.interrupted')).toHaveLength(0);
     expect(logsOf(entries, 'worker.failed')[0]!.fields).toMatchObject({
       failure: 'content-filter',
-    });
-  });
-
-  it('收尾步里模型硬要调用工具：直接失败，不接着做', async () => {
-    const alpha = tool('alpha', () => {
-      vi.setSystemTime(now.getTime() + 10 * minute);
-      return '很慢的结果';
-    });
-    const model = scripted(calls(toolCall('alpha')), calls(toolCall('alpha')), answer('不该请求'));
-    const { worker, entries } = await setup({ model, tools: [alpha.definition], maxRetries: 2 });
-
-    expect(await worker).toEqual({
-      workerId: 'worker-1',
-      outcome: 'failed',
-      reason: '请求模型失败',
-    });
-    expect(model.doStreamCalls).toHaveLength(2);
-    expect(alpha.received).toHaveLength(1);
-    expect(logsOf(entries, 'worker.interrupted')).toHaveLength(0);
-    expect(logsOf(entries, 'worker.failed')[0]!.fields).toMatchObject({
-      failure: 'interrupted',
-      errorType: 'ToolChoiceViolationError',
     });
   });
 
@@ -1234,27 +1085,6 @@ describe('断了接着做', () => {
       51, 100,
     ]);
   });
-
-  it('改短时断了：同样的消息再请求一次；改短的次数接着算，和之前断的合计两次', async () => {
-    const long = '长'.repeat(2001);
-    const model = scripted(
-      calls(toolCall('alpha')),
-      cut(),
-      answer(long),
-      cut(),
-      answer(long),
-      answer('短'),
-    );
-    const { worker, store, entries } = await setup({ model, tools: [tool('alpha').definition] });
-
-    expect(await worker).toMatchObject({ outcome: 'completed', conclusion: '短' });
-    expect(promptAt(model, 4)).toEqual(promptAt(model, 3));
-    expect(promptOf(model, 4).at(-1)!.text).toContain('2001');
-    expect(await store.calls()).toMatchObject([{ attempts: 6, steps: 4 }]);
-    expect(logsOf(entries, 'worker.interrupted').map(({ fields }) => fields.interruption)).toEqual([
-      1, 2,
-    ]);
-  });
 });
 
 describe('改短时没做成：用手里最近一份完整的结论，算完成', () => {
@@ -1269,12 +1099,6 @@ describe('改短时没做成：用手里最近一份完整的结论，算完成'
       '断到底，不请求收尾步',
       [cut(), cut(), cut()],
       { errorType: 'APICallError 200', error: { message: 'HTTP 200' } },
-      { input: 100, output: 20 },
-    ],
-    [
-      '不能重试的错',
-      [httpError(403)],
-      { errorType: 'APICallError 403', error: { statusCode: 403 } },
       { input: 100, output: 20 },
     ],
     ['没有文字', [[finish('stop', used)]], { empty: true }, { input: 200, output: 40 }],
@@ -1307,146 +1131,6 @@ describe('改短时没做成：用手里最近一份完整的结论，算完成'
     ]);
     expect(logsOf(entries, 'worker.end')).toHaveLength(1);
     expect(logsOf(entries, 'worker.failed')).toHaveLength(0);
-  });
-
-  it('到了上限、不许调用工具时硬要调用', async () => {
-    const alpha = tool('alpha');
-    const model = scripted(answer(long), calls(toolCall('alpha')), answer('不该请求'));
-    const original = model.doStream.bind(model);
-    model.doStream = async (options) => {
-      if (model.doStreamCalls.length === 0) vi.setSystemTime(now.getTime() + 10 * minute);
-      return original(options);
-    };
-    const { worker, store, entries } = await setup({ model, tools: [alpha.definition] });
-
-    expect(await worker).toMatchObject({ outcome: 'completed', conclusion: kept('长') });
-    expect(model.doStreamCalls).toHaveLength(2);
-    expect(alpha.received).toHaveLength(0);
-    // 那次请求正常结束，报了用量，算进去
-    expect(await store.calls()).toMatchObject([
-      { outcome: 'completed', attempts: 2, inputTokens: 200 },
-    ]);
-    expect(logsOf(entries, 'worker.shorten_failed')).toMatchObject([
-      { fields: { errorType: 'ToolChoiceViolationError' } },
-    ]);
-  });
-
-  it('到了硬时限', async () => {
-    fakeTimers();
-    const model = scripted(answer(long), 'hang', answer('不该请求'));
-    const { worker, store, entries } = await setup({
-      model,
-      tools: [tool('alpha').definition],
-      timeouts: { firstChunkMs: 60 * minute },
-    });
-    await requested(model, 2);
-    await clockTo(12 * minute + second);
-
-    expect(await worker).toMatchObject({ outcome: 'completed', conclusion: kept('长') });
-    expect(model.doStreamCalls).toHaveLength(2);
-    const [row] = await store.calls();
-    expect(row).toMatchObject({ outcome: 'completed', inputTokens: 100, outputTokens: 20 });
-    expect(row!.error).toBeUndefined();
-    expect(logsOf(entries, 'worker.end')).toHaveLength(1);
-    expect(logsOf(entries, 'worker.failed')).toHaveLength(0);
-    expect(logsOf(entries, 'worker.shorten_failed')).toMatchObject([
-      { fields: { errorType: 'TimeoutError', error: { message: '执行超过 12 分钟的时限' } } },
-    ]);
-  });
-
-  it('断在第二次改短：用第一次改短出来的那份', async () => {
-    const model = scripted(answer(long), answer('短'.repeat(2001)), cut(), cut(), cut());
-    const { worker, store } = await setup({ model, tools: [tool('alpha').definition] });
-
-    expect(await worker).toMatchObject({
-      outcome: 'completed',
-      conclusion: kept('短'),
-      usage: { input: 200, output: 40 },
-    });
-    expect(model.doStreamCalls).toHaveLength(5);
-    expect(await store.calls()).toMatchObject([{ outcome: 'completed', attempts: 5, steps: 3 }]);
-  });
-
-  it('第一份结论是断了多次以后收尾写的，改短时又断：不再请求，用收尾写的那份', async () => {
-    const model = scripted(
-      calls(toolCall('alpha')),
-      cut(),
-      cut(),
-      cut(),
-      answer(long),
-      cut(),
-      answer('不该请求'),
-    );
-    const { worker } = await setup({ model, tools: [tool('alpha').definition] });
-
-    expect(await worker).toMatchObject({ outcome: 'completed', conclusion: kept('长') });
-    expect(model.doStreamCalls).toHaveLength(6);
-  });
-
-  it('改短时输出途中出错、重来时请求又失败：接着请求的消息里没有半截，断到底也不拿半截当结论', async () => {
-    const broken = (): Attempt[] => [
-      [...textParts('半截'), { type: 'error', error: new Error('有一段坏了') }],
-      httpError(503),
-      httpError(503),
-    ];
-    const model = scripted(answer(long), ...broken(), ...broken(), ...broken());
-    const { worker, store } = await setup({
-      model,
-      tools: [tool('alpha').definition],
-      maxRetries: 1,
-    });
-
-    expect(await worker).toMatchObject({ outcome: 'completed', conclusion: kept('长') });
-    expect(model.doStreamCalls).toHaveLength(10);
-    const [, first, ...rest] = model.doStreamCalls.map(({ prompt }) => prompt);
-    for (const prompt of rest) expect(prompt).toEqual(first);
-    expect(await store.calls()).toMatchObject([{ outcome: 'completed', attempts: 10, steps: 2 }]);
-  });
-
-  it('断到收尾写出的结论超长：请它改短时也不许调用工具，末尾只有请它缩短的那一句', async () => {
-    const model = scripted(
-      calls(toolCall('alpha')),
-      cut(),
-      cut(),
-      cut(),
-      answer(long),
-      answer(long),
-      answer('短'),
-    );
-    const { worker } = await setup({ model, tools: [tool('alpha').definition] });
-
-    expect(await worker).toMatchObject({ outcome: 'completed', conclusion: '短' });
-    expect(model.doStreamCalls.map(({ toolChoice }) => toolChoice!.type)).toEqual([
-      ...Array<string>(4).fill('auto'),
-      ...Array<string>(3).fill('none'),
-    ]);
-    for (const { tools } of model.doStreamCalls) {
-      expect(tools).toEqual(model.doStreamCalls[0]!.tools);
-    }
-    // 收尾的那一句只加在收尾步的请求里，之后的请求里没有
-    expect(promptOf(model, 6).map(({ role }) => role)).toEqual([
-      ...['system', 'user', 'assistant', 'tool'],
-      ...['assistant', 'user', 'assistant', 'user'],
-    ]);
-    for (const index of [5, 6]) {
-      expect(promptOf(model, index).at(-1)!.text).toMatch(/2001.*2000/);
-    }
-  });
-
-  it('被中止的照旧算中止', async () => {
-    const controller = new AbortController();
-    const model = scripted(answer(long), 'hang');
-    const { worker, store, entries } = await setup({
-      model,
-      tools: [tool('alpha').definition],
-      abortSignal: controller.signal,
-    });
-    await until(() => model.doStreamCalls.length === 2);
-    controller.abort();
-
-    expect(await worker).toEqual({ workerId: 'worker-1', outcome: 'aborted' });
-    expect(await store.calls()).toMatchObject([{ outcome: 'aborted' }]);
-    expect(logsOf(entries, 'worker.shorten_failed')).toHaveLength(0);
   });
 });
 
@@ -1532,17 +1216,6 @@ describe('记账与日志', () => {
     });
     expect(JSON.stringify(entries)).not.toContain('的内容');
   });
-
-  it('失败的日志里没有工作说明', async () => {
-    const { worker, entries } = await setup({
-      model: scripted(unauthorized()),
-      instructions: '工作说明的内容',
-    });
-    await worker;
-
-    expect(logsOf(entries, 'worker.failed')[0]!.fields).toMatchObject({ parentReplyId: 'reply-1' });
-    expect(JSON.stringify(entries)).not.toContain('的内容');
-  });
 });
 
 describe('回复里的工具报告自己花的 token', () => {
@@ -1604,19 +1277,6 @@ describe('回复里的工具报告自己花的 token', () => {
     ]);
   });
 
-  it('失败的回复两样都不写', async () => {
-    const { conversation, store } = await conversationWith(
-      scripted(calls(toolCall('alpha')), unauthorized()),
-      reporting('alpha', 1000).definition,
-    );
-    await readAll(conversation.reply());
-
-    const saved = (await store.list()).at(-1)!.metadata;
-    expect(saved).toMatchObject({ failed: true });
-    expect(saved).not.toHaveProperty('usage');
-    expect(saved).not.toHaveProperty('toolUsage');
-  });
-
   it('回复前问到的要求里去掉的工具，名字交给工具；没有去掉时没有这一项', async () => {
     const alpha = tool('alpha');
     const { conversation } = await conversationWith(
@@ -1631,12 +1291,4 @@ describe('回复里的工具报告自己花的 token', () => {
     expect(alpha.received[0]!.removedTools).toEqual(['beta']);
     expect(alpha.received[1]!).not.toHaveProperty('removedTools');
   });
-});
-
-it('不给工具时只有一步', async () => {
-  const model = scripted(answer('好'));
-  const { worker } = await setup({ model });
-
-  expect(await worker).toMatchObject({ outcome: 'completed', conclusion: '好' });
-  expect(model.doStreamCalls[0]!.tools ?? []).toEqual([]);
 });

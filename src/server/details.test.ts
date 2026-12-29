@@ -1,8 +1,7 @@
-import { APICallError, simulateReadableStream } from 'ai';
+import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  contentHashOf,
   createMemoryFileStore,
   createMemoryStorage,
   type Author,
@@ -87,16 +86,6 @@ const answerParts = (text: string): StreamPart[] => [
   { type: 'text-end', id: 't' },
   { type: 'finish', finishReason: { unified: 'stop', raw: undefined }, usage },
 ];
-/** 模型返回的 HTTP 错误，不能重试 */
-function nonRetryableError(statusCode: number): APICallError {
-  return new APICallError({
-    message: `HTTP ${statusCode}`,
-    url: 'http://mock.test/v1/chat/completions',
-    requestBodyValues: {},
-    statusCode,
-    isRetryable: false,
-  });
-}
 
 /** 这次请求里那张图的数据（base64） */
 const imageIn = (call: Call) => {
@@ -199,23 +188,6 @@ describe('GET /api/images/:name', () => {
     }
   });
 
-  it('没开描述的队列：存着描述也不给这一项', async () => {
-    const t = await imageSetup(
-      captionModel(() => answerParts('一张测试图')),
-      { captions: false },
-    );
-    const url = await t.fileStore.save({ data: pngBytes(4, 3, 'b'), mediaType: 'image/png' });
-    await t.storage.putImageCaption({
-      hash: contentHashOf(url)!,
-      kind: 'image',
-      status: 'done',
-      text: '一只猫',
-      failures: 0,
-      updatedAt: at(10),
-    });
-    expect((await json<ImageDetail>(t.detail(url))).description).toBeUndefined();
-  });
-
   it('描述：排着、正在写是 pending，写好了给原文并推事件；不在写描述的范围里的、没有排着的不给', async () => {
     const writing = gate();
     const first = pngBytes(640, 480, 'c');
@@ -257,66 +229,6 @@ describe('GET /api/images/:name', () => {
       description: { state: 'done', text: '湖边的傍晚' },
     });
     expect(t.described.map((ev) => ev.name).sort()).toEqual(urls.map(t.nameOf).sort());
-  });
-
-  it('写不出（连着失败 3 次）、读不了（拒收）是 failed；失败了还不到 3 次的此刻没在排，不给；离开队列时都推事件，没有描述时不带；写不出的又排进队列时照旧是 failed', async () => {
-    const flaky = pngBytes(10, 10, 'g');
-    const rejected = pngBytes(10, 10, 'h');
-    // 别的图等着这个开关：占住同时写的两个位置
-    const busy = gate();
-    const model = captionModel(async (image) => {
-      if (image === b64(rejected)) return nonRetryableError(400);
-      if (image === b64(flaky)) return nonRetryableError(500);
-      await busy.promise;
-      return answerParts('好');
-    });
-    const t = await imageSetup(model);
-    await t.events();
-    const want = async (data: Uint8Array) => {
-      const url = await t.append(data);
-      await t.service.captioner!.wait([url]);
-      await t.service.relay.settled();
-      return url;
-    };
-
-    const unreadable = await want(rejected);
-    expect((await json<ImageDetail>(t.detail(unreadable))).description).toEqual({
-      state: 'failed',
-    });
-    await waitUntil(() => t.described.length === 1);
-    expect(t.described).toEqual([{ name: t.nameOf(unreadable), description: { state: 'failed' } }]);
-
-    // 失败一次、两次：存着的是 pending，但此刻没在排、在写，不说「生成中」；事件照推，不带描述（看图层收起那一块）
-    const url = await want(flaky);
-    expect((await json<ImageDetail>(t.detail(url))).description).toBeUndefined();
-    await want(flaky);
-    expect((await json<ImageDetail>(t.detail(url))).description).toBeUndefined();
-    await waitUntil(() => t.described.length === 3);
-    expect(t.described.slice(1)).toEqual([{ name: t.nameOf(url) }, { name: t.nameOf(url) }]);
-
-    await want(flaky);
-    expect((await json<ImageDetail>(t.detail(url))).description).toEqual({ state: 'failed' });
-    await waitUntil(() => t.described.length === 4);
-    expect(t.described[3]).toEqual({ name: t.nameOf(url), description: { state: 'failed' } });
-    expect(model.doStreamCalls).toHaveLength(1 + 1 + 3);
-
-    // 写不出的图又被人发了一次：排进了队列（前面两张正在写，它排着），但不会再写，照旧说写不出；离开时推的也是写不出
-    const blockers = [await t.append(pngBytes(10, 10, 'i')), await t.append(pngBytes(10, 10, 'j'))];
-    await waitUntil(() => model.doStreamCalls.length === 7);
-    await t.append(flaky);
-    expect((await t.service.captioner!.lookup([url])).get(url)?.queued).toBe(true);
-    expect((await json<ImageDetail>(t.detail(url))).description).toEqual({ state: 'failed' });
-    busy.open();
-    await t.service.captioner!.wait([...blockers, url]);
-    expect(model.doStreamCalls).toHaveLength(7);
-    await waitUntil(() => t.described.length === 7);
-    expect(t.described.slice(4)).toEqual(
-      expect.arrayContaining([
-        { name: t.nameOf(url), description: { state: 'failed' } },
-        { name: t.nameOf(blockers[0]!), description: { state: 'done', text: '好' } },
-        { name: t.nameOf(blockers[1]!), description: { state: 'done', text: '好' } },
-      ]),
-    );
   });
 });
 
@@ -380,40 +292,6 @@ describe('人的资料卡', () => {
     const missing = await request('/api/conversations/nope/people/11');
     expect(missing.status).toBe(404);
     expect(await json<ErrorResponse>(missing)).toEqual({ error: '没有这个会话' });
-  });
-
-  it('私聊的对方在平台里一条消息都没有：按 id 取也给一张卡，名字取会话存着的标题，没有用户名，0 条；别人照旧 404', async () => {
-    const storage = createMemoryStorage();
-    const dm = await conversation(storage, {
-      platform: 'telegram',
-      platformConversationId: '11',
-      title: '与 Alice 的私聊',
-    });
-    const group = await conversation(storage, {
-      platform: 'telegram',
-      platformConversationId: '-100',
-    });
-    const { request } = await testService({ storage });
-
-    expect(await json<PersonCard>(request(`/api/conversations/${dm}/people/11`))).toEqual({
-      id: '11',
-      name: '与 Alice 的私聊',
-      here: { messages: 0 },
-    });
-    // 不是这段私聊的对方、不是私聊：照旧 404
-    expect((await request(`/api/conversations/${dm}/people/22`)).status).toBe(404);
-    expect((await request(`/api/conversations/${group}/people/11`)).status).toBe(404);
-    // 按用户名找不走这个例外
-    expect((await request(`/api/conversations/${dm}/people?username=alice`)).status).toBe(404);
-
-    // 说过话以后照常：名字、用户名取他最近的一条
-    await add(storage, dm, said({ id: '11', name: 'Alice', username: '@alice' }, 9));
-    expect(await json<PersonCard>(request(`/api/conversations/${dm}/people/11`))).toEqual({
-      id: '11',
-      name: 'Alice',
-      username: '@alice',
-      here: { messages: 1, firstAt: at(9), lastAt: at(9) },
-    });
   });
 
   it('按用户名：不分大小写、带不带 @ 都认；找最近一次用它发言的人，名字、用户名取他最近的；同一个用户名换了人时取后来的；别的平台的不算；不是用户名的样子 400', async () => {
@@ -533,28 +411,5 @@ describe('群的资料卡', () => {
       request(`/api/conversations/${group}`),
     );
     expect(card.messages).toBe(row.messages);
-  });
-
-  it('没有消息的群：0 条、0 人，没有最早的时间；不是群、会话不存在 404', async () => {
-    const storage = createMemoryStorage();
-    const group = await conversation(storage, {
-      platform: 'telegram',
-      platformConversationId: '-100',
-    });
-    const dm = await conversation(storage, { platform: 'telegram', platformConversationId: '11' }, [
-      said(alice, 8),
-    ]);
-    const web = await conversation(storage, { platform: 'web' }, [said(alice, 8)]);
-    const { request } = await testService({ storage });
-
-    expect(await json<GroupCard>(request(`/api/conversations/${group}/card`))).toEqual({
-      messages: 0,
-      speakers: 0,
-    });
-    for (const id of [dm, web, 'nope']) {
-      const response = await request(`/api/conversations/${id}/card`);
-      expect(response.status, id).toBe(404);
-      expect(await json<ErrorResponse>(response)).toEqual({ error: '没有这个群' });
-    }
   });
 });

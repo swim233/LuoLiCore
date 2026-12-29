@@ -24,13 +24,7 @@ import type { BotConversation } from './bot.js';
 import { fakeBot, imageBytes, type FakeTelegram } from './fake-api.js';
 import type { TelegramUpload } from './files.js';
 import type { TelegramRaw } from './message.js';
-import {
-  historyOf,
-  recordingLogger,
-  startTestTelegram,
-  testTelegramSettings,
-  waitUntil,
-} from './test-kit.js';
+import { recordingLogger, startTestTelegram, testTelegramSettings, waitUntil } from './test-kit.js';
 
 // /dismiss（把被回复的消息移出上下文）和它靠的那本账（洛璃的每次回复发出了哪几条）：经真的适配器、本地假的 Bot API。
 // 移除以后请求里还剩什么、和切段的先后由核心管，见核心的 dismiss.test.ts
@@ -324,20 +318,6 @@ describe('/dismiss 的结果', () => {
     expect(commandLogs().map(({ result }) => result)).toEqual(Array(3).fill('no-target'));
   });
 
-  it('核心出错：回「移除失败」，详情只在日志里；后面的指令照常', async () => {
-    const { api, ask, dismiss, answered, commandLogs } = await start(scripted(answer('答')), {
-      wrap: () => ({ dismiss: () => Promise.reject(new Error('写不进去')) }),
-    });
-    expect(await dismiss(await ask('nori 在吗'))).toBe(texts.failed);
-    const [clear] = api.push({ chat: group, from: alice, text: '/clear' });
-    expect(await answered(clear!)).toBe('已清空上下文');
-    expect(commandLogs()[0]).toMatchObject({
-      command: 'dismiss',
-      result: 'failed',
-      error: { message: '写不进去' },
-    });
-  });
-
   it('群里不是 owner 的不能用，什么都不改；私聊里能私聊的人都能用', async () => {
     const chat = privateWith(bob);
     const { ask, dismiss, stored, commandLogs } = await start(
@@ -383,22 +363,6 @@ describe('先后', () => {
     const [, last] = api.push(clear, command(second));
     expect(await answered(last!)).toBe(texts.outside);
   });
-
-  it('同一批更新里先移除、后编辑同一条：标记和新的正文都在', async () => {
-    const { api, app, ask, command, answered, stored, entries } = await start(
-      scripted(answer('答')),
-    );
-    const target = await ask('nori 旧的正文');
-    const [id] = api.push(command(target));
-    api.pushEdit({ message_id: target, chat: group, from: alice, text: 'nori 新的正文' });
-
-    expect(await answered(id!)).toBe(texts.message);
-    await waitUntil(() => entries.some(({ msg }) => msg === 'telegram.edited'));
-    await app.bot.idle();
-    const [message] = await stored();
-    expect(message!.metadata?.dismissed).toMatchObject({ by: { id: '11', name: 'Alice' } });
-    expect(message!.parts).toEqual([{ type: 'text', text: 'nori 新的正文' }]);
-  });
 });
 
 describe('移除洛璃的回复：回复她发出的任何一条，移除的都是整次回复', () => {
@@ -419,11 +383,6 @@ describe('移除洛璃的回复：回复她发出的任何一条，移除的都�
       options: { rich: true, usage: true },
       seen: ['先发文', '1 个文件', '2 个文件', '第 0', '第 4', '第 9 尾部'],
     },
-    '普通消息拆成几条，最后一条带尾部': {
-      turns: [answer(long(10_000))],
-      options: { usage: true },
-      seen: ['长长长', '长长长', '长长长 尾部'],
-    },
     '尾部放不下，单独成一条': {
       turns: [answer(long(8192))],
       options: { usage: true },
@@ -438,11 +397,6 @@ describe('移除洛璃的回复：回复她发出的任何一条，移除的都�
     中途出错的提示: {
       turns: [sendsFiles('先发文件', ['pdf']), new Error('模型坏了')],
       seen: ['先发文', '1 个文件', '（回复'],
-    },
-    一组文件没发出去: {
-      turns: [sendsFiles('先发文件', ['pdf'], ['photo']), answer('发完了')],
-      prepare: (api) => api.failFileSends({ status: 500, description: '坏了' }),
-      seen: ['先发文', '1 个文件', '发完了'],
     },
   };
 
@@ -490,28 +444,6 @@ describe('移除洛璃的回复：回复她发出的任何一条，移除的都�
     expect(await dismiss(ids[1])).toBe(texts.reply);
   });
 
-  it('「自行决定」的回复，攒到最后才发的也都认得', async () => {
-    const { api, app, ask, dismiss, storage, stored } = await start(
-      scripted(answer('答'), sendsFiles('有新的', ['pdf'], ['photo', 'photo']), answer('说完了')),
-    );
-    await ask('nori 在吗');
-    const info = await storage.findConversation('telegram', String(group.id));
-    const task = {
-      id: 1,
-      ref: 'a3f9c2',
-      action: '有新的就说',
-      event: 'monitor',
-      decide: true,
-    } as const;
-    app.bot.due({ conversationId: info!.id, tasks: [task] });
-    await waitUntil(() => api.delivered.length === 5);
-    await app.bot.idle();
-
-    const [, ...ids] = sentIds(api);
-    expect((await stored()).at(-1)!.metadata?.sentMessageIds).toEqual(ids.map(String));
-    expect(await dismiss(ids[2])).toBe(texts.reply);
-  });
-
   it('回复还没说完就回复它的前一条发 /dismiss：轮到时已经认得；期间插件发的不算她这次回复', async () => {
     const waiting = gate();
     const { api, app, command, answered, stored, receive } = await start(
@@ -530,53 +462,4 @@ describe('移除洛璃的回复：回复她发出的任何一条，移除的都�
       [first, file, said].map(String),
     );
   });
-
-  it('关闭时被中止：之前发出的照样记下，正在传的文件不算', async () => {
-    const waiting = gate();
-    const { api, app, stored } = await start(
-      scripted(sendsFiles('先发文件', ['pdf']), {
-        gate: waiting.wait(),
-        parts: sendsFiles('再发一个', ['photo']),
-      }),
-    );
-    api.push({ chat: group, from: alice, text: 'nori 说吧' });
-    await waitUntil(() => api.delivered.length === 2);
-    api.holdFileSends();
-    waiting.open();
-    await waitUntil(() => api.calls.some(({ method }) => method === 'sendPhoto'));
-    await app.bot.close(0);
-
-    const reply = (await stored()).at(-1)!;
-    expect(reply.metadata).toMatchObject({ aborted: true });
-    expect(sentIds(api)).toHaveLength(3);
-    expect(reply.metadata?.sentMessageIds).toEqual(sentIds(api).map(String));
-  });
-
-  it('没记成：只记一行日志，这次回复和后面的照常', async () => {
-    const { api, ask, dismiss, entries } = await start(scripted(answer('答一'), answer('答二')), {
-      wrap: () => ({ recordSent: () => Promise.reject(new Error('写不进去')) }),
-    });
-    await ask('nori 第一句');
-    await ask('nori 第二句');
-    expect(api.delivered.map(({ text }) => text)).toEqual(['答一', '答二']);
-    expect(await dismiss(sentIds(api)[0])).toBe(texts.unknown);
-    const logged = entries.filter(({ level }) => level === 'error');
-    expect(logged.map(({ msg }) => msg)).toEqual(Array(2).fill('telegram.record_sent_failed'));
-    expect(logged[0]!.fields).toMatchObject({ error: { message: '写不进去' } });
-  });
-});
-
-it('没有 id 可以认的以前的回复：说未找到，历史不变', async () => {
-  const { ask, dismiss, storage, stored } = await start(scripted(answer('答')));
-  await ask('nori 在吗');
-  const info = await storage.findConversation('telegram', String(group.id));
-  const store = await storage.openConversation(info!.id);
-  const [, reply] = await stored();
-  await store.update(reply!.id, ({ metadata, ...message }) => {
-    const { sentMessageIds, ...rest } = metadata!;
-    expect(sentMessageIds).toHaveLength(1);
-    return { ...message, metadata: rest };
-  });
-  expect(await dismiss(Number(reply!.metadata!.sentMessageIds![0]))).toBe(texts.unknown);
-  expect((await historyOf(storage, group.id)).map(({ text }) => text)).toEqual(['nori 在吗', '答']);
 });

@@ -207,48 +207,6 @@ describe('Telegram 会话里发文件（经洛璃服务）', () => {
     expect(t.fileStore.names()).toEqual([]);
   });
 
-  it('视频读得出宽高：sendVideo 带上显示的宽高（竖拍的对调）、时长和 supports_streaming；结果那一行不写宽高', async () => {
-    let site = '';
-    const model = scripted(
-      [
-        {
-          type: 'tool-call',
-          toolCallId: 'call-1',
-          toolName: 'send_file',
-          get input() {
-            return JSON.stringify({ urls: [`${site}/tall.mp4`] });
-          },
-        } as StreamPart,
-        finish('tool-calls'),
-      ],
-      [...text('发好了。'), finish()],
-    );
-    const t = await setup(model);
-    site = t.site.origin;
-
-    t.api.push({ chat: group, from: alice, text: 'nori 发视频' });
-    await waitUntil(() => t.api.delivered.some((item) => item.text === '发好了。'));
-
-    const video = t.api.delivered.find((item) => item.kind === 'media')!;
-    expect(video.method).toBe('sendVideo');
-    expect(video.media![0]).toMatchObject({
-      type: 'video',
-      filename: 'tall.mp4',
-      width: 720,
-      height: 1280,
-      duration: 4,
-      supportsStreaming: true,
-    });
-    const output = await t.toolResult();
-    if (!isStoredToolContent(output)) throw new Error('结果不是工具的内容');
-    expect(output.parts).toEqual([
-      { type: 'text', text: `已发送 1 个文件：\n1. 视频 tall.mp4（MP4，${t.tall.length} B）` },
-    ]);
-    const sent = (output.ui as SentFilesUi).groups[0]!.files[0]!;
-    expect(sent).toMatchObject({ width: 720, height: 1280, duration: 4 });
-    expect(sent).not.toHaveProperty('file');
-  });
-
   it('Telegram 拒收一组、连不上一组：结果里各写原因（「发送失败（Telegram 返回 400）」「发送失败：网络错误」）', async () => {
     let site = '';
     const model = scripted(

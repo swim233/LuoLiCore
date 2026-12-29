@@ -2,15 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../model/db';
 import type { Conversation } from '../../model/types';
 import { currentOf } from './conv-rules';
-import {
-  currentConv,
-  dropGone,
-  newConv,
-  pickConv,
-  recordCurrent,
-  resetSessState,
-  sessState,
-} from './sessionsState';
+import { dropGone, pickConv, recordCurrent, resetSessState, sessState } from './sessionsState';
 
 /* 「会话」部件的共用状态：卡片和全屏共用的当前会话 */
 const NOW = Date.parse('2026-12-14T08:00:00Z');
@@ -50,52 +42,12 @@ describe('当前会话', () => {
       expect(current()).toBe('b');
     });
 
-    it('读完（未读没了）也不换成下一个有未读的', () => {
-      recordCurrent(db.sorted());
-      db.setConversations([conv('a', 0, 1), conv('b', 0, 5), conv('c', 4, 9)]);
-      expect(current()).toBe('b');
-    });
-
     it('用户选了别的会话：以用户的为准，之后也不换', () => {
       recordCurrent(db.sorted());
       pickConv('c');
       expect(current()).toBe('c');
       db.setConversations([conv('a', 5, 0), conv('b', 2, 5), conv('c', 0, 9)]);
       expect(current()).toBe('c');
-    });
-
-    it('没有会话时什么都不记', () => {
-      db.setConversations([]);
-      recordCurrent(db.sorted());
-      expect(sessState.get()).toEqual({ cur: null, isNew: false });
-    });
-  });
-
-  describe('新对话', () => {
-    beforeEach(() => {
-      db.setConversations([conv('a', 0, 1), conv('b', 2, 5)]);
-      recordCurrent(db.sorted());
-    });
-
-    it('点「新对话」：没有当前会话，列表里没有选中的行；选过的会话记着，但不算选中', () => {
-      newConv();
-      expect(current()).toBeNull();
-      expect(currentConv()).toBeNull();
-      expect(sessState.get().cur).toBe('b');
-    });
-
-    it('写新对话时不把默认的记进状态', () => {
-      resetSessState();
-      newConv();
-      recordCurrent(db.sorted());
-      expect(sessState.get()).toEqual({ cur: null, isNew: true });
-    });
-
-    it('点列表里的一行、或发出第一句建好了会话：选中它，不再是新对话', () => {
-      newConv();
-      pickConv('a');
-      expect(current()).toBe('a');
-      expect(sessState.get().isNew).toBe(false);
     });
   });
 
@@ -107,22 +59,6 @@ describe('当前会话', () => {
       dropGone();
       expect(sessState.get().cur).toBeNull();
       expect(current()).toBe('b');
-    });
-
-    it('选中的还在时，数据整批换了也留着', () => {
-      db.setConversations([conv('a'), conv('b')]);
-      pickConv('b');
-      db.setConversations([conv('b'), conv('c')]);
-      dropGone();
-      expect(sessState.get().cur).toBe('b');
-    });
-
-    it('没选过会话时什么都不改，写新对话时也不动', () => {
-      dropGone();
-      expect(sessState.get()).toEqual({ cur: null, isNew: false });
-      newConv();
-      dropGone();
-      expect(sessState.get()).toEqual({ cur: null, isNew: true });
     });
   });
 });

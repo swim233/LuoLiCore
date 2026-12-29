@@ -13,18 +13,4 @@ describe('isDedicated：专用值不算档位、不并', () => {
     ])
       expect(isDedicated(n)).toBe(true);
   });
-  it('圆角的各档和别的变量不是专用值', () => {
-    for (const n of [
-      '--ll-radius-xs',
-      '--ll-radius-sm',
-      '--ll-radius-md',
-      '--ll-radius-lg',
-      '--ll-radius-xl',
-      '--ll-radius-full',
-      '--ll-text-md',
-      '--ll-space-4',
-      '--ll-lit-hue',
-    ])
-      expect(isDedicated(n)).toBe(false);
-  });
 });

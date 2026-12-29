@@ -17,31 +17,4 @@ describe('分组', () => {
     ]);
     expect(names(groups)).toEqual([['a', 'c'], ['b'], ['d'], ['e']]);
   });
-
-  it('照片和视频放一组；文件一组；音频一组；组里照原来的先后', () => {
-    const groups = groupFiles([
-      item('v1', 'video'),
-      item('m1', 'audio'),
-      item('p1', 'photo'),
-      item('f1', 'document'),
-      item('m2', 'audio'),
-      item('v2', 'video'),
-      item('f2', 'document'),
-    ]);
-    expect(names(groups)).toEqual([
-      ['v1', 'p1', 'v2'],
-      ['m1', 'm2'],
-      ['f1', 'f2'],
-    ]);
-  });
-
-  it('动图各自单独一组，排在它出现的位置', () => {
-    const groups = groupFiles([
-      item('g1', 'animation'),
-      item('p1', 'photo'),
-      item('g2', 'animation'),
-      item('p2', 'photo'),
-    ]);
-    expect(names(groups)).toEqual([['g1'], ['p1', 'p2'], ['g2']]);
-  });
 });

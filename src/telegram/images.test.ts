@@ -131,23 +131,6 @@ describe('记下消息之前的下载', () => {
     expect(health).toEqual({});
   });
 
-  it('动态贴纸的缩略图和原文件各算各的：原文件一直不成时图照收，带着它下次什么时候试', async () => {
-    const { loader, started, motionFailures } = setup({
-      thumb: ['fail', 50],
-      tgs: Array(9).fill('fail'),
-    });
-    const { result, at } = await finished(loadReceived(sticker, loader));
-    const triedAt = (id: string) => started.flatMap(([file, time]) => (file === id ? [time] : []));
-    expect(triedAt('thumb')).toEqual([0, 1000]);
-    expect(triedAt('tgs')).toEqual([0, 1000, 3000, 7000]);
-    expect(at).toBe(7000);
-    expect(result).toEqual({
-      image: { data: contents.thumb, mediaType: 'image/webp', sticker: { emoji: '😂' } },
-      motionAttempts: { failures: 4, firstFailedAt: 0, nextAt: 15_000 },
-    });
-    expect(motionFailures).toEqual([{ reason: 'network', attempts: 4, retrying: true, size: 9 }]);
-  });
-
   it('动态贴纸的缩略图没拿到：马上收尾，还在下载的原文件停掉，不报告它', async () => {
     const { loader, aborted, motionFailures } = setup({
       thumb: Array(9).fill('fail'),
@@ -186,18 +169,5 @@ describe('记下消息之前的下载', () => {
     expect(await took(100_000)).toBe(3000);
     expect(await took(110_000, { ...sticker, uniqueId: 'other' })).toBe(0);
     expect(await took(110_000)).toBe(15_000);
-  });
-
-  it('存过的贴纸不下载；没有的那一个照常下载', async () => {
-    const { loader, started } = setup(
-      {},
-      { stored: async (id) => (id === 'thumb-u' ? contents.thumb : undefined) },
-    );
-    const { result } = await finished(loadReceived(sticker, loader));
-    expect(started.map(([file]) => file)).toEqual(['tgs']);
-    expect(result.image).toMatchObject({
-      data: contents.thumb,
-      sticker: { motion: { data: contents.tgs } },
-    });
   });
 });

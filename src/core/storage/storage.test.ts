@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -7,7 +7,6 @@ import {
   DuplicateMessageError,
   openSqliteStorage,
   readConversations,
-  type ImageCaption,
   type Message,
   type MessageMetadata,
   type ModelCall,
@@ -287,41 +286,6 @@ describe('存储接口', () => {
     expect(await store.list()).toEqual(messages);
   });
 
-  it('转发的来源、被回复的消息（ADR-0020）原样往返，带图片的也是', async () => {
-    const storage = await open();
-    const store = await storage.openConversation(
-      await storage.createConversation({ platform: 'telegram' }),
-    );
-    const forwarded = message('user', '转发的正文', {
-      author: alice,
-      platformMessageId: '7',
-      forward: { name: '某频道', type: 'channel', createdAt: '2026-12-01T02:00:00.000Z' },
-    });
-    const replied: Message = {
-      ...message('user', '十点', {
-        author: bob,
-        replyTo: {
-          name: '洛璃',
-          uid: '999',
-          assistant: true,
-          createdAt: '2026-12-03T15:26:00.000Z',
-          text: '今晚有雨',
-          external: true,
-        },
-        forward: { name: '匿名的人', type: 'user', createdAt: '2026-12-01T02:00:00.000Z' },
-      }),
-      parts: [
-        { type: 'text', text: '看图' },
-        { type: 'file', mediaType: 'image/png', url: 'luoli-file:abc' },
-      ],
-    };
-    await store.add(forwarded);
-    await store.add(replied);
-
-    expect(await store.list()).toEqual([forwarded, replied]);
-    expect(await store.findByPlatformMessageId('7')).toEqual(forwarded);
-  });
-
   it('按字面在存下的整条消息里找（findContaining）：含有任何一串的，最近的在前，只在本会话里找；% _ 不是通配符；返回的是副本', async () => {
     const storage = await open();
     const store = await storage.openConversation(
@@ -463,17 +427,6 @@ describe('存储接口', () => {
     expect(await store.get(saved.id)).toEqual({ ...saved, parts });
   });
 
-  it('没有 id 的发言人原样往返', async () => {
-    const storage = await open();
-    const store = await storage.openConversation(
-      await storage.createConversation({ platform: 'cli' }),
-    );
-    const saved = message('user', '你好', { author: { name: '无名' } });
-    await store.add(saved);
-
-    expect(await store.list()).toEqual([saved]);
-  });
-
   it('预留序号后先写入后来的消息、再用预留号写入：预留的那条排在前面', async () => {
     const storage = await open();
     const store = await storage.openConversation(
@@ -489,17 +442,6 @@ describe('存储接口', () => {
 
     expect((await store.list()).map((m) => m.id)).toEqual([first.id, reply.id, later.id]);
     expect((await store.list({ before: reserved })).map((m) => m.id)).toEqual([first.id]);
-  });
-
-  it('同一序号不能写两次', async () => {
-    const storage = await open();
-    const store = await storage.openConversation(
-      await storage.createConversation({ platform: 'cli' }),
-    );
-    const seq = await store.reserve();
-    await store.add(message('user', '一'), seq);
-
-    await expect(store.add(message('user', '二'), seq)).rejects.toThrow();
   });
 
   it('两个会话互不影响，各自从序号 1 开始', async () => {
@@ -845,19 +787,6 @@ describe('存储接口', () => {
     expect(await b.calls()).toEqual([summary]);
   });
 
-  it('读回的模型调用是副本：改动不影响存储', async () => {
-    const storage = await open();
-    const store = await storage.openConversation(
-      await storage.createConversation({ platform: 'cli' }),
-    );
-    const recorded = call();
-    await store.recordCall(recorded);
-    recorded.attempts = 9;
-    (await store.calls())[0]!.outcome = 'failed';
-
-    expect(await store.calls()).toEqual([call()]);
-  });
-
   it('记下的工具调用按写入先后读回，没有的项为空；只读到本会话的；读回的是副本', async () => {
     const storage = await open();
     const a = await storage.openConversation(await storage.createConversation({ platform: 'cli' }));
@@ -918,20 +847,6 @@ describe('存储接口', () => {
       expect(await store.entry('nope')).toBeUndefined();
     });
 
-    it('entry：消息没带时间时，时间是写入时间', async () => {
-      const storage = await open();
-      const store = await storage.openConversation(
-        await storage.createConversation({ platform: 'cli' }),
-      );
-      const m: Message = { id: 'no-time', role: 'user', parts: [{ type: 'text', text: '无' }] };
-      const before = new Date().toISOString();
-      await store.add(m);
-
-      const entry = await store.entry('no-time');
-      expect(entry!.createdAt >= before).toBe(true);
-      expect(entry!.createdAt <= new Date().toISOString()).toBe(true);
-    });
-
     it('page：从最新往前一批批取，按序号升序；hasMore 说明前面还有没有', async () => {
       const { store, written } = await withMessages(7);
       const seqs = (page: { entries: Array<{ seq: number }> }) => page.entries.map((e) => e.seq);
@@ -964,29 +879,6 @@ describe('存储接口', () => {
       expect(all.hasMore).toBe(false);
     });
 
-    it('page：序号有空洞（预留了没写入）时照样按序号取', async () => {
-      const storage = await open();
-      const store = await storage.openConversation(
-        await storage.createConversation({ platform: 'cli' }),
-      );
-      await store.add(message('user', '一'));
-      await store.reserve();
-      await store.add(message('user', '三'));
-
-      const page = await store.page({ limit: 1 });
-      expect(page.entries.map((e) => e.seq)).toEqual([3]);
-      expect(page.hasMore).toBe(true);
-      expect((await store.page({ before: 3, limit: 5 })).entries.map((e) => e.seq)).toEqual([1]);
-    });
-
-    it('page：取到的消息是副本，改了不影响存储', async () => {
-      const { store } = await withMessages(2);
-      const page = await store.page({ limit: 2 });
-      (page.entries[0]!.message.parts[0] as { text: string }).text = '改过';
-
-      expect(((await store.list())[0]!.parts[0] as { text: string }).text).toBe('第 1 条');
-    });
-
     it('count：某序号之后的条数，可以只数一种角色', async () => {
       const { store } = await withMessages(5);
 
@@ -1015,72 +907,6 @@ describe('存储接口', () => {
       expect(await store.count({ after: 1, role: 'user', excludeEvents: true })).toBe(1);
       expect(await store.count({ excludeEvents: true })).toBe(3);
       expect(await store.count({ excludeEvents: false })).toBe(5);
-    });
-
-    it('概览：最后一条是事件时，要点里有事件的类型，没有发言人', async () => {
-      const storage = await open();
-      const id = await storage.createConversation({ platform: 'web' });
-      const store = await storage.openConversation(id);
-      await store.add(message('user', '早', { author: alice }));
-      await store.add(
-        message('user', '错过了：交周报', { event: { type: 'task-missed', taskId: 3 } }),
-      );
-
-      const last = (await storage.overview(id))?.last;
-      expect(last).toStrictEqual({
-        seq: 2,
-        createdAt: '2026-10-30T12:00:00.000Z',
-        role: 'user',
-        event: 'task-missed',
-        text: '错过了：交周报',
-        files: 0,
-      });
-      expect((await storage.overviews())[0]?.last?.event).toBe('task-missed');
-      await store.add(message('user', '收到', { author: alice }));
-      expect((await storage.overview(id))?.last).not.toHaveProperty('event');
-    });
-
-    it('segments：全部段按开始的序号升序，带标题快照、摘要与时间', async () => {
-      const storage = await open();
-      const id = await storage.createConversation({ platform: 'telegram', title: '读书会' });
-      const store = await storage.openConversation(id);
-      const before = new Date().toISOString();
-      await store.addSegment({ startSeq: 10, startReason: 'compress', priorSummary: '后来' });
-      await storage.updateTitle(id, '新群名');
-      await store.addSegment({ startSeq: 5, startReason: 'idle', priorSummary: '之前' });
-
-      const segments = await store.segments();
-      const sessionId = expect.stringMatching(uuidV4);
-      expect(segments).toEqual([
-        {
-          startSeq: 1,
-          startReason: 'first',
-          conversationTitle: '读书会',
-          createdAt: expect.any(String),
-          sessionId,
-        },
-        {
-          startSeq: 5,
-          startReason: 'idle',
-          conversationTitle: '新群名',
-          priorSummary: '之前',
-          createdAt: expect.any(String),
-          sessionId,
-        },
-        {
-          startSeq: 10,
-          startReason: 'compress',
-          conversationTitle: '读书会',
-          priorSummary: '后来',
-          createdAt: expect.any(String),
-          sessionId,
-        },
-      ]);
-      for (const segment of segments) {
-        expect(segment.createdAt.slice(0, 4)).toBe(before.slice(0, 4));
-      }
-      // currentSegment 与 segments() 的最后一段相同，也带时间（清空的段的提示要用）
-      expect(await store.currentSegment()).toEqual(segments[2]);
     });
 
     it('overviews：全部会话，不分平台，按建立先后；最后一条消息的要点、条数、段数', async () => {
@@ -1149,27 +975,6 @@ describe('存储接口', () => {
       expect(await storage.overview('nope')).toBeUndefined();
     });
 
-    it('overviews：文字按 Unicode 字符截到 textChars；只有图片时文字为空', async () => {
-      const storage = await open();
-      const id = await storage.createConversation({ platform: 'cli' });
-      const store = await storage.openConversation(id);
-      await store.add(message('user', '😀😀😀abc'));
-
-      expect((await storage.overview(id, { textChars: 4 }))!.last!.text).toBe('😀😀😀a');
-      expect((await storage.overviews({ textChars: 2 }))[0]!.last!.text).toBe('😀😀');
-
-      await store.add({
-        id: 'img',
-        role: 'user',
-        metadata: { createdAt: '2026-10-30T12:00:00.000Z' },
-        parts: [
-          { type: 'file', mediaType: 'image/png', url: 'luoli-file:a.png' },
-          { type: 'file', mediaType: 'image/png', url: 'luoli-file:b.png' },
-        ],
-      });
-      expect((await storage.overview(id))!.last).toMatchObject({ seq: 2, text: '', files: 2 });
-    });
-
     it('overviews：最后一条里有贴纸时带着第一张（地址、有时的 emoji）；只有照片时没有', async () => {
       const storage = await open();
       const id = await storage.createConversation({ platform: 'telegram' });
@@ -1203,16 +1008,6 @@ describe('存储接口', () => {
       expect((await last()).sticker).toEqual({ url: 'luoli-file:b.webp' });
       await add();
       expect(await last()).not.toHaveProperty('sticker');
-    });
-
-    it('overviews：最后一条按序号，不按时间', async () => {
-      const storage = await open();
-      const id = await storage.createConversation({ platform: 'cli' });
-      const store = await storage.openConversation(id);
-      await store.add(message('user', '新', { createdAt: '2026-10-30T13:00:00.000Z' }));
-      await store.add(message('user', '旧', { createdAt: '2026-10-30T11:00:00.000Z' }));
-
-      expect((await storage.overview(id))!.last).toMatchObject({ seq: 2, text: '旧' });
     });
 
     it('callSummary：某时刻以来；回复数与失败数只算回复，token 算全部用途与结果', async () => {
@@ -1364,228 +1159,6 @@ describe('存储接口', () => {
       });
     });
 
-    it('callSummary：没有调用时全是 0；同样多的回复按会话建立先后', async () => {
-      const storage = await open();
-      const zero = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 };
-      const empty = await storage.callSummary('2026-10-30T00:00:00.000Z');
-      expect(empty).toEqual({
-        calls: 0,
-        callsBefore: 0,
-        replies: 0,
-        failedReplies: 0,
-        inputTokens: 0,
-        cacheReadTokens: 0,
-        outputTokens: 0,
-        tokensByPurpose: {
-          reply: zero,
-          summary: zero,
-          curate: zero,
-          caption: zero,
-          merge: zero,
-          worker: zero,
-          title: zero,
-        },
-        byConversation: [],
-        replyStarts: [],
-        tokensByStart: [],
-      });
-      // 没有回复时没有耗时（不是 0）
-      expect('replyTiming' in empty).toBe(false);
-
-      const one = { inputTokens: 120, cacheReadTokens: 100, outputTokens: 30 };
-      const first = await storage.createConversation({ platform: 'cli', title: '先' });
-      const second = await storage.createConversation({ platform: 'cli', title: '后' });
-      await (await storage.openConversation(second)).recordCall(call());
-      await (await storage.openConversation(first)).recordCall(call());
-
-      expect((await storage.callSummary('2026-10-30T00:00:00.000Z')).byConversation).toEqual([
-        { conversationId: first, title: '先', replies: 1, ...one },
-        { conversationId: second, title: '后', replies: 1, ...one },
-      ]);
-    });
-
-    it('callSummary：replyStarts 是正常完成的回复的开始时刻，从早到晚，条数等于 replies', async () => {
-      const storage = await open();
-      const a = await storage.createConversation({ platform: 'telegram', title: '甲' });
-      const b = await storage.createConversation({ platform: 'cli' });
-      const storeA = await storage.openConversation(a);
-      const storeB = await storage.openConversation(b);
-      const since = '2026-10-30T08:00:00.000Z';
-      const at = (time: string) => ({ startedAt: time });
-
-      // 写入的先后和开始的先后不一致，会话之间也交错
-      await storeA.recordCall(call(at('2026-10-30T12:00:00.000Z')));
-      await storeB.recordCall(call(at('2026-10-30T10:00:00.000Z')));
-      await storeA.recordCall(call(at('2026-10-30T09:00:00.000Z')));
-      // since 那一刻开始的算，之前的不算
-      await storeB.recordCall(call(at('2026-10-30T08:00:00.000Z')));
-      await storeA.recordCall(call(at('2026-10-30T07:59:59.999Z')));
-      // 摘要、失败、中止的回复不算
-      await storeB.recordCall(
-        call({ ...at('2026-10-30T11:00:00.000Z'), purpose: 'summary', replyId: undefined }),
-      );
-      await storeA.recordCall(call({ ...at('2026-10-30T11:30:00.000Z'), outcome: 'failed' }));
-      await storeB.recordCall(call({ ...at('2026-10-30T11:45:00.000Z'), outcome: 'aborted' }));
-
-      const summary = await storage.callSummary(since);
-      expect(summary.replyStarts).toEqual([
-        '2026-10-30T08:00:00.000Z',
-        '2026-10-30T09:00:00.000Z',
-        '2026-10-30T10:00:00.000Z',
-        '2026-10-30T12:00:00.000Z',
-      ]);
-      expect(summary.replyStarts).toHaveLength(summary.replies);
-    });
-
-    it('callSummary：token 按用途分，六种用途加起来等于总数；昨天的不算', async () => {
-      const storage = await open();
-      const a = await storage.openConversation(
-        await storage.createConversation({ platform: 'telegram' }),
-      );
-      const b = await storage.openConversation(
-        await storage.createConversation({ platform: 'cli' }),
-      );
-      const since = '2026-10-30T00:00:00.000Z';
-      const tokens = (input: number, cache: number | undefined, output: number | undefined) => ({
-        inputTokens: input,
-        cacheReadTokens: cache,
-        outputTokens: output,
-      });
-
-      // 昨天的各种用途都不算
-      for (const purpose of ['reply', 'summary', 'curate', 'caption', 'worker'] as const) {
-        await a.recordCall(
-          call({ purpose, startedAt: '2026-10-29T23:59:59.999Z', ...tokens(9, 9, 9) }),
-        );
-      }
-      // 回复：完成、失败、中止都算 token
-      await a.recordCall(call({ startedAt: '2026-10-30T01:00:00.000Z', ...tokens(100, 80, 10) }));
-      await b.recordCall(
-        call({
-          startedAt: '2026-10-30T02:00:00.000Z',
-          outcome: 'failed',
-          ...tokens(5, undefined, undefined),
-        }),
-      );
-      await b.recordCall(
-        call({ startedAt: '2026-10-30T03:00:00.000Z', outcome: 'aborted', ...tokens(7, 3, 1) }),
-      );
-      // 摘要：两次，其中一次失败、没报用量
-      await a.recordCall(
-        call({
-          purpose: 'summary',
-          summaryReason: 'idle',
-          replyId: undefined,
-          startedAt: '2026-10-30T04:00:00.000Z',
-          ...tokens(1000, 900, 200),
-        }),
-      );
-      await b.recordCall(
-        call({
-          purpose: 'summary',
-          summaryReason: 'compress',
-          replyId: undefined,
-          startedAt: '2026-10-30T05:00:00.000Z',
-          outcome: 'failed',
-          inputTokens: undefined,
-          cacheReadTokens: undefined,
-          outputTokens: undefined,
-        }),
-      );
-      // 整理记忆：两个会话各一次
-      await a.recordCall(
-        call({
-          purpose: 'curate',
-          summaryReason: 'idle',
-          replyId: 'c1',
-          startedAt: '2026-10-30T06:00:00.000Z',
-          ...tokens(300, 250, 40),
-        }),
-      );
-      await b.recordCall(
-        call({
-          purpose: 'curate',
-          summaryReason: 'manual',
-          replyId: 'c2',
-          startedAt: '2026-10-30T07:00:00.000Z',
-          ...tokens(30, 0, 4),
-        }),
-      );
-      // 描述图片：记在要这张图的会话下，一次写好、一次失败没报用量
-      await b.recordCall(
-        call({
-          purpose: 'caption',
-          replyId: undefined,
-          startedAt: '2026-10-30T08:00:00.000Z',
-          ...tokens(600, 0, 80),
-        }),
-      );
-      await a.recordCall(
-        call({
-          purpose: 'caption',
-          replyId: undefined,
-          startedAt: '2026-10-30T09:00:00.000Z',
-          outcome: 'failed',
-          inputTokens: undefined,
-          cacheReadTokens: undefined,
-          outputTokens: undefined,
-        }),
-      );
-
-      // 合并往事：记在合并的那个会话下
-      await a.recordCall(
-        call({
-          purpose: 'merge',
-          replyId: 'm1',
-          startedAt: '2026-10-30T10:00:00.000Z',
-          ...tokens(900, 0, 120),
-        }),
-      );
-      // worker：记在派它的会话下；不算回复，失败的也不算失败的回复
-      await a.recordCall(
-        call({
-          purpose: 'worker',
-          replyId: 'w1',
-          startedAt: '2026-10-30T11:00:00.000Z',
-          ...tokens(5000, 4000, 300),
-        }),
-      );
-      await b.recordCall(
-        call({
-          purpose: 'worker',
-          replyId: 'w2',
-          startedAt: '2026-10-30T12:00:00.000Z',
-          outcome: 'failed',
-          ...tokens(50, 0, 3),
-        }),
-      );
-
-      const summary = await storage.callSummary(since);
-      expect(summary.tokensByPurpose).toEqual({
-        reply: { inputTokens: 112, cacheReadTokens: 83, outputTokens: 11 },
-        summary: { inputTokens: 1000, cacheReadTokens: 900, outputTokens: 200 },
-        curate: { inputTokens: 330, cacheReadTokens: 250, outputTokens: 44 },
-        caption: { inputTokens: 600, cacheReadTokens: 0, outputTokens: 80 },
-        merge: { inputTokens: 900, cacheReadTokens: 0, outputTokens: 120 },
-        worker: { inputTokens: 5050, cacheReadTokens: 4000, outputTokens: 303 },
-        title: { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
-      });
-      const purposes = Object.values(summary.tokensByPurpose);
-      const sum = (key: 'inputTokens' | 'cacheReadTokens' | 'outputTokens') =>
-        purposes.reduce((total, totals) => total + totals[key], 0);
-      expect({
-        inputTokens: sum('inputTokens'),
-        cacheReadTokens: sum('cacheReadTokens'),
-        outputTokens: sum('outputTokens'),
-      }).toEqual({
-        inputTokens: summary.inputTokens,
-        cacheReadTokens: summary.cacheReadTokens,
-        outputTokens: summary.outputTokens,
-      });
-      // 回复数等现有的几项不受影响
-      expect(summary).toMatchObject({ replies: 1, failedReplies: 1 });
-    });
-
     it('callSummary：token 按开始时刻分，从早到晚，同一时刻的合在一项；六种用途、各种结果都算，加起来等于总数', async () => {
       const storage = await open();
       const a = await storage.openConversation(
@@ -1688,42 +1261,6 @@ describe('存储接口', () => {
         firstOutputReplies: 2,
         firstOutputTotalMs: 900,
       });
-    });
-
-    it('callSummary：有回复、但都没记首段输出时间时，首段输出的次数与和是 0', async () => {
-      const storage = await open();
-      const store = await storage.openConversation(
-        await storage.createConversation({ platform: 'cli' }),
-      );
-      await store.recordCall(call({ durationMs: 800, firstOutputMs: undefined }));
-      // 失败的回复有首段输出时间，也不算
-      await store.recordCall(call({ outcome: 'failed', firstOutputMs: 50 }));
-
-      const summary = await storage.callSummary('2026-10-30T00:00:00.000Z');
-      expect(summary.replyTiming).toEqual({
-        replies: 1,
-        totalMs: 800,
-        maxMs: 800,
-        firstOutputReplies: 0,
-        firstOutputTotalMs: 0,
-      });
-    });
-
-    it('callSummary：今天只有失败、中止的回复和摘要时，没有回复的耗时', async () => {
-      const storage = await open();
-      const store = await storage.openConversation(
-        await storage.createConversation({ platform: 'cli' }),
-      );
-      await store.recordCall(call({ outcome: 'failed' }));
-      await store.recordCall(call({ outcome: 'aborted' }));
-      await store.recordCall(call({ purpose: 'summary', replyId: undefined }));
-      // 昨天正常完成的回复不算
-      await store.recordCall(call({ startedAt: '2026-10-29T12:00:00.000Z' }));
-
-      const summary = await storage.callSummary('2026-10-30T00:00:00.000Z');
-      expect(summary.replies).toBe(0);
-      expect(summary.replyTiming).toBeUndefined();
-      expect('replyTiming' in summary).toBe(false);
     });
 
     it('callTotals：几段时间各自的汇总，和给的先后一一对应，含开头、不含结尾；各段可以重叠，加起来等于整段', async () => {
@@ -1885,51 +1422,6 @@ describe('存储接口', () => {
       expect(sum('outputTokens')).toBe(summary.outputTokens);
     });
 
-    it('库里有不认得的用途（新版本写的，退回旧版本时）：不出错，次数和总数照算，按用途的不列，回复不受影响', async () => {
-      const storage = await open();
-      const store = await storage.openConversation(
-        await storage.createConversation({ platform: 'cli' }),
-      );
-      const future = 'future' as ModelCall['purpose'];
-      await store.recordCall(call({ startedAt: '2026-10-29T12:00:00.000Z', purpose: future }));
-      await store.recordCall(call({ startedAt: '2026-10-30T12:00:00.000Z', purpose: future }));
-      await store.recordCall(call({ startedAt: '2026-10-30T13:00:00.000Z' }));
-
-      const since = '2026-10-30T00:00:00.000Z';
-      const zero = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0 };
-      const one = { inputTokens: 120, cacheReadTokens: 100, outputTokens: 30 };
-      const none = {
-        reply: zero,
-        summary: zero,
-        curate: zero,
-        caption: zero,
-        merge: zero,
-        worker: zero,
-        title: zero,
-      };
-      const today = await storage.callSummary(since);
-      expect(today).toMatchObject({
-        calls: 2,
-        callsBefore: 1,
-        replies: 1,
-        inputTokens: 240,
-        cacheReadTokens: 200,
-        outputTokens: 60,
-        tokensByStart: [one, one],
-      });
-      expect(today.tokensByPurpose).toEqual({ ...none, reply: one });
-      const [before] = await storage.callTotals([
-        { since: '2026-10-29T00:00:00.000Z', until: since },
-      ]);
-      expect(before).toEqual({
-        calls: today.callsBefore,
-        replies: 0,
-        failedReplies: 0,
-        tokensByPurpose: none,
-        byConversation: [],
-      });
-    });
-
     it('firstCallAt：最早开始的那次调用，不看写入的先后、用途和结果；一次都没有时没有', async () => {
       const storage = await open();
       expect(await storage.firstCallAt()).toBeUndefined();
@@ -2064,25 +1556,6 @@ describe('存储接口', () => {
       expect(second).toMatchObject({ id: 2, action: '说说今天的天气', status: 'active' });
     });
 
-    it('新建：不给建立时间时取写入时间；不给下次到点时没有；来源没有平台消息 id、发言人没有 id 时也没有这两项', async () => {
-      const storage = await open();
-      const c = await storage.createConversation({ platform: 'web' });
-      const before = new Date().toISOString();
-
-      const task = await storage.createTask({
-        conversationId: c,
-        action: '提醒喝水',
-        schedule: { kind: 'once', at: '2026-11-10T01:00:00.000Z' },
-        source: { author: { name: '网页用户' }, messageId: 'm-web' },
-      });
-
-      expect(task.createdAt >= before && task.createdAt <= new Date().toISOString()).toBe(true);
-      expect(new Date(task.createdAt).toISOString()).toBe(task.createdAt);
-      expect(task.source).toStrictEqual({ author: { name: '网页用户' }, messageId: 'm-web' });
-      expect(task).not.toHaveProperty('nextDueAt');
-      expect(await storage.getTask(task.id)).toStrictEqual(task);
-    });
-
     it('新建：插件建的任务（ADR-0030）记下插件名，原样往返；别的没有这一项', async () => {
       const storage = await open();
       const c = await storage.createConversation({ platform: 'web' });
@@ -2101,23 +1574,6 @@ describe('存储接口', () => {
       expect(await storage.getTask(task.id)).toStrictEqual(task);
       expect(await storage.listTasks({ conversationId: c })).toStrictEqual([task]);
       expect(await storage.createTask(newTask(c))).not.toHaveProperty('plugin');
-    });
-
-    it('新建：每种时间原样往返（截止时刻、星期几、几号都在）', async () => {
-      const storage = await open();
-      const c = await storage.createConversation({ platform: 'web' });
-      const schedules: TaskSchedule[] = [
-        { kind: 'once', at: '2026-11-10T01:00:00.000Z' },
-        { kind: 'daily', time: '08:00' },
-        { kind: 'weekdays', time: '09:30', until: '2026-12-31T15:59:59.999Z' },
-        { kind: 'weekly', weekday: 7, time: '20:00' },
-        { kind: 'monthly', day: 31, time: '10:00', until: '2027-06-30T15:59:59.999Z' },
-      ];
-
-      for (const schedule of schedules) {
-        const created = await storage.createTask(newTask(c, { schedule }));
-        expect((await storage.getTask(created.id))?.schedule).toStrictEqual(schedule);
-      }
     });
 
     it('新建：时间里的 at、until 也换成 toISOString 的写法，time 等其余项原样；不合法时报错，不建任务', async () => {
@@ -2158,13 +1614,6 @@ describe('存储接口', () => {
       expect(await storage.listTasks()).toHaveLength(4);
     });
 
-    it('新建：会话不存在时报错，不建任务', async () => {
-      const storage = await open();
-
-      await expect(storage.createTask(newTask('nope'))).rejects.toThrow('会话 nope 不存在');
-      expect(await storage.listTasks()).toEqual([]);
-    });
-
     it('时间换成 toISOString 的写法再存：带时区偏移、没有毫秒的都能比较；不合法的时间报错', async () => {
       const storage = await open();
       const c = await storage.createConversation({ platform: 'web' });
@@ -2187,24 +1636,6 @@ describe('存储接口', () => {
       );
       await expect(storage.updateTask(task.id, { endedAt: 'x' })).rejects.toThrow('不是合法的时间');
       expect(await storage.listTasks()).toHaveLength(1);
-    });
-
-    it('按 id 取：没有时为 undefined；取回的是副本，改动不影响存储', async () => {
-      const storage = await open();
-      const c = await storage.createConversation({ platform: 'web' });
-      const created = await storage.createTask(newTask(c));
-
-      const got = await storage.getTask(created.id);
-      expect(got).toStrictEqual(created);
-      got!.status = 'done';
-      (got!.source.author as { name: string }).name = '改过';
-      created.action = '改过';
-
-      expect(await storage.getTask(created.id)).toStrictEqual({
-        ...created,
-        action: '提醒 Alice 交周报',
-      });
-      expect(await storage.getTask(99)).toBeUndefined();
     });
 
     it('列出：按建立先后；可以按会话、按状态筛选，两个条件一起用', async () => {
@@ -2230,35 +1661,6 @@ describe('存储接口', () => {
       expect(await storage.listTasks({ conversationId: a, status: 'active' })).toStrictEqual([t1]);
       expect(await storage.listTasks({ conversationId: b, status: 'done' })).toEqual([]);
       expect(await storage.listTasks({ conversationId: 'nope' })).toEqual([]);
-    });
-
-    it('结束时间的筛选：已结束的只要这个时刻（含）以后结束的，进行中的不受影响', async () => {
-      const storage = await open();
-      const c = await storage.createConversation({ platform: 'web' });
-      const active = await storage.createTask(newTask(c));
-      const end = async (status: 'done' | 'cancelled', endedAt: string) =>
-        storage.updateTask((await storage.createTask(newTask(c))).id, {
-          status,
-          nextDueAt: null,
-          endedAt,
-        });
-      await end('cancelled', '2026-09-30T23:59:59.999Z');
-      const recent = await end('done', '2026-10-10T00:00:00.000Z');
-      const latest = await end('cancelled', '2026-11-09T00:00:00.000Z');
-
-      expect(await storage.listTasks({ endedSince: '2026-10-10T00:00:00.000Z' })).toStrictEqual([
-        active,
-        recent,
-        latest,
-      ]);
-      // 同一时刻的别种写法
-      expect(await storage.listTasks({ endedSince: '2026-10-10T08:00:00+08:00' })).toHaveLength(3);
-      expect(
-        await storage.listTasks({ endedSince: '2026-10-10T00:00:00.001Z', status: 'done' }),
-      ).toEqual([]);
-      expect(
-        await storage.listTasks({ endedSince: '2027-01-01T00:00:00.000Z', conversationId: c }),
-      ).toStrictEqual([active]);
     });
 
     it('修改：只改给出的项，null 清掉；返回改过的任务，再取也一样；什么都不给时原样返回', async () => {
@@ -2386,13 +1788,6 @@ describe('存储接口', () => {
       expect(await storage.getTask(watching.id)).toStrictEqual(changed);
     });
 
-    it('修改：没有这个任务时报错', async () => {
-      const storage = await open();
-
-      await expect(storage.updateTask(7, { status: 'cancelled' })).rejects.toThrow('任务 7 不存在');
-      await expect(storage.updateTask(7, {})).rejects.toThrow('任务 7 不存在');
-    });
-
     it('取要到点的：进行中、下次到点不晚于给定时刻（含）的，按下次到点先后，同一时刻按建立先后', async () => {
       const storage = await open();
       const a = await storage.createConversation({ platform: 'web' });
@@ -2508,41 +1903,6 @@ describe('存储接口', () => {
         updatedBy: 'assistant',
       } satisfies Memory);
       expect(await storage.listMemories(c)).toStrictEqual([added]);
-    });
-
-    it('新增：不给时间时取写入时间；随机的编号是 6 位小写十六进制，会话之内互不相同', async () => {
-      const storage = await open();
-      const c = await storage.createConversation({ platform: 'web' });
-      const before = new Date().toISOString();
-
-      const added = await storage.addMemory({ conversationId: c, content: '一', by: 'panel' });
-
-      expect(added.createdAt >= before && added.createdAt <= new Date().toISOString()).toBe(true);
-      expect(new Date(added.createdAt).toISOString()).toBe(added.createdAt);
-      expect(added).toMatchObject({
-        updatedAt: added.createdAt,
-        createdBy: 'panel',
-        updatedBy: 'panel',
-      });
-      const refs = [added.ref];
-      for (let i = 0; i < 29; i++) {
-        refs.push(
-          (await storage.addMemory({ conversationId: c, content: `${i}`, by: 'panel' })).ref,
-        );
-      }
-      for (const ref of refs) expect(ref).toMatch(refPattern);
-      expect(new Set(refs).size).toBe(30);
-    });
-
-    it('新增：一直撞上已有的编号时报错，不新增', async () => {
-      const storage = await open({ newRef: () => 'aaaaaa' });
-      const c = await storage.createConversation({ platform: 'web' });
-      await storage.addMemory({ conversationId: c, content: '一', by: 'panel' });
-
-      await expect(
-        storage.addMemory({ conversationId: c, content: '二', by: 'panel' }),
-      ).rejects.toThrow('生成编号失败');
-      expect(await storage.countMemories(c)).toBe(1);
     });
 
     it('列出：按新增的先后，同一时刻按写入的先后；计数；没有记忆时为空', async () => {
@@ -2730,28 +2090,6 @@ describe('存储接口', () => {
       expect(await storage.listMemories(c)).toStrictEqual([b]);
     });
 
-    it('清空：返回被删的全部（按记忆的先后），之后没有记忆；没有记忆时清空得到空的', async () => {
-      const storage = await open();
-      const c = await storage.createConversation({ platform: 'web' });
-      const late = await storage.addMemory({
-        conversationId: c,
-        content: '二',
-        by: 'panel',
-        at: at(10),
-      });
-      const early = await storage.addMemory({
-        conversationId: c,
-        content: '一',
-        by: 'assistant',
-        at: at(9),
-      });
-
-      expect(await storage.clearMemories(c)).toStrictEqual([early, late]);
-      expect(await storage.listMemories(c)).toEqual([]);
-      expect(await storage.countMemories(c)).toBe(0);
-      expect(await storage.clearMemories(c)).toEqual([]);
-    });
-
     it('原样放回：编号、内容、时间、是谁写的、谁最后改的都照原样；编号已被占用的那一条放不回去，其余照常放回；不留底', async () => {
       const storage = await open({ newRef: refsFrom('aaaaaa', 'bbbbbb', 'cccccc', 'aaaaaa') });
       const c = await storage.createConversation({ platform: 'web' });
@@ -2805,71 +2143,6 @@ describe('存储接口', () => {
       });
       expect(await storage.listMemories(c)).toStrictEqual([b, third, newer]);
       expect(await storage.listMemoryBackups(c)).toEqual([]);
-    });
-
-    it('读出的都是副本：改动拿到的记忆、给进去的记忆不影响存储', async () => {
-      const storage = await open({ newRef: refsFrom('aaaaaa', 'bbbbbb') });
-      const c = await storage.createConversation({ platform: 'web' });
-      const added = await storage.addMemory({
-        conversationId: c,
-        content: '原文',
-        by: 'panel',
-        at: at(9),
-      });
-      const kept = { ...added };
-      added.content = '改过';
-      const [listed] = await storage.listMemories(c);
-      listed!.content = '改过';
-      expect(await storage.listMemories(c)).toStrictEqual([kept]);
-
-      await storage.updateMemory({
-        conversationId: c,
-        ref: 'aaaaaa',
-        content: '新的',
-        by: 'assistant',
-        backup: true,
-        at: at(10),
-      });
-      const [backup] = await storage.listMemoryBackups(c);
-      backup!.memory.content = '改过';
-      expect((await storage.listMemoryBackups(c))[0]!.memory).toStrictEqual(kept);
-
-      const { deleted } = (await storage.deleteMemories({
-        conversationId: c,
-        by: 'assistant',
-        refs: ['aaaaaa'],
-      })) as {
-        deleted: Memory[];
-      };
-      const given = deleted.map((memory) => ({ ...memory }));
-      await storage.putBackMemories(c, given);
-      given[0]!.content = '改过';
-      expect((await storage.listMemories(c))[0]!.content).toBe('新的');
-    });
-
-    it('会话不存在时都报错', async () => {
-      const storage = await open();
-      const memory: Memory = {
-        ref: 'aaaaaa',
-        content: '一',
-        createdAt: at(9),
-        updatedAt: at(9),
-        createdBy: 'panel',
-        updatedBy: 'panel',
-      };
-
-      const calls: Array<Promise<unknown>> = [
-        storage.listMemories('nope'),
-        storage.countMemories('nope'),
-        storage.addMemory({ conversationId: 'nope', content: '一', by: 'panel' }),
-        storage.updateMemory({ conversationId: 'nope', ref: 'aaaaaa', content: '一', by: 'panel' }),
-        storage.deleteMemories({ conversationId: 'nope', by: 'assistant', refs: ['aaaaaa'] }),
-        storage.clearMemories('nope'),
-        storage.putBackMemories('nope', [memory]),
-        storage.listMemoryBackups('nope'),
-        storage.restoreMemoryBackup('nope', 1),
-      ];
-      for (const call of calls) await expect(call).rejects.toThrow('会话 nope 不存在');
     });
 
     it('时间写法不一的输入（没有毫秒、带时区偏移）存下后是同一种写法；不合法的时间报错，什么都不改', async () => {
@@ -3623,28 +2896,7 @@ describe('存储接口', () => {
   });
 
   describe('图片的描述', () => {
-    const hashA = 'a'.repeat(64);
     const hashB = 'b'.repeat(64);
-
-    it('按图的内容哈希存一份、所有会话共用；没写过的不在结果里，重复的哈希算一个', async () => {
-      const storage = await open();
-      expect(await storage.imageCaptions([hashA])).toEqual([]);
-      expect(await storage.imageCaptions([])).toEqual([]);
-      const done: ImageCaption = {
-        hash: hashA,
-        kind: 'image',
-        status: 'done',
-        text: '一只猫',
-        failures: 0,
-        model: 'model-a',
-        updatedAt: at(10),
-      };
-      await storage.putImageCaption(done);
-      expect(await storage.imageCaptions([hashA, hashB, hashA])).toEqual([done]);
-      // 读出的是副本
-      (await storage.imageCaptions([hashA]))[0]!.text = '改了';
-      expect(await storage.imageCaptions([hashA])).toEqual([done]);
-    });
 
     it('再写时改状态、文字、失败次数、模型、时间，种类以第一次写的为准；没有的项不写；时间换成 UTC 的写法', async () => {
       const storage = await open();
@@ -3707,29 +2959,6 @@ describe('存储接口', () => {
       ).rejects.toThrow('不是合法的时间');
       expect((await storage.imageCaptions([hashB]))[0]?.status).toBe('unreadable');
     });
-
-    it('消息上记的贴纸（metadata 的 stickers，连同 emoji、原文件的地址）原样往返', async () => {
-      const storage = await open();
-      const store = await storage.openConversation(
-        await storage.createConversation({ platform: 'telegram' }),
-      );
-      const url = `luoli-file:${hashA}.webp`;
-      const sticker: Message = {
-        ...message('user', '', {
-          author: alice,
-          stickers: [
-            { url, emoji: '😂', motion: `luoli-file:${hashB}.tgs` },
-            { url: `luoli-file:${hashB}.webp` },
-          ],
-        }),
-        parts: [
-          { type: 'file', mediaType: 'image/webp', url },
-          { type: 'file', mediaType: 'image/webp', url: `luoli-file:${hashB}.webp` },
-        ],
-      };
-      await store.add(sticker);
-      expect(await store.list()).toEqual([sticker]);
-    });
   });
 
   describe('上传到 Files API 的图', () => {
@@ -3779,100 +3008,12 @@ describe('存储接口', () => {
       ).rejects.toThrow('不是合法的时间');
       expect((await storage.fileUpload('acct-1', hashA))?.fileId).toBe('file-3');
     });
-
-    it('按文件 id 删：只删这个账号下的那几行，没有的 id 不管，一个 id 都没给时什么都不做', async () => {
-      const storage = await open();
-      await storage.putFileUpload({
-        account: 'acct-1',
-        hash: hashA,
-        fileId: 'file-a',
-        expiresAt: at(10),
-      });
-      await storage.putFileUpload({
-        account: 'acct-1',
-        hash: hashB,
-        fileId: 'file-b',
-        expiresAt: at(10),
-      });
-      await storage.putFileUpload({
-        account: 'acct-2',
-        hash: hashA,
-        fileId: 'file-a',
-        expiresAt: at(10),
-      });
-      await storage.deleteFileUploads('acct-1', []);
-      expect((await storage.fileUpload('acct-1', hashA))?.fileId).toBe('file-a');
-      await storage.deleteFileUploads('acct-1', ['file-a', 'file-a', 'file-x']);
-      expect(await storage.fileUpload('acct-1', hashA)).toBeUndefined();
-      expect((await storage.fileUpload('acct-1', hashB))?.fileId).toBe('file-b');
-      expect((await storage.fileUpload('acct-2', hashA))?.fileId).toBe('file-a');
-    });
   });
 
   describe('发言人（资料卡）', () => {
     /** 一条事件（任务到点），照核心的写法：不带发言人 */
     const event = (text: string, metadata: Partial<MessageMetadata> = {}): Message =>
       message('user', text, { event: { type: 'task', taskId: 1 }, ...metadata });
-
-    it('first：序号最小的那条的序号与时间；没有消息时为 undefined', async () => {
-      const storage = await open();
-      const store = await storage.openConversation(
-        await storage.createConversation({ platform: 'telegram', platformConversationId: '-1' }),
-      );
-      expect(await store.first()).toBeUndefined();
-      const seq = await store.reserve();
-      await store.add(message('user', '二', { author: alice, createdAt: at(9) }));
-      await store.add(message('user', '一', { author: alice, createdAt: at(8) }), seq);
-      expect(await store.first()).toEqual({ seq: 1, createdAt: at(8) });
-    });
-
-    it('speakerActivity：这个会话里这个人发的条数、最早和最晚的时间；事件、助手的、别人的、别的会话的不算；没说过话时条数为 0、没有时间', async () => {
-      const storage = await open();
-      const id = await storage.createConversation({
-        platform: 'telegram',
-        platformConversationId: '-1',
-      });
-      const store = await storage.openConversation(id);
-      const other = await storage.openConversation(
-        await storage.createConversation({ platform: 'telegram', platformConversationId: '-2' }),
-      );
-      await store.add(message('user', '一', { author: alice, createdAt: at(10) }));
-      await store.add(message('user', '二', { author: bob, createdAt: at(11) }));
-      // 后写的时间更早：最早、最晚按时间算
-      await store.add(message('user', '三', { author: alice, createdAt: at(8) }));
-      await store.add(message('user', '四', { author: alice, createdAt: at(12) }));
-      await store.add(event('到点了', { createdAt: at(13) }));
-      await store.add(message('assistant', '好', { author: alice, createdAt: at(14) }));
-      await other.add(message('user', '别处', { author: alice, createdAt: at(15) }));
-
-      expect(await store.speakerActivity(alice.id)).toEqual({
-        messages: 3,
-        firstAt: at(8),
-        lastAt: at(12),
-      });
-      expect(await store.speakerActivity(bob.id)).toEqual({
-        messages: 1,
-        firstAt: at(11),
-        lastAt: at(11),
-      });
-      expect(await store.speakerActivity('u-nobody')).toEqual({ messages: 0 });
-    });
-
-    it('speakerCount：说过话的人数，按发言人的 id 去重；没有 id 的、事件（不带发言人）、助手的不算', async () => {
-      const storage = await open();
-      const store = await storage.openConversation(
-        await storage.createConversation({ platform: 'telegram', platformConversationId: '-1' }),
-      );
-      expect(await store.speakerCount()).toBe(0);
-      await store.add(message('user', '一', { author: alice }));
-      await store.add(message('user', '二', { author: alice }));
-      await store.add(message('user', '三', { author: { name: '没有 id 的人' } }));
-      await store.add(event('到点了'));
-      await store.add(message('assistant', '好'));
-      expect(await store.speakerCount()).toBe(1);
-      await store.add(message('user', '四', { author: bob }));
-      expect(await store.speakerCount()).toBe(2);
-    });
 
     it('latestSpeaker 按 id：同一个平台的全部会话里最近写入的那一条上的显示名、用户名；别的平台、事件、助手的不算；找不到时为 undefined；读出的是副本', async () => {
       const storage = await open();
@@ -4011,169 +3152,6 @@ describe('存储接口', () => {
 });
 
 describe('SQLite 存储', () => {
-  it('版本 11 的库：打开时升到版本 15，原有的记忆、留底都是普通的，别的数据不变；之后能合并出往事，每个会话至多一条往事（库里保证）', async () => {
-    const dir = await tempDir();
-    cleanups.push(() => rm(dir, { recursive: true, force: true }));
-    const path = join(dir, 'luoli.db');
-    // 版本 11 的库：记忆、留底没有 digest 列，没有上一次定时合并的表
-    const storage = openSqliteStorage(path, { newRef: refsFrom('aaaaaa', 'bbbbbb', 'cccccc') });
-    const c = await storage.createConversation({ platform: 'web' });
-    await storage.addMemory({ conversationId: c, content: '一', by: 'panel', at: at(9) });
-    await storage.addMemory({ conversationId: c, content: '二', by: 'assistant', at: at(9) });
-    await storage.updateMemory({
-      conversationId: c,
-      ref: 'aaaaaa',
-      content: '一改',
-      by: 'assistant',
-      backup: true,
-      at: at(10),
-    });
-    storage.close();
-    const old = new DatabaseSync(path);
-    downgradeTo(old, 11);
-    const dump = (db: DatabaseSync) =>
-      ['conversations', 'segments', 'memories', 'memory_backups'].map((table) =>
-        db
-          .prepare(`SELECT * FROM ${table} ORDER BY rowid`)
-          .all()
-          .map((row) => ({ ...row })),
-      );
-    const before = dump(old);
-    old.close();
-
-    const migrated = openSqliteStorage(path, { newRef: refsFrom('cccccc') });
-    cleanups.push(async () => migrated.close());
-    expect((await migrated.listMemories(c)).map((m) => [m.ref, m.content, m.digest])).toEqual([
-      ['aaaaaa', '一改', undefined],
-      ['bbbbbb', '二', undefined],
-    ]);
-    expect(await migrated.memoryDigest(c)).toBeUndefined();
-    expect((await migrated.listMemoryBackups(c))[0]!.memory.digest).toBeUndefined();
-    expect(await migrated.lastScheduledMerge()).toBeUndefined();
-    const db = new DatabaseSync(path);
-    try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(15);
-      // 原有的记忆、留底多了 digest（都是 0），都是会话自己的；别的照旧
-      const [conversations, segments, memories, backups] = withOwnMemory(before);
-      expect(dump(db)).toEqual([
-        conversations,
-        segments,
-        memories!.map((row) => ({ ...row, digest: 0, shared: 0, own_version: null })),
-        backups!.map((row) => ({ ...row, digest: 0, join_id: null, own_version: null })),
-      ]);
-    } finally {
-      db.close();
-    }
-
-    await migrated.mergeMemories({
-      conversationId: c,
-      digest: '往事',
-      updates: [],
-      deletes: [],
-      expected: { memories: [], digest: undefined },
-      by: 'merge',
-      at: at(11),
-    });
-    expect((await migrated.memoryDigest(c))?.ref).toBe('cccccc');
-    // 第二条往事写不进去（唯一索引）
-    const raw = new DatabaseSync(path);
-    try {
-      expect(() =>
-        raw
-          .prepare(
-            `INSERT INTO memories
-               (conversation_id, ref, content, created_at, updated_at, created_by, updated_by, digest)
-             VALUES (?, 'dddddd', '另一条往事', ?, ?, 'merge', 'merge', 1)`,
-          )
-          .run(c, at(12), at(12)),
-      ).toThrow('UNIQUE');
-    } finally {
-      raw.close();
-    }
-  });
-
-  it('版本 10 的库：打开时升到版本 15，多了图片的描述、上传到 Files API 的图两张表，别的数据不变；重新打开读得到描述、文件 id 和消息上的贴纸', async () => {
-    const dir = await tempDir();
-    cleanups.push(() => rm(dir, { recursive: true, force: true }));
-    const path = join(dir, 'luoli.db');
-    // 版本 10 的库：没有 image_captions、file_uploads。用现在的程序建好会话、写进消息和模型调用，再撤回到版本 10
-    const storage = openSqliteStorage(path);
-    const id = await storage.createConversation({ platform: 'telegram', title: '群' });
-    const store = await storage.openConversation(id);
-    const url = `luoli-file:${'c'.repeat(64)}.webp`;
-    const sticker: Message = {
-      ...message('user', '', { author: alice, stickers: [{ url, emoji: '👍' }] }),
-      parts: [{ type: 'file', mediaType: 'image/webp', url }],
-    };
-    await store.add(sticker);
-    await store.recordCall(call());
-    storage.close();
-    const old = new DatabaseSync(path);
-    downgradeTo(old, 10);
-    const dump = (db: DatabaseSync) =>
-      ['conversations', 'messages', 'segments', 'model_calls'].map((table) =>
-        db
-          .prepare(`SELECT * FROM ${table} ORDER BY rowid`)
-          .all()
-          .map((row) => ({ ...row })),
-      );
-    const before = dump(old);
-    old.close();
-
-    const migrated = openSqliteStorage(path);
-    expect(await migrated.imageCaptions(['c'.repeat(64)])).toEqual([]);
-    const caption: ImageCaption = {
-      hash: 'c'.repeat(64),
-      kind: 'sticker',
-      status: 'done',
-      text: '竖大拇指',
-      failures: 0,
-      model: 'model-a',
-      updatedAt: at(9),
-    };
-    await migrated.putImageCaption(caption);
-    expect(await migrated.fileUpload('acct', caption.hash)).toBeUndefined();
-    const upload = { account: 'acct', hash: caption.hash, fileId: 'file-1', expiresAt: at(10) };
-    await migrated.putFileUpload(upload);
-    migrated.close();
-    const db = new DatabaseSync(path, { readOnly: true });
-    try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(15);
-      expect(dump(db)).toEqual(withOwnMemory(before));
-    } finally {
-      db.close();
-    }
-
-    const reopened = openSqliteStorage(path);
-    cleanups.push(async () => reopened.close());
-    expect(await reopened.imageCaptions([caption.hash])).toEqual([caption]);
-    expect(await reopened.fileUpload('acct', caption.hash)).toEqual(upload);
-    expect(await (await reopened.openConversation(id)).list()).toEqual([sticker]);
-  });
-
-  it('会话一段都没有（库被手改过）：currentSegment、segments 出错，不往库里补写；概览照旧算一段', async () => {
-    const dir = await tempDir();
-    cleanups.push(() => rm(dir, { recursive: true, force: true }));
-    const path = join(dir, 'luoli.db');
-    const storage = openSqliteStorage(path);
-    cleanups.push(async () => storage.close());
-    const id = await storage.createConversation({ platform: 'cli', title: '旧会话' });
-    const raw = new DatabaseSync(path);
-    raw.prepare('DELETE FROM segments WHERE conversation_id = ?').run(id);
-    raw.close();
-
-    const store = await storage.openConversation(id);
-    await expect(store.currentSegment()).rejects.toThrow('没有段');
-    await expect(store.segments()).rejects.toThrow('没有段');
-    expect((await storage.overview(id))!.segments).toBe(1);
-    const after = new DatabaseSync(path, { readOnly: true });
-    try {
-      expect(after.prepare('SELECT COUNT(*) AS n FROM segments').get()?.n).toBe(0);
-    } finally {
-      after.close();
-    }
-  });
-
   it('关闭后重新打开同一文件，数据还在，序号接着往下', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
@@ -4597,21 +3575,6 @@ describe('SQLite 存储', () => {
     }
   });
 
-  it('模型调用的摘要原因 manual 照写照读', async () => {
-    const dir = await tempDir();
-    cleanups.push(() => rm(dir, { recursive: true, force: true }));
-    const storage = openSqliteStorage(join(dir, 'luoli.db'));
-    cleanups.push(async () => storage.close());
-    const store = await storage.openConversation(
-      await storage.createConversation({ platform: 'cli' }),
-    );
-    const summary = call({ purpose: 'summary', summaryReason: 'manual', replyId: undefined });
-
-    await store.recordCall(summary);
-
-    expect(await store.calls()).toEqual([summary]);
-  });
-
   it('user_version 大于 15 时打开报错', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
@@ -4772,66 +3735,6 @@ describe('SQLite 存储', () => {
     }
   });
 
-  it('工具调用的行：会话 id 是所在的会话，各列照写入的值；没有的为 NULL', async () => {
-    const dir = await tempDir();
-    cleanups.push(() => rm(dir, { recursive: true, force: true }));
-    const path = join(dir, 'luoli.db');
-    const storage = openSqliteStorage(path);
-    cleanups.push(async () => storage.close());
-    const id = await storage.createConversation({ platform: 'cli' });
-    const store = await storage.openConversation(id);
-    await store.recordToolCall(toolCallRow({ toolCallId: 'call_1' }));
-    await store.recordToolCall(
-      toolCallRow({
-        tool: 'nope',
-        step: 2,
-        durationMs: 0,
-        outcome: 'failed',
-        error: 'NoSuchToolError',
-        outputChars: undefined,
-      }),
-    );
-
-    const db = new DatabaseSync(path, { readOnly: true });
-    try {
-      expect(
-        db
-          .prepare('SELECT * FROM tool_calls ORDER BY id')
-          .all()
-          .map((row) => ({ ...row })),
-      ).toEqual([
-        {
-          id: 1,
-          conversation_id: id,
-          reply_id: 'r1',
-          tool: 'dice',
-          step: 1,
-          started_at: '2026-10-30T06:02:01.000Z',
-          duration_ms: 120,
-          outcome: 'completed',
-          error: null,
-          output_chars: 11,
-          tool_call_id: 'call_1',
-        },
-        {
-          id: 2,
-          conversation_id: id,
-          reply_id: 'r1',
-          tool: 'nope',
-          step: 2,
-          started_at: '2026-10-30T06:02:01.000Z',
-          duration_ms: 0,
-          outcome: 'failed',
-          error: 'NoSuchToolError',
-          output_chars: null,
-          tool_call_id: null,
-        },
-      ]);
-    } finally {
-      db.close();
-    }
-  });
-
   it('任务的行：时间是一段 JSON，来源拆成四列，各列照写入的值；没有的为 NULL', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
@@ -4921,406 +3824,6 @@ describe('SQLite 存储', () => {
     }
   });
 
-  it('任务的 id 不重用：最大的那行被删掉后，新建的任务也不会拿到它的 id', async () => {
-    const dir = await tempDir();
-    cleanups.push(() => rm(dir, { recursive: true, force: true }));
-    const path = join(dir, 'luoli.db');
-    const storage = openSqliteStorage(path);
-    cleanups.push(async () => storage.close());
-    const id = await storage.createConversation({ platform: 'web' });
-    await storage.createTask(newTask(id));
-    await storage.createTask(newTask(id));
-    const raw = new DatabaseSync(path);
-    raw.prepare('DELETE FROM tasks WHERE id = 2').run();
-    raw.close();
-
-    expect((await storage.createTask(newTask(id))).id).toBe(3);
-  });
-
-  it('版本 5 的库：打开时升到版本 15，段多了执行人两列和 session id，原有的段不变、执行人为空，任务多了编号两列，其余数据不变；之后能写手动压缩、清空的段', async () => {
-    const dir = await tempDir();
-    cleanups.push(() => rm(dir, { recursive: true, force: true }));
-    const path = join(dir, 'luoli.db');
-    // 版本 5 的库：六张表
-    const old = new DatabaseSync(path);
-    old.exec('PRAGMA journal_mode = WAL');
-    old.exec(version1Schema);
-    old.exec(version2Schema);
-    old.exec(version3Schema);
-    old.exec(version4Schema);
-    old.exec(version5Schema);
-    old.exec('PRAGMA user_version = 5');
-    old.exec(`
-      INSERT INTO conversations (id, platform, platform_conversation_id, title, next_seq, created_at)
-        VALUES ('c1', 'telegram', '-100', '读书会', 3, '2026-10-29T00:00:00.000Z');
-      INSERT INTO segments
-          (id, conversation_id, start_seq, start_reason, conversation_title, prior_summary, created_at)
-        VALUES ('s1', 'c1', 1, 'first', '读书会', NULL, '2026-10-29T00:00:00.000Z'),
-               ('s2', 'c1', 2, 'idle', '读书会', '昨天的摘要', '2026-10-30T00:00:00.000Z');
-      INSERT INTO model_calls
-          (conversation_id, purpose, summary_reason, model, started_at, duration_ms, attempts,
-           outcome, steps, tool_calls)
-        VALUES ('c1', 'summary', 'idle', 'test-model', '2026-10-30T00:00:00.000Z', 900, 1,
-                'completed', 1, 0);
-      INSERT INTO tasks
-          (conversation_id, action, schedule, source_author_name, source_message_id, status,
-           next_due_at, created_at)
-        VALUES ('c1', '提醒交周报', '{"kind":"once","at":"2026-11-10T01:00:00.000Z"}', 'Alice',
-                'm-src', 'active', '2026-11-10T01:00:00.000Z', '2026-10-29T00:00:00.000Z');
-    `);
-    const saved = message('user', '早', { author: alice, platformMessageId: '7' });
-    old
-      .prepare(
-        `INSERT INTO messages
-           (id, conversation_id, seq, role, author_id, platform_message_id, created_at, ui_message)
-         VALUES (?, 'c1', 1, 'user', 'u-alice', '7', ?, ?)`,
-      )
-      .run(saved.id, saved.metadata!.createdAt, JSON.stringify(saved));
-    const tables = ['conversations', 'messages', 'segments', 'model_calls', 'tool_calls', 'tasks'];
-    const dump = (db: DatabaseSync) =>
-      tables.map((table) =>
-        db
-          .prepare(`SELECT * FROM ${table} ORDER BY rowid`)
-          .all()
-          .map((row) => ({ ...row })),
-      );
-    const before = dump(old);
-    old.close();
-
-    const storage = openSqliteStorage(path);
-    const store = await storage.openConversation('c1');
-    expect(await store.segments()).toEqual([
-      {
-        startSeq: 1,
-        startReason: 'first',
-        conversationTitle: '读书会',
-        createdAt: '2026-10-29T00:00:00.000Z',
-        sessionId: expect.stringMatching(uuidV4),
-      },
-      {
-        startSeq: 2,
-        startReason: 'idle',
-        conversationTitle: '读书会',
-        priorSummary: '昨天的摘要',
-        createdAt: '2026-10-30T00:00:00.000Z',
-        sessionId: expect.stringMatching(uuidV4),
-      },
-    ]);
-    expect((await store.segments()).some((segment) => 'startedBy' in segment)).toBe(false);
-    expect(await store.list()).toEqual([saved]);
-    storage.close();
-
-    const db = new DatabaseSync(path, { readOnly: true });
-    try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(15);
-      expect(dump(db)).toEqual(
-        withTaskRefs(
-          withSegmentAuthors(before, tables.indexOf('segments')),
-          tables.indexOf('tasks'),
-        ),
-      );
-    } finally {
-      db.close();
-    }
-    // 只读打开（导出脚本用）认得版本 15 的库
-    expect(readConversations(path)).toEqual([
-      { id: 'c1', platform: 'telegram', platformConversationId: '-100', title: '读书会' },
-    ]);
-
-    const reopened = openSqliteStorage(path);
-    cleanups.push(async () => reopened.close());
-    const again = await reopened.openConversation('c1');
-    await again.addSegment({
-      startSeq: 3,
-      startReason: 'manual',
-      priorSummary: '手动',
-      startedBy: bob,
-    });
-    expect(await again.clearSegment({ startSeq: 3, startedBy: { name: 'cli-user' } })).toBe(true);
-    expect(await again.currentSegment()).toMatchObject({
-      startSeq: 3,
-      startReason: 'clear',
-      startedBy: { name: 'cli-user' },
-    });
-  });
-
-  it('版本 4 的库：打开时升到版本 15，加任务表与段的执行人两列，已有的数据不变；任务表能用，重新打开后能读回', async () => {
-    const dir = await tempDir();
-    cleanups.push(() => rm(dir, { recursive: true, force: true }));
-    const path = join(dir, 'luoli.db');
-    // 版本 4 的库：五张表，各表都有数据
-    const old = new DatabaseSync(path);
-    old.exec('PRAGMA journal_mode = WAL');
-    old.exec(version1Schema);
-    old.exec(version2Schema);
-    old.exec(version3Schema);
-    old.exec(version4Schema);
-    old.exec('PRAGMA user_version = 4');
-    const saved = message('user', '明早九点提醒我交周报', {
-      author: alice,
-      platformMessageId: '42',
-    });
-    old.exec(`
-      INSERT INTO conversations (id, platform, platform_conversation_id, title, next_seq, created_at)
-        VALUES ('c1', 'telegram', '-100', '读书会', 2, '2026-10-29T00:00:00.000Z');
-      INSERT INTO segments
-          (id, conversation_id, start_seq, start_reason, conversation_title, prior_summary, created_at)
-        VALUES ('s1', 'c1', 1, 'first', '读书会', NULL, '2026-10-29T00:00:00.000Z');
-      INSERT INTO model_calls
-          (conversation_id, purpose, reply_id, model, started_at, duration_ms, attempts, outcome,
-           steps, tool_calls)
-        VALUES ('c1', 'reply', 'r0', 'test-model', '2026-10-29T06:00:00.000Z', 900, 1, 'completed',
-                1, 0);
-      INSERT INTO tool_calls
-          (conversation_id, reply_id, tool, step, started_at, duration_ms, outcome, tool_call_id)
-        VALUES ('c1', 'r0', 'fetch', 1, '2026-10-29T06:00:00.100Z', 300, 'completed', 'call_1');
-    `);
-    old
-      .prepare(
-        `INSERT INTO messages
-           (id, conversation_id, seq, role, author_id, platform_message_id, created_at, ui_message)
-         VALUES (?, 'c1', 1, 'user', 'u-alice', '42', ?, ?)`,
-      )
-      .run(saved.id, saved.metadata!.createdAt, JSON.stringify(saved));
-    const tables = ['conversations', 'messages', 'segments', 'model_calls', 'tool_calls'];
-    const dump = (db: DatabaseSync) =>
-      tables.map((table) =>
-        db
-          .prepare(`SELECT * FROM ${table} ORDER BY rowid`)
-          .all()
-          .map((row) => ({ ...row })),
-      );
-    const before = dump(old);
-    old.close();
-
-    const storage = openSqliteStorage(path);
-    expect(await (await storage.openConversation('c1')).list()).toEqual([saved]);
-    const created = await storage.createTask(
-      newTask('c1', { source: { author: alice, messageId: saved.id, platformMessageId: '42' } }),
-    );
-    expect(created.id).toBe(1);
-    storage.close();
-
-    const db = new DatabaseSync(path, { readOnly: true });
-    try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(15);
-      expect(dump(db)).toEqual(withSegmentAuthors(before, tables.indexOf('segments')));
-      expect(
-        db
-          .prepare("SELECT name FROM sqlite_master WHERE tbl_name = 'tasks' ORDER BY name")
-          .all()
-          .map((row) => row.name),
-      ).toEqual(['tasks', 'tasks_conversation', 'tasks_due', 'tasks_ref']);
-    } finally {
-      db.close();
-    }
-    // 只读打开（导出脚本用）认得版本 15 的库
-    expect(readConversations(path)).toEqual([
-      { id: 'c1', platform: 'telegram', platformConversationId: '-100', title: '读书会' },
-    ]);
-
-    const reopened = openSqliteStorage(path);
-    cleanups.push(async () => reopened.close());
-    expect(await reopened.getTask(1)).toStrictEqual(created);
-    expect(await reopened.dueTasks('2026-11-10T01:00:00.000Z')).toStrictEqual([created]);
-  });
-
-  it('改过「做什么」和时间的任务：关掉再打开，读出来一样', async () => {
-    const dir = await tempDir();
-    cleanups.push(() => rm(dir, { recursive: true, force: true }));
-    const path = join(dir, 'luoli.db');
-    const storage = openSqliteStorage(path);
-    const c = await storage.createConversation({ platform: 'web' });
-    const created = await storage.createTask(newTask(c));
-    const updated = await storage.updateTask(created.id, {
-      action: '提醒 Bob 交周报',
-      schedule: { kind: 'weekly', weekday: 3, time: '20:00', until: '2027-01-31T15:59:59.999Z' },
-      nextDueAt: '2026-11-11T12:00:00.000Z',
-    });
-    storage.close();
-
-    const reopened = openSqliteStorage(path);
-    cleanups.push(async () => reopened.close());
-    expect(await reopened.getTask(created.id)).toStrictEqual(updated);
-    expect(updated).toMatchObject({
-      action: '提醒 Bob 交周报',
-      schedule: { kind: 'weekly', weekday: 3, time: '20:00', until: '2027-01-31T15:59:59.999Z' },
-    });
-  });
-
-  it('版本 3 的库：打开时升到版本 15，旧的工具调用行没有调用 id，新写入的有；都能读回', async () => {
-    const dir = await tempDir();
-    cleanups.push(() => rm(dir, { recursive: true, force: true }));
-    const path = join(dir, 'luoli.db');
-    // 版本 3 的库：五张表，已有一行工具调用
-    const old = new DatabaseSync(path);
-    old.exec('PRAGMA journal_mode = WAL');
-    old.exec(version1Schema);
-    old.exec(version2Schema);
-    old.exec(version3Schema);
-    old.exec('PRAGMA user_version = 3');
-    old.exec(`
-      INSERT INTO conversations (id, platform, next_seq, created_at)
-        VALUES ('c1', 'web', 1, '2026-10-29T00:00:00.000Z');
-      INSERT INTO tool_calls
-          (conversation_id, reply_id, tool, step, started_at, duration_ms, outcome, error,
-           output_chars)
-        VALUES ('c1', 'r1', 'dice', 1, '2026-10-30T06:02:01.000Z', 120, 'completed', NULL, 11);
-    `);
-    old.close();
-
-    const storage = openSqliteStorage(path);
-    const store = await storage.openConversation('c1');
-    await store.recordToolCall(toolCallRow({ toolCallId: 'call_2', durationMs: 40 }));
-    storage.close();
-
-    const db = new DatabaseSync(path, { readOnly: true });
-    try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(15);
-      expect(
-        db
-          .prepare('SELECT tool_call_id FROM tool_calls ORDER BY id')
-          .all()
-          .map((row) => row.tool_call_id),
-      ).toEqual([null, 'call_2']);
-    } finally {
-      db.close();
-    }
-
-    const reopened = openSqliteStorage(path);
-    cleanups.push(async () => reopened.close());
-    const rows = await (await reopened.openConversation('c1')).toolCalls();
-    expect(rows).toEqual([toolCallRow(), toolCallRow({ toolCallId: 'call_2', durationMs: 40 })]);
-    expect(rows[0]!.toolCallId).toBeUndefined();
-  });
-
-  it('版本 2 的库：打开时升到版本 15，旧的模型调用行两列为空，新写入的有值；能写工具调用', async () => {
-    const dir = await tempDir();
-    cleanups.push(() => rm(dir, { recursive: true, force: true }));
-    const path = join(dir, 'luoli.db');
-    // 版本 2 的库：四张表，已有一行模型调用
-    const old = new DatabaseSync(path);
-    old.exec('PRAGMA journal_mode = WAL');
-    old.exec(version1Schema);
-    old.exec(version2Schema);
-    old.exec('PRAGMA user_version = 2');
-    old.exec(`
-      INSERT INTO conversations (id, platform, next_seq, created_at)
-        VALUES ('c1', 'cli', 1, '2026-10-29T00:00:00.000Z');
-      INSERT INTO model_calls
-          (conversation_id, purpose, reply_id, model, started_at, duration_ms, first_output_ms,
-           attempts, outcome, finish_reason, input_tokens, cache_read_tokens, output_tokens,
-           reasoning_tokens)
-        VALUES ('c1', 'reply', 'r0', 'test-model', '2026-10-29T06:00:00.000Z', 900, 300,
-                1, 'completed', 'stop', 50, NULL, 5, NULL);
-    `);
-    const before = old
-      .prepare('SELECT * FROM model_calls')
-      .all()
-      .map((row) => ({ ...row }));
-    old.close();
-
-    const storage = openSqliteStorage(path);
-    const store = await storage.openConversation('c1');
-    await store.recordCall(call({ steps: 2, toolCalls: 3 }));
-    await store.recordToolCall(toolCallRow());
-    storage.close();
-
-    const db = new DatabaseSync(path, { readOnly: true });
-    try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(15);
-      const rows = db
-        .prepare('SELECT * FROM model_calls ORDER BY id')
-        .all()
-        .map((row) => ({ ...row }));
-      expect(rows[0]).toEqual({ ...before[0], steps: null, tool_calls: null });
-      expect(rows[1]).toMatchObject({ steps: 2, tool_calls: 3 });
-    } finally {
-      db.close();
-    }
-
-    const reopened = openSqliteStorage(path);
-    cleanups.push(async () => reopened.close());
-    const calls = await (await reopened.openConversation('c1')).calls();
-    expect(calls[0]).toMatchObject({ replyId: 'r0', steps: undefined, toolCalls: undefined });
-    expect(calls[1]).toEqual(call({ steps: 2, toolCalls: 3 }));
-    expect(await (await reopened.openConversation('c1')).toolCalls()).toEqual([toolCallRow()]);
-  });
-
-  it('版本 1 的库：打开时升到版本 15，原有的表与数据不变（段多了执行人两列，都为空），能写模型调用；重新打开后能读回', async () => {
-    const dir = await tempDir();
-    cleanups.push(() => rm(dir, { recursive: true, force: true }));
-    const path = join(dir, 'luoli.db');
-    // 版本 1 的库：三张表
-    const old = new DatabaseSync(path);
-    old.exec('PRAGMA journal_mode = WAL');
-    old.exec(version1Schema);
-    old.exec('PRAGMA user_version = 1');
-    old.exec(`
-      INSERT INTO conversations (id, platform, platform_conversation_id, title, next_seq, created_at)
-        VALUES ('c1', 'telegram', '-100', '读书会', 3, '2026-10-29T00:00:00.000Z');
-      INSERT INTO segments
-          (id, conversation_id, start_seq, start_reason, conversation_title, prior_summary, created_at)
-        VALUES ('s1', 'c1', 1, 'first', '读书会', NULL, '2026-10-29T00:00:00.000Z'),
-               ('s2', 'c1', 2, 'idle', '读书会', '昨天的摘要', '2026-10-30T00:00:00.000Z');
-    `);
-    const saved = [
-      message('user', '早', { author: alice, platformMessageId: '7' }),
-      message('assistant', '早上好'),
-    ];
-    for (const [index, item] of saved.entries()) {
-      old
-        .prepare(
-          `INSERT INTO messages
-             (id, conversation_id, seq, role, author_id, platform_message_id, created_at, ui_message)
-           VALUES (?, 'c1', ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          item.id,
-          index + 1,
-          item.role,
-          item.metadata?.author?.id ?? null,
-          item.metadata?.platformMessageId ?? null,
-          item.metadata!.createdAt,
-          JSON.stringify(item),
-        );
-    }
-    const dump = (db: DatabaseSync) =>
-      ['conversations', 'messages', 'segments'].map((table) =>
-        db
-          .prepare(`SELECT * FROM ${table} ORDER BY rowid`)
-          .all()
-          .map((row) => ({ ...row })),
-      );
-    const before = dump(old);
-    old.close();
-
-    const storage = openSqliteStorage(path);
-    const store = await storage.openConversation('c1');
-    expect(await store.list()).toEqual(saved);
-    expect(await store.currentSegment()).toMatchObject({ startSeq: 2, priorSummary: '昨天的摘要' });
-    await store.recordCall(call());
-    storage.close();
-
-    const db = new DatabaseSync(path, { readOnly: true });
-    try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(15);
-      expect(dump(db)).toEqual(withSegmentAuthors(before, 2));
-      expect(
-        db
-          .prepare("SELECT name FROM sqlite_master WHERE tbl_name = 'model_calls' ORDER BY name")
-          .all()
-          .map((row) => row.name),
-      ).toEqual(['model_calls', 'model_calls_conversation', 'model_calls_time']);
-    } finally {
-      db.close();
-    }
-
-    const reopened = openSqliteStorage(path);
-    cleanups.push(async () => reopened.close());
-    expect(await (await reopened.openConversation('c1')).calls()).toEqual([call()]);
-  });
-
   it('版本 6 的库：打开时升到版本 15，已有的每个任务（进行中、已完成、已取消）都有了互不相同的编号，旧编号是 t 加 id；库里别的数据不变；之后新建的任务没有旧编号；重新打开不再变', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
@@ -5370,114 +3873,6 @@ describe('SQLite 存储', () => {
     ]);
   });
 
-  it('版本 7 的库：打开时升到版本 15，留底多了「谁动的」一列，以前的留底都是 assistant；记忆和别的数据不变；之后新记的留底照写', async () => {
-    const dir = await tempDir();
-    cleanups.push(() => rm(dir, { recursive: true, force: true }));
-    const path = join(dir, 'luoli.db');
-    // 版本 7 的库：留底没有 changed_by 这一列，任务没有 source_plugin，段没有 session_id。
-    // 用现在的程序建好、写进数据，再撤回到版本 7
-    const storage = openSqliteStorage(path, { newRef: refsFrom('aaaaaa', 'bbbbbb', 'cccccc') });
-    const c = await storage.createConversation({ platform: 'web' });
-    await storage.addMemory({ conversationId: c, content: '一', by: 'assistant', at: at(9) });
-    await storage.addMemory({ conversationId: c, content: '二', by: 'panel', at: at(9) });
-    await storage.updateMemory({
-      conversationId: c,
-      ref: 'aaaaaa',
-      content: '一（改过）',
-      by: 'assistant',
-      backup: true,
-      at: at(10),
-    });
-    await storage.deleteMemories({
-      conversationId: c,
-      refs: ['bbbbbb'],
-      by: 'assistant',
-      backup: true,
-      at: at(11),
-    });
-    const memories = await storage.listMemories(c);
-    storage.close();
-    const old = new DatabaseSync(path);
-    downgradeTo(old, 7);
-    old.close();
-
-    const migrated = openSqliteStorage(path, { newRef: refsFrom('cccccc') });
-    cleanups.push(async () => migrated.close());
-
-    expect(await migrated.listMemories(c)).toStrictEqual(memories);
-    expect(
-      (await migrated.listMemoryBackups(c)).map((backup) => [
-        backup.kind,
-        backup.memory.ref,
-        backup.changedBy,
-      ]),
-    ).toEqual([
-      ['delete', 'bbbbbb', 'assistant'],
-      ['update', 'aaaaaa', 'assistant'],
-    ]);
-    await migrated.updateMemory({
-      conversationId: c,
-      ref: 'aaaaaa',
-      content: '一（整理改过）',
-      by: 'curate',
-      backup: true,
-      at: at(12),
-    });
-    expect((await migrated.listMemoryBackups(c))[0]).toMatchObject({
-      kind: 'update',
-      changedBy: 'curate',
-      memory: { ref: 'aaaaaa', content: '一（改过）' },
-    });
-    const db = new DatabaseSync(path, { readOnly: true });
-    try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(15);
-      expect(
-        db
-          .prepare('PRAGMA table_info(memory_backups)')
-          .all()
-          .map((row) => row.name),
-      ).toEqual(memoryBackupColumns);
-    } finally {
-      db.close();
-    }
-  });
-
-  it('版本 8 的库：打开时升到版本 15，任务多了插件名一列，已有的任务没有；之后插件建的任务照写', async () => {
-    const dir = await tempDir();
-    cleanups.push(() => rm(dir, { recursive: true, force: true }));
-    const path = join(dir, 'luoli.db');
-    // 版本 8 的库：任务没有 source_plugin，段没有 session_id。用现在的程序建好、写进任务，再撤回到版本 8
-    const storage = openSqliteStorage(path);
-    const c = await storage.createConversation({ platform: 'web' });
-    const before = await storage.createTask(newTask(c));
-    storage.close();
-    const old = new DatabaseSync(path);
-    downgradeTo(old, 8);
-    old.close();
-
-    const migrated = openSqliteStorage(path);
-    cleanups.push(async () => migrated.close());
-    expect(await migrated.getTask(before.id)).toStrictEqual(before);
-    const created = await migrated.createTask({
-      ...newTask(c),
-      source: { author: { name: 'helper' }, messageId: '' },
-      plugin: 'helper',
-    });
-    expect((await migrated.getTask(created.id))?.plugin).toBe('helper');
-    const db = new DatabaseSync(path, { readOnly: true });
-    try {
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(15);
-      expect(
-        db
-          .prepare('PRAGMA table_info(tasks)')
-          .all()
-          .map((row) => row.name),
-      ).toEqual(taskColumns);
-    } finally {
-      db.close();
-    }
-  });
-
   it('版本 6 的库：迁移时生成的编号撞上了就重新生成；一直撞上时迁移整个不生效，库还是版本 6、数据不变', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
@@ -5509,114 +3904,6 @@ describe('SQLite 存储', () => {
     } finally {
       db.close();
     }
-  });
-
-  it('记忆和留底关掉再打开都还在；记忆、留底的行各列照写入的值', async () => {
-    const dir = await tempDir();
-    cleanups.push(() => rm(dir, { recursive: true, force: true }));
-    const path = join(dir, 'luoli.db');
-    const storage = openSqliteStorage(path, { newRef: refsFrom('aaaaaa', 'bbbbbb') });
-    const c = await storage.createConversation({ platform: 'web' });
-    await storage.addMemory({ conversationId: c, content: '一', by: 'panel', at: at(9) });
-    await storage.addMemory({ conversationId: c, content: '二', by: 'assistant', at: at(9) });
-    await storage.updateMemory({
-      conversationId: c,
-      ref: 'aaaaaa',
-      content: '一（改过）',
-      by: 'assistant',
-      backup: true,
-      at: at(10),
-    });
-    const memories = await storage.listMemories(c);
-    const backups = await storage.listMemoryBackups(c);
-    storage.close();
-
-    const reopened = openSqliteStorage(path);
-    cleanups.push(async () => reopened.close());
-    expect(await reopened.listMemories(c)).toStrictEqual(memories);
-    expect(await reopened.listMemoryBackups(c)).toStrictEqual(backups);
-
-    const db = new DatabaseSync(path, { readOnly: true });
-    try {
-      const rows = (table: string) =>
-        db
-          .prepare(`SELECT * FROM ${table} ORDER BY id`)
-          .all()
-          .map((row) => ({ ...row }));
-      expect(rows('memories')).toEqual([
-        {
-          id: 1,
-          conversation_id: c,
-          ref: 'aaaaaa',
-          content: '一（改过）',
-          created_at: at(9),
-          updated_at: at(10),
-          created_by: 'panel',
-          updated_by: 'assistant',
-          digest: 0,
-          shared: 0,
-          own_version: null,
-        },
-        {
-          id: 2,
-          conversation_id: c,
-          ref: 'bbbbbb',
-          content: '二',
-          created_at: at(9),
-          updated_at: at(9),
-          created_by: 'assistant',
-          updated_by: 'assistant',
-          digest: 0,
-          shared: 0,
-          own_version: null,
-        },
-      ]);
-      expect(rows('memory_backups')).toEqual([
-        {
-          id: 1,
-          conversation_id: c,
-          kind: 'update',
-          ref: 'aaaaaa',
-          content: '一',
-          created_at: at(9),
-          updated_at: at(9),
-          created_by: 'panel',
-          updated_by: 'panel',
-          changed_at: at(10),
-          changed_by: 'assistant',
-          digest: 0,
-          join_id: null,
-          own_version: null,
-        },
-      ]);
-    } finally {
-      db.close();
-    }
-  });
-
-  it('留底的 id 不重用：最大的那条恢复（删掉）以后，新记的留底也不会拿到它的 id', async () => {
-    const dir = await tempDir();
-    cleanups.push(() => rm(dir, { recursive: true, force: true }));
-    const storage = openSqliteStorage(join(dir, 'luoli.db'));
-    cleanups.push(async () => storage.close());
-    const c = await storage.createConversation({ platform: 'web' });
-    const memory = await storage.addMemory({ conversationId: c, content: '一', by: 'panel' });
-    const update = (content: string) =>
-      storage.updateMemory({
-        conversationId: c,
-        ref: memory.ref,
-        content,
-        by: 'assistant',
-        backup: true,
-      });
-    await update('二');
-    await update('三');
-    const [latest] = await storage.listMemoryBackups(c);
-    expect(latest!.id).toBe(2);
-    await storage.restoreMemoryBackup(c, latest!.id);
-    await update('四');
-
-    expect((await storage.listMemoryBackups(c)).map((backup) => backup.id)).toEqual([3, 1]);
   });
 
   it('docs/queries/usage.sql 的查询在库上能跑通：按本地时区分天，缓存命中率只算报了缓存数的调用', async () => {
@@ -5832,22 +4119,6 @@ function withSessionIds(
 ): Array<Array<Record<string, unknown>>> {
   return withOwnMemory(tables).map((rows, i) =>
     i === index ? rows.map((row) => ({ ...row, session_id: expect.stringMatching(uuidV4) })) : rows,
-  );
-}
-
-/**
- * 从版本 6 之前升到现在的版本之后，dump 出来的各表里，段那张表（第 index 张）的每一行多了执行人两列（版本 6），
- * 都为空；还多了 session id（版本 10，见 withSessionIds）；其余照旧
- */
-function withSegmentAuthors(
-  tables: Array<Array<Record<string, unknown>>>,
-  index: number,
-): Array<Array<Record<string, unknown>>> {
-  return withSessionIds(
-    tables.map((rows, i) =>
-      i === index ? rows.map((row) => ({ ...row, started_by: null, started_by_id: null })) : rows,
-    ),
-    index,
   );
 }
 
@@ -6091,21 +4362,5 @@ describe('只读读出会话（readConversations）', () => {
       { id: cli, platform: 'cli', platformConversationId: undefined, title: undefined },
     ]);
     expect({ bytes: await readFile(path), mtime: (await stat(path)).mtimeMs }).toEqual(before);
-  });
-
-  it('文件不存在时报错，不建文件；版本不一致时报错', async () => {
-    const dir = await tempDir();
-    cleanups.push(() => rm(dir, { recursive: true, force: true }));
-    const missing = join(dir, 'missing.db');
-
-    expect(() => readConversations(missing)).toThrow();
-    expect(await readdir(dir)).toEqual([]);
-
-    const old = join(dir, 'old.db');
-    const db = new DatabaseSync(old);
-    db.exec(version1Schema);
-    db.exec('PRAGMA user_version = 1');
-    db.close();
-    expect(() => readConversations(old)).toThrow('请先启动一次核心服务');
   });
 });

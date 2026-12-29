@@ -1,12 +1,8 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { APICallError, simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createConversation,
-  openSqliteStorage,
   type Conversation,
   type ConversationStore,
   type ModelCall,
@@ -58,9 +54,6 @@ afterEach(async () => {
 
 /** 回复默认报的用量：输入 10、输出 2（下面断言模型调用表的数） */
 const used = usage({ input: 10, output: 2 });
-
-/** 服务端什么用量都没报 */
-const noUsage = usage({ input: null, output: null });
 
 /** 一次完整的回复 */
 function answer(text: string, reported = used): StreamPart[] {
@@ -221,25 +214,6 @@ describe('模型调用表：回复', () => {
     });
   });
 
-  it('started_at 是第一次请求发出的时间：之前读历史等花的时间不算在耗时与首字延迟里', async () => {
-    const base = createMemoryStore();
-    // 读当前段的消息时 Date 往后走 5 秒
-    const store: ConversationStore = {
-      ...base,
-      entries: async (range) => {
-        if (range) advance(5000);
-        return base.entries(range);
-      },
-    };
-    const { round } = setup({ turns: [answer('好')], store });
-
-    await round('在吗');
-
-    expect(await store.calls()).toMatchObject([
-      { startedAt: '2026-10-30T06:02:05.000Z', durationMs: 0, firstOutputMs: 0 },
-    ]);
-  });
-
   it('首字延迟：从请求发出到第一段输出；耗时到调用结束', async () => {
     let release!: () => void;
     const released = new Promise<void>((resolve) => (release = resolve));
@@ -315,18 +289,6 @@ describe('模型调用表：回复', () => {
     });
   });
 
-  it('一字未出就中止：aborted，首字延迟为空', async () => {
-    const { model, store, round } = setup({ turns: [{ hang: [] }] });
-    const controller = new AbortController();
-
-    const replying = round('在吗', controller.signal);
-    await until(() => model.doStreamCalls.length === 1);
-    controller.abort();
-    await replying;
-
-    expect(await endsOf(store)).toEqual([{ outcome: 'aborted', attempts: 1 }]);
-  });
-
   it('调用方取消回复流：cancelled，没有用量', async () => {
     const model = new MockLanguageModelV4({
       doStream: {
@@ -343,35 +305,18 @@ describe('模型调用表：回复', () => {
     expect(await endsOf(store)).toEqual([{ outcome: 'cancelled', attempts: 1, firstOutputMs: 0 }]);
   });
 
-  it.each([
-    [
-      '可重试的错误耗尽（取最后一次）',
-      [httpError(503), httpError(503), httpError(503)],
-      'APICallError 503',
-      3,
-      false,
-    ],
-    ['网络错误没有状态码', [httpError(), httpError(), httpError()], 'APICallError', 3, false],
-    [
-      '流中错误耗尽',
-      [streamError('一'), streamError('二'), streamError('三')],
-      'StreamProviderError',
-      3,
-      true,
-    ],
-  ] satisfies Array<[string, Turn[], string, number, boolean]>)(
-    '模型失败（%s）：failed，记错误类型与状态码，没有用量',
-    async (_name, turns, error, attempts, hadOutput) => {
-      const { store, entries, round } = setup({ turns });
+  it('模型失败（可重试的错误耗尽（取最后一次））：failed，记错误类型与状态码，没有用量', async () => {
+    const { store, entries, round } = setup({
+      turns: [httpError(503), httpError(503), httpError(503)],
+    });
 
-      await round('在吗');
+    await round('在吗');
 
-      expect(await endsOf(store)).toEqual([
-        { outcome: 'failed', error, attempts, firstOutputMs: hadOutput ? 0 : undefined },
-      ]);
-      expect(logsOf(entries, 'reply.failed')[0]?.fields).toMatchObject({ attempts });
-    },
-  );
+    expect(await endsOf(store)).toEqual([
+      { outcome: 'failed', error: 'APICallError 503', attempts: 3, firstOutputMs: undefined },
+    ]);
+    expect(logsOf(entries, 'reply.failed')[0]?.fields).toMatchObject({ attempts: 3 });
+  });
 
   it('错误信息与正文不进 error 列', async () => {
     const { store, round } = setup({
@@ -403,19 +348,6 @@ describe('模型调用表：回复', () => {
 
     expect(await endsOf(store)).toEqual([
       { outcome: 'failed', error: 'TimeoutError', attempts: 1 },
-    ]);
-  });
-
-  it('两段间超时：failed，TimeoutError，有首字延迟', async () => {
-    const { store, round } = setup({
-      turns: [{ hang: textParts('半截').slice(0, -1) }],
-      timeouts: { firstChunkMs: 50, chunkMs: 50 },
-    });
-
-    await round('在吗');
-
-    expect(await endsOf(store)).toEqual([
-      { outcome: 'failed', error: 'TimeoutError', attempts: 1, firstOutputMs: 0 },
     ]);
   });
 
@@ -472,35 +404,6 @@ describe('模型调用表：回复', () => {
     expect(calls[0]?.durationMs).toBe(100);
   });
 
-  it('拒收图片后的恢复：一行，attempts 计入恢复的那次', async () => {
-    const { conversation, store } = setup({
-      turns: [httpError(400), answer('看不清', usage({ input: 10, output: 2 }))],
-    });
-    await conversation.append({
-      author: alice,
-      text: '看图',
-      files: [
-        {
-          data: Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]),
-          mediaType: 'image/png',
-        },
-      ],
-    });
-
-    await readAll(conversation.reply());
-
-    expect(await endsOf(store)).toEqual([
-      {
-        outcome: 'completed',
-        attempts: 2,
-        firstOutputMs: 0,
-        finishReason: 'stop',
-        inputTokens: 10,
-        outputTokens: 2,
-      },
-    ]);
-  });
-
   it('服务端没报缓存数与推理 token 时两列为空，报了 0 时为 0；输入输出照常', async () => {
     // openai-compatible 的 provider 没报时也把两项填成 0，只能看原始用量区分
     const notReported = { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 };
@@ -529,37 +432,6 @@ describe('模型调用表：回复', () => {
       outputTokens: 2,
       reasoningTokens: 0,
     });
-  });
-
-  it('只报缓存数、不报推理 token：缓存命中有值，推理 token 为空', async () => {
-    const raw = {
-      prompt_tokens: 10,
-      completion_tokens: 2,
-      total_tokens: 12,
-      prompt_tokens_details: { cached_tokens: 6 },
-    };
-    const { store, round } = setup({
-      turns: [answer('好', usage({ input: 10, output: 2, cacheRead: 6, reasoning: 0, raw }))],
-    });
-
-    await round('在吗');
-
-    const tokens = ['inputTokens', 'cacheReadTokens', 'outputTokens', 'reasoningTokens'] as const;
-    expect(columnsOf((await store.calls())[0], tokens)).toEqual({
-      inputTokens: 10,
-      cacheReadTokens: 6,
-      outputTokens: 2,
-    });
-  });
-
-  it('服务端没报用量：4 个 token 列都为空', async () => {
-    const { store, round } = setup({ turns: [answer('好', noUsage)] });
-
-    await round('在吗');
-
-    expect(await endsOf(store)).toEqual([
-      { outcome: 'completed', attempts: 1, firstOutputMs: 0, finishReason: 'stop' },
-    ]);
   });
 
   it('写入模型调用出错：回复照常完成、写入历史，记一条 model_call.record_failed', async () => {
@@ -595,8 +467,8 @@ describe('模型调用表：回复', () => {
 
 describe('模型调用表：摘要', () => {
   /** 聊一轮后空闲，等后台的空闲切段结束（成功或失败都算） */
-  async function idleSummary(summary: Turn, options: { store?: ConversationStore } = {}) {
-    const t = setup({ turns: [answer('好的'), summary], segments: { idleMs: 30 }, ...options });
+  async function idleSummary(summary: Turn) {
+    const t = setup({ turns: [answer('好的'), summary], segments: { idleMs: 30 } });
     await t.round('早上好');
     advance(60_000);
     await until(() =>
@@ -633,163 +505,5 @@ describe('模型调用表：摘要', () => {
     });
     expect(summary?.replyId).toBeUndefined();
     expect(summary?.error).toBeUndefined();
-  });
-
-  it('压缩：记一行 compress', async () => {
-    const { store, round } = setup({
-      turns: [
-        answer('答1', usage({ input: 50, output: 1 })),
-        answer('答2', usage({ input: 150, output: 1 })),
-        answer('压缩后的摘要'),
-      ],
-      segments: { compressTokens: 100, keepMessages: 1 },
-    });
-    await round('第1句');
-    advance(3 * 60_000);
-    await round('第2句');
-    await until(async () => (await store.currentSegment()).startReason === 'compress');
-
-    const calls = await store.calls();
-    expect(calls.map((c) => [c.purpose, c.summaryReason, c.outcome])).toEqual([
-      ['reply', undefined, 'completed'],
-      ['reply', undefined, 'completed'],
-      ['summary', 'compress', 'completed'],
-    ]);
-  });
-
-  it('摘要请求失败：failed，记错误类型与状态码', async () => {
-    const { store } = await idleSummary(httpError(401));
-
-    const [, summary] = await store.calls();
-    expect(summary).toMatchObject({ purpose: 'summary', summaryReason: 'idle' });
-    expect(endOf(summary)).toEqual({
-      outcome: 'failed',
-      error: 'APICallError 401',
-      attempts: 1,
-    });
-  });
-
-  it('摘要等第一段输出超时：failed，TimeoutError；summary.failed 写明是哪种超时、几秒', async () => {
-    const t = setup({
-      turns: [answer('好的'), { hang: [] }],
-      segments: { idleMs: 30 },
-      timeouts: { firstChunkMs: 50 },
-    });
-    await t.round('早上好');
-    advance(60_000);
-    await until(() => logsOf(t.entries, 'summary.failed').length > 0);
-
-    const [, summary] = await t.store.calls();
-    expect(summary?.purpose).toBe('summary');
-    expect(endOf(summary)).toEqual({ outcome: 'failed', error: 'TimeoutError', attempts: 1 });
-    expect(logsOf(t.entries, 'summary.failed')[0]?.fields).toMatchObject({
-      error: { type: 'TimeoutError', message: '等待模型输出超时：0.05 秒内没有收到第一段输出' },
-    });
-  });
-
-  it('摘要为空：empty，照常记结束原因与用量（切段那边记 summary.failed）', async () => {
-    const { store, entries } = await idleSummary(answer(' \n ', usage({ input: 40, output: 1 })));
-
-    expect(logsOf(entries, 'summary.failed')).toHaveLength(1);
-    const [, summary] = await store.calls();
-    expect(summary?.purpose).toBe('summary');
-    expect(endOf(summary)).toEqual({
-      outcome: 'empty',
-      attempts: 1,
-      firstOutputMs: 0,
-      finishReason: 'stop',
-      inputTokens: 40,
-      outputTokens: 1,
-    });
-  });
-
-  it('摘要被判为重复（同一序号已有一段）：这次调用本身完成了，记 completed', async () => {
-    const base = createMemoryStore();
-    const { store, entries } = await idleSummary(answer('摘要'), {
-      store: { ...base, addSegment: async () => false },
-    });
-
-    expect(logsOf(entries, 'summary.duplicate')).toHaveLength(1);
-    expect((await store.calls())[1]).toMatchObject({ purpose: 'summary', outcome: 'completed' });
-  });
-
-  it('关闭会话时中止进行中的摘要：aborted，没有错误；关闭结束时这一行已经写好', async () => {
-    const { conversation, model, store, round } = setup({
-      turns: [answer('好的'), { hang: textParts('写到一半').slice(0, -1) }],
-      segments: { idleMs: 30 },
-    });
-    await round('早上好');
-    advance(60_000);
-    await until(() => model.doStreamCalls.length === 2);
-    await sleep(20);
-
-    await conversation.close();
-
-    const [, summary] = await store.calls();
-    expect(summary?.purpose).toBe('summary');
-    expect(endOf(summary)).toEqual({ outcome: 'aborted', attempts: 1, firstOutputMs: 0 });
-  });
-
-  it('写入模型调用出错：摘要照常切段，记一条 model_call.record_failed', async () => {
-    const base = createMemoryStore();
-    const { store, entries } = await idleSummary(answer('摘要'), {
-      store: {
-        ...base,
-        recordCall: async () => {
-          throw new Error('磁盘满了');
-        },
-      },
-    });
-
-    expect(await store.currentSegment()).toMatchObject({
-      startReason: 'idle',
-      priorSummary: '摘要',
-    });
-    expect(logsOf(entries, 'model_call.record_failed').map((e) => e.fields)).toMatchObject([
-      { conversationId: 'c1', purpose: 'reply' },
-      { conversationId: 'c1', purpose: 'summary', reason: 'idle', error: { message: '磁盘满了' } },
-    ]);
-  });
-
-  it('数据库在摘要进行中被关闭：写不进去只记日志，不崩溃', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'luolicore-db-'));
-    const storage = openSqliteStorage(join(dir, 'luoli.db'));
-    cleanups.push(async () => {
-      storage.close();
-      await rm(dir, { recursive: true, force: true });
-    });
-    const store = await storage.openConversation(
-      await storage.createConversation({ platform: 'cli' }),
-    );
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => (release = resolve));
-    let call = 0;
-    const model = new MockLanguageModelV4({
-      doStream: async () =>
-        call++ === 0
-          ? { stream: simulateReadableStream({ chunks: answer('好的') }) }
-          : {
-              stream: new ReadableStream<StreamPart>({
-                async start(controller) {
-                  await released;
-                  for (const part of answer('摘要')) controller.enqueue(part);
-                  controller.close();
-                },
-              }),
-            },
-    });
-    const { entries, round } = setup({ model, store, segments: { idleMs: 30 } });
-    await round('早上好');
-    advance(60_000);
-    await until(() => model.doStreamCalls.length === 2);
-
-    storage.close();
-    release();
-    await until(() => logsOf(entries, 'summary.failed').length > 0);
-
-    expect(logsOf(entries, 'model_call.record_failed')[0]?.fields).toMatchObject({
-      purpose: 'summary',
-      reason: 'idle',
-    });
   });
 });

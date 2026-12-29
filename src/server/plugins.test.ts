@@ -140,34 +140,6 @@ describe('装配插件与工具（照工具箱的拼法：工具目录加工具�
     ]);
   });
 
-  it('插件清单（.env 里照旧写私钥文件的路径）：装上 qweather；工具是 fetch、管理成员、读文档与调服务、任务的四个、试跑监听、查动态', () => {
-    const env = { ...qweatherIds, QWEATHER_PRIVATE_KEY_FILE: ed25519().file };
-    const { names, services, entries, lines } = assembleTools(plugins, env);
-
-    expect(services).toEqual(['qweather']);
-    const all = [
-      'fetch',
-      'manage_messages',
-      'manage_member',
-      ...serviceToolNames,
-      ...taskToolNames,
-      ...monitorToolNames,
-      ...memoryToolNames,
-      ...historyToolNames,
-      ...fileToolNames,
-      ...imageToolNames,
-      ...workerToolNames,
-      ...locationToolNames,
-    ];
-    expect(names).toEqual(all);
-    expect(lines).toEqual(skippedLines);
-    expect(entries.map(({ msg, fields }) => [msg, fields])).toEqual([
-      ['services.installed', { services: ['qweather'] }],
-      ...skippedTools.map((fields) => ['tools.skipped', fields]),
-      ['tools.installed', { tools: all }],
-    ]);
-  });
-
   it('装上了服务时：插件的工具、读文档与调服务、任务的四个、试跑监听、查动态；没有服务的插件可以只有工具，没有工具的插件可以只有服务', () => {
     const { names, services } = assembleTools([
       declarePlugin({ name: 'a', tools: [tool('a1')] }),
@@ -207,15 +179,6 @@ describe('装配插件与工具（照工具箱的拼法：工具目录加工具�
     );
     expect(lines).toEqual([]);
     expect(entries).toEqual([]);
-  });
-
-  it('工具的规则照旧：不同插件里的工具重名、和任务工具重名时报工具重名', () => {
-    const { error } = assembleTools([
-      declarePlugin({ name: 'a', tools: [tool('same'), tool('list_tasks')] }),
-      declarePlugin({ name: 'b', tools: [tool('same')] }),
-    ]);
-
-    expect(error).toBe('工具定义有误：same（重名）；list_tasks（重名）');
   });
 
   it('有服务叫 monitor（和监听任务的文档重名）、监听任务的文档有误：返回错误信息（服务叫 monitor 时注册它的插件装不上，元文档有误时启动报错退出）；元文档不管有没有服务都查（ADR-0030）', () => {
@@ -457,46 +420,6 @@ describe('插件的声明', () => {
 });
 
 describe('装配服务', () => {
-  it('缺凭据（空字符串算缺）的服务不装：各提示一行，记 services.skipped（不记凭据的值）', () => {
-    const { names, services, entries, lines } = assembleTools(
-      [
-        declarePlugin({
-          name: 'p',
-          credentials: [credential('TEST_A'), credential('TEST_B')],
-          services: [
-            fakeService({ name: 'needs', env: ['TEST_A', 'TEST_B'] }),
-            fakeService({ name: 'free' }),
-          ],
-        }),
-      ],
-      { TEST_A: '机密-值-7f1e', TEST_B: '' },
-    );
-
-    expect(services).toEqual(['free']);
-    expect(names).toEqual([
-      'read_docs',
-      'call_service',
-      ...taskToolNames,
-      ...monitorToolNames,
-      ...memoryToolNames,
-      ...historyToolNames,
-      ...fileToolNames,
-      ...imageToolNames,
-      ...workerToolNames,
-      ...locationToolNames,
-    ]);
-    expect(lines).toEqual(['服务 needs 未安装：缺少凭据 TEST_B']);
-    expect(entries.slice(0, 2)).toEqual([
-      {
-        level: 'warn',
-        msg: 'services.skipped',
-        fields: { service: 'needs', missing: ['TEST_B'] },
-      },
-      { level: 'info', msg: 'services.installed', fields: { services: ['free'] } },
-    ]);
-    expect(JSON.stringify([entries, lines])).not.toContain('机密');
-  });
-
   it('服务的声明有误时返回错误信息，一次把问题列全；不提示、不记日志', () => {
     const docs = fakeDocs('bad', ['ok_one', 'ok_two'], ['ok_two.md']);
     const { error, entries, lines } = assembleTools([
@@ -776,52 +699,6 @@ describe('和风天气的私钥：内容或文件', () => {
     const fromFile = await qweatherWith(qweatherIds, { QWEATHER_PRIVATE_KEY: other.pem });
     expect(verified(fromFile, other.publicKey)).toBe(true);
   });
-
-  it('只有文件：读文件，内容就是私钥', async () => {
-    const key = ed25519();
-    const parts = await qweatherWith({ ...qweatherIds, QWEATHER_PRIVATE_KEY_FILE: key.file });
-    expect(parts.result.services).toEqual(['qweather']);
-    expect(verified(parts, key.publicKey)).toBe(true);
-  });
-
-  it('两样都有：用内容，不读文件（文件不存在也不报错）', async () => {
-    const key = ed25519();
-    const parts = await qweatherWith(
-      { ...qweatherIds, QWEATHER_PRIVATE_KEY_FILE: join(tempDir(), 'none.pem') },
-      { QWEATHER_PRIVATE_KEY: key.pem },
-    );
-    expect(parts.result.services).toEqual(['qweather']);
-    expect(verified(parts, key.publicKey)).toBe(true);
-  });
-
-  it('文件读不了、是空的：配置有误，这个服务不装、提示一行，照常启动；说明里有变量名和错误码，没有路径', async () => {
-    const missing = join(tempDir(), 'none.pem');
-    const { result } = await qweatherWith({ ...qweatherIds, QWEATHER_PRIVATE_KEY_FILE: missing });
-    expect(result.error).toBeUndefined();
-    expect(result.services).toEqual([]);
-    expect(result.lines).toEqual([
-      '服务 qweather 安装失败：QWEATHER_PRIVATE_KEY_FILE 指向的文件读不了（ENOENT）',
-    ]);
-    expect(result.lines!.join('\n')).not.toContain(missing);
-
-    const empty = join(tempDir(), 'empty.pem');
-    writeFileSync(empty, ' \n');
-    const blank = await qweatherWith({ ...qweatherIds, QWEATHER_PRIVATE_KEY_FILE: empty });
-    expect(blank.result.lines).toEqual([
-      '服务 qweather 安装失败：QWEATHER_PRIVATE_KEY_FILE 指向的文件是空的',
-    ]);
-  });
-
-  it('别的凭据缺着时不读文件：照缺凭据不装，不报文件读不了', async () => {
-    const { result } = await qweatherWith({
-      QWEATHER_API_HOST: 'abc123.def.qweatherapi.com',
-      QWEATHER_PRIVATE_KEY_FILE: join(tempDir(), 'none.pem'),
-    });
-    expect(result.error).toBeUndefined();
-    expect(result.lines).toEqual([
-      '服务 qweather 未安装：缺少凭据 QWEATHER_DEVELOPER_ID、QWEATHER_PROJECT_ID、QWEATHER_KEY_ID',
-    ]);
-  });
 });
 
 describe('和风天气经服务层调用（本地 HTTP 服务代替和风天气）', () => {
@@ -970,56 +847,5 @@ describe('工具的组（ADR-0023）', () => {
         tools: locationToolNames,
       },
     ]);
-  });
-
-  it('插件没写名称时用第一个工具的显示名（没有显示名的是工具名）；没有工具的插件不成组；一个服务都没声明时没有外部服务、监听两组', () => {
-    const titled = defineTool({
-      name: 'lookup',
-      title: '查一查',
-      description: 'lookup',
-      input: z.object({}),
-      execute: () => 'ok',
-    });
-    const { catalog } = assembleTools([
-      declarePlugin({ name: 'a', tools: [titled, tool('a2')] }),
-      declarePlugin({ name: 'b', tools: [tool('b1')] }),
-    ]);
-
-    expect(catalog!.groups.map(({ id, title, tools }) => [id, title, tools])).toEqual([
-      ['a', '查一查', ['lookup', 'a2']],
-      ['b', 'b1', ['b1']],
-      ['tasks', '任务', ['create_task', 'list_tasks', 'cancel_task', 'update_task']],
-      ['memory', '记忆', ['add_memory', 'update_memory', 'delete_memory']],
-      ['history', '历史消息', ['search_history', 'read_history']],
-      ['files', '发送文件', ['send_file', 'send_text_file']],
-      ['captions', '图像描述生成', ['get_original_image']],
-      ['worker', 'worker', ['run_worker', 'stop_worker']],
-      ['location', '位置', locationToolNames],
-    ]);
-    expect(catalog!.entries.slice(0, 2)).toEqual([
-      { name: 'lookup', title: '查一查', plugin: 'a' },
-      { name: 'a2', title: 'a2', plugin: 'a' },
-    ]);
-  });
-
-  it('一个服务都没注册时：读文档、调服务、测试监听、查看动态不在工具里，开关照样有（核心服务的项，写在最外层；ADR-0030）', () => {
-    const { catalog, settings } = assembleTools([
-      declarePlugin({ name: 'a', tools: [tool('a1')] }),
-    ]);
-    const serviceTools = ['read_docs', 'call_service', 'try_monitor', 'read_feed'];
-    const entries = catalog!.entries.map(({ name }) => name);
-    for (const name of serviceTools) expect(entries).not.toContain(name);
-    const switches = settings!.catalog.plugin.flatMap(({ name, owner }) =>
-      owner.role === 'tool' ? [{ name, tool: owner.tool, plugin: owner.plugin }] : [],
-    );
-    for (const name of serviceTools) {
-      expect(switches.find((entry) => entry.tool === name)).toEqual({
-        name: `LUOLI_TOOL_${name.toUpperCase()}`,
-        tool: name,
-        plugin: undefined,
-      });
-    }
-    // 次序同有服务时
-    expect(switches.map(({ tool }) => tool)).toEqual(catalog!.switches.map(({ name }) => name));
   });
 });

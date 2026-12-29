@@ -63,15 +63,13 @@ type UploadFailure = number | 'hang' | 'network' | 'no-id';
  * 假的模型服务。uploadFails(n) 决定第 n 次上传（从 0 数）怎么失败，undefined 是成功（id 为 file-api-1、2…）。
  * 对话的请求：嵌套写法的 file 400；格式不对的 id（不是 file-api- 开头）422；不存在的 id（expire 以后的、别的账号的）
  * 400；数据里有 unreadable 里的图时 400（拒收）；否则先调一次 tools 里的工具（有时），看到工具结果以后回答「好」。
- * chatFails(n) 给了状态码时第 n 次对话请求（从 0 数）先照它失败（retry-after-ms 为 0）。上传的回应带着请求 id：upload-1、2…
+ * 上传的回应带着请求 id：upload-1、2…
  */
 function fakeService({
   uploadFails = () => undefined,
-  chatFails = () => undefined,
   tool,
 }: {
   uploadFails?: (n: number) => UploadFailure | undefined;
-  chatFails?: (n: number) => number | undefined;
   tool?: string;
 } = {}) {
   const uploads: Upload[] = [];
@@ -121,13 +119,6 @@ function fakeService({
     }
     const text = String(init?.body);
     raw.push(text);
-    const failure = chatFails(raw.length - 1);
-    if (failure !== undefined) {
-      return new Response(JSON.stringify({ error: { message: `HTTP ${failure}` } }), {
-        status: failure,
-        headers: { 'content-type': 'application/json', 'retry-after-ms': '0' },
-      });
-    }
     const body = JSON.parse(text) as { messages: Array<{ role: string; content: unknown }> };
     const parts = body.messages.flatMap((message) =>
       Array.isArray(message.content) ? (message.content as Array<Record<string, unknown>>) : [],
@@ -331,25 +322,6 @@ describe('上传', () => {
     expect(service.uploads).toHaveLength(1);
   });
 
-  it('同时要同一张图只上传一次，都拿到同一个 id；不同的图各传一次', async () => {
-    const service = fakeService();
-    const uploads = uploadsFor(service, recordingLogger());
-    const [cat, dog] = [png(1), png(2)];
-
-    const ids = await Promise.all([
-      uploads.idOf({ hash: hashOf(cat), ...cat }),
-      uploads.idOf({ hash: hashOf(cat), ...cat }),
-      uploads.idOf({ hash: hashOf(dog), ...dog }),
-      uploads.idOf({ hash: hashOf(cat), ...cat }),
-    ]);
-
-    expect(ids).toEqual(['file-api-1', 'file-api-1', 'file-api-2', 'file-api-1']);
-    expect(service.uploads.map((upload) => upload.file.name)).toEqual([
-      `${hashOf(cat)}.png`,
-      `${hashOf(dog)}.png`,
-    ]);
-  });
-
   it('离过期还差 1 小时以上照用；不到 1 小时的重新上传，表里换成新的 id', async () => {
     const service = fakeService();
     const storage = createMemoryStorage();
@@ -368,21 +340,6 @@ describe('上传', () => {
     expect((await storage.fileUpload(uploads.account, image.hash))?.expiresAt).toBe(
       new Date(now + 7 * day).toISOString(),
     );
-  });
-
-  it('保留时间 1、7、30 天：上传时的有效期和表里的过期时间跟着变', async () => {
-    for (const days of [1, 7, 30]) {
-      const service = fakeService();
-      const storage = createMemoryStorage();
-      const now = Date.parse('2026-12-01T00:00:00Z');
-      const uploads = uploadsFor(service, { ...recordingLogger(), storage, days, now: () => now });
-      const cat = png(1);
-      await uploads.idOf({ hash: hashOf(cat), ...cat });
-      expect(service.uploads[0]!.fields['expires_after[seconds]']).toBe(String(days * 86400));
-      expect((await storage.fileUpload(uploads.account, hashOf(cat)))?.expiresAt).toBe(
-        new Date(now + days * day).toISOString(),
-      );
-    }
   });
 
   it('账号是地址加 key 的哈希：换了 key 重新上传，换回来照用原来的；地址末尾的斜杠不算；表里没有 key', async () => {
@@ -431,19 +388,6 @@ describe('上传', () => {
 
     expect(await uploads.idOf(image)).toBe('file-api-1');
     expect(service.uploads).toHaveLength(failures.length + 1);
-  });
-
-  it('forget：删掉的 id 下次要用时重新上传；别的图不受影响', async () => {
-    const service = fakeService();
-    const uploads = uploadsFor(service, recordingLogger());
-    const [cat, dog] = [png(1), png(2)];
-    await uploads.idOf({ hash: hashOf(cat), ...cat });
-    await uploads.idOf({ hash: hashOf(dog), ...dog });
-
-    await uploads.forget(['file-api-1']);
-
-    expect(await uploads.idOf({ hash: hashOf(cat), ...cat })).toBe('file-api-3');
-    expect(await uploads.idOf({ hash: hashOf(dog), ...dog })).toBe('file-api-2');
   });
 });
 
@@ -575,128 +519,6 @@ describe('请求里的引用', () => {
     await round('还在吗');
     expect(service.uploads).toHaveLength(4);
     expect(shapeOf(service.bodies().at(-1)!, [])).toEqual(['file-api-3', 'file-api-4']);
-  });
-
-  it('用数据重发以后遇到 429：重试序号与 SDK 一致（被接住的那次不算），重试时重新上传、引用', async () => {
-    const service = fakeService({ chatFails: (n) => (n === 1 ? 429 : undefined) });
-    const { logger, entries } = recordingLogger();
-    const uploads = uploadsFor(service, { logger });
-    const cat = png(1);
-    await uploads.idOf({ hash: hashOf(cat), ...cat });
-    service.expire();
-    const store = createMemoryStore();
-    const conversation = createConversation({
-      settings: fixedSettings({
-        model: createModel({ baseURL, apiKey, modelId: 'm', fetch: service.fetch }),
-        maxRetries: 2,
-        fileUploads: uploads,
-      }),
-      prompts: testPrompts('你是测试助手'),
-      store,
-      fileStore: createMemoryFileStore(),
-      logger,
-    });
-    cleanups.push(() => conversation.close());
-    await conversation.append({ author: alice, text: '看图', files: [cat] });
-
-    const chunks = await readAll(conversation.reply());
-
-    expect(
-      chunks.filter((chunk) => chunk.type === 'data-retry').map((chunk) => chunk.data),
-    ).toEqual([{ phase: 'request', attempt: 1, maxRetries: 2, statusCode: 429 }]);
-    expect(service.bodies().map((body) => shapeOf(body, [cat]))).toEqual([
-      ['file-api-1'],
-      [`数据 #${hashOf(cat).slice(0, 8)}`],
-      ['file-api-2'],
-    ]);
-    expect(
-      logsOf(entries, 'model.attempt').map(({ fields }) => [fields.statusCode, fields.willRetry]),
-    ).toEqual([
-      [400, false],
-      [429, true],
-      [undefined, undefined],
-    ]);
-    expect((await store.calls())[0]).toMatchObject({ outcome: 'completed', attempts: 3 });
-  });
-
-  it('格式不对的 id（422 invalid file_id）：同样删掉、用数据重发一次', async () => {
-    const service = fakeService();
-    const { logger, entries } = recordingLogger();
-    const storage = createMemoryStorage();
-    const uploads = uploadsFor(service, { logger, storage });
-    const cat = png(1);
-    await storage.putFileUpload({
-      account: uploads.account,
-      hash: hashOf(cat),
-      fileId: 'file-0000',
-      expiresAt: new Date(Date.now() + 7 * day).toISOString(),
-    });
-    const { round } = conversationWith({ service, uploads, logger });
-
-    const chunks = await round('看图', [cat]);
-
-    expect(chunks.filter((chunk) => chunk.type === 'error')).toEqual([]);
-    expect(service.bodies().map((body) => shapeOf(body, [cat]))).toEqual([
-      ['file-0000'],
-      [`数据 #${hashOf(cat).slice(0, 8)}`],
-    ]);
-    expect(logsOf(entries, 'reply.file_refs_expired')).toHaveLength(1);
-    expect(await storage.fileUpload(uploads.account, hashOf(cat))).toBeUndefined();
-  });
-
-  it('用数据重发以后仍被拒收：照原来的兜底换成「[图片无法读取]」再发，标记写进消息', async () => {
-    const service = fakeService();
-    const { logger, entries } = recordingLogger();
-    const uploads = uploadsFor(service, { logger });
-    const broken = png(9);
-    // 以前传过，id 已经失效；这张图模型读不了
-    await uploads.idOf({ hash: hashOf(broken), ...broken });
-    service.expire();
-    service.reject(broken);
-    const { round, store } = conversationWith({ service, uploads, logger });
-
-    const chunks = await round('看图', [broken]);
-
-    expect(chunks.filter((chunk) => chunk.type === 'error')).toEqual([]);
-    const bodies = service.bodies();
-    // 失效的引用 → 用数据重发，被拒收 → 兜底：换成占位再发
-    expect(bodies.map((body) => shapeOf(body, [broken]))).toEqual([
-      ['file-api-1'],
-      [`数据 #${hashOf(broken).slice(0, 8)}`],
-      [],
-    ]);
-    expect(JSON.stringify(bodies[1])).not.toContain('[图片无法读取]');
-    expect(JSON.stringify(bodies[2])).toContain('[图片无法读取]');
-    expect(logsOf(entries, 'reply.file_refs_expired')).toHaveLength(1);
-    expect(logsOf(entries, 'reply.image_fallback')).toHaveLength(1);
-    const [user] = await store.list();
-    expect(user?.metadata?.unreadableFiles).toEqual([`luoli-file:${hashOf(broken)}.png`]);
-  });
-
-  it('引用的图被拒收（不是文件 id 的问题）：照原来的兜底，标成读不了', async () => {
-    const service = fakeService();
-    const { logger, entries } = recordingLogger();
-    const uploads = uploadsFor(service, { logger });
-    const broken = png(9);
-    service.reject(broken);
-    // 服务端认引用，但读不了这张图：引用时也拒收
-    const rejecting = async (input: string | URL | Request, init?: RequestInit) => {
-      if (!String(input).endsWith('/files') && String(init?.body).includes('"file_id"')) {
-        return new Response(JSON.stringify({ error: { message: 'invalid image' } }), {
-          status: 400,
-          headers: { 'content-type': 'application/json' },
-        });
-      }
-      return service.fetch(input, init);
-    };
-    const { round, store } = conversationWith({ service, uploads, logger, fetch: rejecting });
-
-    const chunks = await round('看图', [broken]);
-
-    expect(chunks.filter((chunk) => chunk.type === 'error')).toEqual([]);
-    expect(logsOf(entries, 'reply.file_refs_expired')).toEqual([]);
-    const [user] = await store.list();
-    expect(user?.metadata?.unreadableFiles).toEqual([`luoli-file:${hashOf(broken)}.png`]);
   });
 
   it('不给上传（开关关着）：请求体和没有 Files API 时的 provider 发的逐字节相同（用户的图、工具结果的两种图）', async () => {

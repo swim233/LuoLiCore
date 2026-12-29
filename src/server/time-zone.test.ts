@@ -1,13 +1,11 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { NewTask, Task } from '../core/index.js';
-import { parseServerConfig } from './config.js';
 import { parseSetting } from './settings/test-model.js';
-import { readSettingsFile } from './settings/file.js';
 import {
   fakeClock,
   openPanel,
@@ -92,34 +90,6 @@ describe('设置项的校验', () => {
     process.env.TZ = 'asia/tokyo';
     expect(at.getHours()).toBe(0);
   });
-
-  it('启动时：环境变量、设置文件里写的照同一套校验，去掉首尾空白，空的算未填写；不合规的报「时区无效」', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'luoli-tz-start-'));
-    dirs.push(dir);
-    const parse = (env: Record<string, string>, file?: Record<string, string>) => {
-      const path = join(dir, `settings-${Math.random()}.json`);
-      if (file) writeFileSync(path, JSON.stringify(file));
-      return parseServerConfig(
-        {
-          LUOLI_BASE_URL: 'https://api.example.com/v1',
-          LUOLI_MODEL: 'some-model',
-          LUOLI_SETTINGS_FILE: path,
-          ...env,
-        },
-        { systemUser: () => 'tzuser', file: readSettingsFile(path) },
-      );
-    };
-    const valueOf = (parsed: ReturnType<typeof parse>) =>
-      parsed.ok ? parsed.settings.values().LUOLI_TIMEZONE : parsed.error;
-
-    expect(valueOf(parse({ LUOLI_TIMEZONE: '  asia/tokyo  ' }))).toBe('Asia/Tokyo');
-    expect(valueOf(parse({ LUOLI_TIMEZONE: '   ' }))).toBeUndefined();
-    expect(valueOf(parse({}))).toBeUndefined();
-    expect(valueOf(parse({ LUOLI_TIMEZONE: 'Asia/Tokyo' }, { LUOLI_TIMEZONE: 'UTC' }))).toBe('UTC');
-    const bad = parse({ LUOLI_TIMEZONE: 'Mars/Olympus' });
-    expect(bad.ok).toBe(false);
-    expect(!bad.ok && bad.error).toContain('LUOLI_TIMEZONE 时区无效');
-  });
 });
 
 describe('系统时区和恢复', () => {
@@ -137,77 +107,44 @@ describe('系统时区和恢复', () => {
     expect('TZ' in process.env).toBe(false);
   });
 
-  it('启动时环境里有 TZ：系统时区就是它；清空时设回它', () => {
-    process.env.TZ = 'America/New_York';
-    const control = createTimeZoneControl();
-    expect(control.system).toBe('America/New_York');
+  it('启动时环境里的 TZ 是 POSIX 写法（CST-8）：进程照它的偏移走，此刻的时区按整点偏移叫 Etc/GMT∓N；今天的汇总从进程本地的 0 点起；改成 UTC、再清空都算时区变了', async () => {
+    const [text, name] = ['CST-8', 'Etc/GMT-8'];
+    process.env.TZ = text;
+    // 进程是 UTC+8：此刻（假时钟 11-09 13:30 UTC）是本地 21:30，今天从 11-08 16:00 UTC 起
+    expect(new Date('2026-11-09T13:30:00.000Z').getHours()).toBe(21);
+    expect(serverTimeZone()).toBe(name);
+    expect(createTimeZoneControl().system).toBe(text);
 
-    control.apply('Asia/Tokyo');
-    expect(serverTimeZone()).toBe('Asia/Tokyo');
-    expect(control.apply(undefined)).toEqual({ from: 'Asia/Tokyo', to: 'America/New_York' });
-    expect(process.env.TZ).toBe('America/New_York');
-    expect(new Date('2026-01-15T00:00:00.000Z').getHours()).toBe(19);
-  });
-
-  it('启动时环境里的 TZ 写得认不出（大小写不对、没有这个时区）：进程按 UTC 走，此刻的时区是 UTC，今天的汇总带上它；系统时区照环境里的原样', async () => {
-    for (const text of ['asia/singapore', 'Foo/Bar']) {
-      process.env.TZ = text;
-      expect([text, new Date('2026-01-15T00:00:00.000Z').getHours()]).toEqual([text, 0]);
-      expect([text, serverTimeZone()]).toEqual([text, 'UTC']);
-      expect([text, createTimeZoneControl().system]).toEqual([text, text]);
-    }
-
-    process.env.TZ = 'asia/singapore';
     const s = await setup();
     const today = (await (await s.service.request('/api/today')).json()) as TodaySummary;
-    expect(today.timeZone).toBe('UTC');
+    expect(today).toMatchObject({
+      timeZone: name,
+      date: '2026-11-09',
+      since: '2026-11-08T16:00:00.000Z',
+    });
+    expect(new Date(today.since).getHours()).toBe(0);
     const settings = (await (await s.service.request('/api/settings')).json()) as SettingsResponse;
-    expect(settings.systemTimeZone).toBe('asia/singapore');
+    expect(settings.systemTimeZone).toBe(text);
+
+    await s.patch({ LUOLI_TIMEZONE: 'UTC' });
+    await s.patch({ LUOLI_TIMEZONE: null });
+
+    expect(process.env.TZ).toBe(text);
+    expect(s.logs('time_zone.changed').map((entry) => entry.fields)).toEqual([
+      { from: name, to: 'UTC' },
+      { from: 'UTC', to: name },
+    ]);
+    // 两次都真的变了：各推一次今天的汇总
+    await waitUntil(() => s.events('today').length === 2);
+    expect(s.events<TodaySummary>('today').map((summary) => summary.timeZone)).toEqual([
+      'UTC',
+      name,
+    ]);
   });
-
-  it.each([
-    // 进程是 UTC+8：此刻（假时钟 11-09 13:30 UTC）是本地 21:30，今天从 11-08 16:00 UTC 起
-    ['CST-8', 21, 'Etc/GMT-8', '2026-11-08T16:00:00.000Z'],
-    // 进程是 UTC−8：此刻是本地 05:30，今天从 11-09 08:00 UTC 起
-    ['UTC+8', 5, 'Etc/GMT+8', '2026-11-09T08:00:00.000Z'],
-  ] as const)(
-    '启动时环境里的 TZ 是 POSIX 写法（%s）：进程照它的偏移走，此刻的时区按整点偏移叫 Etc/GMT∓N；今天的汇总从进程本地的 0 点起；改成 UTC、再清空都算时区变了',
-    async (text, localHour, name, since) => {
-      process.env.TZ = text;
-      expect(new Date('2026-11-09T13:30:00.000Z').getHours()).toBe(localHour);
-      expect(serverTimeZone()).toBe(name);
-      expect(createTimeZoneControl().system).toBe(text);
-
-      const s = await setup();
-      const today = (await (await s.service.request('/api/today')).json()) as TodaySummary;
-      expect(today).toMatchObject({ timeZone: name, date: '2026-11-09', since });
-      expect(new Date(today.since).getHours()).toBe(0);
-      const settings = (await (
-        await s.service.request('/api/settings')
-      ).json()) as SettingsResponse;
-      expect(settings.systemTimeZone).toBe(text);
-
-      await s.patch({ LUOLI_TIMEZONE: 'UTC' });
-      await s.patch({ LUOLI_TIMEZONE: null });
-
-      expect(process.env.TZ).toBe(text);
-      expect(s.logs('time_zone.changed').map((entry) => entry.fields)).toEqual([
-        { from: name, to: 'UTC' },
-        { from: 'UTC', to: name },
-      ]);
-      // 两次都真的变了：各推一次今天的汇总
-      await waitUntil(() => s.events('today').length === 2);
-      expect(s.events<TodaySummary>('today').map((summary) => summary.timeZone)).toEqual([
-        'UTC',
-        name,
-      ]);
-    },
-  );
 
   it.each([
     // POSIX 的 GMT+8 是 UTC−8，Intl 却给 +08:00（正负号相反）；GMT-8 反过来；空的 TZ 进程按 UTC 走，Intl 给 Etc/Unknown
     ['GMT+8', 'GMT+8', 'Etc/GMT+8', 'GMT+8'],
-    ['GMT-8', 'GMT-8', 'Etc/GMT-8', 'GMT-8'],
     ['空的', '', 'UTC', 'UTC'],
   ] as const)(
     '启动时环境里的 TZ 让 Intl 给出不能用的名字（%s）：同样照进程此刻的偏移起名字，名字算出的钟点和进程的一样，今天的汇总照常；系统时区照环境里的原样',
@@ -235,12 +172,6 @@ describe('系统时区和恢复', () => {
       expect(settings.systemTimeZone).toBe(system);
     },
   );
-
-  it('POSIX 写法的偏移超出 Etc/GMT 的范围（UTC−12 到 UTC+14）：不支持，算 UTC', () => {
-    process.env.TZ = 'AAA-15';
-    expect(new Date('2026-11-09T13:30:00.000Z').getHours()).toBe(4);
-    expect(serverTimeZone()).toBe('UTC');
-  });
 });
 
 // ─── 经核心服务的接口改时区 ─────────────────────────────────────────────

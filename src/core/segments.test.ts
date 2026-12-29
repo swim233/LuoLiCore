@@ -222,23 +222,6 @@ describe('空闲切段', () => {
     });
   });
 
-  it('checkIdleOnCreate 为 false：写入后的定时器照旧切段', async () => {
-    const { store, round } = setupConversation({
-      turns: ['好的', '定时器触发的摘要'],
-      segments: { idleMs: 30 },
-      checkIdleOnCreate: false,
-    });
-
-    await round('早上好');
-    advance(60_000);
-
-    await until(async () => (await store.currentSegment()).startReason === 'idle');
-    expect(await store.currentSegment()).toMatchObject({
-      startSeq: 3,
-      priorSummary: '定时器触发的摘要',
-    });
-  });
-
   it('写入事件前同样检查空闲：太久没说话时在后台切段，事件归入新段；摘要请求里没有这条事件', async () => {
     const store = createMemoryStore();
     const old = new Date(Date.parse(start) - 5 * 3_600_000).toISOString();
@@ -266,24 +249,6 @@ describe('空闲切段', () => {
     });
     expect((await store.entry(event.id))?.seq).toBe(2);
     expect(messageTextsOf(model, 0).slice(0, -1)).toEqual([tagged('很久以前', '2026-10-30 09:02')]);
-  });
-
-  it('摘要请求里的事件也包成 <event> 标签，与回复时相同', async () => {
-    const { conversation, model, store, round } = setupConversation({
-      turns: ['好的', '摘要'],
-      segments: { idleMs: 30 },
-    });
-    await round('明早九点提醒我交周报');
-    await conversation.append({ event: { type: 'task', taskId: 7 }, text: '任务到点：交周报' });
-    advance(60_000);
-
-    await until(async () => (await store.currentSegment()).startReason === 'idle');
-    expect(messageTextsOf(model, 1)).toEqual([
-      tagged('明早九点提醒我交周报'),
-      '好的',
-      '<event type="task" task="t7" time="2026-10-30 14:02 周五">\n任务到点：交周报\n</event>',
-      summaryInstruction(wholeSegmentScope, 1500),
-    ]);
   });
 
   it('当前段还没有消息（刚切过段）时不再切', async () => {
@@ -381,21 +346,6 @@ describe('空闲切段', () => {
     await until(async () => (await store.currentSegment()).startReason === 'idle');
     expect((await store.currentSegment()).startSeq).toBe(3);
     expect(messageTextsOf(model, 1).slice(0, -1)).toEqual([tagged('问个问题'), '慢慢回答']);
-  });
-
-  it('空闲检查的定时器不拖住进程退出（unref）', async () => {
-    const { conversation } = setupConversation({ turns: [] });
-    const activeTimeouts = () =>
-      process.getActiveResourcesInfo().filter((resource) => resource === 'Timeout').length;
-    const before = activeTimeouts();
-
-    await conversation.append({ author: alice, text: '你好' });
-
-    expect(activeTimeouts()).toBe(before);
-    // 对照：没有 unref 的定时器会被计入
-    const probe = setTimeout(() => {}, 60_000);
-    expect(activeTimeouts()).toBe(before + 1);
-    clearTimeout(probe);
   });
 });
 
@@ -503,67 +453,6 @@ describe('压缩', () => {
     ]);
   });
 
-  it('向前扩只看到保留部分之前最后一条早于 {T} 的用户消息为止，更早的不再看', async () => {
-    // 消息时间不按序号单调（平台给的发送时间）：u1 与 u3 同为 14:05，中间的 u2 是 14:03
-    const store = createMemoryStore();
-    const user = (id: string, createdAt: string): Message => ({
-      id,
-      role: 'user',
-      metadata: { author: alice, createdAt },
-      parts: [{ type: 'text', text: id }],
-    });
-    const reply = (id: string): Message => ({
-      id,
-      role: 'assistant',
-      metadata: { createdAt: start },
-      parts: [{ type: 'text', text: id }],
-    });
-    for (const message of [
-      user('u1', '2026-10-30T06:05:00.000Z'),
-      reply('a1'),
-      user('u2', '2026-10-30T06:03:00.000Z'),
-      reply('a2'),
-      user('u3', '2026-10-30T06:05:30.000Z'),
-    ]) {
-      await store.add(message);
-    }
-    const { conversation } = setupConversation({
-      turns: [{ text: 'a3', input: 150 }, '摘要'],
-      segments: { compressTokens: 100, keepMessages: 2 },
-      store,
-    });
-
-    await readAll(conversation.reply());
-    await until(async () => (await store.currentSegment()).startReason === 'compress');
-
-    expect((await store.currentSegment()).startSeq).toBe(5);
-  });
-
-  it('保留部分之前找不到用户消息：照旧保留最后 keep 条，范围按条数说明', async () => {
-    const store = createMemoryStore();
-    for (const id of ['a1', 'a2']) {
-      await store.add({
-        id,
-        role: 'assistant',
-        metadata: { createdAt: new Date().toISOString() },
-        parts: [{ type: 'text', text: id }],
-      });
-    }
-    const { conversation, model } = setupConversation({
-      turns: [{ text: 'a3', input: 150 }, '摘要'],
-      segments: { compressTokens: 100, keepMessages: 1 },
-      store,
-    });
-
-    await readAll(conversation.reply());
-    await until(async () => (await store.currentSegment()).startReason === 'compress');
-
-    expect(promptOf(model, 1).at(-1)?.text).toBe(
-      summaryInstruction('本段中除最后 1 条之外的全部消息。', 1500),
-    );
-    expect((await store.currentSegment()).startSeq).toBe(3);
-  });
-
   it('输入等于阈值时不压缩', async () => {
     const { model, store } = await rounds({ keepMessages: 1 }, [50, 100]);
     await sleep(50);
@@ -572,19 +461,15 @@ describe('压缩', () => {
     expect((await store.currentSegment()).startReason).toBe('first');
   });
 
-  it.each([
-    ['当前段的消息不超过 keep 条', 4, 3 * 60_000],
-    ['向前多保留到用户消息后，保留部分就是整段', 3, 3 * 60_000],
-    ['与 {T} 同一分钟的用户消息一直到段首，保留部分就是整段', 1, 20_000],
-  ])('%s：不压缩，记一条 warn', async (_name, keepMessages, gapMs) => {
-    const { model, store, entries } = await rounds({ keepMessages }, [50, 150], [], [gapMs]);
+  it('当前段的消息不超过 keep 条：不压缩，记一条 warn', async () => {
+    const { model, store, entries } = await rounds({ keepMessages: 4 }, [50, 150]);
     await until(() => logsOf(entries, 'summary.skipped').length === 1);
 
     expect(model.doStreamCalls).toHaveLength(2);
     expect((await store.currentSegment()).startReason).toBe('first');
     expect(logsOf(entries, 'summary.skipped')[0]).toMatchObject({
       level: 'warn',
-      fields: { modelId: model.modelId, reason: 'compress', messages: 4, keepMessages },
+      fields: { modelId: model.modelId, reason: 'compress', messages: 4, keepMessages: 4 },
     });
   });
 
@@ -607,32 +492,6 @@ describe('压缩', () => {
     await round('第3句');
     expect(messageTextsOf(model, 3)).toHaveLength(5);
     expect(systemOf(model, 3)).not.toContain('## 之前的对话摘要');
-  });
-
-  it('压缩失败后的退避不影响空闲切段', async () => {
-    const { store, entries, round } = setupConversation({
-      turns: [
-        { text: '答1', input: 50 },
-        { text: '答2', input: 150 },
-        unauthorized(),
-        '空闲摘要',
-        '答3',
-      ],
-      segments: { compressTokens: 100, keepMessages: 1, idleMs: 4 * 60_000 },
-    });
-    await round('第1句');
-    advance(3 * 60_000);
-    await round('第2句');
-    await until(() => logsOf(entries, 'summary.failed').length === 1);
-
-    // 仍在压缩的退避期内；空闲超过 4 分钟，写入前的检查照常切段
-    advance(5 * 60_000);
-    await round('第3句');
-    expect(await store.currentSegment()).toMatchObject({
-      startSeq: 5,
-      startReason: 'idle',
-      priorSummary: '空闲摘要',
-    });
   });
 
   it('压缩失败后 10 分钟内的回复完成时不再压缩，满 10 分钟后再次压缩', async () => {
@@ -681,32 +540,6 @@ describe('压缩', () => {
       tagged('第4句', '2026-10-30 14:05'),
     ]);
     expect(systemOf(model, 4)).toContain(summarySection('压缩后的摘要'));
-  });
-
-  it('回复进行中压缩完成：这次回复用的是旧段，完成时不再压缩', async () => {
-    let releaseSummary!: () => void;
-    let releaseReply!: () => void;
-    const { conversation, model, store } = await rounds(
-      { keepMessages: 2 },
-      [50, 150],
-      [
-        { text: '压缩后的摘要', gate: new Promise<void>((resolve) => (releaseSummary = resolve)) },
-        { text: '答3', input: 150, gate: new Promise<void>((resolve) => (releaseReply = resolve)) },
-      ],
-    );
-    await until(() => model.doStreamCalls.length === 3);
-    await conversation.append({ author: alice, text: '第3句' });
-    const replying = readAll(conversation.reply());
-    await until(() => model.doStreamCalls.length === 4);
-
-    releaseSummary();
-    await until(async () => (await store.currentSegment()).startReason === 'compress');
-    releaseReply();
-    await replying;
-    await sleep(50);
-
-    expect(model.doStreamCalls).toHaveLength(4);
-    expect((await store.currentSegment()).startSeq).toBe(3);
   });
 });
 

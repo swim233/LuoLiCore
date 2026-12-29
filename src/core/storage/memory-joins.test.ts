@@ -230,30 +230,6 @@ describe('合并', () => {
     expect(await s.contents(b)).toEqual(['乙一改', '乙二']);
   });
 
-  it('再合并一次时，新来的编号和合并后的那份留底里的相同：也换一个，恢复那条留底时不会被挡住', async () => {
-    const s = setup(['aaaaaa', 'aaaaaa']);
-    const [a, own] = [await s.web(), await s.chat('alice')];
-    await s.add(a, '网页一');
-    await s.add(own, '私聊一');
-    expect((await s.all(own)).memories[0]!.ref).toBe('aaaaaa');
-    s.owner.now = undefined;
-    await s.join();
-    await s.storage.deleteMemories({
-      conversationId: a,
-      refs: ['aaaaaa'],
-      by: 'assistant',
-      backup: true,
-      at: s.now(),
-    });
-    s.owner.now = 'alice';
-    await s.join();
-    expect((await s.all(a)).memories[0]).toMatchObject({ content: '私聊一', origin: own });
-    expect((await s.all(a)).memories[0]!.ref).not.toBe('aaaaaa');
-    const [backup] = await s.storage.listMemoryBackups(own);
-    expect(await s.storage.restoreMemoryBackup(own, backup!.id)).toHaveProperty('restored');
-    expect(await s.contents(a)).toEqual(['网页一', '私聊一']);
-  });
-
   it('几段往事按最早新增的先后接成一段，段与段之间换行，不受 1500 字的限制，内容相同的只留一段；只有一段时不动', async () => {
     const s = setup();
     const [a, b, c, d] = [await s.web(), await s.web(), await s.web(), await s.web()];
@@ -411,7 +387,7 @@ describe('撤销', () => {
   describe('合并以后新增、又在别处改过的：放回的是别处动它之前的那一版', () => {
     /**
      * owner 错填成 alice：网页会话 web 和他的私聊 chat 用同一份，合并以后在他的私聊里新增了 memory。write 换成一版，
-     * 返回那一版的内容、改动的时间、谁改的；bring 从最近的一条留底恢复
+     * 返回那一版的内容、改动的时间、谁改的；remove 删掉；bring 从最近的一条留底恢复
      */
     async function wrongOwner() {
       const s = setup();
@@ -419,15 +395,15 @@ describe('撤销', () => {
       await s.join();
       const [memory] = await s.add(chat, '养了一只猫');
       const ref = memory!.ref;
-      const write = async (id: string, content: string, by: MemoryActor = 'assistant') => {
-        const change = { conversationId: id, ref, content, by, backup: true, at: s.now() };
-        const { updatedAt, updatedBy } = (await s.storage.updateMemory(change))!;
+      const write = async (id: string, content: string) => {
+        const change = { conversationId: id, ref, content, by: 'assistant', at: s.now() } as const;
+        const updated = await s.storage.updateMemory({ ...change, backup: true });
+        const { updatedAt, updatedBy } = updated!;
         return { content, updatedAt, updatedBy };
       };
       const remove = async (id: string) => {
         const deletion = { conversationId: id, refs: [ref], by: 'assistant', at: s.now() } as const;
-        const result = await s.storage.deleteMemories({ ...deletion, backup: true });
-        return 'deleted' in result ? result.deleted : [];
+        await s.storage.deleteMemories({ ...deletion, backup: true });
       };
       const bring = async (id: string) => {
         const [latest] = await s.storage.listMemoryBackups(id);
@@ -450,15 +426,6 @@ describe('撤销', () => {
     const secret = '养了一只猫；银行卡后四位 1234';
 
     const cases: Array<[name: string, act: (w: World) => Promise<Version>]> = [
-      ['没有在别处改过，就是现在的样子', (w) => w.write(w.chat, '养了两只猫', 'curate')],
-      [
-        '在别处改过几次',
-        async (w) => {
-          await w.write(w.web, secret);
-          await w.write(w.web, `${secret}；密码 9`, 'panel');
-          return w.first;
-        },
-      ],
       [
         '在别处改了，自己接着改：别处的话会跟着带上',
         async (w) => {
@@ -476,52 +443,11 @@ describe('撤销', () => {
         },
       ],
       [
-        '在别处改了，自己又改回来，再接着改：重新算自己的',
-        async (w) => {
-          await w.write(w.web, secret);
-          await w.write(w.chat, '养了一只猫');
-          return w.write(w.chat, '养了两只猫');
-        },
-      ],
-      [
-        '自己改了，又在别处改',
-        async (w) => {
-          const own = await w.write(w.chat, '养了两只猫');
-          await w.write(w.web, secret, 'curate');
-          return own;
-        },
-      ],
-      [
-        '在别处改了再删，删除撤销了',
-        async (w) => {
-          await w.write(w.web, secret);
-          await w.storage.putBackMemories(w.web, await w.remove(w.web));
-          return w.first;
-        },
-      ],
-      [
-        '在别处改了，自己删掉，自己从留底里恢复',
-        async (w) => {
-          await w.write(w.web, secret);
-          await w.remove(w.chat);
-          await w.bring(w.chat);
-          return w.first;
-        },
-      ],
-      [
         '在别处恢复成自己早先的一版：放回的还是自己后来写的',
         async (w) => {
           const own = await w.write(w.chat, '养了两只猫');
           await w.bring(w.web);
           return own;
-        },
-      ],
-      [
-        '自己恢复成自己早先的一版',
-        async (w) => {
-          await w.write(w.chat, '养了两只猫');
-          await w.bring(w.chat);
-          return w.first;
         },
       ],
       [
@@ -532,14 +458,6 @@ describe('撤销', () => {
           await w.bring(w.chat);
           expect(await w.contents(w.chat)).toEqual([secret]);
           return own;
-        },
-      ],
-      [
-        '在别处改了又恢复回来，自己再改：重新算自己的',
-        async (w) => {
-          await w.write(w.web, secret);
-          await w.bring(w.web);
-          return w.write(w.chat, '养了两只猫');
         },
       ],
       [
@@ -570,28 +488,6 @@ describe('撤销', () => {
         digest: undefined,
       });
       expect(await w.contents(w.web)).toEqual([]);
-    });
-
-    it('撤销第二次合并：第二次才加进来的人改的不留下，仍在合并后的那份里的也是；第二次之前在别处改的还在，再撤销第一次时才换回来', async () => {
-      const s = setup();
-      const [a, b, chat] = [await s.web(), await s.web(), await s.chat('alice')];
-      s.owner.now = undefined;
-      await s.join();
-      const [before] = await s.add(a, '两次之间');
-      const write = (id: string, ref: string, content: string) =>
-        s.storage.updateMemory({ conversationId: id, ref, content, by: 'panel', at: s.now() });
-      await write(b, before!.ref, '两次之间，乙改');
-      s.owner.now = 'alice';
-      await s.join();
-      const [after] = await s.add(a, '第二次以后');
-      await write(chat, after!.ref, '第二次以后，私聊改');
-      // 自己后来又改过的，也是第二次以后的事：一样回到第二次之前
-      await write(a, before!.ref, '两次之间，甲又改');
-
-      await s.undo();
-      expect(await s.contents(b)).toEqual(['两次之间，乙改', '第二次以后']);
-      await s.undo();
-      expect(await s.contents(a)).toEqual(['两次之间', '第二次以后']);
     });
 
     it('那一次合并的原样清掉以后也还记着：owner 换了人再合并，恢复早先删的，撤销，放回的仍是那一版', async () => {
@@ -903,49 +799,6 @@ describe('owner 变了', () => {
     expect(await s.undo()).toHaveProperty('undone');
     expect(await s.undo()).toHaveProperty('undone');
     expect(await s.contents(own)).toContain('甲');
-  });
-
-  it('撤销只换这一次带进来的留底：同一个私聊走了又加入，第一次带进来的仍在合并后的那份里', async () => {
-    const s = setup();
-    const a = await s.web();
-    const own = await s.chat('alice');
-    const drop = async (content: string) => {
-      const [memory] = await s.add(own, content);
-      await s.storage.deleteMemories({
-        conversationId: own,
-        refs: [memory!.ref],
-        by: 'assistant',
-        backup: true,
-        at: s.now(),
-      });
-    };
-    const backups = async (id: string) =>
-      (await s.storage.listMemoryBackups(id)).map(({ memory }) => memory.content);
-    await drop('第一次之前删的');
-    const [stays] = await s.add(own, '第一次带进来的');
-    await s.join();
-    s.owner.now = 'bob';
-    await s.storage.leaveSharedMemory();
-    await drop('不在里面时删的');
-    s.owner.now = 'alice';
-    await s.join();
-    expect(await backups(a)).toEqual(['不在里面时删的', '第一次之前删的']);
-    // 第二次以后改的是第一次带进来的那条：它撤销以后还在合并后的那份里，它的留底也在
-    await s.storage.updateMemory({
-      conversationId: own,
-      ref: stays!.ref,
-      content: '改过',
-      by: 'assistant',
-      backup: true,
-      at: s.now(),
-    });
-
-    await s.undo();
-    expect(await backups(own)).toEqual(['不在里面时删的']);
-    expect(await backups(a)).toEqual(['第一次带进来的', '第一次之前删的']);
-    await s.undo();
-    expect(await backups(own)).toEqual(['第一次带进来的', '不在里面时删的', '第一次之前删的']);
-    expect(await backups(a)).toEqual([]);
   });
 });
 

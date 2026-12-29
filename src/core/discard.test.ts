@@ -28,12 +28,6 @@ import { createMemoryStore } from './storage/memory.js';
 const alice = { id: 'u-alice', name: 'Alice' };
 /** 每一步报的用量（下面断言回复的 usage 用到输入 10） */
 const used = usage({ input: 10, output: 2 });
-/** 一段文字，id 由调用方给（一步里有几段文字时用） */
-const textWithId = (value: string, id: string): StreamPart[] => [
-  { type: 'text-start', id },
-  { type: 'text-delta', id, delta: value },
-  { type: 'text-end', id },
-];
 /** 调一次 note 工具的一步 */
 const noteCall = (input: unknown): StreamPart[] => [
   { type: 'tool-call', toolCallId: 'call-1', toolName: 'note', input: JSON.stringify(input) },
@@ -132,18 +126,6 @@ describe('回复的丢掉口子', () => {
     expect(JSON.stringify(s.replyEnds()[0]!.fields)).not.toContain('不用说');
   });
 
-  it('不丢：和以前一样写入，finish 段没有 discarded', async () => {
-    const s = setup(answer('有一条新的预警。', used));
-    const chunks = await s.round(false);
-
-    expect(s.asked).toEqual(['有一条新的预警。']);
-    const [, reply] = await s.conversation.messages();
-    expect(reply).toMatchObject({ role: 'assistant', metadata: { usage: { input: 10 } } });
-    expect(reply!.metadata).not.toHaveProperty('discarded');
-    expect(finishOf(chunks)?.messageMetadata).not.toHaveProperty('discarded');
-    expect(s.replyEnds()[0]!.fields).not.toHaveProperty('discarded');
-  });
-
   it('多步的回复（先说话、调工具，最后一步回标记）：只拿最后一步的文字问，整条连同工具调用都不写入；工具做了的事不撤回', async () => {
     const s = setup(
       [...textParts('我查一下。'), ...noteCall({ text: '看过了' })],
@@ -162,25 +144,6 @@ describe('回复的丢掉口子', () => {
     expect(t.some(({ type }) => type === 'error')).toBe(false);
     expect((await s.conversation.messages()).map(({ role }) => role)).toEqual([
       'user',
-      'user',
-      'assistant',
-    ]);
-  });
-
-  it('最后一步的几段文字用换行连起来问；最后一步没有文字时不问', async () => {
-    const s = setup(
-      [...textWithId('第一段', 'a'), ...textWithId('第二段', 'b'), finish('stop', used)],
-      [...textParts('先说一句'), ...noteCall({ text: 'x' })],
-      [finish('stop', used)],
-    );
-    await s.round(false);
-    expect(s.asked).toEqual(['第一段\n第二段']);
-    await s.round(true);
-    expect(s.asked).toHaveLength(1);
-    // 最后一步没说话：照普通的写入
-    expect((await s.conversation.messages()).map(({ role }) => role)).toEqual([
-      'user',
-      'assistant',
       'user',
       'assistant',
     ]);

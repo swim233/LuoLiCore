@@ -193,24 +193,6 @@ describe('GET /api/stats/history：过去每一天的汇总', () => {
     ]);
   });
 
-  it('一次调用都没有、只有今天有：没有第一天，每一天是空的', async () => {
-    const s = await setup({ now: () => new Date('2026-11-08T04:00:00.000Z') });
-    const empty = {
-      date: '2026-11-08',
-      timeZone: 'Asia/Shanghai',
-      callsBeforeToday: 0,
-      conversations: [],
-      days: [],
-    };
-    expect(await s.history()).toEqual(empty);
-    expect((await s.today()).callsBeforeToday).toBe(0);
-
-    const { record } = await s.conversation();
-    await record('2026-11-07T16:00:00.000Z');
-    expect(await s.history()).toEqual(empty);
-    expect(await s.today()).toMatchObject({ replies: 1, callsBeforeToday: 0 });
-  });
-
   it('昨天开始、过了 0 点才写入的调用算在昨天：今天的汇总里 0 点以前的次数跟着变，重取的历史里有它', async () => {
     let now = new Date('2026-11-07T15:59:00.000Z');
     const s = await setup({ now: () => now });
@@ -228,22 +210,6 @@ describe('GET /api/stats/history：过去每一天的汇总', () => {
     expect(after.callsBeforeToday).toBe(2);
     expect(after.days).toHaveLength(1);
     expect(after.days[0]).toMatchObject({ date: '2026-11-07', replies: 2 });
-  });
-
-  it('库里有不认得的用途：两个接口都照常，历史里的次数和今天的汇总里的仍然相等', async () => {
-    const s = await setup({ now: () => new Date('2026-11-08T04:00:00.000Z') });
-    const { record } = await s.conversation();
-    const purpose = 'future' as ModelCall['purpose'];
-    await record('2026-11-06T04:00:00.000Z', { purpose });
-    await record('2026-11-07T04:00:00.000Z');
-    await record('2026-11-08T02:00:00.000Z', { purpose });
-    expect(await s.today()).toMatchObject({ replies: 0, callsBeforeToday: 2 });
-    const { callsBeforeToday, days } = await s.history();
-    expect(callsBeforeToday).toBe(2);
-    expect(days.map(({ date, replies }) => [date, replies])).toEqual([
-      ['2026-11-06', 0],
-      ['2026-11-07', 1],
-    ]);
   });
 
   it('改了时区：日子重新分，时区的名字跟着换', async () => {

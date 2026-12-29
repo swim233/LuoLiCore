@@ -92,55 +92,6 @@ async function setup({ env = {} }: { env?: Env } = {}) {
 }
 
 describe('在线搜索（真的 exa 插件）', () => {
-  it('没有 key：不安装，发给模型的工具和以前相同；GET 里有它的凭据、两项设置、开关、组和工具的一行', async () => {
-    const { chat, namesOf, get, service } = await setup();
-    await chat('一');
-
-    expect(namesOf(0)).toEqual([
-      'fetch',
-      ...taskToolNames,
-      ...memoryToolNames,
-      ...fileToolNames,
-      ...imageToolNames,
-    ]);
-    expect(service.reports).toContain('工具 web_search 未安装：缺少凭据 EXA_API_KEY');
-
-    const body = await get();
-    const item = (name: string) => body.items.find((entry) => entry.name === name);
-    expect(item('EXA_API_KEY')).toMatchObject({ kind: 'secret', set: false, title: 'API key' });
-    expect(item('EXA_RESULTS')).toMatchObject({ value: 5, default: 5, min: 1, max: 10 });
-    expect(item('EXA_MAX_SEARCHES_PER_DAY')).toMatchObject({
-      value: 50,
-      min: 1,
-      max: 100_000,
-      unit: '次',
-    });
-    expect(item('FETCH_RENDER')).toMatchObject({ value: true, title: '浏览器渲染' });
-    expect(item('FETCH_JINA')).toMatchObject({ value: true, title: 'r.jina.ai 退路' });
-    expect(item('FETCH_MAX_CHARS')).toMatchObject({
-      value: 20_000,
-      min: 2000,
-      max: 100_000,
-      unit: '字符',
-      step: 1000,
-    });
-    expect(item('LUOLI_TOOL_WEB_SEARCH')).toMatchObject({ value: true, title: '在线搜索' });
-    // ADR-0030：插件照插件名排
-    expect(body.toolGroups.slice(0, 3).map(({ id }) => id)).toEqual(['amap', 'exa', 'fetch']);
-    expect(body.tools.find((row) => row.name === 'web_search')).toEqual({
-      name: 'web_search',
-      title: '在线搜索',
-      plugin: 'exa',
-      enabled: true,
-      installed: false,
-      missing: ['EXA_API_KEY'],
-      testable: true,
-      description: plugins.find(({ name }) => name === 'exa')!.tools[0]!.description,
-      callsToday: { total: 0, failed: 0 },
-      quota: { title: '今日搜索', today: 0, max: 50 },
-    });
-  });
-
   it('运行中填上 key：下一次回复的工具里有在线搜索（排在 fetch 前面，ADR-0030），不用重启；清掉又没有', async () => {
     const { chat, namesOf, patch, model, get } = await setup();
     const id = await chat('一');

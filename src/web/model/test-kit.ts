@@ -49,7 +49,7 @@ export const modelSource = (id: string, over: Partial<ModelSource> = {}): ModelS
 /** 只有一个来源、各用途都没另选 */
 export const MODELS: ModelSourcesState = { sources: [modelSource('main')], purposes: {} };
 /** 测试凭据（服务、工具） */
-export interface ProbeCall extends Deferred<SettingsProbeResponse> {
+interface ProbeCall extends Deferred<SettingsProbeResponse> {
   req: SettingsProbeRequest;
 }
 /** 保存一个提示词 */

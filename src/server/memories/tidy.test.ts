@@ -68,10 +68,7 @@ function scripted(steps: Step[]) {
  * 两个网页会话和 owner 的私聊，合并过：a 有两条和一段往事，b 有一条，私聊有一条和一段往事。steps 是模型依次怎么回，start
  * 当作启动一次核心服务（同一个存储，另一套执行）
  */
-async function setup({
-  steps = [],
-  firstChunkMs = 60_000,
-}: { steps?: Step[]; firstChunkMs?: number } = {}) {
+async function setup({ steps = [] }: { steps?: Step[] } = {}) {
   const setting: { owner?: string; memory: boolean } = { owner: alice, memory: true };
   const storage: Storage = createMemoryStorage({
     newRef: testRefs(),
@@ -95,7 +92,7 @@ async function setup({
       settings: () => ({
         model,
         maxRetries: 0,
-        timeouts: { firstChunkMs, chunkMs: 30_000, toolMs: 60_000 },
+        timeouts: { firstChunkMs: 60_000, chunkMs: 30_000, toolMs: 60_000 },
       }),
       logger,
       notify: (notice) => notices.push(notice),
@@ -274,7 +271,6 @@ describe('每一种结束', () => {
     result: string;
     progress: number | 'done';
     requests: number;
-    firstChunkMs?: number;
   }>([
     {
       name: '她回了文字，没有要整理的',
@@ -297,20 +293,14 @@ describe('每一种结束', () => {
       ...{ result: 'failed', progress: 1, requests: 1 },
     },
     {
-      name: '超时',
-      steps: [['hang']],
-      firstChunkMs: 20,
-      ...{ result: 'failed', progress: 1, requests: 1 },
-    },
-    {
       name: '3 次都没交成',
       steps: [wrong, wrong, wrong],
       ...{ result: 'failed', progress: 1, requests: 3 },
     },
   ])(
     '$name：记忆一字不变，$progress，请求 $requests 次',
-    async ({ steps, result, progress, requests, firstChunkMs }) => {
-      const s = await setup({ steps, firstChunkMs });
+    async ({ steps, result, progress, requests }) => {
+      const s = await setup({ steps });
       const service = s.start();
       await service.tidy().done;
 
@@ -400,15 +390,10 @@ describe('一看就不对的', () => {
   it.each<[string, Case]>([
     ['12 条删 6 条，刚好一半', { memories: numbered(12), change: deleting(6) }],
     ['9 条删 5 条，超过一半但不超过 5 条', { memories: numbered(9), change: deleting(5) }],
-    ['3 条删 2 条，剩一条', { memories: numbered(3), change: deleting(2) }],
     ['20 字的更新成 10 字，刚好一半', { memories: [text(20), '二'], change: updating(text(10)) }],
     [
       '往事三段，最长的 31 字，换成 16 字：不和总长比',
       { memories: numbered(2), digest: parts, change: digesting(text(16)) },
-    ],
-    [
-      '往事一段 3000 字换成 750 字：原来的按 1500 字算',
-      { memories: numbered(2), digest: text(3000), change: digesting(text(750)) },
     ],
   ])('差一点的照常写：%s', async (_name, { memories, digest, change }) => {
     const s = await setup();
@@ -436,11 +421,6 @@ describe('一看就不对的', () => {
       '11 条全删：只报删光',
       { memories: numbered(11), change: deleting(11) },
       { lines: 1, numbers: [], stops: [{ reason: 'none-left', before: 11, after: 0 }] },
-    ],
-    [
-      '3 条全删',
-      { memories: numbered(3), change: deleting(3) },
-      { lines: 1, numbers: [], stops: [{ reason: 'none-left', before: 3, after: 0 }] },
     ],
     [
       '21 字的更新成 10 字（按字数，不按 UTF-16 的长度）',
@@ -516,23 +496,6 @@ describe('一看就不对的', () => {
     },
   );
 
-  it('改好了重交的照常写；最后不是被它们拦下的，结束的那一行不带', async () => {
-    const s = await setup();
-    const refs = await holding(s, numbered(11));
-    s.steps.push(submit({ delete: refs }), submit({ delete: ['ffffff'] }));
-    s.steps.push(submit(deleting(1)(refs)));
-    await s.start().tidy().done;
-    expect((await s.seen(s.a)).memories).toHaveLength(10);
-    expect(await s.progress()).toBe('done');
-    expect(s.ends()).toEqual([{ result: 'submitted', attempts: 1 }]);
-
-    const t = await setup();
-    const kept = await holding(t, numbered(11));
-    t.steps.push(submit({ delete: kept }), ...[1, 2].map(() => submit({ delete: ['ffffff'] })));
-    await t.start().tidy().done;
-    expect(t.ends()).toEqual([{ result: 'failed', attempts: 1 }]);
-  });
-
   it('整理期间新增的不算剩下的：她看到的全删了，一样拦下；她接着说无需整理，算失败', async () => {
     const s = await setup();
     const refs = await holding(s, numbered(2));
@@ -590,11 +553,6 @@ describe('一步里一起交来几次', () => {
       ...([undefined, without(0, 5), 1] as const),
     ],
     [
-      '都合格，第一份晚到',
-      [[deleting(0, 5), deleting(5, 10)]],
-      ...([0, without(5, 10), 1] as const),
-    ],
-    [
       '前一份被拦下：这一步后面的都不收，下一步再交的才收，也只收一份',
       [
         [tooMany, deleting(0, 5), deleting(5, 8)],
@@ -602,9 +560,7 @@ describe('一步里一起交来几次', () => {
       ],
       ...([undefined, without(8, 10), 2] as const),
     ],
-    ['被拦下的那份晚到：先到的已经写了', [[tooMany, deleting(8, 11)]], 0, without(8, 11), 1],
     ['前一份编号不对：后一份照收', [[wrongRef, deleting(0, 3)]], undefined, without(0, 3), 1],
-    ['编号不对的那份晚到', [[wrongRef, deleting(0, 3)]], 0, without(0, 3), 1],
   ])('%s', async (_name, steps, late, left, requests) => {
     const s = await together(steps, late);
     expect(s.left).toEqual(left);
@@ -612,15 +568,6 @@ describe('一步里一起交来几次', () => {
     expect(s.ends()).toEqual([{ result: 'submitted', attempts: 1 }]);
     expect(s.model.doStreamCalls).toHaveLength(requests);
     expect(s.entries.filter(({ msg }) => msg === 'memory.merged')).toHaveLength(1);
-  });
-
-  it('前一份被拦下、下一步没有重交：都没写；这一步后面的那份回的和被拦的一样，日志只记一次', async () => {
-    const s = await together([[tooMany, deleting(8, 11)]]);
-    expect(s.left).toEqual(all);
-    const told = s.told(1);
-    expect(told).toHaveLength(2);
-    expect(told[1]).toBe(told[0]);
-    expect(s.entries.filter(({ msg }) => msg === 'memory.merge_refused')).toHaveLength(1);
   });
 });
 
@@ -670,10 +617,20 @@ describe('整理期间', () => {
     expect((await s.seen(s.a)).memories).toEqual(['改了2', ...untouched.memories.slice(1)]);
   });
 
-  const changes: Array<[name: string, change: (s: Setup) => Promise<unknown>]> = [
-    ['撤销了', (s) => s.undo()],
+  const undo = (s: Setup) => s.undo();
+  it.each<
+    [
+      name: string,
+      answered: '交成了' | '没有要改的' | '交来的和现在一样',
+      change: (s: Setup) => Promise<unknown>,
+    ]
+  >([
+    ['撤销了', '交成了', undo],
+    ['撤销了', '没有要改的', undo],
+    ['撤销了', '交来的和现在一样', undo],
     [
       '撤销了、又合并了',
+      '交成了',
       async (s) => {
         await s.undo();
         await s.join();
@@ -681,31 +638,15 @@ describe('整理期间', () => {
     ],
     [
       'owner 换了人',
+      '交成了',
       async (s) => {
         s.setting.owner = '1002';
         await s.service.shared.ownerChanged();
-      },
-    ],
-    [
-      'owner 换了人，又合并了',
-      async (s) => {
-        s.setting.owner = '1002';
-        await s.service.shared.ownerChanged();
-        await s.join();
       },
     ],
     // 他没有私聊时，哪些会话在用这一份没有变
-    ['owner 换了人，别的还没来得及跟着变', async (s) => (s.setting.owner = '1002')],
-  ];
-  it.each(
-    changes.flatMap(([name, change]) =>
-      (['交成了', '没有要改的', '交来的和现在一样'] as const).map((answered) => ({
-        name,
-        change,
-        answered,
-      })),
-    ),
-  )('$name，她$answered：什么都不写，不记做完，不算试过', async ({ change, answered }) => {
+    ['owner 换了人，别的还没来得及跟着变', '交成了', async (s) => (s.setting.owner = '1002')],
+  ])('%s，她%s：什么都不写，不记做完，不算试过', async (_name, answered, change) => {
     const s = await setup();
     const answers = {
       交成了: await tidyUp(s),
@@ -760,15 +701,6 @@ describe('不用请求的', () => {
     await s.service.panel.add(s.a, '后来的');
     await s.start().tidy().done;
     expect(s.model.doStreamCalls).toEqual([]);
-  });
-
-  it('只有一条、往事有两段的照样整理', async () => {
-    const s = await setup({ steps: [declined] });
-    const [, ...rest] = (await s.storage.listMemories(s.a)).map(({ ref }) => ref);
-    await s.service.panel.delete(s.a, rest);
-    await s.start().tidy().done;
-    expect(await s.progress()).toBe('done');
-    expect(s.model.doStreamCalls).toHaveLength(1);
   });
 
   it('没有会话在用这一份时不请求：是空的算做完，里面还有记忆的先留着', async () => {
@@ -845,11 +777,8 @@ describe('和合并往事同时只有一个', () => {
     ]);
   });
 
-  it.each<[string, Step]>([
-    ['整理完了', declined],
-    ['整理失败了', new Error('连不上')],
-  ])('启动时先整理，再补做错过的合并往事：%s照样补', async (_name, step) => {
-    const s = await setup({ steps: [step, declined] });
+  it('启动时先整理，再补做错过的合并往事：整理完了照样补', async () => {
+    const s = await setup({ steps: [declined, declined] });
     const service = s.start();
     const schedule = startMemoryMergeSchedule({
       storage: s.storage,

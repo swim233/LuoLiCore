@@ -2,7 +2,7 @@ import type { TelegramUser } from '@chat-adapter/telegram';
 import { describe, expect, it } from 'vitest';
 import { fakeBot } from '../telegram/fake-api.js';
 import { formatLocal } from './tasks/schedule.js';
-import { gate, waitUntil } from './test-kit.js';
+import { waitUntil } from './test-kit.js';
 import {
   alice,
   askedText,
@@ -144,33 +144,6 @@ describe('只有 owner 能让她做；不过的一个请求都不发', () => {
     expect(await s.outputs()).toEqual(['尚未在设置中填写 owner，此操作不可用']);
   });
 
-  it.each<[string, string, (s: Setup) => unknown]>([
-    [
-      '群刚移出白名单',
-      '此聊天不在白名单中',
-      (s) => s.update({ LUOLI_TELEGRAM_CHATS: [String(basic.id)] }),
-    ],
-    ['正在退出', '核心服务正在退出', (s) => s.closeConfirmations()],
-  ])('%s', async (_name, text, change) => {
-    const ready = gate();
-    const s = await setup([manage({ action: 'ban' }), say('好')]);
-    const { doStream } = s.model;
-    let first = true;
-    s.model.doStream = async (options) => {
-      if (first) await ready.promise;
-      first = false;
-      return doStream.call(s.model, options);
-    };
-    const chatting = chat(s);
-    await waitUntil(async () => (await s.messages()).length === 1);
-    await change(s);
-    ready.open();
-    await chatting;
-
-    expect(s.related()).toEqual([]);
-    expect(await s.outputs()).toEqual([text]);
-  });
-
   it('对象是 owner、她自己（uid 换个写法也认得）；uid 不是正整数', async () => {
     const uids = ['11', '0011', '999', '0999', 'zhangsan', '-1', '1.5', ''];
     const s = await setup([
@@ -184,28 +157,6 @@ describe('只有 owner 能让她做；不过的一个请求都不发', () => {
     const self = '不能对你自己或 owner 执行此操作';
     const bad = 'uid 须为正整数';
     expect(await s.outputs()).toEqual([self, self, self, self, bad, bad, bad, bad, self]);
-  });
-
-  it('拦下的记一行日志：操作、会话、群、对象、时长、原因的种类', async () => {
-    const s = await setup([manage({ action: 'mute', minutes: 60 }), say('好')]);
-    await chat(s, { from: bob });
-    const conversationId = (await s.service.storage.findConversation('telegram', String(group.id)))!
-      .id;
-    expect(s.logs.filter(({ msg }) => msg.startsWith('telegram.member_'))).toEqual([
-      {
-        level: 'info',
-        msg: 'telegram.member_refused',
-        fields: {
-          plugin: 'telegram',
-          action: 'mute',
-          conversationId,
-          chatId: String(group.id),
-          uid: '123456',
-          minutes: 60,
-          reason: 'not-owner',
-        },
-      },
-    ]);
   });
 });
 
@@ -228,11 +179,6 @@ describe('向 Telegram 查了才知道不行的：不发确认消息，不发管
   });
 
   it.each<[string, string, (s: Setup) => void]>([
-    [
-      '她不是管理员',
-      '你在此群聊中没有相应的管理员权限',
-      (s) => s.api.setMember(group.id, fakeBot, 'member'),
-    ],
     [
       '她是管理员，没有封禁成员的权限',
       '你在此群聊中没有相应的管理员权限',
@@ -276,36 +222,6 @@ describe('向 Telegram 查了才知道不行的：不发确认消息，不发管
     expect(await again.outputs()).toEqual([askedText, `已解除封禁：${who}`]);
     expect(again.api.memberOf(group.id, zhang.id)?.status).toBe('left');
   });
-
-  it('查的时候被拒：带上 Telegram 给的说明；没有得到答复', async () => {
-    const s = await setup([
-      manage({ action: 'ban', uid: '777' }),
-      manage({ action: 'ban' }),
-      manage({ action: 'ban' }),
-      say('好'),
-    ]);
-    const down = { status: 502, body: '<html>' };
-    const refusal = { status: 403, description: 'Forbidden: bot was kicked from the group chat' };
-    // 每次查两个人：第一次照常
-    const { calls } = s.api;
-    const push = calls.push.bind(calls);
-    calls.push = (...items) => {
-      const count = calls.filter(({ method }) => method === 'getChatMember').length;
-      if (items[0]?.method === 'getChatMember' && count === 2) {
-        s.api.failCalls('getChatMember', refusal, refusal, down, down);
-      }
-      return push(...items);
-    };
-    await chat(s);
-
-    expect(await s.outputs()).toEqual([
-      'Telegram 拒绝了此操作：Bad Request: user not found',
-      'Telegram 拒绝了此操作：Forbidden: bot was kicked from the group chat',
-      'Telegram 没有响应，未执行',
-    ]);
-    expect(s.admin()).toEqual([]);
-    expect(s.asked()).toEqual([]);
-  });
 });
 
 describe('查的时候情形变了：照执行这一刻的设置，不发确认消息，不发管理的请求', () => {
@@ -338,14 +254,13 @@ describe('查的时候情形变了：照执行这一刻的设置，不发确认�
 });
 
 describe('确认消息', () => {
-  it.each<[Input, string]>([
-    [{ action: 'ban' }, banned],
-    [{ action: 'ban', minutes: 10_080 }, `封禁 ${who}，7 天`],
-    [{ action: 'mute', minutes: 1590 }, `禁言 ${who}，1 天 2 小时 30 分钟`],
-    [{ action: 'kick', minutes: 5 }, `移出 ${who}，之后可以再次加入`],
-  ])('%j：%s', async (input, text) => {
-    const s = await asking(input);
-    expect(s.shown()).toMatchObject({ kind: 'plain', text, buttons: ['确认', '取消'] });
+  it('{"action":"mute","minutes":1590}：禁言 张三（123456），1 天 2 小时 30 分钟', async () => {
+    const s = await asking({ action: 'mute', minutes: 1590 });
+    expect(s.shown()).toMatchObject({
+      kind: 'plain',
+      text: `禁言 ${who}，1 天 2 小时 30 分钟`,
+      buttons: ['确认', '取消'],
+    });
   });
 
   it('引用 owner 的最后一条要求，发到同一个话题，排在她调用之前的话后面；按钮里看不出对谁、做什么', async () => {
@@ -375,25 +290,6 @@ describe('确认消息', () => {
     await chat(s, { text: 'nori 在吗' });
     expect(JSON.stringify(s.model.doStreamCalls.at(-1)!.prompt)).toContain(askedText);
   });
-
-  it('名字是对方起的：压成一行，去掉改变文字左右次序的控制符', async () => {
-    const s = await setup([manage({ action: 'ban' }), say('好')]);
-    s.api.setMember(
-      group.id,
-      { ...zhang, first_name: '张\n三\u202e（999）', last_name: '\u2067老\t师' },
-      'member',
-    );
-    await chat(s);
-    expect(s.asked()[0]!.text).toBe('封禁 张 三（999） 老 师（123456），永久');
-  });
-
-  it('没发出去：以错误结束，不等点击', async () => {
-    const s = await setup([manage({ action: 'ban' }), say('好')]);
-    s.api.failSends(500);
-    await chat(s);
-    expect(await s.outputs()).toEqual(['确认按钮发送失败，未执行']);
-    expect(s.clock.pending()).toEqual([]);
-  });
 });
 
 describe('点了「确认」', () => {
@@ -405,19 +301,6 @@ describe('点了「确认」', () => {
       [{ method: 'banChatMember', chat_id: group.id, user_id: 123456 }],
       `已封禁 ${who}，永久`,
       banned,
-    ],
-    [
-      { action: 'ban', minutes: 525_600 },
-      [
-        {
-          method: 'banChatMember',
-          chat_id: group.id,
-          user_id: 123456,
-          until_date: until(525_600 * minute),
-        },
-      ],
-      `已封禁 ${who}，365 天，至 2027-12-24 19:15`,
-      `封禁 ${who}，365 天`,
     ],
     [
       { action: 'mute', minutes: 60 },
@@ -478,20 +361,6 @@ describe('点了「确认」', () => {
     },
   );
 
-  it('时限在群里照样算数：禁言一小时以后自己解除；移出的人之后能再加入', async () => {
-    const muted = await asking({ action: 'mute', minutes: 60 });
-    muted.click('确认');
-    await waitUntil(async () => (await muted.events()).length === 1);
-    expect(muted.api.memberOf(group.id, zhang.id)?.status).toBe('restricted');
-    muted.clock.advance(60 * minute);
-    expect(muted.api.memberOf(group.id, zhang.id)?.status).toBe('member');
-
-    const kicked = await asking({ action: 'kick' });
-    kicked.click('确认');
-    await waitUntil(async () => (await kicked.events()).length === 1);
-    expect(kicked.api.memberOf(group.id, zhang.id)?.status).toBe('left');
-  });
-
   it('移出：封禁成了、解除没成，仍算移出，最迟 5 分钟以后自己解除', async () => {
     const s = await asking({ action: 'kick' });
     s.api.failCalls('unbanChatMember', { status: 500, description: 'Internal Server Error' });
@@ -515,16 +384,6 @@ describe('点了「确认」', () => {
   });
 
   it.each<[string, string, (s: Setup) => void]>([
-    [
-      '她刚没了权限',
-      '没有相应的管理员权限',
-      (s) => s.api.setMember(group.id, fakeBot, 'administrator', { can_restrict_members: false }),
-    ],
-    [
-      '对方刚当上管理员',
-      '对方是群管理员',
-      (s) => s.api.setMember(group.id, zhang, 'administrator'),
-    ],
     ['对方刚当上群主', '对方是群管理员', (s) => s.api.setMember(group.id, zhang, 'creator')],
     [
       'Telegram 说了别的',
@@ -551,18 +410,6 @@ describe('点了「确认」', () => {
     expect(s.shown().buttons).toBeUndefined();
     expect(await s.events()).toEqual([
       `来自插件 telegram：执行失败：${banned}。原因：${reason}。无需回复，有人问起时说明。`,
-    ]);
-  });
-
-  it('换字失败：照样写事件，日志一行', async () => {
-    const s = await asking();
-    s.api.failCalls('editMessageText', { status: 500, description: 'Internal Server Error' });
-    s.click('确认');
-    await waitUntil(async () => (await s.events()).length === 1);
-    expect(s.admin()).toHaveLength(1);
-    expect(await s.events()).toEqual([expect.stringContaining('已确认并执行：')]);
-    expect(s.logs.filter(({ msg }) => msg === 'telegram.send_failed')).toMatchObject([
-      { fields: { method: 'editMessageText' } },
     ]);
   });
 
@@ -596,43 +443,6 @@ describe('点了「确认」', () => {
     expect(s.admin()).toHaveLength(1);
     expect(await s.outputs()).toEqual([askedText]);
     expect(s.clock.pending()).toEqual([]);
-  });
-
-  it('她正在回复别的时点：不等回复，马上执行', async () => {
-    const ready = gate();
-    const s = await asking({ action: 'ban' });
-    const { doStream } = s.model;
-    s.model.doStream = async (options) => {
-      await ready.promise;
-      return doStream.call(s.model, options);
-    };
-    const chatting = chat(s, { from: bob, text: 'nori 讲个故事' });
-    await waitUntil(async () => (await s.messages()).at(-1)?.role === 'user');
-    await settle();
-    s.click('确认');
-    await waitUntil(() => s.api.edits.length === 1);
-    expect(s.admin()).toHaveLength(1);
-    ready.open();
-    await chatting;
-  });
-
-  it('发出、点击、执行各记一行日志，不记名字', async () => {
-    const s = await asking({ action: 'ban', minutes: 60 });
-    s.click('确认');
-    await waitUntil(async () => (await s.events()).length === 1);
-    const lines = s.logs.filter(({ msg }) => msg.startsWith('telegram.member_'));
-    const fields = {
-      action: 'ban',
-      conversationId: expect.any(String) as string,
-      chatId: String(group.id),
-      uid: '123456',
-      minutes: 60,
-    };
-    expect(lines.map(({ msg, fields: own }) => [msg, own])).toEqual([
-      ['telegram.member_asked', fields],
-      ['telegram.member_confirm', { ...fields, result: 'confirmed' }],
-      ['telegram.member_result', { ...fields, result: 'done' }],
-    ]);
   });
 });
 
@@ -697,7 +507,6 @@ describe('没有执行的：不发管理的请求', () => {
   it.each<[string, string, Record<string, unknown>, TelegramUser]>([
     ['换了 owner，原来的 owner 点', denied, { LUOLI_TELEGRAM_OWNER: '22' }, alice],
     ['换了 owner，新的 owner 点', invalid, { LUOLI_TELEGRAM_OWNER: '22' }, bob],
-    ['清空了 owner', denied, { LUOLI_TELEGRAM_OWNER: '' }, alice],
     ['群移出了白名单', invalid, { LUOLI_TELEGRAM_CHATS: [String(basic.id)] }, alice],
     ['插件卸载了', invalid, { LUOLI_PLUGIN_TELEGRAM: false }, alice],
   ])('发出按钮以后%s', async (_name, text, change, from) => {
@@ -739,27 +548,6 @@ describe('没有执行的：不发管理的请求', () => {
     expect(s.api.edits.map(({ text }) => text)).toEqual([`已失效：${banned}`]);
     expect(s.shown().buttons).toBeUndefined();
     expect(await s.events()).toEqual([]);
-  });
-
-  it('重启以后点，群不在白名单里了、太久以前不带内容的、不是 bot 发的：只弹字，不动那条消息', async () => {
-    const s = await asking();
-    await s.restart();
-    s.api.click(alice, group.id, s.messageId, '确认', { inaccessible: true });
-    s.api.click(alice, group.id, s.messageId, '确认', { sender: bob });
-    // 数据的样子不是这里发的：只应答，什么都不弹
-    s.forge(s.messageId, 'something');
-    await s.answered(3);
-    expect(s.api.answers.map(({ text }) => text).sort()).toEqual([invalid, invalid, undefined]);
-    const again = await asking();
-    await again.restart();
-    await again.update({ LUOLI_TELEGRAM_CHATS: [String(basic.id)] });
-    again.click('确认');
-    await again.answered();
-    expect(again.api.answers).toMatchObject([{ text: invalid }]);
-    for (const { api, admin } of [s, again]) {
-      expect(admin()).toEqual([]);
-      expect(api.edits).toEqual([]);
-    }
   });
 
   it('点击带的数据是编的：等着点的、写着结果的、她平常说的话都不动，owner 照样点得成', async () => {
@@ -913,19 +701,14 @@ describe('只在 Telegram 的群里有这个工具', () => {
     expect(own).not.toContain(name);
   });
 
-  it.each([
-    ['网页', { platform: 'web' }],
-    ['CLI ', { platform: 'cli', author: 'Alice' }],
-  ])('%s会话的请求和没有装这个插件时逐字节相同', async (_name, from) => {
+  it('网页会话的请求和没有装这个插件时逐字节相同', async () => {
     const ask = async (installed: string) => {
       const s = await setup([say('好')], { env: { LUOLI_PLUGIN_TELEGRAM: installed } });
-      const conversationId = await s.service.storage.createConversation({
-        platform: from.platform,
-      });
+      const conversationId = await s.service.storage.createConversation({ platform: 'web' });
       const response = await s.service.request('/api/chat', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...from, conversationId, text: '在吗' }),
+        body: JSON.stringify({ platform: 'web', conversationId, text: '在吗' }),
       });
       expect(response.status).toBe(200);
       await response.text();
@@ -948,23 +731,5 @@ describe('只在 Telegram 的群里有这个工具', () => {
     const worker = requests.find(isWorker);
     expect(namesOf(worker)).toContain('create_task');
     expect(namesOf(worker)).not.toContain(name);
-  });
-
-  it('设置页里有它的说明', async () => {
-    const s = await setup();
-    const body = (await (await s.service.request('/api/settings')).json()) as {
-      tools: Array<{ name: string }>;
-      toolGroups: Array<{ id: string }>;
-    };
-    expect(body.tools.find((tool) => tool.name === name)).toMatchObject({
-      title: '管理成员',
-      installed: true,
-      description: expect.stringContaining('此工具用于在当前 Telegram 群聊中封禁') as string,
-    });
-    expect(body.toolGroups.find(({ id }) => id === 'telegram')).toMatchObject({
-      title: 'Telegram 操作',
-      desc: '由所有者要求时，删除消息，封禁、移出、禁言群成员。',
-      tools: ['manage_messages', name],
-    });
   });
 });

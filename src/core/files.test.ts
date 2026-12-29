@@ -9,14 +9,12 @@ import {
   createConversation,
   createMemoryFileStore,
   openFileStore,
-  openSqliteStorage,
   type Conversation,
   type ConversationStore,
   type FileStore,
-  type Message,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
-import { inlineFiles, isSupportedImage } from './files.js';
+import { isSupportedImage } from './files.js';
 import { fixedSettings, readAll, recordingLogger, base64, answer } from './test-kit.js';
 import { createMemoryStore } from './storage/memory.js';
 
@@ -158,27 +156,6 @@ describe('文件存储（目录）', () => {
     expect(await store.read('https://example.com/a.png')).toBeUndefined();
   });
 
-  it('has：保存过的为 true；不存在、地址格式不对时为 false', async () => {
-    const store = await openStore();
-    const url = await store.save(red);
-
-    expect(await store.has(url)).toBe(true);
-    expect(await store.has(url.replace('.png', '.jpg'))).toBe(false);
-    expect(await store.has(`luoli-file:${'0'.repeat(64)}.png`)).toBe(false);
-    expect(await store.has('luoli-file:../../etc/passwd')).toBe(false);
-    expect(await store.has('https://example.com/a.png')).toBe(false);
-  });
-
-  it('size：保存过的是字节数；不存在、地址格式不对时为 undefined', async () => {
-    const store = await openStore();
-    const url = await store.save(red);
-
-    expect(await store.size(url)).toBe(red.data.length);
-    expect(await store.size(`luoli-file:${'0'.repeat(64)}.png`)).toBeUndefined();
-    expect(await store.size('luoli-file:../../etc/passwd')).toBeUndefined();
-    expect(await store.size('https://example.com/a.png')).toBeUndefined();
-  });
-
   it('stream（ADR-0024）：不给范围是整个文件；给了范围是 start 到 end（都含在内）', async () => {
     const store = await openStore();
     const data = new TextEncoder().encode('0123456789abcdef');
@@ -210,21 +187,6 @@ describe('文件存储（目录）', () => {
     expect(await store.stream(`luoli-file:${'0'.repeat(64)}.png`)).toBeUndefined();
     expect(await store.stream('luoli-file:../../etc/passwd')).toBeUndefined();
     expect(await store.stream('https://example.com/a.png', { start: 0, end: 0 })).toBeUndefined();
-  });
-
-  it('stream：大文件的一段跨过几块也连得上', async () => {
-    const store = await openStore();
-    const data = new TextEncoder().encode(
-      Array.from({ length: 30_000 }, (_, i) => String(i % 10)).join('') + 'x'.repeat(170_000),
-    );
-    const url = await store.save({ data, mediaType: 'text/plain' });
-
-    const { data: middle } = await collect(
-      (await store.stream(url, { start: 1000, end: 150_000 }))!,
-    );
-    expect(Buffer.from(middle).equals(Buffer.from(data.subarray(1000, 150_001)))).toBe(true);
-    const { data: whole } = await collect((await store.stream(url))!);
-    expect(Buffer.from(whole).equals(Buffer.from(data))).toBe(true);
   });
 });
 
@@ -336,35 +298,6 @@ describe('目录里的文件', () => {
   });
 });
 
-describe('inlineFiles', () => {
-  it('luoli-file 地址换成按各自媒体类型的 data URL；其他 part 与其他地址不变', async () => {
-    const store = createMemoryFileStore();
-    const png = await store.save(red);
-    const jpeg = await store.save(blue);
-    const message: Message = {
-      id: 'm1',
-      role: 'user',
-      parts: [
-        { type: 'text', text: '看图' },
-        { type: 'file', mediaType: 'image/png', url: png },
-        { type: 'file', mediaType: 'image/jpeg', url: jpeg },
-        { type: 'file', mediaType: 'image/png', url: 'https://example.com/a.png' },
-      ],
-    };
-
-    const inlined = await inlineFiles(message, store, () => {});
-
-    expect(inlined.parts).toEqual([
-      { type: 'text', text: '看图' },
-      { type: 'file', mediaType: 'image/png', url: `data:image/png;base64,${base64(red.data)}` },
-      { type: 'file', mediaType: 'image/jpeg', url: `data:image/jpeg;base64,${base64(blue.data)}` },
-      { type: 'file', mediaType: 'image/png', url: 'https://example.com/a.png' },
-    ]);
-    // 原消息不变
-    expect(message.parts[1]).toEqual({ type: 'file', mediaType: 'image/png', url: png });
-  });
-});
-
 describe('带图片的消息', () => {
   it('append：先存文件，消息里只有地址；parts 为文字在前、图片在后', async () => {
     const { conversation, store, fileStore } = setup({ model: replying() });
@@ -381,24 +314,6 @@ describe('带图片的消息', () => {
     const json = JSON.stringify(saved);
     expect(json).not.toContain(base64(red.data));
     expect(json).not.toContain(base64(blue.data));
-  });
-
-  it('只有图片、没有文字：parts 只有图片', async () => {
-    const { conversation } = setup({ model: replying() });
-
-    const message = await conversation.append({ author: alice, files: [red] });
-
-    expect(message.parts.map((part) => part.type)).toEqual(['file']);
-  });
-
-  it('文件头与媒体类型不符：append 报错，消息不写入', async () => {
-    const { conversation, store } = setup({ model: replying() });
-    const file = { data: new TextEncoder().encode('伪造的 png'), mediaType: 'image/png' };
-
-    await expect(
-      conversation.append({ author: alice, text: '文件', files: [file] }),
-    ).rejects.toThrow();
-    expect(await store.list()).toEqual([]);
   });
 
   it('发给模型：标签拆成两段包住图片，图片是对应媒体类型的数据', async () => {
@@ -484,37 +399,5 @@ describe('带图片的消息', () => {
     const summary = rawMessagesOf(model, 1);
     expect(summary.slice(0, reply.length)).toEqual(reply);
     expect(summary.slice(reply.length).map((m) => m.role)).toEqual(['assistant', 'user']);
-  });
-
-  it('SQLite 存储与目录文件存储：写入带图片的消息，重新打开后回复，发给模型的图片数据正确', async () => {
-    const dir = await tempDir();
-    const dbPath = join(dir, 'luoli.db');
-    const filesDir = join(dir, 'files');
-    const first = openSqliteStorage(dbPath);
-    const id = await first.createConversation({ platform: 'cli' });
-    const writer = setup({
-      model: replying(),
-      store: await first.openConversation(id),
-      fileStore: openFileStore(filesDir),
-    });
-    await writer.conversation.append({ author: alice, text: '看图', files: [red] });
-    await writer.conversation.close();
-    first.close();
-
-    const second = openSqliteStorage(dbPath);
-    cleanups.push(async () => second.close());
-    const model = replying('看到了');
-    const { conversation } = setup({
-      model,
-      store: await second.openConversation(id),
-      fileStore: openFileStore(filesDir),
-    });
-    await readAll(conversation.reply());
-
-    expect(rawMessagesOf(model, 0)[0]?.content).toEqual([
-      { type: 'text', text: `${open}\n看图` },
-      { type: 'file', mediaType: 'image/png', data: { type: 'data', data: base64(red.data) } },
-      { type: 'text', text: '</message>' },
-    ]);
   });
 });

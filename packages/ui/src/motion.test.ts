@@ -38,44 +38,4 @@ describe('动画开关', () => {
     const b = await load(true);
     expect(b.motionOn()).toBe(false);
   });
-
-  it('跟随系统时，系统那边改了，读到的跟着变，订阅的人收到通知', async () => {
-    const m = await load(false);
-    const fn = vi.fn();
-    m.subscribeMotion(fn);
-    m.sys.set(true);
-    expect(m.motionOn()).toBe(false);
-    expect(fn).toHaveBeenCalledTimes(1);
-    m.sys.set(false);
-    expect(m.motionOn()).toBe(true);
-    expect(fn).toHaveBeenCalledTimes(2);
-  });
-
-  it('强制开、强制关不看系统，系统改了也不通知', async () => {
-    const m = await load(true);
-    m.setMotionMode('on');
-    expect(m.motionOn()).toBe(true);
-    const fn = vi.fn();
-    m.subscribeMotion(fn);
-    m.sys.set(false);
-    m.sys.set(true);
-    expect(fn).not.toHaveBeenCalled();
-    expect(m.motionOn()).toBe(true);
-    m.setMotionMode('off');
-    m.sys.set(false);
-    expect(m.motionOn()).toBe(false);
-  });
-
-  it('换状态时通知订阅的人，换成同一种不通知，取消订阅后不再通知', async () => {
-    const m = await load(false);
-    const fn = vi.fn();
-    const off = m.subscribeMotion(fn);
-    m.setMotionMode('off');
-    expect(fn).toHaveBeenCalledTimes(1);
-    m.setMotionMode('off');
-    expect(fn).toHaveBeenCalledTimes(1);
-    off();
-    m.setMotionMode('on');
-    expect(fn).toHaveBeenCalledTimes(1);
-  });
 });

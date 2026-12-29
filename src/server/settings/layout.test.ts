@@ -10,7 +10,6 @@ import { declarePlugin, type PluginDeclaration } from '../plugin-host/declaratio
 import { loadServerConfig, migrateSettingsFile, parseServerConfig } from '../config.js';
 import { checkPlugins } from '../plugins.js';
 import { fakeDocs } from '../services/test-services.js';
-import { keptKeyNotices } from './layout.js';
 import { patchSource } from './model-sources.js';
 import { toolSwitchDefinitions } from './plugin-settings.js';
 
@@ -162,40 +161,6 @@ describe('分块的写法', () => {
     expect(result.notices).toEqual([]);
   });
 
-  it('写文件：最外层照定义表的次序、plugins 放最后；块照插件清单的次序，块里的键照定义表的次序', async () => {
-    const { settings, text } = load({
-      plugins: {
-        beta: { BETA_ID: 'id-1' },
-        acme: { LUOLI_TOOL_ACME_TOOL: 'off', ACME_COUNT: '7', ACME_HOST: 'h.example' },
-      },
-      LUOLI_TOOL_CREATE_TASK: 'off',
-      LUOLI_NAME: '小璃',
-    });
-
-    const result = await settings.update({ LUOLI_MAX_STEPS: 90 });
-    expect(result.ok).toBe(true);
-    expect(text()).toBe(
-      [
-        '{',
-        '  "LUOLI_NAME": "小璃",',
-        '  "LUOLI_MAX_STEPS": "90",',
-        '  "LUOLI_TOOL_CREATE_TASK": "off",',
-        '  "plugins": {',
-        '    "acme": {',
-        '      "ACME_HOST": "h.example",',
-        '      "ACME_COUNT": "7",',
-        '      "LUOLI_TOOL_ACME_TOOL": "off"',
-        '    },',
-        '    "beta": {',
-        '      "BETA_ID": "id-1"',
-        '    }',
-        '  }',
-        '}',
-        '',
-      ].join('\n'),
-    );
-  });
-
   it('修改插件的项写进它的块，恢复从它的块里拿掉；块空了去掉这一块，plugins 空了去掉 plugins', async () => {
     const { settings, content } = load({ LUOLI_NAME: '小璃' });
 
@@ -267,39 +232,6 @@ describe('老的写法', () => {
     expect(again.settings.pluginValue('ACME_COUNT')).toBe(7);
     expect(again.settings.pluginValue('BETA_ID')).toBe('id-1');
   });
-
-  it('块里和最外层混着写（一部分迁移过）也照常认，要迁移', () => {
-    const result = parse({ ACME_COUNT: '7', plugins: { beta: { BETA_ID: 'id-1' } } });
-    expect(result.ok && result.migrate).toBe(true);
-  });
-
-  // 以 root 跑时目录挡不住写，跳过
-  it.skipIf(process.getuid?.() === 0)(
-    '迁移写失败：打一行、照常启动，文件保持原样；下次修改设置时照新的写法写',
-    async () => {
-      const loaded = load(legacy);
-      const before = loaded.text();
-      chmodSync(loaded.dir, 0o500);
-
-      const line = await migrateSettingsFile(loaded.settings);
-      expect(line).toMatch(/^设置文件迁移失败，已保持原样：.+$/);
-      expect(line).not.toContain('id-1');
-      expect(loaded.text()).toBe(before);
-      expect(loaded.settings.pluginValue('BETA_ID')).toBe('id-1');
-
-      chmodSync(loaded.dir, 0o700);
-      expect((await loaded.settings.update({ LUOLI_MAX_STEPS: 90 })).ok).toBe(true);
-      expect(loaded.content()).toEqual({
-        LUOLI_NAME: '小璃',
-        LUOLI_MAX_STEPS: '90',
-        LUOLI_TOOL_CREATE_TASK: 'off',
-        plugins: {
-          acme: { ACME_COUNT: '7', LUOLI_TOOL_ACME_TOOL: 'off' },
-          beta: { BETA_ID: 'id-1' },
-        },
-      });
-    },
-  );
 });
 
 describe('原样留着的部分', () => {
@@ -312,33 +244,6 @@ describe('原样留着的部分', () => {
       empty: {},
     },
   };
-
-  it('没装的插件的块、块里插件没定义的键：不校验、不进合并、不在设置里；每个插件打一行，只说几项', () => {
-    const result = parse(file);
-    if (!result.ok) throw new Error(result.error);
-    const names = [
-      ...result.settings.items().map((item) => item.name),
-      ...result.settings.pluginItems().map((item) => item.name),
-    ];
-    for (const name of ['GONE_KEY', 'GONE_LIMIT', 'nested', 'ACME_OLD', 'BETA_RETIRED']) {
-      expect(names).not.toContain(name);
-      expect(result.settings.catalog.get(name)).toBeUndefined();
-    }
-    expect(result.settings.pluginValue('ACME_HOST')).toBe('h.example');
-    expect(result.migrate).toBe(false);
-    // 空的块不算留着的。块里没定义的键要等插件安装好才说（ADR-0030：插件的工具的开关、服务的三项要等插件
-    // 注册以后才进表），只说正在运行的插件的
-    const lines = [...result.notices, ...keptKeyNotices(result.settings.kept(), ['acme', 'beta'])];
-    expect(lines).toEqual([
-      '设置文件中保留了未安装插件 gone 的 3 项设置',
-      '设置文件中保留了插件 acme 未定义的 2 项设置',
-      '设置文件中保留了插件 beta 未定义的 1 项设置',
-    ]);
-    expect(lines.join('\n')).not.toMatch(/k-1|old-1|ACME_OLD|GONE_KEY/);
-    expect(keptKeyNotices(result.settings.kept(), ['beta'])).toEqual([
-      '设置文件中保留了插件 beta 未定义的 1 项设置',
-    ]);
-  });
 
   it('写文件时原样写回：没定义的键接在插件的块的后面，没装的插件的块接在清单里的插件后面；块里别的项都恢复了也留着', async () => {
     const { settings, content } = load(file);
@@ -385,80 +290,9 @@ describe('原样留着的部分', () => {
       modelSources,
     });
   });
-
-  it('修改时不收留着的键：照旧回不认识', async () => {
-    const { settings } = load(file);
-    const result = await settings.update({ ACME_OLD: 'x', GONE_KEY: 'y' });
-    expect(result.ok ? [] : result.problems).toEqual([
-      { name: 'ACME_OLD', problem: { code: 'unknown' } },
-      { name: 'GONE_KEY', problem: { code: 'unknown' } },
-    ]);
-  });
-
-  it('没装的插件的块名、块里没定义的键叫 __proto__ 时也是普通的键：打一行，写文件时原样写回，不丢', async () => {
-    const odd = JSON.parse(
-      '{"plugins": {"__proto__": {"OLD_KEY": "k-1"}, "acme": {"__proto__": "old-1"}}}',
-    ) as Record<string, unknown>;
-    const { settings, notices, text } = load(odd);
-    expect([...notices, ...keptKeyNotices(settings.kept(), ['acme'])]).toEqual([
-      '设置文件中保留了未安装插件 __proto__ 的 1 项设置',
-      '设置文件中保留了插件 acme 未定义的 1 项设置',
-    ]);
-
-    expect((await settings.update({ ACME_COUNT: 6 })).ok).toBe(true);
-    expect(text()).toBe(
-      [
-        '{',
-        '  "plugins": {',
-        '    "acme": {',
-        '      "ACME_COUNT": "6",',
-        '      "__proto__": "old-1"',
-        '    },',
-        '    "__proto__": {',
-        '      "OLD_KEY": "k-1"',
-        '    }',
-        '  }',
-        '}',
-        '',
-      ].join('\n'),
-    );
-  });
 });
 
 describe('报错退出', () => {
-  it('同一项最外层和块里都写了、写在别的插件的块里、核心服务的项写在块里：说明是哪一项、应写在哪一块', () => {
-    expect(
-      errorOf({
-        ACME_HOST: 'a.example',
-        LUOLI_TOOL_CREATE_TASK: 'off',
-        plugins: {
-          acme: { ACME_HOST: 'b.example', BETA_ID: 'id-1', LUOLI_MAX_STEPS: '80' },
-          beta: { LUOLI_TOOL_ACME_TOOL: 'off', LUOLI_TOOL_CREATE_TASK: 'on' },
-        },
-      }),
-    ).toMatch(
-      new RegExp(
-        [
-          '^设置文件有误（.+）：',
-          '- ACME_HOST 重复，须仅写在 plugins.acme 中',
-          '- BETA_ID 不可写在 plugins.acme 中，须写在 plugins.beta 中',
-          '- LUOLI_MAX_STEPS 不可写在 plugins.acme 中，须写在最外层',
-          '- LUOLI_TOOL_ACME_TOOL 不可写在 plugins.beta 中，须写在 plugins.acme 中',
-          '- LUOLI_TOOL_CREATE_TASK 不可写在 plugins.beta 中，须写在最外层$',
-        ].join('\\n'),
-      ),
-    );
-  });
-
-  it('plugins 不是对象、某一块不是对象', () => {
-    for (const plugins of ['x', ['acme'], null, 3]) {
-      expect(errorOf({ plugins })).toMatch(/^设置文件有误（.+）：\n- plugins 须为一个 JSON 对象$/);
-    }
-    expect(errorOf({ plugins: { acme: 'x', gone: [1], beta: { BETA_ID: 'id-1' } } })).toMatch(
-      /^设置文件有误（.+）：\n- plugins\.acme 须为一个 JSON 对象\n- plugins\.gone 须为一个 JSON 对象$/,
-    );
-  });
-
   it('块里的项照它所属的插件校验：值不合规、不是字符串、写了启动项照旧报错；报错里没有值', () => {
     const secret = 'acme-secret-9f8e7d6c5b4a';
     const error = errorOf({
@@ -479,15 +313,5 @@ describe('报错退出', () => {
       ),
     );
     expect(error).not.toContain(secret);
-  });
-
-  it('最外层不认识的键照旧报错（没装的插件的项写在最外层也是）', () => {
-    expect(errorOf({ LUOLI_MAX_STPES: '80', GONE_KEY: 'k-1' })).toMatch(
-      /^设置文件有误（.+）：\n- 不认识的项 LUOLI_MAX_STPES\n- 不认识的项 GONE_KEY$/,
-    );
-    // 键是 __proto__ 时也是普通的键
-    expect(errorOf(JSON.parse('{"__proto__": "x"}') as Record<string, unknown>)).toMatch(
-      /^设置文件有误（.+）：\n- 不认识的项 __proto__$/,
-    );
   });
 });

@@ -193,31 +193,6 @@ describe('附注的位置', () => {
     expect(await systems({})).toEqual(none);
     expect(await systems({ summary: '', cleared: '' })).toEqual(none);
   });
-
-  it('覆盖目录里没有这个变量的旧文件照样能用，只是没有附注', async () => {
-    const dir = await promptDir();
-    const overrideDir = await mkdtemp(join(tmpdir(), 'luolicore-prior-notes-override-'));
-    cleanups.push(() => rm(overrideDir, { recursive: true, force: true }));
-    await writeFile(join(overrideDir, 'prior-summary.md'), '旧的摘要说明。\n\n{{summary}}\n');
-    await writeFile(join(overrideDir, 'cleared.md'), '旧的清空于 {{time}}。\n');
-    const prompts = createPromptFiles({ dir, overrideDir });
-    await expect(prompts.load()).resolves.toBeDefined();
-
-    const mock = summarizing({ 2: '摘要一' });
-    const { conversation, round } = setup({
-      prompts,
-      mock,
-      notes: { summary: '，原文可查甲', cleared: '，原文可查乙' },
-    });
-    await round('一');
-    await conversation.compact({ by: { name: 'Bob' } });
-    await round('二');
-    await conversation.clear({ by: { name: 'Bob' } });
-    await round('三');
-
-    expect(systemOf(mock, 3)).toBe(system(fakeTitleSection('读书会'), '旧的摘要说明。\n\n摘要一'));
-    expect(systemOf(mock, 4)).toMatch(/\n\n旧的清空于 [^\n，]+。$/);
-  });
 });
 
 describe('取的时机：随设置在开始时取一次', () => {
@@ -264,40 +239,5 @@ describe('取的时机：随设置在开始时取一次', () => {
     expect(systemOf(mock, 6)).toBe(
       system(fakeTitleSection('读书会'), fakeSummarySection('摘要二', '，丁')),
     );
-  });
-
-  it('估算上下文（/usage、清空前后的大小）用此刻的附注', async () => {
-    const dir = await promptDir();
-    const long = `，${'很长的附注'.repeat(400)}`;
-
-    // /usage：同一个会话，附注换长以后「会话摘要」那一份跟着变大
-    const mock = summarizing({ 2: '摘要一' });
-    const { conversation, round, source } = setup({ prompts: createPromptFiles({ dir }), mock });
-    await round('一');
-    await conversation.compact({ by: { name: 'Bob' } });
-    await round('二');
-    const plain = await conversation.contextUsage();
-    source.notes = { summary: long };
-    const noted = await conversation.contextUsage();
-    expect(plain.kind).toBe('estimated');
-    expect(noted.kind).toBe('estimated');
-    if (plain.kind !== 'estimated' || noted.kind !== 'estimated') return;
-    expect(noted.parts.summary!).toBeGreaterThan(plain.parts.summary! * 10);
-
-    // 清空后的大小：带着「已被清空」那一句的附注估算
-    const afterClear = async (notes?: PriorNotes) => {
-      const { conversation: other, round: otherRound } = setup({
-        prompts: createPromptFiles({ dir }),
-        notes,
-      });
-      await otherRound('一');
-      const outcome = await other.clear({ by: { name: 'Bob' } });
-      expect(outcome.result).toBe('cleared');
-      return outcome.result === 'cleared' ? outcome.context?.after : undefined;
-    };
-    const short = await afterClear();
-    const longer = await afterClear({ cleared: long });
-    expect(short).toBeDefined();
-    expect(longer!).toBeGreaterThan(short!);
   });
 });

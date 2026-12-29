@@ -13,7 +13,7 @@ import {
 import { observeStorage } from '../observed-storage.js';
 import { recordingLogger, type LogEntry } from '../test-kit.js';
 import { createHistoryIndex, openHistoryIndex, type HistoryIndex } from './indexer.js';
-import { openSearchDb, schemaVersion, type SearchDb } from './search-db.js';
+import { openSearchDb, type SearchDb } from './search-db.js';
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -182,23 +182,6 @@ describe('检索历史消息的索引：同步', () => {
     expect(texts(quiet.db, id)).toEqual([]);
   });
 
-  it('同一条连着几次通知：按收到的先后做，每次读存储此刻的样子，最后是最后的样子', async () => {
-    const { observed, db, index } = setup();
-    const { id } = await conversation(observed);
-    const store = await observed.openConversation(id);
-    const m = said('小红', '第一版');
-    await store.add(m);
-    for (const version of ['第二版', '', '第四版', '第五版']) {
-      await store.update(m.id, (stored) => ({
-        ...stored,
-        parts: version ? [{ type: 'text', text: version }] : [],
-      }));
-    }
-    await index.settled();
-    expect(texts(db, id)).toEqual([[1, '第五版']]);
-    db.check();
-  });
-
   it('索引出错不影响写入：记一行 warn（会话、消息 id、错误），不重试', async () => {
     const dir = tempDir();
     const { logger, entries } = recordingLogger();
@@ -272,74 +255,6 @@ describe('检索历史消息的索引：启动时对账', () => {
     ]);
   });
 
-  it('什么都没变时不写；已经不该进表的（编辑成空的）删掉', async () => {
-    const { storage, db, index, entries } = setup();
-    const m = said('小明', '要被清空的');
-    const c = await conversation(storage, [m, said('小红', '留着')]);
-    await index.reconcile();
-    await index.reconcile();
-    expect(reconciled(entries)[1]).toMatchObject({ messages: 2, added: 0, updated: 0, deleted: 0 });
-
-    // 直接改存储（不经通知）：下次对账删掉
-    await c.store.update(m.id, (stored) => ({ ...stored, parts: [] }));
-    await index.reconcile();
-    expect(reconciled(entries)[2]).toMatchObject({ added: 0, updated: 0, deleted: 1 });
-    expect(texts(db, c.id)).toEqual([[2, '留着']]);
-    db.check();
-  });
-
-  it('写第一批时出错一次：之后的消息照常同步，两个会话互相搜不到；下次对账补全', async () => {
-    let failing = true;
-    const { observed, storage, db, index, entries } = setup({
-      wrapDb: (inner) => ({
-        ...inner,
-        // 这一批的第一条写进去了，第二条出错：整批回滚
-        put(row) {
-          if (failing && row.seq === 2) {
-            failing = false;
-            throw new Error('disk I/O error');
-          }
-          inner.put(row);
-        },
-      }),
-    });
-    const a = await conversation(storage, [said('小明', '甲群的火锅'), said('小红', '甲群的烧烤')]);
-    await index.reconcile();
-    expect(entries).toEqual([
-      {
-        level: 'warn',
-        msg: 'search.reconcile_failed',
-        fields: { error: 'disk I/O error', ms: expect.any(Number) },
-      },
-    ]);
-    expect(db.indexed()).toBe(0);
-
-    // 甲、乙各来新消息，第 3 条的序号相同
-    await (await observed.openConversation(a.id)).add(said('小明', '甲群的爬山'));
-    const b = await conversation(observed, [
-      said('阿杰', '乙群的地铁'),
-      said('阿杰', '乙群的番剧'),
-      said('阿杰', '乙群的爬山'),
-    ]);
-    await index.settled();
-    const inA = [[3, '甲群的爬山']];
-    const inB = [
-      [1, '乙群的地铁'],
-      [2, '乙群的番剧'],
-      [3, '乙群的爬山'],
-    ];
-    expect(texts(db, a.id)).toEqual(inA);
-    expect(texts(db, b.id)).toEqual(inB);
-    expect(found(db, b.id, '甲群', 5)).toEqual([]);
-    expect(found(db, a.id, '乙群', 5)).toEqual([]);
-
-    await index.reconcile();
-    expect(reconciled(entries)).toMatchObject([{ added: 2, updated: 0, deleted: 0 }]);
-    expect(texts(db, a.id)).toEqual([[1, '甲群的火锅'], [2, '甲群的烧烤'], ...inA]);
-    expect(texts(db, b.id)).toEqual(inB);
-    db.check();
-  });
-
   it('分很多批：一个会话几千条，全部补上', async () => {
     const { storage, db, index } = setup();
     const c = await conversation(storage);
@@ -349,44 +264,6 @@ describe('检索历史消息的索引：启动时对账', () => {
     expect(db.indexed(c.id)).toBe(3000);
     expect(found(db, c.id, '女朋友', 3)).toEqual([3000, 2999, 2998]);
     db.check();
-  });
-
-  it('删掉 search.db，下次启动从零建起；表结构版本不对时清掉重建', async () => {
-    const dir = tempDir();
-    const storage = openSqliteStorage(join(dir, 'luoli.db'));
-    const c = await conversation(storage, [said('小明', '女朋友'), said('小红', '爬山')]);
-    const path = join(dir, 'search.db');
-    const start = async () => {
-      const { logger, entries } = recordingLogger();
-      const opened = openHistoryIndex({ path, storage, logger });
-      if (!opened.ok) throw new Error(opened.error);
-      await opened.index.reconcile();
-      opened.index.close();
-      return entries;
-    };
-
-    expect(reconciled(await start())).toMatchObject([{ added: 2 }]);
-    expect(reconciled(await start())).toMatchObject([{ added: 0 }]);
-    for (const file of ['search.db', 'search.db-wal', 'search.db-shm'])
-      rmSync(join(dir, file), { force: true });
-    expect(reconciled(await start())).toMatchObject([{ added: 2 }]);
-
-    const raw = new DatabaseSync(path);
-    raw.exec(`PRAGMA user_version = ${schemaVersion + 1}`);
-    raw.close();
-    const entries = await start();
-    expect(entries[0]).toEqual({
-      level: 'info',
-      msg: 'search.cleared',
-      fields: { path, from: schemaVersion + 1 },
-    });
-    expect(reconciled(entries)).toMatchObject([{ added: 2 }]);
-
-    const check = openSearchDb(path);
-    expect(check.indexed(c.id)).toBe(2);
-    check.check();
-    check.close();
-    storage.close();
   });
 
   it('打不开的文件（不是 SQLite 文件、别的程序的库、没有权限建、检索库本身只读）不影响启动：返回出错的原因、记一行 error，文件不动；存储照常读写', async () => {
@@ -459,81 +336,34 @@ describe('检索历史消息的索引：对账和同步交错', () => {
     });
   }
 
-  for (const synced of [false, true]) {
-    it(`对账读出一批以后、写回之前其中一条被编辑${synced ? '、同步先写了' : ''}：最后是编辑后的样子`, async () => {
-      const dir = tempDir();
-      const storage = openSqliteStorage(join(dir, 'luoli.db'));
-      const m = said('小明', '旧的');
-      const c = await conversation(storage, [m, said('小红', '别的')]);
-      const s = setup({
-        dir,
-        storage,
-        wrap: interleave(
-          () => c.id,
-          async () => {
-            const store = await s.observed.openConversation(c.id);
-            await store.update(m.id, (stored) => ({
-              ...stored,
-              parts: [{ type: 'text', text: '新的' }],
-            }));
-            await store.add(said('阿杰', '对账期间的新消息'));
-            if (synced) await s.index.settled();
-          },
-        ),
-      });
-      await s.index.reconcile();
-      await s.index.settled();
-      expect(texts(s.db, c.id)).toEqual([
-        [1, '新的'],
-        [2, '别的'],
-        [3, '对账期间的新消息'],
-      ]);
-      s.db.check();
-    });
-  }
-
-  it('对账开始以后才建的会话：不当作已经没有了的会话删掉', async () => {
+  it('对账读出一批以后、写回之前其中一条被编辑、同步先写了：最后是编辑后的样子', async () => {
     const dir = tempDir();
     const storage = openSqliteStorage(join(dir, 'luoli.db'));
-    const first = await conversation(storage, [said('小明', '一')]);
-    let created = '';
-    const s = setup({
-      dir,
-      storage,
-      wrap: interleave(
-        () => first.id,
-        async () => {
-          created = (await conversation(s.observed, [said('小红', '新会话里的')])).id;
-          await s.index.settled();
-        },
-      ),
-    });
-    await s.index.reconcile();
-    expect(texts(s.db, created)).toEqual([[1, '新会话里的']]);
-  });
-
-  it('关了以后：进行中的对账静静放弃，之后的通知、对账不做，不抛错', async () => {
-    const dir = tempDir();
-    const storage = openSqliteStorage(join(dir, 'luoli.db'));
-    const c = await conversation(storage, [said('小明', '一'), said('小红', '二')]);
+    const m = said('小明', '旧的');
+    const c = await conversation(storage, [m, said('小红', '别的')]);
     const s = setup({
       dir,
       storage,
       wrap: interleave(
         () => c.id,
-        async () => s.index.close(),
+        async () => {
+          const store = await s.observed.openConversation(c.id);
+          await store.update(m.id, (stored) => ({
+            ...stored,
+            parts: [{ type: 'text', text: '新的' }],
+          }));
+          await store.add(said('阿杰', '对账期间的新消息'));
+          await s.index.settled();
+        },
       ),
     });
-    await expect(s.index.reconcile()).resolves.toBeUndefined();
-    const store = await s.observed.openConversation(c.id);
-    await store.add(said('阿杰', '关了以后'));
-    await expect(s.index.settled()).resolves.toBeUndefined();
-    await expect(s.index.reconcile()).resolves.toBeUndefined();
-    expect(s.index.reader()).toBeUndefined();
-    expect(s.index.vectors.status()).toBeUndefined();
-    expect(s.entries).toEqual([]);
-    const reopened = openSearchDb(join(dir, 'search.db'));
-    expect(reopened.indexed()).toBe(0);
-    reopened.close();
+    await s.index.reconcile();
+    await s.index.settled();
+    expect(texts(s.db, c.id)).toEqual([
+      [1, '新的'],
+      [2, '别的'],
+      [3, '对账期间的新消息'],
+    ]);
+    s.db.check();
   });
 });

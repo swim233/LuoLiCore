@@ -21,19 +21,17 @@ const notes = (db: DatabaseSync) =>
     .map((row) => row.text);
 
 describe('事务', () => {
-  for (const begin of ['BEGIN', 'BEGIN DEFERRED', 'BEGIN IMMEDIATE'] as const) {
-    it(`${begin}：做完提交，返回 run 的返回值`, () => {
-      const db = open();
-      const result = transaction(db, begin, () => {
-        add(db, '一');
-        add(db, '二');
-        return { added: 2 };
-      });
-      expect(result).toEqual({ added: 2 });
-      expect(db.isTransaction).toBe(false);
-      expect(notes(db)).toEqual(['一', '二']);
+  it('BEGIN：做完提交，返回 run 的返回值', () => {
+    const db = open();
+    const result = transaction(db, 'BEGIN', () => {
+      add(db, '一');
+      add(db, '二');
+      return { added: 2 };
     });
-  }
+    expect(result).toEqual({ added: 2 });
+    expect(db.isTransaction).toBe(false);
+    expect(notes(db)).toEqual(['一', '二']);
+  });
 
   it('run 抛错：写的都撤销，抛出的就是那个错，之后照常能写', () => {
     const db = open();

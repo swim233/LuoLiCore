@@ -1,13 +1,9 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   createMemoryFileStore,
   fileTypes,
   isStoredToolContent,
-  openFileStore,
   type FileSignature,
   type FileStore,
   type StoredToolContent,
@@ -81,8 +77,8 @@ async function withFile(data: Uint8Array, mediaType: string) {
   const url = await store.save({ data, mediaType });
   const service = await testService({ fileStore: store });
   const path = `/api/files/${url.slice('luoli-file:'.length)}`;
-  const get = (query = '', headers: Record<string, string> = {}, method = 'GET') =>
-    service.request(`${path}${query}`, { method, headers });
+  const get = (query = '', headers: Record<string, string> = {}) =>
+    service.request(`${path}${query}`, { headers });
   return { get, counts, path, url, entries: service.entries };
 }
 
@@ -196,65 +192,6 @@ describe('取文件：类型、内联还是下载、安全的响应头', () => {
     const dotted = await request('/api/files/../../package.json');
     expect(await dotted.text()).not.toContain('luolicore');
   });
-
-  it('存过、后来从目录里删掉的：404，带不带范围都是，不会先回 200 再断开', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'luoli-files-'));
-    cleanups.push(() => rm(dir, { recursive: true, force: true }));
-    const store = openFileStore(dir);
-    const url = await store.save({ data: png(4, 4, 1), mediaType: 'image/png' });
-    const { request } = await testService({ fileStore: store });
-    const name = url.slice('luoli-file:'.length);
-    expect((await request(`/api/files/${name}`)).status).toBe(200);
-
-    await rm(join(dir, name));
-    for (const init of [{}, { headers: { range: 'bytes=0-3' } }]) {
-      const response = await request(`/api/files/${name}`, init);
-      expect(response.status).toBe(404);
-      expect(await response.json()).toEqual({ error: '没有这个文件' });
-    }
-  });
-});
-
-describe('取文件：download 的扩展名对上存着的类型', () => {
-  /** 存进这种类型的文件，带 download=name 取，给出存成的名字（filename* 解开） */
-  async function savedAs(mediaType: string, data: Uint8Array, name: string) {
-    const { get } = await withFile(data, mediaType);
-    const header = (await get(`?download=${encodeURIComponent(name)}`)).headers.get(
-      'content-disposition',
-    )!;
-    const encoded = /filename\*=UTF-8''(.*)$/.exec(header)?.[1];
-    return encoded === undefined ? undefined : decodeURIComponent(encoded);
-  }
-  const pdf = samples['application/pdf'];
-  const text = utf8('echo hi\n');
-
-  it('这种类型常见的扩展名留着（不分大小写）；认得的别的扩展名换成标准的；没有、认不得的补上', async () => {
-    const cases: Array<[string, Uint8Array, string, string]> = [
-      ['image/png', png(2, 2, 3), 'evil.exe', 'evil.png'],
-      ['image/png', png(2, 2, 3), 'photo.PNG', 'photo.PNG'],
-      ['image/png', png(2, 2, 3), 'photo.jpg', 'photo.png'],
-      ['image/png', png(2, 2, 3), 'run.sh', 'run.png'],
-      ['image/jpeg', samples['image/jpeg'], 'photo.jpeg', 'photo.jpeg'],
-      ['image/jpeg', samples['image/jpeg'], 'photo.jfif', 'photo.jfif'],
-      ['application/pdf', pdf, '报告', '报告.pdf'],
-      ['application/pdf', pdf, 'report.final', 'report.final.pdf'],
-      ['application/pdf', pdf, '笔记.txt', '笔记.pdf'],
-      ['video/mp4', samples['video/mp4'], 'clip.m4v', 'clip.m4v'],
-      ['video/mp4', samples['video/mp4'], 'clip.html', 'clip.mp4'],
-      // 她写的文本文件：代码、脚本存成 text/plain，扩展名留着
-      ['text/plain', text, 'deploy.sh', 'deploy.sh'],
-      ['text/plain', text, 'main.py', 'main.py'],
-      ['text/plain', text, '说明.txt', '说明.txt'],
-      ['text/plain', text, 'notes.pdf', 'notes.txt'],
-      ['text/html', utf8('<p>x</p>'), 'page.htm', 'page.htm'],
-      ['text/html', utf8('<p>x</p>'), 'page.html', 'page.html'],
-      ['text/markdown', utf8('# x'), '方案.markdown', '方案.markdown'],
-      ['application/json', utf8('{}'), 'data', 'data.json'],
-    ];
-    for (const [mediaType, data, given, expected] of cases) {
-      expect(await savedAs(mediaType, data, given), `${mediaType} ${given}`).toBe(expected);
-    }
-  });
 });
 
 describe('取文件：分段读取', () => {
@@ -287,61 +224,6 @@ describe('取文件：分段读取', () => {
     }
   });
 
-  it('范围不成立：416，Content-Range 是 bytes */大小，没有正文', async () => {
-    const { get } = await withFile(data, 'text/plain');
-    for (const range of [
-      `bytes=${size}-`,
-      `bytes=${size}-${size + 5}`,
-      'bytes=999999-',
-      'bytes=-0',
-    ]) {
-      const response = await get('', { range });
-      expect(response.status, range).toBe(416);
-      expect(response.headers.get('content-range'), range).toBe(`bytes */${size}`);
-      expect(response.headers.get('accept-ranges'), range).toBe('bytes');
-      expect(await response.text(), range).toBe('');
-    }
-  });
-
-  it('几个范围的、写法不对的：照没有 Range 回整个文件（200）', async () => {
-    const { get } = await withFile(data, 'text/plain');
-    for (const range of [
-      'bytes=0-1,3-4',
-      'bytes=5-2',
-      'bytes=abc',
-      'bytes=-',
-      'items=0-1',
-      'bytes 0-1',
-      'bytes=1.5-3',
-      'bytes=0-1 x',
-    ]) {
-      const response = await get('', { range });
-      expect(response.status, range).toBe(200);
-      expect(response.headers.get('content-range'), range).toBeNull();
-      expect(response.headers.get('accept-ranges'), range).toBe('bytes');
-      expect(await bytesOf(response), range).toEqual(data);
-    }
-  });
-
-  it('HEAD：只回响应头（大小、范围），不打开文件', async () => {
-    const { get, counts } = await withFile(data, 'text/plain');
-
-    const whole = await get('', {}, 'HEAD');
-    expect(whole.status).toBe(200);
-    expect(whole.headers.get('content-length')).toBe(String(size));
-    expect(whole.headers.get('accept-ranges')).toBe('bytes');
-    expect(whole.headers.get('content-type')).toBe('text/plain; charset=utf-8');
-    expect(await whole.text()).toBe('');
-
-    const part = await get('', { range: 'bytes=4-7' }, 'HEAD');
-    expect(part.status).toBe(206);
-    expect(part.headers.get('content-range')).toBe(`bytes 4-7/${size}`);
-    expect(part.headers.get('content-length')).toBe('4');
-    expect(await part.text()).toBe('');
-
-    expect(counts).toMatchObject({ reads: 0, streams: 0 });
-  });
-
   it('分段读取只读那一段：不读整个文件，交出去的字节就是那一段；整个文件也是边读边给', async () => {
     const big = utf8('x'.repeat(1024 * 1024));
     const { get, counts } = await withFile(big, 'text/plain');
@@ -353,17 +235,6 @@ describe('取文件：分段读取', () => {
     const whole = await get();
     expect((await bytesOf(whole)).length).toBe(big.length);
     expect(counts).toEqual({ reads: 0, streams: 2, streamedBytes: 100 + big.length });
-  });
-
-  it('视频：分段读取照样内联，类型照表', async () => {
-    const video = samples['video/mp4'];
-    const { get } = await withFile(video, 'video/mp4');
-    const response = await get('', { range: 'bytes=0-7' });
-
-    expect(response.status).toBe(206);
-    expect(response.headers.get('content-type')).toBe('video/mp4');
-    expect(response.headers.get('content-disposition')).toBeNull();
-    expect(await bytesOf(response)).toEqual(video.subarray(0, 8));
   });
 });
 

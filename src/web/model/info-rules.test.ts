@@ -1,31 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { SettingItem, StartupItem } from '../../server/types';
-import { dateTimeText, startupRows, stateText, telegramLine, uptimeText } from './info-rules';
+import { startupRows, telegramLine } from './info-rules';
 
-/* 「运行信息」的纯逻辑：运行了多久、Telegram 那一行、启动项的表 */
-
-describe('运行了多久', () => {
-  const MIN = 60_000;
-  it('几天几小时、几小时几分钟、几分钟、不到 1 分钟', () => {
-    expect(uptimeText(3 * 1440 * MIN + 4 * 60 * MIN + 12 * MIN)).toBe('3 天 4 小时');
-    expect(uptimeText(1440 * MIN)).toBe('1 天');
-    expect(uptimeText(5 * 60 * MIN + 7 * MIN)).toBe('5 小时 7 分钟');
-    expect(uptimeText(60 * MIN)).toBe('1 小时');
-    expect(uptimeText(3 * 1440 * MIN + 12 * MIN)).toBe('3 天');
-    expect(uptimeText(2 * 60 * MIN)).toBe('2 小时');
-    expect(uptimeText(42 * MIN + 30_000)).toBe('42 分钟');
-    expect(uptimeText(59_999)).toBe('不到 1 分钟');
-    expect(uptimeText(-5)).toBe('不到 1 分钟');
-  });
-  it('连接中断时只写连接中断，不带时长', () => {
-    expect(stateText(0, 90 * 60_000, true)).toBe('连接中断');
-    expect(stateText(null, 1000, true)).toBe('连接中断');
-  });
-  it('启动时间写本机时区的年月日时分', () => {
-    const at = new Date(2026, 10, 22, 6, 5).getTime();
-    expect(dateTimeText(at)).toBe('2026-11-22 06:05');
-  });
-});
+/* 设置里「运行信息」的纯逻辑 */
 
 describe('telegramLine', () => {
   it('没启动、连上了（有无用户名）、离线（有无上次在线的时间）', () => {

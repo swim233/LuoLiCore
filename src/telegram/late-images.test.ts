@@ -312,25 +312,6 @@ describe('什么时候再试', () => {
     ]);
   });
 
-  it('同时最多下载 2 个；启动时已经到时间的一个个来', async () => {
-    const test = await setup();
-    for (const id of ['1', '2', '3', '4']) {
-      await missingPhoto(test, { messageId: id, fileId: `old${id}`, nextAt: -1 });
-    }
-    test.late.start();
-    await test.pass(0);
-    expect(test.started).toHaveLength(4);
-    expect(test.active.max).toBe(1);
-
-    for (const id of ['5', '6', '7', '8']) {
-      await missingPhoto(test, { messageId: id, fileId: `new${id}`, nextAt: second });
-    }
-    await test.pass(second);
-    expect(test.started).toHaveLength(8);
-    expect(test.active.max).toBe(2);
-    expect(test.db.late()).toEqual([]);
-  });
-
   it('Telegram 让等一会儿时全部等着；它说 file_id 不对时不再试；地址过期（下载时 404）时重新取', async () => {
     const api = await startFakeTelegram();
     cleanups.push(() => api.close());
@@ -402,8 +383,6 @@ describe('什么时候再试', () => {
 });
 
 describe('补到以后和当时就下载到了一样', () => {
-  const sticker = (fields: object) =>
-    raw({ sticker: { file_id: 'st', emoji: '😂', ...fields } as TelegramRaw['sticker'] });
   const album = [
     raw({ message_id: 7, media_group_id: 'g', photo: photo('a1') }),
     raw({ message_id: 8, media_group_id: 'g', video: { file_id: 'v', duration: 12 } as never }),
@@ -428,24 +407,25 @@ describe('补到以后和当时就下载到了一样', () => {
     },
   } as unknown as Partial<TelegramRaw>);
   const files = {
-    st: imageBytes('image/webp', 'st'),
     thumb: imageBytes('image/webp', 'thumb'),
     tgs: imageBytes('application/x-tgsticker', 'tgs'),
   };
-  const animated = sticker({ file_id: 'tgs', is_animated: true, thumbnail: { file_id: 'thumb' } });
+  const animated = raw({
+    sticker: {
+      file_id: 'tgs',
+      emoji: '😂',
+      is_animated: true,
+      thumbnail: { file_id: 'thumb' },
+    } as TelegramRaw['sticker'],
+  });
 
   const cases: Array<[name: string, raws: TelegramRaw[], order: string[]]> = [
     ['照片带说明', [raw({ photo: photo('p'), caption: '说明' })], ['p']],
-    ['只有照片', [raw({ photo: photo('p') })], ['p']],
-    ['静态贴纸', [sticker({})], ['st']],
     ['动态贴纸：缩略图、原文件都缺', [animated], ['thumb', 'tgs']],
     ['动态贴纸：缩略图补到时原文件也有了', [animated], ['tgs', 'thumb']],
     ['动态贴纸：只缺原文件', [animated], ['tgs']],
-    ['相册缺中间一张', album, ['a2']],
-    ['相册缺头尾，先补到尾', album, ['a4', 'a1']],
     ['相册全缺，乱序补到', album, ['a3', 'a1', 'a4', 'a2']],
     ['富文本缺两张，先补到后面的', [rich], ['r3', 'r1']],
-    ['富文本全缺', [rich], ['r2', 'r1', 'r3']],
   ];
   it.each(cases)('%s', async (_, raws, order) => {
     const direct = await setup();

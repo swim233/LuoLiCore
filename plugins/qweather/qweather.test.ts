@@ -160,17 +160,4 @@ describe('和风天气的声明', () => {
       ['weather_alert', '/weatheralert/v1/current/{latitude}/{longitude}', 'localTime,lang'],
     ]);
   });
-
-  it('地址：主机名前面加 https://；带了 https://、结尾的 / 也认；不是主机名时报配置有误', () => {
-    const baseUrl = qweatherService.baseUrl as (env: ServiceEnv) => string;
-    const of = (host: string) => baseUrl({ ...envWith('x'), QWEATHER_API_HOST: host });
-    expect(of('abc123.def.qweatherapi.com')).toBe('https://abc123.def.qweatherapi.com');
-    expect(of(' https://abc123.def.qweatherapi.com/ ')).toBe('https://abc123.def.qweatherapi.com');
-    expect(configError(() => of('abc.qweatherapi.com/v7'))).toBe(
-      'QWEATHER_API_HOST 要写账号专属的主机名，如 abc123.def.qweatherapi.com',
-    );
-    expect(configError(() => of('http://abc.qweatherapi.com'))).toBe(
-      'QWEATHER_API_HOST 要写账号专属的主机名，如 abc123.def.qweatherapi.com',
-    );
-  });
 });

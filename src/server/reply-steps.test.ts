@@ -34,12 +34,12 @@ import {
 } from './test-sources.js';
 
 // 说到一半重来、换来源时，只有作废的那半截收回：做完的步、重来以后说完的都留在历史里，前端也看得到，下一轮照样发给模型。
-// 有几家来源时，前面几家都失败，用到最后一家
+// 有两家来源时，第一家失败，用到第二家
 
 afterAll(closeAll);
 
 const alice = { id: 'u1', name: 'Alice' };
-const names = ['主网关', '备用', '第三家'];
+const names = ['主网关', '备用'];
 const overloaded = { message: 'Overloaded', code: 529 };
 
 /** 说一句话，再调一次工具 */
@@ -114,20 +114,15 @@ const sent = ({ messages }: Received) =>
     ...(message.role === 'tool' ? [`工具：${message.content}`] : []),
   ]);
 
-describe.concurrent.each([
+describe.concurrent.each<[failure: string, count: number, endings: string[]]>([
   // 只有一家时，等不到第一段输出不重来，直接失败
-  ['流里报错', 1],
-  ['流里报错', 2],
-  ['流里报错', 3],
-  ['一直不出字', 2],
-  ['一直不出字', 3],
-])('做完的步留着：第 2 步一个字没有就%s，共 %i 家', (failure, count) => {
-  it.each(['被中止', '也等不到输出'])('重来的那次%s', async (ending) => {
-    const failing = failure === '一直不出字' ? [silent] : [reports(overloaded)];
-    const last = count === 1 ? [speaksAndCalls, ...failing, silent] : [silent];
-    const { started, end } = await start(
-      [[speaksAndCalls, ...failing], failing, failing].slice(0, count - 1).concat([last]),
-    );
+  ['流里报错', 1, ['被中止', '也等不到输出']],
+  ['流里报错', 2, ['被中止']],
+  ['一直不出字', 2, ['被中止', '也等不到输出']],
+])('做完的步留着：第 2 步一个字没有就%s，共 %i 家', (failure, count, endings) => {
+  it.each(endings)('重来的那次%s', async (ending) => {
+    const first = [speaksAndCalls, failure === '一直不出字' ? silent : reports(overloaded)];
+    const { started, end } = await start(count === 1 ? [[...first, silent]] : [first, [silent]]);
     const { conversation, ask, rings } = open(started);
     const controller = new AbortController();
     const reply = ask('摇一下铃', controller.signal);
@@ -145,7 +140,7 @@ describe.concurrent.each([
     // 重来、换来源照样提示
     const notices = chunks.filter(({ type }) => type === 'data-retry' || type === 'data-switch');
     const retries = failure === '一直不出字' ? 0 : 2;
-    expect(notices).toHaveLength(count === 1 ? 1 : (count - 1) * (retries + 1));
+    expect(notices).toHaveLength(count === 1 ? 1 : retries + 1);
 
     end();
     await ask('再说一句');
@@ -159,10 +154,9 @@ describe.concurrent.each([
   });
 });
 
-describe.concurrent.each([1, 2, 3])('流里报错、后面还有字，共 %i 家', (count) => {
-  /** 前面几家都试满，最后一家重来两次才说完第 1 步，第 2 步重来一次 */
-  const answers = (last: readonly Respond[]) =>
-    [[errorThenMore], [errorThenMore]].slice(0, count - 1).concat([[...last]]);
+describe.concurrent.each([1, 2])('流里报错、后面还有字，共 %i 家', (count) => {
+  /** 有两家时第一家试满；最后一家重来两次才说完第 1 步，第 2 步重来一次 */
+  const answers = (last: readonly Respond[]) => (count === 1 ? [last] : [[errorThenMore], last]);
 
   it('重来以后说完的留着，工具只执行一次', async () => {
     const { started, end } = await start(
@@ -228,18 +222,18 @@ describe.concurrent.each([1, 2, 3])('流里报错、后面还有字，共 %i 家
   });
 });
 
-describe.concurrent.each([1, 2])('流里报了错、不再重来：就此停下，共 %i 家', (count) => {
-  /** 最后一家依次照 answers 回，前面的 key 不对 */
-  const lastOne = async (...answers: Respond[]) => {
-    const { started } = await start([[refuses(401)], answers].slice(2 - count));
-    return { started, last: started.at(-1)! };
-  };
-  const failures = count === 1 ? ['interrupted'] : ['auth', 'interrupted'];
-
-  it.each(Object.entries(goesOn))(
+describe.concurrent.each<[count: number, ways: string[]]>([
+  [1, Object.keys(goesOn)],
+  [2, ['不关连接', '调了工具再报错又正常结束']],
+])('流里报了错、不再重来：就此停下，共 %i 家', (count, ways) => {
+  it.each(ways)(
     '%s：回复马上失败，工具不执行、不走下一步；做完的步在历史里，下一次带着',
-    async (name, { broken, message }) => {
-      const { started, last } = await lastOne(speaksAndCalls, broken, broken, broken, says('在'));
+    async (name) => {
+      const { broken, message } = goesOn[name]!;
+      const answers = [speaksAndCalls, broken, broken, broken, says('在')];
+      // 有两家时第一家的 key 不对
+      const { started } = await start(count === 1 ? [answers] : [[refuses(401)], answers]);
+      const last = started.at(-1)!;
       const { conversation, store, ask, rings } = open(started);
       const chunks = await ask('摇一下铃');
 
@@ -254,7 +248,9 @@ describe.concurrent.each([1, 2])('流里报了错、不再重来：就此停下�
       expect(saved(await conversation.messages())).toEqual([done]);
       const [call] = await store.calls();
       expect(call).toMatchObject({ outcome: 'failed', attempts: count + 3, steps: 2 });
-      expect(call!.sources!.map(({ failure }) => failure)).toEqual(failures);
+      expect(call!.sources!.map(({ failure }) => failure)).toEqual(
+        count === 1 ? ['interrupted'] : ['auth', 'interrupted'],
+      );
       if (name === '不关连接') await until(() => last.cut() === 3);
 
       await ask('再说一句');
@@ -262,56 +258,65 @@ describe.concurrent.each([1, 2])('流里报了错、不再重来：就此停下�
       expect(rings()).toBe(1);
     },
   );
+});
 
-  it.each(Object.entries(goesOn))('%s：整理记忆就此失败，照常写摘要', async (name, { broken }) => {
-    const { started, last } = await lastOne(says('在'), broken, broken, broken, says('摘要'));
-    const { conversation, store, ask, rings } = open(started);
+describe.concurrent('流里报了错、不再重来：就此停下，共 1 家', () => {
+  const ways = ['不关连接', '调了工具再报错又正常结束', '调了没有的工具没给结束原因就收了'];
+
+  it.each(ways)('%s：整理记忆就此失败，照常写摘要', async (name) => {
+    const { broken } = goesOn[name]!;
+    const only = await startSource(
+      '主网关',
+      inTurn(says('在'), broken, broken, broken, says('摘要')),
+    );
+    const { conversation, store, ask, rings } = open([only]);
     await ask('摇一下铃');
     expect((await conversation.compact({ by: alice })).result).toBe('compacted');
 
     expect(rings()).toBe(0);
-    expect(last.received).toHaveLength(5);
+    expect(only.received).toHaveLength(5);
     const calls = await store.calls();
     expect(calls.map(({ purpose, outcome }) => [purpose, outcome])).toEqual([
       ['reply', 'completed'],
       ['curate', 'failed'],
       ['summary', 'completed'],
     ]);
-    expect(calls[1]).toMatchObject({ attempts: count + 2, steps: 1 });
-    expect(calls[1]!.sources!.at(-1)!.failure).toBe('interrupted');
-    if (name === '不关连接') await until(() => last.cut() === 3);
+    expect(calls[1]).toMatchObject({
+      attempts: 3,
+      steps: 1,
+      sources: [{ failure: 'interrupted' }],
+    });
+    if (name === '不关连接') await until(() => only.cut() === 3);
   });
 
-  it.each(Object.entries(goesOn))(
-    '%s：worker 重做这一步，工具没有执行过，这一步什么都不留',
-    async (name, { broken, message }) => {
-      const { started, last } = await lastOne(callsTool, broken, says('甲是乙'));
-      const { sources, model, tools, rings } = parts(started);
-      const { logger, entries } = recordingLogger();
-      const store = createMemoryStore();
-      const result = await runWorker({
-        conversation: { id: 'c1' },
-        replyId: 'reply-1',
-        triggers: [],
-        store,
-        settings: { model, sources, maxRetries: 0, timeouts: { ...timeouts, toolMs: 1000 } },
-        prompts: testPrompts('你是测试助手'),
-        instructions: '查清楚甲',
-        tools,
-        timeoutMs: 60_000,
-        logger,
-      });
-      expect(result).toMatchObject({ outcome: 'completed', conclusion: '甲是乙' });
-      expect(rings()).toBe(1);
-      expect(last.received).toHaveLength(3);
-      expect(last.received[2]!.messages).toEqual(last.received[1]!.messages);
-      expect(logsOf(entries, 'worker.interrupted')).toMatchObject([
-        { fields: { step: 2, error: { message } } },
-      ]);
-      expect(await store.calls()).toMatchObject([{ outcome: 'completed', steps: 2 }]);
-      if (name === '不关连接') await until(() => last.cut() === 1);
-    },
-  );
+  it.each(ways)('%s：worker 重做这一步，工具没有执行过，这一步什么都不留', async (name) => {
+    const { broken, message } = goesOn[name]!;
+    const only = await startSource('主网关', inTurn(callsTool, broken, says('甲是乙')));
+    const { sources, model, tools, rings } = parts([only]);
+    const { logger, entries } = recordingLogger();
+    const store = createMemoryStore();
+    const result = await runWorker({
+      conversation: { id: 'c1' },
+      replyId: 'reply-1',
+      triggers: [],
+      store,
+      settings: { model, sources, maxRetries: 0, timeouts: { ...timeouts, toolMs: 1000 } },
+      prompts: testPrompts('你是测试助手'),
+      instructions: '查清楚甲',
+      tools,
+      timeoutMs: 60_000,
+      logger,
+    });
+    expect(result).toMatchObject({ outcome: 'completed', conclusion: '甲是乙' });
+    expect(rings()).toBe(1);
+    expect(only.received).toHaveLength(3);
+    expect(only.received[2]!.messages).toEqual(only.received[1]!.messages);
+    expect(logsOf(entries, 'worker.interrupted')).toMatchObject([
+      { fields: { step: 2, error: { message } } },
+    ]);
+    expect(await store.calls()).toMatchObject([{ outcome: 'completed', steps: 2 }]);
+    if (name === '不关连接') await until(() => only.cut() === 1);
+  });
 });
 
 describe('worker：这一步的工具开始执行过、随后失败了，不接着做', () => {

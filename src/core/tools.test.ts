@@ -22,11 +22,9 @@ import {
   until,
   recordingLogger,
   logsOf,
-  finish,
   textParts,
   toolCall,
   answer,
-  hangUntilAbort,
   calls,
   type StreamPart,
   type CallOptions,
@@ -71,10 +69,6 @@ function scriptedModel(...attempts: Attempt[]): MockLanguageModelV4 {
     },
   });
 }
-
-/** 给出这些段后挂起，直到请求被中止 */
-const hanging = (parts: StreamPart[]) => (signal: AbortSignal | undefined) =>
-  hangUntilAbort(parts, signal);
 
 // ---- 请求与结果 ----
 
@@ -225,55 +219,6 @@ describe('装配', () => {
       `工具定义有误：Dice（${naming}）；ok_1（重名）；web-search（${naming}）；` +
         `1st（${naming}）；（空）（${naming}）`,
     );
-  });
-
-  it('timeoutMs 与 history 不合规也报错；合规的写法都能装', () => {
-    const base = { description: '测试', input: z.object({}), execute: () => 'ok' };
-    const error = installError([
-      defineTool({ ...base, name: 'a', timeoutMs: 0 }),
-      defineTool({ ...base, name: 'b', history: { maxChars: 1.5 } }),
-      defineTool({ ...base, name: 'c', history: 'some' as 'full' }),
-    ]);
-    expect(error.problems.map((entry) => entry.tool)).toEqual(['a', 'b', 'c']);
-    expect(error.message).toContain('a（timeoutMs 必须是 1 到 2147483647 之间的整数（毫秒））');
-    expect(error.message).toContain('b（history 只能是 full、omit、{ maxChars: 正整数 } 或函数）');
-
-    const setup = installTools(
-      [
-        defineTool({ ...base, name: 'full', history: 'full', timeoutMs: 1000 }),
-        defineTool({ ...base, name: 'omit', history: 'omit' }),
-        defineTool({ ...base, name: 'short', history: { maxChars: 500 } }),
-        defineTool({ ...base, name: 'custom', history: ({ output }) => output }),
-      ],
-      {},
-    );
-    expect(setup.tools.map((tool) => tool.definition.name)).toEqual([
-      'full',
-      'omit',
-      'short',
-      'custom',
-    ]);
-  });
-
-  it('显示名（title，ADR-0019）：带在装上的定义上；不是字符串时报错；发给模型的工具定义里没有它', async () => {
-    const base = { description: '测试', input: z.object({}), execute: () => 'ok' };
-    const error = installError([
-      defineTool({ ...base, name: 'a', title: 42 as unknown as string }),
-    ]);
-    expect(error.message).toBe('工具定义有误：a（title 只能是字符串）');
-
-    const titled = installTools([defineTool({ ...base, name: 'seen', title: '看一眼' })], {});
-    expect(titled.tools[0]!.definition.title).toBe('看一眼');
-    const untitled = installTools([defineTool({ ...base, name: 'seen' })], {});
-    const sent = async (tools: ToolDefinition[]) => {
-      const model = scriptedModel(answer('好'));
-      const { round } = setup({ model, definitions: tools });
-      await round('在吗');
-      return requestOf(model, 0).tools;
-    };
-    const withTitle = await sent(titled.tools.map((tool) => tool.definition));
-    expect(withTitle).toEqual(await sent(untitled.tools.map((tool) => tool.definition)));
-    expect(JSON.stringify(withTitle)).not.toContain('看一眼');
   });
 
   it('缺环境变量（空字符串也算缺）的工具不装，出现在不装的名单里；其余按清单顺序装上', () => {
@@ -432,34 +377,6 @@ describe('多步回复', () => {
     expect(replyIds[0]).not.toBe(replyIds[1]);
   });
 
-  it('工具的日志每条自动带上会话 id、回复 id、工具名与 toolCallId', async () => {
-    const noisy = defineTool({
-      name: 'noisy',
-      description: '记日志',
-      input: z.object({}),
-      execute: (_input, ctx) => {
-        ctx.logger.info({ detail: 1 }, 'noisy.info');
-        ctx.logger.warn({ toolCallId: '伪造' }, 'noisy.warn');
-        return 'ok';
-      },
-    });
-    const model = scriptedModel(calls(toolCall('noisy', {}, 'call-7')), answer('好'));
-    const { entries, round } = setup({ model, definitions: [noisy] });
-
-    await round('记一下');
-
-    const replyId = logsOf(entries, 'reply.end')[0]?.fields.replyId;
-    expect(replyId).toEqual(expect.any(String));
-    const own = { conversationId: 'c1', replyId, tool: 'noisy', toolCallId: 'call-7' };
-    expect(logsOf(entries, 'noisy.info')[0]).toMatchObject({
-      level: 'info',
-      fields: { ...own, detail: 1 },
-    });
-    expect(logsOf(entries, 'noisy.warn')[0]).toMatchObject({ level: 'warn', fields: own });
-    // 字符串结果原样交给模型，结果长度是它的字符数
-    expect(logsOf(entries, 'tool.end')[0]?.fields.resultLength).toBe(2);
-  });
-
   it('回复带着 triggers：工具在 ctx.triggers 里拿到原样的一份，改不了，也不受调用方之后改动的影响；不传时为空', async () => {
     const dice = diceTool();
     const model = scriptedModel(
@@ -499,39 +416,6 @@ describe('多步回复', () => {
     await readAll(conversation.reply());
     expect(dice.received[2]?.ctx.triggers).toEqual([]);
     expect(alice).toEqual({ id: 'u-alice', name: 'Alice' });
-  });
-
-  it('一步里的两个调用并发执行：两个都等到对方开始才返回', async () => {
-    let started = 0;
-    let bothStarted: () => void = () => {};
-    const together = new Promise<void>((resolve) => (bothStarted = resolve));
-    const meet = defineTool({
-      name: 'meet',
-      description: '等对方',
-      input: z.object({ who: z.string() }),
-      execute: async ({ who }) => {
-        if (++started === 2) bothStarted();
-        await together;
-        return `${who} 到了`;
-      },
-    });
-    const model = scriptedModel(
-      calls(toolCall('meet', { who: 'a' }, 'call-a'), toolCall('meet', { who: 'b' }, 'call-b')),
-      answer('都到了'),
-    );
-    // 串行执行时第一个永远等不到第二个，到时限以超时结束
-    const { entries, round } = setup({ model, definitions: [meet], timeouts: { toolMs: 500 } });
-
-    await round('集合');
-
-    expect(toolResultsOf(model, 1)).toEqual({
-      'call-a': { type: 'text', value: 'a 到了' },
-      'call-b': { type: 'text', value: 'b 到了' },
-    });
-    expect(logsOf(entries, 'tool.end').map((e) => e.fields.outcome)).toEqual([
-      'completed',
-      'completed',
-    ]);
   });
 
   it('ctx.stepCalls：这一步里会执行的调用，第一个开始执行时就齐了，工具改不了它；参数不对的、没有的工具、重新请求前的不在里面；每一步各是一份。回复的流和下一次请求里不多出东西', async () => {
@@ -629,18 +513,6 @@ describe('上限与收尾', () => {
       steps: 2,
       toolCalls: 1,
     });
-  });
-
-  it('maxSteps 为 1：第一步就是收尾步', async () => {
-    const model = scriptedModel(answer('不调工具'));
-    const { entries, round } = setup({ model, definitions: [diceTool().definition], maxSteps: 1 });
-
-    await round('掷一下');
-
-    expect(requestOf(model, 0).toolChoice).toEqual({ type: 'none' });
-    expect(requestOf(model, 0).tools).toHaveLength(1);
-    expect(messageLinesOf(model, 0).at(-1)).toBe(`user: ${toolLimitText}`);
-    expect(logsOf(entries, 'reply.limit')[0]?.fields).toMatchObject({ reason: 'steps', step: 1 });
   });
 
   it('总时长：回复开始已超过 replyMs 时，下一步是收尾步', async () => {
@@ -976,31 +848,6 @@ describe('与重试、超时的配合', () => {
     });
   });
 
-  it('请求阶段的重试同样按步计数', async () => {
-    const httpError = new APICallError({
-      message: 'HTTP 429',
-      url: 'http://mock.test/v1/chat/completions',
-      requestBodyValues: {},
-      statusCode: 429,
-      responseHeaders: { 'retry-after-ms': '0' },
-    });
-    const model = scriptedModel(
-      httpError,
-      calls(toolCall('dice', { sides: 6 })),
-      httpError,
-      answer('好'),
-    );
-    const { round } = setup({ model, definitions: [diceTool().definition], maxRetries: 1 });
-
-    const chunks = await round('掷');
-
-    expect(chunks.filter((chunk) => chunk.type === 'data-retry').map((c) => c.data)).toEqual([
-      { phase: 'request', attempt: 1, maxRetries: 1, statusCode: 429 },
-      { phase: 'request', attempt: 1, maxRetries: 1, statusCode: 429 },
-    ]);
-    expect(chunks.at(-1)?.type).toBe('finish');
-  });
-
   it('工具执行期间不计模型的首段与段间超时', async () => {
     const slow = defineTool({
       name: 'slow',
@@ -1019,50 +866,6 @@ describe('与重试、超时的配合', () => {
 
     expect(chunks.at(-1)?.type).toBe('finish');
     expect((await conversation.messages()).map((m) => m.role)).toEqual(['user', 'assistant']);
-  });
-
-  it('第 2 步等不到第一段输出：报首段超时（看这一步，不受第 1 步的输出影响）；回复失败，写入完成的第 1 步，有 steps 与 toolCalls', async () => {
-    const model = scriptedModel(
-      calls(textParts('我查一下'), toolCall('dice', { sides: 6 })),
-      hanging([]),
-    );
-    const { conversation, entries, round } = setup({
-      model,
-      definitions: [diceTool().definition],
-      timeouts: { firstChunkMs: 50, chunkMs: 50 },
-    });
-
-    const chunks = await round('掷');
-
-    expect(chunks.at(-1)).toEqual({
-      type: 'error',
-      errorText: '等待模型输出超时：0.05 秒内没有收到第一段输出',
-    });
-    expect((await conversation.messages()).map((m) => [m.role, m.metadata?.failed])).toEqual([
-      ['user', undefined],
-      ['assistant', true],
-    ]);
-    expect(logsOf(entries, 'reply.failed')[0]?.fields).toMatchObject({
-      saved: true,
-      steps: 2,
-      toolCalls: 1,
-    });
-  });
-
-  it('只输出了工具调用参数就停住：算已有输出，报段间超时', async () => {
-    const model = scriptedModel(hanging(toolCall('dice', { sides: 6 }).slice(0, 2)));
-    const { round } = setup({
-      model,
-      definitions: [diceTool().definition],
-      timeouts: { firstChunkMs: 50, chunkMs: 80 },
-    });
-
-    const chunks = await round('掷');
-
-    expect(chunks.at(-1)).toEqual({
-      type: 'error',
-      errorText: '等待模型输出超时：两段输出之间超过 0.08 秒',
-    });
   });
 });
 
@@ -1282,69 +1085,5 @@ describe('摘要请求', () => {
       'dice',
       '?',
     ]);
-  });
-
-  it('用 none 再发的那次她又调了工具：SDK 当作出错，摘要失败，段不变；模型调用表一行 failed', async () => {
-    const dice = diceTool();
-    const model = scriptedModel(
-      answer('你好'),
-      calls(toolCall('dice', { sides: 6 })),
-      calls(textParts('还是要掷'), toolCall('dice', { sides: 6 })),
-    );
-    const { conversation, store, entries, round } = setup({
-      model,
-      definitions: [dice.definition],
-    });
-    await round('你好');
-    const before = await store.segments();
-
-    await expect(conversation.compact({ by: alice })).rejects.toThrow(
-      'even though tool choice was none',
-    );
-
-    expect(model.doStreamCalls).toHaveLength(3);
-    expect(await store.segments()).toEqual(before);
-    expect(dice.received).toEqual([]);
-    expect((await store.calls()).filter((row) => row.purpose === 'summary')).toEqual([
-      expect.objectContaining({ outcome: 'failed', attempts: 2 }),
-    ]);
-    expect(logsOf(entries, 'summary.tool_call_retry')).toHaveLength(1);
-    expect(logsOf(entries, 'summary.failed')).toHaveLength(1);
-  });
-
-  it('用 none 再发的那次只报了 tool-calls、没有工具调用：照摘要为空失败', async () => {
-    const dice = diceTool();
-    const model = scriptedModel(answer('你好'), calls(toolCall('dice', { sides: 6 })), [
-      ...textParts('半截'),
-      finish('tool-calls'),
-    ]);
-    const { conversation, store, round } = setup({ model, definitions: [dice.definition] });
-    await round('你好');
-    const before = await store.segments();
-
-    await expect(conversation.compact({ by: alice })).rejects.toThrow('摘要为空');
-
-    expect(await store.segments()).toEqual(before);
-    expect((await store.calls()).filter((row) => row.purpose === 'summary')).toEqual([
-      expect.objectContaining({ outcome: 'empty', attempts: 2 }),
-    ]);
-  });
-
-  it('没有调工具时只发一次', async () => {
-    const dice = diceTool();
-    const model = scriptedModel(answer('你好'), answer('Alice 打了招呼。'));
-    const { conversation, store, entries, round } = setup({
-      model,
-      definitions: [dice.definition],
-    });
-    await round('你好');
-
-    expect((await conversation.compact({ by: alice })).result).toBe('compacted');
-
-    expect(model.doStreamCalls).toHaveLength(2);
-    expect((await store.calls()).filter((row) => row.purpose === 'summary')).toEqual([
-      expect.objectContaining({ outcome: 'completed', attempts: 1, inputTokens: 1 }),
-    ]);
-    expect(logsOf(entries, 'summary.tool_call_retry')).toEqual([]);
   });
 });

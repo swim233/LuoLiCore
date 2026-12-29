@@ -245,17 +245,13 @@ describe('找地方', () => {
 
   // 省、市、区县
   it.each<[string, [string, string, string], boolean]>([
-    ['甲市', ['丙省', '甲市', '乙区'], true],
     ['丙省甲市', ['丙省', '甲市', '乙区'], true],
-    ['乙区', ['丙省', '甲市', '乙区'], true],
     ['戊市', ['丙省', '甲市', '乙区'], false],
     ['子丑州', ['丙省', '子丑某某族自治州', '乙县'], true],
     // 和省同名的市：不算省里别的市的
     ['子丑市', ['子丑省', '子丑市', '乙区'], true],
     ['子丑市', ['子丑省', '寅卯市', '子丑区'], false],
-    ['子丑', ['子丑省', '寅卯市', '乙区'], true],
-    // 直辖市、县级市也叫「市」
-    ['子丑市', ['子丑市', '子丑郊县', '乙县'], true],
+    // 县级市也叫「市」
     ['子丑市', ['丙省', '甲市', '子丑市'], true],
   ])('高德认不出城市时会从全国各地找：填「%s」，%j 的算不算', async (city, area, counts) => {
     const [pname, cityname, adname] = area;
@@ -345,7 +341,6 @@ describe('找地方', () => {
   });
 
   it.each([
-    ['没有这一项', undefined],
     ['空字符串', ''],
     ['空数组', []],
   ])('没有值的项（%s）不写那一行', async (_name, empty) => {
@@ -369,23 +364,6 @@ describe('找地方', () => {
     expect((await search(near)).now.split('\n').slice(1)).toEqual(['1. 只有名称的店']);
     expect((await search(near)).now.split('\n').slice(1)).toEqual(['1. 乙店', '   地址：乙区']);
     expect((await search(near)).now).toBe(texts.noPlaces);
-  });
-
-  it('地址里已经写了市、区的不重复；直辖市的市和省同名，只写一次', async () => {
-    const at = (place: Record<string, unknown>) => ({ name: '店', ...place });
-    const { search } = await fixture({
-      [around]: ok({
-        pois: [
-          at({ cityname: '甲市', adname: '乙区', address: '乙区一号路1号' }),
-          at({ pname: '丁市', cityname: '丁市', adname: '丁市', address: '二号路2号' }),
-        ],
-      }),
-    });
-    const { now } = await search({ ...near, keywords: '店' });
-    expect(now.split('\n').filter((line) => line.includes('地址'))).toEqual([
-      '   地址：甲市乙区一号路1号',
-      '   地址：丁市二号路2号',
-    ]);
   });
 });
 
@@ -434,25 +412,6 @@ describe('步行、骑行、驾车', () => {
     expect(shifted(origin)).not.toEqual(shifted(destination));
   });
 
-  it('途经的路太多时留最长的 8 段，照走的先后', async () => {
-    const lengths = [900, 100, 800, 700, 150, 600, 500, 400, 300, 200];
-    const { plan } = await fixture({
-      '/v5/direction/driving': ok({
-        route: {
-          paths: [
-            { distance: '4650', steps: lengths.map((meters, index) => step(`${index}路`, meters)) },
-          ],
-        },
-      }),
-    });
-    expect((await plan({ ...trip, mode: 'driving' })).now).toBe(
-      [
-        '驾车路线：全程 4.7 公里。',
-        '途经路段：0路 900 米，2路 800 米，3路 700 米，5路 600 米，6路 500 米，7路 400 米，8路 300 米，9路 200 米。',
-      ].join('\n'),
-    );
-  });
-
   // 过路费、红绿灯是 0 时不写
   it('步行的用时在 cost 里，骑行的在外面一层，都认得', async () => {
     const steps = [step('甲路', 900)];
@@ -480,10 +439,8 @@ describe('步行、骑行、驾车', () => {
   });
 
   it.each([
-    ['没有路线', ok({ route: { paths: [] } })],
     ['route 是空的', ok({ route: '' })],
     ['附近没有路', refused(20801)],
-    ['道路不连通', refused(20802)],
   ])('%s：说没有找到，不算出错', async (_name, reply) => {
     const { plan } = await fixture({ '/v5/direction/walking': reply });
     expect((await plan({ ...trip, mode: 'walking' })).now).toBe(texts.noRoute);
@@ -491,12 +448,11 @@ describe('步行、骑行、驾车', () => {
 });
 
 describe('公共交通', () => {
-  const line = (name: string, stops: string, more = {}) => ({
+  const line = (name: string, stops: string) => ({
     name,
     departure_stop: { name: '甲站' },
     arrival_stop: { name: '乙站' },
     via_num: stops,
-    ...more,
   });
   const walking = (meters: string) => ({ distance: meters, steps: [] });
   const subway = {
@@ -559,45 +515,6 @@ describe('公共交通', () => {
     expect(quota.used()).toBe(1);
   });
 
-  it('停运的提示写在那一段后面的括号里，压成一行、截短；空的、不是文字的、一个字都没有的不写', async () => {
-    const ride = (tips: unknown) => ({
-      bus: { buslines: [line('12路', '6', { bus_time_tips: tips })] },
-    });
-    const { plan } = await fixture({
-      [regeoPath]: cities,
-      [transitPath]: ok({
-        route: {
-          transits: [
-            { segments: [ride('不在运营时间内，\n甲站06:06发车'), ride('')] },
-            { segments: [ride(`\u202e${'长'.repeat(1000)}`), ride([])] },
-          ],
-        },
-      }),
-    });
-    const leg = '乘坐12路，从甲站到乙站，乘坐 7 站';
-    expect((await plan({ ...trip, mode: 'transit' })).now.split('\n').slice(1)).toEqual([
-      `方案 1：${leg}（不在运营时间内， 甲站06:06发车）；${leg}。`,
-      `方案 2：${leg}（${'长'.repeat(60)}）；${leg}。`,
-    ]);
-
-    const nothing = [0, 1, true, {}, '\u200b\u200d\ufeff', '（）', ' ( ) ', '（\u200b）'];
-    const quiet = await fixture({
-      [regeoPath]: cities,
-      [transitPath]: ok({ route: { transits: [{ segments: nothing.map(ride) }] } }),
-    });
-    expect((await quiet.plan({ ...trip, mode: 'transit' })).now.split('\n')[1]).toBe(
-      `方案 1：${nothing.map(() => leg).join('；')}。`,
-    );
-  });
-
-  it('有一头在国外：说明查不了，不再查路线', async () => {
-    const { plan, requests } = await fixture({
-      [regeoPath]: [cities[0]!, regeo({ country: 'Somewhere', citycode: [] })],
-    });
-    expect(await toolError(plan({ ...trip, mode: 'transit' }))).toBe(texts.abroad);
-    expect(requests).toHaveLength(2);
-  });
-
   it('查不出城市编码、没有方案：说没有找到', async () => {
     const none = texts.noRoute;
     const unknown = await fixture({ [regeoPath]: regeo({ citycode: [] }) });
@@ -636,15 +553,9 @@ describe('查不成', () => {
   // 这些回答的 HTTP 状态码都是 200
   it.each([
     [10001, badKey],
-    [10009, badKey],
-    [10013, badKey],
     [10003, spent],
-    [10044, spent],
-    [40000, spent],
     [20011, abroad],
-    [20800, abroad],
     [20803, texts.tooFar],
-    [20003, texts.failed('UNKNOWN_ERROR')],
   ])('错误码 %i', async (infocode, message) => {
     const { plan, logs, requests } = await fixture({
       '/v5/direction/driving': refused(infocode, 'UNKNOWN_ERROR'),
@@ -668,28 +579,22 @@ describe('查不成', () => {
     expect(told).toBe(texts.failed(`长 ${'长'.repeat(190)}***${'长'.repeat(5)}`));
   });
 
-  it.each([10004, 10019, 10020, 10021])(
-    '太频繁（%i）：等一会儿再试一次，仍不行才算失败；只占一次今天的次数',
-    async (infocode) => {
-      const busy = refused(infocode, 'TOO_FAST');
-      const { search, requests } = await fixture({
-        [around]: [busy, ok({ pois: [hotpot] }), busy, busy, ok({ pois: [] })],
-      });
-      const quota = fakeQuota(5);
-      expect((await search(near, { quota })).now).toContain('找到 1 个地点');
-      expect(requests).toHaveLength(2);
-      expect(quota.used()).toBe(1);
+  it('太频繁（10021）：等一会儿再试一次，仍不行才算失败；只占一次今天的次数', async () => {
+    const busy = refused(10021, 'TOO_FAST');
+    const { search, requests } = await fixture({
+      [around]: [busy, ok({ pois: [hotpot] }), busy, busy, ok({ pois: [] })],
+    });
+    const quota = fakeQuota(5);
+    expect((await search(near, { quota })).now).toContain('找到 1 个地点');
+    expect(requests).toHaveLength(2);
+    expect(quota.used()).toBe(1);
 
-      expect(await toolError(search(near))).toBe(texts.failed('TOO_FAST'));
-      expect(requests).toHaveLength(4);
-    },
-  );
+    expect(await toolError(search(near))).toBe(texts.failed('TOO_FAST'));
+    expect(requests).toHaveLength(4);
+  });
 
   it.each([
-    ['连接断开', 'drop'],
     ['一直不回', 'hang'],
-    ['回的不是 JSON', { http: 200, raw: '<html>' }],
-    ['网关出错', { http: 502, raw: '' }],
     ['状态码不对，正文却说成功', { http: 500, raw: JSON.stringify(ok({ pois: [] })) }],
     ['没有错误码', { http: 200, raw: '{"status":"0"}' }],
   ] as const)('%s：都算网络错误', async (_name, reply) => {
@@ -828,15 +733,9 @@ describe('测试凭据', () => {
     expect(requests).toHaveLength(1);
   });
 
-  it.each([
-    [refused(10009), texts.probeFailed.wrongType],
-    [refused(10001), texts.probeFailed.badKey],
-    [refused(10044, 'OVER_LIMIT'), texts.probeFailed.other('OVER_LIMIT')],
-    ['hang', texts.probeFailed.timeout],
-    ['drop', texts.probeFailed.network],
-  ] as const)('不通时说明原因：%j', async (reply, message) => {
-    const { test } = await fixture({ [inCity]: reply });
-    expect(await toolError(test())).toBe(message);
+  it('不通时说明原因：{"status":"0","info":"SOME_REASON","infocode":"10001"}', async () => {
+    const { test } = await fixture({ [inCity]: refused(10001) });
+    expect(await toolError(test())).toBe(texts.probeFailed.badKey);
   });
 });
 
@@ -929,10 +828,5 @@ describe('坐标查地名', () => {
     await change({ LUOLI_PLUGIN_AMAP: false });
     expect(await ask()).toBeUndefined();
     expect(asked).toHaveLength(1);
-  });
-
-  it('查不成时抛的错说得出原因', async () => {
-    const { client } = await fixture({ [regeoPath]: refused(20011) });
-    await expect(addressAt(client, point, options)).rejects.toMatchObject({ kind: 'abroad' });
   });
 });

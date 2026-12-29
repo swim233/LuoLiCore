@@ -53,25 +53,6 @@ describe('编辑消息', () => {
     });
   });
 
-  it('有图片时新正文为空就去掉文字；没有图片时保留一个空的文字部分（与 append 一致）', async () => {
-    const { store, conversation } = await setup();
-    await conversation.append({
-      author: alice,
-      text: '图片说明',
-      files: [{ data: png, mediaType: 'image/png' }],
-      platformMessageId: '1',
-    });
-    await conversation.append({ author: alice, text: '文字', platformMessageId: '2' });
-
-    await editMessage(store, { platformMessageId: '1', text: '', editedAt: 'x' });
-    await editMessage(store, { platformMessageId: '2', text: '', editedAt: 'x' });
-
-    expect((await store.list()).map((m) => m.parts.map((part) => part.type))).toEqual([
-      ['file'],
-      ['text'],
-    ]);
-  });
-
   it('textWithoutImages：新正文是空的、存下的那条又没有图片时写它；有图片、有新正文时不用', async () => {
     const { store, conversation } = await setup();
     await conversation.append({

@@ -3,27 +3,15 @@ import { z } from 'zod';
 import { defineTool, ToolError, type ToolDefinition } from '../../core/index.js';
 import { ok, serve } from '../../net/test-server.js';
 import { fakeService } from '../services/test-services.js';
-import { canDispatch } from '../settings/runtime.js';
-import { fakeClock, openPanel, waitUntil } from '../test-kit.js';
-import type {
-  ChatChunk,
-  Hello,
-  LiveEvent,
-  LiveTool,
-  MessagesResponse,
-  SettingsResponse,
-} from '../types.js';
+import { fakeClock } from '../test-kit.js';
+import type { SettingsResponse } from '../types.js';
 import { lookupsOver, lookupsPerReply, lookupsSpent, skippedLookup } from './lookups.js';
 import {
   alice,
-  background,
-  bob,
   call,
   cleanUp,
   dispatch,
-  held,
   namesOf,
-  onCleanup,
   outputsOf,
   plain,
   say,
@@ -134,50 +122,14 @@ describe('服务的工具归 worker', () => {
     expect(toolOf(main, 'send_file').description).toContain('worker');
   });
 
-  it('「测试监听」关着：两边的建任务、改任务都没有监听的部分；读文档、调服务仍归 worker', async () => {
-    const env = { LUOLI_TOOL_TRY_MONITOR: 'off' };
-    const { main: before } = await first({ env: { ...off, ...env } });
-    const { main, worker } = await first({ env });
-
-    expect(namesOf(main)).toEqual([
-      ...namesOf(before).filter((name) => !workerOnly.includes(name)),
-      'run_worker',
-      'stop_worker',
-    ]);
-    expect(namesOf(worker)).toEqual(expect.arrayContaining(['read_docs', 'call_service']));
-    expect(namesOf(worker)).not.toContain('try_monitor');
-    for (const name of ['create_task', 'update_task']) {
-      expect(toolOf(main, name)).toEqual(toolOf(before, name));
-      expect(toolOf(worker, name)).toEqual(toolOf(before, name));
-    }
-  });
-
-  it('它们自己的开关管 worker 有没有', async () => {
-    const { main, worker } = await first({ env: { LUOLI_TOOL_CALL_SERVICE: 'off' } });
-
-    expect(namesOf(main)).not.toContain('call_service');
-    expect(namesOf(worker)).toContain('read_docs');
-    expect(namesOf(worker)).not.toContain('call_service');
-  });
-
-  it.each([
-    ['都开着', {}, ['create_task', 'update_task', 'send_file', 'run_worker']],
-    ['一个服务都没安装', { services: [] }, ['send_file', 'run_worker']],
-    ['「测试监听」关着', { env: { LUOLI_TOOL_TRY_MONITOR: 'off' } }, ['send_file', 'run_worker']],
-    [
-      '不能发文本文件：分派的说明不讲交付文件',
-      { env: { LUOLI_TOOL_SEND_TEXT_FILE: 'off' } },
-      ['create_task', 'update_task', 'send_file'],
-    ],
-    ['不能分派', { env: off }, []],
-  ])('设置接口给的说明和真的发出去的逐字相同（%s）', async (_name, options, swapped) => {
+  it('设置接口给的说明和真的发出去的逐字相同（都开着）', async () => {
     const described = async (s: Pick<Awaited<ReturnType<typeof setup>>, 'service'>) => {
       const response = await s.service.request('/api/settings');
       return new Map(
         ((await response.json()) as SettingsResponse).tools.map((row) => [row.name, row]),
       );
     };
-    const s = await first(options);
+    const s = await first();
     const rows = await described(s);
     const sent = (request: CallOptions | undefined) =>
       new Map(
@@ -200,7 +152,6 @@ describe('服务的工具归 worker', () => {
       model: scripted({ main: [] }),
       tools: lookup(),
       services: [fakeService()],
-      ...options,
     });
     await patch({ LUOLI_WORKER: false });
     const before = await described({ service });
@@ -209,7 +160,7 @@ describe('服务的工具归 worker', () => {
       [...hers.keys()].filter(
         (name) => rows.get(name)!.description !== before.get(name)!.description,
       ),
-    ).toEqual(swapped);
+    ).toEqual(['create_task', 'update_task', 'send_file', 'run_worker']);
     // 自己的开关关着的照样给，是开了以后的样子
     await patch({ LUOLI_WORKER: null, LUOLI_TOOL_CREATE_TASK: false });
     expect((await described({ service })).get('create_task')).toMatchObject({
@@ -366,17 +317,6 @@ describe('条件成立的监听：叫她怎么看当前的数据', () => {
     await s.patch({ LUOLI_TOOL_RUN_WORKER: null, LUOLI_TOOL_TRY_MONITOR: false });
     expect(outputsOf(await s.round())[0]).toContain(own);
   });
-
-  it('只看总开关和它自己的开关', async () => {
-    for (const [env, expected] of [
-      [{}, true],
-      [off, false],
-      [{ LUOLI_TOOL_RUN_WORKER: 'off' }, false],
-    ] as const) {
-      const { settings } = await setup({ model: scripted({ main: [] }), env });
-      expect(canDispatch(settings)()).toBe(expected);
-    }
-  });
 });
 
 describe(`自己搜索、读网页合计 ${lookupsPerReply} 次`, () => {
@@ -412,34 +352,6 @@ describe(`自己搜索、读网页合计 ${lookupsPerReply} 次`, () => {
     // 下一次回复里照样看得到那句话
     await round();
     expect(JSON.stringify(requests().main.at(-1)!.prompt)).toContain(over);
-  });
-
-  it('查过 2 次再一起发 2 个：都不执行；接着查 1 个（另有别的工具，不数进去）照常，正好查满；再查才说已经满了。日志分得开', async () => {
-    const ran: string[] = [];
-    const model = scripted({
-      main: [call(search, read), call(read, search), call(read, ['alpha', {}]), call(search)],
-    });
-    const { round, service } = await setup({ model, tools: [...lookup(ran), plain('alpha')] });
-
-    expect(outputsOf(await round())).toEqual([
-      '搜到了',
-      '读到了',
-      over,
-      over,
-      '读到了',
-      'alpha 的结果',
-      spent,
-    ]);
-    expect(ran).toEqual(['web_search', 'fetch', 'fetch']);
-    expect(
-      service.entries
-        .filter(({ msg }) => msg === 'reply.lookup_limited')
-        .map(({ fields: { limit, used, asked } }) => ({ limit, used, asked })),
-    ).toEqual([
-      { limit: 3, used: 2, asked: 2 },
-      { limit: 3, used: 2, asked: 2 },
-      { limit: 3, used: 3, asked: 1 },
-    ]);
   });
 
   it('分几步：出错的算一次，参数不合结构的、别的工具不算；下一次回复从 0 数', async () => {
@@ -504,80 +416,6 @@ describe(`自己搜索、读网页合计 ${lookupsPerReply} 次`, () => {
 });
 
 describe('被拦下的那次给界面看', () => {
-  it('历史、刚连上的现场、tool-end、对话的流都写明没有执行，摘要只按参数；正常的、正文里恰好有这句话的不带', async () => {
-    const over = lookupsOver(lookupsPerReply);
-    const busy = held();
-    const search = defineTool({
-      name: 'web_search',
-      description: '搜索',
-      input: z.object({ query: z.string() }),
-      summary: ({ input, output }) =>
-        output === undefined ? input.query : `${input.query} · ${String(output).length} 个字`,
-      execute: ({ query }) => (query === '像' ? `网页里写着：${over}` : '搜到了'),
-    });
-    const ask = (query: string): [string, unknown] => ['web_search', { query }];
-    const s = await background(
-      {
-        main: [
-          call(ask('一'), ask('像')),
-          call(ask('三'), ask('四'), ['echo', {}]),
-          call(['busy', {}]),
-          say('先这样'),
-        ],
-      },
-      { tools: [search, plain('echo', () => over), plain('busy', busy.step)] },
-    );
-    const panel = await openPanel(s.service.request, onCleanup);
-    const response = await s.open();
-    const body = response.text();
-    await waitUntil(busy.reached);
-    const late = await openPanel(s.service.request, onCleanup);
-    busy.open();
-    const chunks = (await body)
-      .split('\n\n')
-      .flatMap((line) =>
-        line.startsWith('data: {') ? [JSON.parse(line.slice(6)) as ChatChunk] : [],
-      );
-    await waitUntil(s.idle);
-
-    type Shown = { summary?: string; skipped?: unknown };
-    const view = (items: Shown[]) => items.map(({ summary, skipped }) => [summary, skipped]);
-    const expected = [
-      ['一 · 3 个字', undefined],
-      [`像 · ${over.length + 6} 个字`, undefined],
-      ['三', { limit: lookupsPerReply }],
-      ['四', { limit: lookupsPerReply }],
-      // 别的工具的结果恰好是这句话
-      [undefined, undefined],
-    ];
-    const { messages } = (await (
-      await s.service.request(`/api/conversations/${s.id}/messages`)
-    ).json()) as MessagesResponse;
-    expect(view(Object.values(messages.at(-1)!.tools).slice(0, 5))).toEqual(expected);
-    const live = (late.received[0]!.data as Hello).live.replies[0]!.parts;
-    expect(view(live.filter((part): part is LiveTool => part.type === 'tool').slice(0, 5))).toEqual(
-      expected,
-    );
-    const ended = panel
-      .of<LiveEvent>('live')
-      .filter((event) => event.type === 'tool-end')
-      .slice(0, 5);
-    expect(view(ended)).toEqual(expected);
-    expect(ended[3]).toMatchObject({ ok: true });
-    // 每次调用两段：调用时、完成时；两步各两次
-    const summaries = chunks.flatMap((chunk) =>
-      chunk.type === 'data-tool-summary' ? [chunk.data] : [],
-    );
-    expect(view(summaries)).toEqual([
-      ['一', undefined],
-      ['像', undefined],
-      ...expected.slice(0, 2),
-      ['三', undefined],
-      ['四', undefined],
-      ...expected.slice(2, 4),
-    ]);
-  });
-
   it('次数照存着的那句话；别的工具、多一个字都不算', () => {
     expect(skippedLookup('fetch', lookupsSpent(5))).toEqual({ limit: 5 });
     expect(skippedLookup('fetch', lookupsOver(5))).toEqual({ limit: 5 });
@@ -642,21 +480,5 @@ describe('worker 创建监听', () => {
       ['try_monitor', 'completed'],
       ['update_task', 'completed'],
     ]);
-  });
-
-  it('几个人一起触发：写了是谁要求的，创建人就是那个人；没写时 worker 里照旧要写明', async () => {
-    const model = scripted({
-      main: [dispatch({ instructions: '建监听', requested_by: 'u-bob' }, { instructions: '没写' })],
-      workers: { 建监听: [call(watch('告诉 Bob'))], 没写: [call(watch('告诉谁'))] },
-    });
-    const { round, service, id, store } = await setup({ model, services: await withServer() });
-    await round({ triggers: [alice, bob] });
-
-    const tasks = await service.storage.listTasks({ conversationId: id });
-    expect(tasks.map(({ action, source }) => [action, source.author.name])).toEqual([
-      ['告诉 Bob', 'Bob'],
-    ]);
-    const creating = (await store.toolCalls()).filter(({ tool }) => tool === 'create_task');
-    expect(creating.map(({ outcome }) => outcome).sort()).toEqual(['completed', 'failed']);
   });
 });

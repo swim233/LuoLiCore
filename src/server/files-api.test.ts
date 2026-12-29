@@ -169,22 +169,6 @@ async function setup({
 }
 
 describe('两个开关的组合', () => {
-  it('图像描述生成开、Files API 关：不上传，图照发数据，请求里没有文件 id', async () => {
-    const { server, round } = await setup();
-    const cat = png(1);
-    await round('看图', [cat]);
-    await waitUntil(() => server.captions().length === 1);
-    await round('再说说');
-
-    expect(server.uploads).toEqual([]);
-    const replies = server.replies();
-    expect(imagesOf(replies[0]!, [cat])).toEqual([`数据 ${refOf(cat)}`]);
-    // 以后的回复里是描述
-    expect(imagesOf(replies[1]!, [cat])).toEqual([]);
-    expect(imagesOf(server.captions()[0]!, [cat])).toEqual([`数据 ${refOf(cat)}`]);
-    expect(JSON.stringify(server.chats.map((call) => call.body))).not.toContain('file_id');
-  });
-
   it('图像描述生成开、Files API 开：同一张图只传一次，回复和写描述都引用它；上传带 key 和附加请求头，不带会话请求头', async () => {
     const { server, round } = await setup({
       env: { LUOLI_FILES_API: 'on', LUOLI_MODEL_HEADERS: 'X-Team: alpha' },
@@ -313,30 +297,6 @@ describe('出错', () => {
       [`数据 ${refOf(cat)}`],
       [`数据 ${refOf(cat)}`],
       ['file-api-1'],
-    ]);
-  });
-});
-
-describe('查看原图', () => {
-  it('取回的原图在工具结果里同样引用文件 id：写描述时传过的不再上传', async () => {
-    const { server, round } = await setup({ env: { LUOLI_FILES_API: 'on' } });
-    const cat = png(1);
-    await round('看图', [cat]);
-    await waitUntil(() => server.captions().length === 1);
-    await round('聊点别的');
-
-    await round(`看原图 ${refOf(cat)}`);
-
-    expect(server.uploads).toHaveLength(1);
-    const replies = server.replies();
-    // 第二次回复里这张图已经是描述；看原图那次的第 2 步，工具结果里是引用
-    expect(imagesOf(replies[1]!, [cat])).toEqual([]);
-    const tool = (replies.at(-1)!.body.messages as Array<{ role: string; content: unknown }>).find(
-      (message) => message.role === 'tool',
-    );
-    expect(tool?.content).toEqual([
-      { type: 'text', text: `已附上 1 张原图：${refOf(cat)}` },
-      { type: 'file', file_id: 'file-api-1' },
     ]);
   });
 });

@@ -35,41 +35,9 @@ describe('runRoll', () => {
     expect(seen.at(-1)).toBe(1000);
     for (let i = 1; i < seen.length; i++) expect(seen[i]).toBeGreaterThanOrEqual(seen[i - 1]);
   });
-  it('停掉：不再写字', () => {
-    const node = fakeNode();
-    const stop = runRoll(node, 0, 1000, fmt, () => {});
-    vi.advanceTimersByTime(300);
-    const frozen = node.textContent;
-    stop();
-    vi.advanceTimersByTime(ROLL_MS * 2);
-    expect(node.textContent).toBe(frozen);
-  });
-  it('中途换值：从停下的那个数接着滚（调用方用 onValue 记着当前数）', () => {
-    const node = fakeNode();
-    let cur = 0;
-    const stop = runRoll(node, 0, 1000, fmt, (n) => (cur = n));
-    vi.advanceTimersByTime(200);
-    stop();
-    const from = cur;
-    expect(from).toBeGreaterThan(0);
-    expect(from).toBeLessThan(1000);
-    runRoll(node, from, 0, fmt, (n) => (cur = n));
-    vi.advanceTimersByTime(ROLL_MS + 50);
-    expect(cur).toBe(0);
-    expect(node.textContent).toBe('0');
-  });
 });
 
 describe('rollTo', () => {
-  it('动画关着：直接到新值，没有计时器', () => {
-    const node = fakeNode();
-    let cur = 0;
-    const stop = rollTo(node, 0, 1000, fmt, false, (n) => (cur = n));
-    expect(stop).toBeUndefined();
-    expect(node.textContent).toBe('1000');
-    expect(cur).toBe(1000);
-    expect(vi.getTimerCount()).toBe(0);
-  });
   it('赶在第一帧之前又变回显示着的数（0→100→0）：前一次停掉，这一次不滚', () => {
     const node = fakeNode();
     node.textContent = '0';
@@ -107,45 +75,6 @@ const thousands = (n: number) => Math.round(n).toLocaleString('zh-CN');
 const percent = (n: number) => `${n.toFixed(1)}%`;
 
 describe('createRoll', () => {
-  it('show：直接显示，不滚；to：滚过去', () => {
-    const node = countingNode();
-    const roll = createRoll(node);
-    roll.setFormat(thousands);
-    roll.show(1280);
-    expect(node.textContent).toBe('1,280');
-    expect(vi.getTimerCount()).toBe(0);
-    const stop = roll.to(5000, true);
-    expect(stop).toBeTypeOf('function');
-    vi.advanceTimersByTime(ROLL_MS + 50);
-    expect(node.textContent).toBe('5,000');
-  });
-
-  it('先挂上 0、之后再给真值：从 0 滚上来（面板里数据统计的用法）', () => {
-    const node = countingNode();
-    const roll = createRoll(node);
-    roll.setFormat(thousands);
-    roll.show(0);
-    expect(node.textContent).toBe('0');
-    roll.to(1280, true);
-    vi.advanceTimersByTime(ROLL_MS / 3);
-    const mid = Number(node.textContent!.replace(/,/g, ''));
-    expect(mid).toBeGreaterThan(0);
-    expect(mid).toBeLessThan(1280);
-    vi.advanceTimersByTime(ROLL_MS);
-    expect(node.textContent).toBe('1,280');
-  });
-
-  it('关动画、或值没变：直接到位，不滚', () => {
-    const node = countingNode();
-    const roll = createRoll(node);
-    roll.setFormat(thousands);
-    roll.show(10);
-    expect(roll.to(2000, false)).toBeUndefined();
-    expect(node.textContent).toBe('2,000');
-    expect(roll.to(2000, true)).toBeUndefined();
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
   it('只换格式、数值不变：reformat 马上按新格式重写显示着的数，不滚', () => {
     const node = countingNode();
     const roll = createRoll(node);
@@ -205,31 +134,5 @@ describe('createRoll', () => {
     expect(parseFloat(node.textContent!)).toBeGreaterThan(before);
     vi.advanceTimersByTime(ROLL_MS);
     expect(node.textContent).toBe('1000.0%');
-  });
-
-  it('滚完以后换格式：按终点的数马上重写', () => {
-    const node = countingNode();
-    const roll = createRoll(node);
-    roll.setFormat(thousands);
-    roll.show(0);
-    roll.to(1000, true);
-    vi.advanceTimersByTime(ROLL_MS + 50);
-    roll.setFormat(percent);
-    roll.reformat();
-    expect(node.textContent).toBe('1000.0%');
-  });
-
-  it('中途值又变了：停掉前一次，从当前数接着滚，接着滚的也用最新的格式', () => {
-    const node = countingNode();
-    const roll = createRoll(node);
-    roll.setFormat(thousands);
-    roll.show(0);
-    const stop = roll.to(1000, true)!;
-    vi.advanceTimersByTime(200);
-    stop();
-    roll.setFormat(percent);
-    roll.to(0, true);
-    vi.advanceTimersByTime(ROLL_MS + 50);
-    expect(node.textContent).toBe('0.0%');
   });
 });

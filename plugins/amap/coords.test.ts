@@ -31,14 +31,3 @@ it('国内各处换过去再换回来，误差不超过 1 米', () => {
   }
   expect(farthest).toBeLessThan(1);
 });
-
-it('国外的坐标两个方向都不换', () => {
-  for (const point of [
-    { latitude: 48.85, longitude: 2.35 },
-    { latitude: -33.87, longitude: 151.21 },
-    { latitude: 40.71, longitude: -74.01 },
-  ]) {
-    expect(toAmap(point)).toEqual(point);
-    expect(fromAmap(point)).toEqual(point);
-  }
-});

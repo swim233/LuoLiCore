@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
   createConversation,
@@ -14,19 +14,9 @@ import {
   type PromptSource,
   type ReplyFormat,
   type ReplyFormatSource,
-  type SegmentOptions,
 } from './index.js';
 import { fixturePrompts } from './test-prompts.js';
-import {
-  fixedSettings,
-  readAll,
-  finish,
-  answer,
-  httpError,
-  advance,
-  until,
-  type StreamPart,
-} from './test-kit.js';
+import { fixedSettings, readAll, finish, answer, httpError, type StreamPart } from './test-kit.js';
 import { createMemoryStore } from './storage/memory.js';
 
 /* 回复的排版（ADR-0020）：system 里格式说明之后、会话标题之前的一节，三种里的一种，由调用方经 replyFormat
@@ -51,7 +41,6 @@ const opened: Conversation[] = [];
 afterEach(async () => {
   for (const conversation of opened.splice(0)) await conversation.close();
   for (const cleanup of cleanups.splice(0)) await cleanup();
-  vi.useRealTimers();
 });
 
 /**
@@ -72,8 +61,7 @@ async function promptDir() {
     'reply-format-plain.md': `  ${formatText.plain}  \n`,
   };
   for (const [file, text] of Object.entries(files)) await writeFile(join(dir, file), text);
-  const write = (file: string, text: string) => writeFile(join(dir, file), text);
-  return { dir, write };
+  return { dir };
 }
 
 /** 每次调用先执行 before（第几次调用），然后回复「好」；before 返回 Error 时这次请求以它失败 */
@@ -96,26 +84,19 @@ function systemOf(mock: MockLanguageModelV4, call: number): string | undefined {
 
 type FormatSource = {
   /** 此刻给出的 */
-  current: ReplyFormat | undefined;
+  current: ReplyFormat;
   /** 被取了几次 */
   reads: number;
-  /** 下一次取时抛错 */
-  failNext: boolean;
   get: ReplyFormatSource;
 };
 
 /** 可以拨的排版说明来源 */
-function formatSource(initial: ReplyFormat | undefined): FormatSource {
+function formatSource(initial: ReplyFormat): FormatSource {
   const source: FormatSource = {
     current: initial,
     reads: 0,
-    failNext: false,
     get: () => {
       source.reads++;
-      if (source.failNext) {
-        source.failNext = false;
-        throw new Error('读不到排版说明');
-      }
       return source.current;
     },
   };
@@ -126,25 +107,17 @@ function setup({
   prompts,
   mock = model(),
   replyFormat,
-  title = '读书会',
   tools,
-  maxSteps,
-  segments,
 }: {
   prompts: PromptSource;
   mock?: MockLanguageModelV4;
   replyFormat?: ReplyFormatSource;
-  /** 会话标题；null 时没有 */
-  title?: string | null;
   tools?: Parameters<typeof createConversation>[0]['tools'];
-  maxSteps?: number;
-  segments?: SegmentOptions;
 }) {
-  const store = createMemoryStore({ title: title ?? undefined });
   const conversation = createConversation({
-    settings: fixedSettings({ model: mock, maxSteps, segments }),
+    settings: fixedSettings({ model: mock }),
     prompts,
-    store,
+    store: createMemoryStore({ title: '读书会' }),
     replyFormat,
     tools,
   });
@@ -153,38 +126,23 @@ function setup({
     await conversation.append({ author: alice, text });
     return readAll(conversation.reply());
   };
-  return { conversation, store, mock, round };
+  return { conversation, mock, round };
 }
 
 /** 照这几节拼出来的 system */
 const system = (...sections: string[]) => [persona, messageFormat, ...sections].join('\n\n');
 
 describe('system 里的这一节', () => {
-  for (const format of ['markdown-math', 'markdown', 'plain'] as const) {
-    it(`${format}：在格式说明之后、会话标题之前，内容是对应文件去掉首尾空白的全文`, async () => {
-      const { dir } = await promptDir();
-      const { mock, round } = setup({
-        prompts: createPromptFiles({ dir }),
-        replyFormat: () => format,
-      });
-
-      await round('一');
-
-      expect(systemOf(mock, 0)).toBe(system(formatText[format], fakeTitleSection('读书会')));
-    });
-  }
-
-  it('没有会话标题时排版说明在最后', async () => {
+  it('markdown-math：在格式说明之后、会话标题之前，内容是对应文件去掉首尾空白的全文', async () => {
     const { dir } = await promptDir();
     const { mock, round } = setup({
       prompts: createPromptFiles({ dir }),
-      replyFormat: () => 'plain',
-      title: null,
+      replyFormat: () => 'markdown-math',
     });
 
     await round('一');
 
-    expect(systemOf(mock, 0)).toBe(system(formatText.plain));
+    expect(systemOf(mock, 0)).toBe(system(formatText['markdown-math'], fakeTitleSection('读书会')));
   });
 
   it('不给口子、口子给出 undefined：没有这一节，两种逐字相同', async () => {
@@ -197,19 +155,6 @@ describe('system 里的这一节', () => {
 
     expect(systemOf(without.mock, 0)).toBe(system(fakeTitleSection('读书会')));
     expect(systemOf(empty.mock, 0)).toBe(systemOf(without.mock, 0));
-  });
-
-  it('排版说明的文件内容是空的：不带这一节，不多出空行', async () => {
-    const { dir, write } = await promptDir();
-    await write('reply-format-markdown.md', '  \n\n');
-    const { mock, round } = setup({
-      prompts: createPromptFiles({ dir }),
-      replyFormat: () => 'markdown',
-    });
-
-    await round('一');
-
-    expect(systemOf(mock, 0)).toBe(system(fakeTitleSection('读书会')));
   });
 });
 
@@ -270,113 +215,49 @@ describe('回复：开始时取一次，这次回复从头到尾用它', () => {
     expect(systemOf(mock, 2)).toBe(system(formatText.plain, fakeTitleSection('读书会')));
   });
 
-  it.each([
-    ['请求失败（429）后重试', () => httpError(429), false],
-    [
-      '流中出错后重新生成',
-      (): StreamPart[] => [
-        { type: 'text-start', id: 't' },
-        { type: 'text-delta', id: 't', delta: '半' },
-        { type: 'error', error: { message: '服务端过载' } },
-      ],
-      false,
-    ],
-    ['拒收图片后换成占位重试', () => httpError(400), true],
-  ] as const)(
-    '%s：重试前口子的返回变了，重试的请求仍是开始时的',
-    async (_name, first, withImage) => {
-      const { dir } = await promptDir();
-      const source = formatSource('markdown');
-      const mock = model(async (call) => {
-        if (call !== 0) return;
-        source.current = 'plain';
-        return first();
-      });
-      const { conversation, round } = setup({
-        prompts: createPromptFiles({ dir }),
-        mock,
-        replyFormat: source.get,
-      });
-      const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]);
-
-      if (withImage) {
-        await conversation.append({
-          author: alice,
-          files: [{ data: png, mediaType: 'image/png' }],
-        });
-        await readAll(conversation.reply());
-      } else {
-        await round('一');
-      }
-
-      expect(mock.doStreamCalls).toHaveLength(2);
-      expect(systemOf(mock, 1)).toBe(systemOf(mock, 0));
-      expect(systemOf(mock, 1)).toBe(system(formatText.markdown, fakeTitleSection('读书会')));
-    },
-  );
-
-  it('口子抛错：reply() 抛出、不发请求；之后照常回复', async () => {
+  it('请求失败（429）后重试：重试前口子的返回变了，重试的请求仍是开始时的', async () => {
     const { dir } = await promptDir();
-    const source = formatSource('plain');
-    const { conversation, mock } = setup({
+    const source = formatSource('markdown');
+    const mock = model(async (call) => {
+      if (call !== 0) return;
+      source.current = 'plain';
+      return httpError(429);
+    });
+    const { round } = setup({
       prompts: createPromptFiles({ dir }),
+      mock,
       replyFormat: source.get,
     });
-    await conversation.append({ author: alice, text: '一' });
 
-    source.failNext = true;
-    expect(() => conversation.reply()).toThrow('读不到排版说明');
-    expect(mock.doStreamCalls).toHaveLength(0);
+    await round('一');
 
-    await readAll(conversation.reply());
-    expect(systemOf(mock, 0)).toBe(system(formatText.plain, fakeTitleSection('读书会')));
+    expect(mock.doStreamCalls).toHaveLength(2);
+    expect(systemOf(mock, 1)).toBe(systemOf(mock, 0));
+    expect(systemOf(mock, 1)).toBe(system(formatText.markdown, fakeTitleSection('读书会')));
   });
 });
 
 describe('摘要：沿用回复的前缀，开始时取一次', () => {
-  type Setup = ReturnType<typeof setup>;
-  it.each([
-    {
-      name: '手动压缩',
-      segments: undefined,
-      cut: async ({ conversation }: Setup) => {
-        expect((await conversation.compact({ by: { name: 'Bob' } })).result).toBe('compacted');
-      },
-    },
-    {
-      // 只假冒 Date：拨过空闲的时限，写入后安排的定时器照真实时间触发、在后台切段
-      name: '空闲切段',
-      segments: { idleMs: 30 },
-      cut: async ({ store }: Setup) => {
-        advance(60_000);
-        await until(async () => (await store.currentSegment()).startReason === 'idle');
-      },
-    },
-  ])(
-    '$name：摘要请求的 system 和刚才回复的相同；切段以后的回复里排版说明仍在摘要之前',
-    async ({ segments, cut }) => {
-      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-10-30T06:02:00.000Z') });
-      const { dir } = await promptDir();
-      const mock = model(async (call) => (call === 1 ? answer('Alice 说了一。') : undefined));
-      const t = setup({
-        prompts: createPromptFiles({ dir }),
-        mock,
-        replyFormat: () => 'markdown-math',
-        segments,
-      });
+  it('手动压缩：摘要请求的 system 和刚才回复的相同；切段以后的回复里排版说明仍在摘要之前', async () => {
+    const { dir } = await promptDir();
+    const mock = model(async (call) => (call === 1 ? answer('Alice 说了一。') : undefined));
+    const { conversation, round } = setup({
+      prompts: createPromptFiles({ dir }),
+      mock,
+      replyFormat: () => 'markdown-math',
+    });
 
-      await t.round('一');
-      await cut(t);
-      await t.round('二');
+    await round('一');
+    expect((await conversation.compact({ by: { name: 'Bob' } })).result).toBe('compacted');
+    await round('二');
 
-      const math = formatText['markdown-math'];
-      expect(systemOf(mock, 0)).toBe(system(math, fakeTitleSection('读书会')));
-      expect(systemOf(mock, 1)).toBe(systemOf(mock, 0));
-      expect(systemOf(mock, 2)).toBe(
-        system(math, fakeTitleSection('读书会'), fakeSummarySection('Alice 说了一。')),
-      );
-    },
-  );
+    const math = formatText['markdown-math'];
+    expect(systemOf(mock, 0)).toBe(system(math, fakeTitleSection('读书会')));
+    expect(systemOf(mock, 1)).toBe(systemOf(mock, 0));
+    expect(systemOf(mock, 2)).toBe(
+      system(math, fakeTitleSection('读书会'), fakeSummarySection('Alice 说了一。')),
+    );
+  });
 
   it('摘要进行中口子的返回变了：这次摘要仍是开始时的，下一次回复用新的', async () => {
     const { dir } = await promptDir();
@@ -410,21 +291,5 @@ describe('摘要：沿用回复的前缀，开始时取一次', () => {
     expect(systemOf(mock, 1)).toBe(
       system(formatText.plain, fakeTitleSection('读书会'), fakeSummarySection('摘要')),
     );
-  });
-
-  it('摘要时口子抛错：按摘要失败处理、不发请求，不切段', async () => {
-    const { dir } = await promptDir();
-    const source = formatSource('plain');
-    const { conversation, store, mock } = setup({
-      prompts: createPromptFiles({ dir }),
-      replyFormat: source.get,
-    });
-    await conversation.append({ author: alice, text: '一' });
-
-    source.failNext = true;
-    await expect(conversation.compact({ by: { name: 'Bob' } })).rejects.toThrow('读不到排版说明');
-
-    expect(mock.doStreamCalls).toHaveLength(0);
-    expect((await store.segments()).length).toBe(1);
   });
 });

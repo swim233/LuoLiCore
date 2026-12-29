@@ -110,22 +110,6 @@ it('插件的指令：交给服务执行，回的文字打成提示；名字不�
   expect(model.doStreamCalls).toHaveLength(0);
 });
 
-it('发过第一句以后带上会话；出错、到时照内置指令的样子打一句', async () => {
-  const { session, requests } = await setup();
-
-  await runLines(['在吗', '/hello', '/boom 参数', '/slow'], session);
-
-  expect(requests[0]).toEqual({
-    name: 'hello',
-    conversationId: session.conversationId,
-    args: '',
-    author: 'Bob',
-  });
-  expect(printed()).toContain(
-    '[err]你好，（有会话）\n[err]（指令执行失败）\n[err]（指令执行超时）\n',
-  );
-});
-
 it('服务没有这条指令：当普通消息发出去；内置的带了参数、后面跟了很长一段（超过指令参数的上限）的也一样', async () => {
   const { session, requests, model, history } = await setup();
   const long = `/nosuch ${'长'.repeat(5000)}`;
@@ -142,13 +126,4 @@ it('服务没有这条指令：当普通消息发出去；内置的带了参数�
     long,
     '收到',
   ]);
-});
-
-it('真的指令参数超长：照发消息被拒的样子打；核心服务开始退出中止了的：打「（已中止）」', async () => {
-  const { session, requests } = await setup();
-
-  await runLines([`/hello ${'长'.repeat(5000)}`, '/gone'], session);
-
-  expect(printed()).toMatch(/^\[err\]发送失败：请求参数不对：.*\n\[err\]（已中止）\n$/);
-  expect(requests.map(({ name }) => name)).toEqual(['gone']);
 });

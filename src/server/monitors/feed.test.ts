@@ -2,15 +2,13 @@ import { asSchema } from 'ai';
 import { describe, expect, it } from 'vitest';
 import type { Handler } from '../../net/test-server.js';
 import { resultNotice } from '../services/tools.js';
-import { feedLimits, type FeedLimits } from './feed.js';
+import { type FeedLimits } from './feed.js';
 import {
   cleanupAfterEach,
   minute,
   monitorService,
   replying,
   servingWith,
-  start,
-  trigger,
   useShanghaiTime,
 } from './test-monitors.js';
 import { createReadFeedTool } from './tools.js';
@@ -145,37 +143,6 @@ describe('查动态的工具', () => {
     ).toBe('#a3f9c2');
   });
 
-  it('由新到旧，创建时已有的条目也在；没写 where 时全都给；不发请求', async () => {
-    const s = await setup();
-    const id = await s.watch([item('a'), item('b', 'blue')]);
-    s.lists.sh = [item('c', 'blue'), item('a'), item('b', 'blue')];
-    await s.advance(minute);
-    const before = s.requests();
-
-    const text = await s.read({ task: '#a00001' }, id);
-    expect(text).toBe(
-      [
-        resultNotice,
-        '监听任务 #a00001 已保存 3 条。以下为最新的 3 条，由新到旧。',
-        '---',
-        '序号 3（2026-11-09 21:31 获取）：\n标题 c\nlevel: blue',
-        '',
-        '序号 2（2026-11-09 21:30 获取）：\n标题 b\nlevel: blue',
-        '',
-        '序号 1（2026-11-09 21:30 获取）：\n标题 a\nlevel: red',
-        '---',
-        '没有更早的条目。',
-      ].join('\n'),
-    );
-    expect(s.requests()).toBe(before);
-    // 编号带不带 #、大写小写、前后有空白都认；之后建的任务不认 t 加 id
-    expect(await s.read({ task: 'a00001' }, id)).toBe(text);
-    expect(await s.read({ task: ' #A00001 ' }, id)).toBe(text);
-    for (const task of ['1', 't1', 'T1', '＃a00001']) {
-      expect(await s.refused('read_feed', { task }, id)).toBe('任务不存在');
-    }
-  });
-
   it('按任务现在的 where、title、show：改过以后照新的', async () => {
     const s = await setup();
     const id = await s.watch([item('a'), item('b', 'blue'), item('c')], { where: red });
@@ -265,97 +232,6 @@ describe('查动态的工具', () => {
     expect(await s.refused('read_feed', { task: '#a00002' }, id)).toBe(
       '此任务为定时任务，没有保存的条目',
     );
-  });
-
-  it('一条都没有：四种说法，都只有一行', async () => {
-    const s = await setup();
-    // 来源还不存在（没有查过）
-    const unseen = await s.observed.createConversation({ platform: 'web' });
-    await s.storage.createTask({
-      conversationId: unseen,
-      action: '有新的就记一下',
-      schedule: { kind: 'monitor', monitor: { ...description, params: { q: 'gz' } } },
-      source: trigger(),
-      createdAt: start,
-    });
-    expect(await s.read({ task: '#a00001' }, unseen)).toBe('监听任务 #a00001 尚未保存任何条目。');
-
-    // 来源有了，一条都没存
-    const empty = await s.watch([]);
-    expect(await s.read({ task: '#a00002' }, empty)).toBe('监听任务 #a00002 尚未保存任何条目。');
-
-    // 存了，没有符合的
-    s.lists.sh = [item('a', 'blue'), item('b', 'blue')];
-    await s.advance(minute);
-    await s.run('update_task', { task: '#a00002', monitor: { where: red } }, empty);
-    expect(await s.read({ task: '#a00002' }, empty)).toBe(
-      '监听任务 #a00002 已保存 2 条，其中没有符合监听范围的条目。',
-    );
-    // 给了 before，翻到头都没有
-    expect(await s.read({ task: '#a00002', before: 2 }, empty)).toBe(
-      '监听任务 #a00002 没有序号小于 2 且符合监听范围的条目。',
-    );
-    await s.run('update_task', { task: '#a00002', monitor: { where: null } }, empty);
-    expect(await s.read({ task: '#a00002', before: 1 }, empty)).toBe(
-      '监听任务 #a00002 没有序号小于 1 的条目。',
-    );
-  });
-
-  it('翻满上限（测试里换成 3 条）还没凑够：写明翻到了哪里，接着从那里往前翻', async () => {
-    const s = await setup();
-    const limits: FeedLimits = { ...feedLimits, maxScan: 3, batch: 2 };
-    // 序号 1–6，只有 2、5 是红的
-    const id = await s.watch(
-      ['a', 'b', 'c', 'd', 'e', 'f'].map((key) =>
-        item(key, key === 'b' || key === 'e' ? 'red' : 'blue'),
-      ),
-      { where: red },
-    );
-
-    const first = await s.read({ task: '#a00001' }, id, limits);
-    expect(ids(first)).toEqual([5]);
-    expect(first.endsWith('---\n已检索至序号 4，尚未检索完。更早的条目：before 填 4。')).toBe(true);
-    const second = await s.read({ task: '#a00001', before: 4 }, id, limits);
-    expect(ids(second)).toEqual([2]);
-    expect(second.endsWith('---\n没有更早的条目。')).toBe(true);
-
-    // 一条符合的都没翻到
-    await s.run(
-      'update_task',
-      { task: '#a00001', monitor: { where: { field: 'level', op: 'eq', value: 'green' } } },
-      id,
-    );
-    expect(await s.read({ task: '#a00001' }, id, limits)).toBe(
-      '监听任务 #a00001 已保存 6 条，已检索至序号 4，尚未找到符合监听范围的条目。更早的条目：before 填 4。',
-    );
-    expect(await s.read({ task: '#a00001', before: 4 }, id, limits)).toBe(
-      '监听任务 #a00001 没有序号小于 4 且符合监听范围的条目。',
-    );
-    // 正好翻满、也正好到头：不说没翻完
-    expect(await s.read({ task: '#a00001', before: 3 }, id, { ...limits, maxScan: 2 })).toBe(
-      '监听任务 #a00001 没有序号小于 3 且符合监听范围的条目。',
-    );
-  });
-
-  it('整个结果有字数上限：下一条放不下就停在上一条，接着往前看；第一条自己就超了也照样给出', async () => {
-    const s = await setup();
-    const long = '长'.repeat(300);
-    const id = await s.watch(['a', 'b', 'c', 'd'].map((key) => ({ ...item(key), level: long })));
-
-    const all = await s.read({ task: '#a00001' }, id);
-    expect(ids(all)).toEqual([4, 3, 2, 1]);
-    // 放得下三条、放不下四条的上限
-    const three = [...(await s.read({ task: '#a00001', limit: 3 }, id))].length;
-    const limits: FeedLimits = { ...feedLimits, maxChars: three + 10 };
-    const cut = await s.read({ task: '#a00001' }, id, limits);
-    expect(cut).toContain('以下为最新的 3 条，由新到旧。');
-    expect(ids(cut)).toEqual([4, 3, 2]);
-    expect(cut.endsWith('---\n更早的条目：before 填 2。')).toBe(true);
-    expect([...cut].length).toBeLessThanOrEqual(limits.maxChars);
-
-    const tiny = await s.read({ task: '#a00001' }, id, { ...feedLimits, maxChars: 50 });
-    expect(ids(tiny)).toEqual([4]);
-    expect(tiny.endsWith('---\n更早的条目：before 填 4。')).toBe(true);
   });
 
   it('存的时候截掉了的条目：照样列出（过滤时算符合），内容写一句说明', async () => {

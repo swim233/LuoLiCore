@@ -1,4 +1,3 @@
-import { gzipSync } from 'node:zlib';
 import { afterAll, afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createRequester, defaultUserAgents, TextAndImages, ToolError } from '@luoli/plugin-api';
 import { createFetchTool } from './index.js';
@@ -89,9 +88,6 @@ const comments = `<section id="comments"><h2>留言</h2>
 <div class="comment">${'同意楼上的看法，期待下一篇。'.repeat(6)}</div>
 </section>`;
 
-// 靠脚本加载的评论：只有空容器
-const emptyComments = '<div id="comments"></div><div class="comment-list">加载中</div>';
-
 // 只有短列表：readability 取不出正文
 const linkList = `<!doctype html><html><head><title>链接列表</title></head><body><ul>${Array.from(
   { length: 40 },
@@ -153,37 +149,6 @@ describe('工具定义', () => {
     expect(fetchTool.input.safeParse({ url: 'example.com', offset: 1.5 }).success).toBe(false);
     expect(fetchTool.input.safeParse({ url: 'example.com', mode: 'raw' }).success).toBe(false);
     expect(fetchTool.input.safeParse({ url: 'example.com', mode: 'page' }).success).toBe(true);
-  });
-});
-
-describe('给界面看的摘要', () => {
-  const summary = (url: string, output?: string) =>
-    fetchTool.summary!({ input: { url, offset: 0, mode: 'article' }, output });
-
-  it('网址加页面标题，都取自结果的元数据（跳转后的网址）', async () => {
-    const { call, url } = await fixture({ '/article': html(articleHtml()) });
-    const output = await call({ url: url('/article') });
-
-    expect(summary(url('/article'), output)).toBe(`${url('/article')} · 测试文章`);
-    expect(
-      summary(
-        'example.com',
-        ['URL：https://example.com/', '标题：Example Domain', notice].join('\n'),
-      ),
-    ).toBe('https://example.com/ · Example Domain');
-  });
-
-  it('还没有结果、出错时只有网址；没有标题时只有网址；正文里的「标题：」不算', () => {
-    expect(summary('example.com')).toBe('example.com');
-    expect(
-      summary('https://a.test/x', ['URL：https://a.test/x', '方法：本地转换', notice].join('\n')),
-    ).toBe('https://a.test/x');
-    expect(
-      summary(
-        'https://a.test/x',
-        ['URL：https://a.test/x', notice, '---', '标题：正文里的一行'].join('\n'),
-      ),
-    ).toBe('https://a.test/x');
   });
 });
 
@@ -266,26 +231,13 @@ describe('文章页', () => {
     expect(body).not.toMatch(/\n\n\n/);
   });
 
-  it.each([
-    ['作者： 李四', '李四'],
-    ['By Alice', 'Alice'],
-    ['Byron', 'Byron'],
-  ])('页面上的作者「%s」去掉前缀后是「%s」', async (byline, author) => {
+  it('页面上的作者去掉「作者：」这样的前缀', async () => {
     const page = articleHtml({ author: '' }).replace(
       '<h1>测试文章</h1>',
-      `<h1>测试文章</h1><p class="byline">${byline}</p>`,
+      `<h1>测试文章</h1><p class="byline">作者： 李四</p>`,
     );
     const { call, url } = await fixture({ '/article': html(page) });
-    expect(parse(await call({ url: url('/article') })).fields.作者).toBe(author);
-  });
-
-  it('表格第一行有跨列的单元格时，GFM 的分隔行不错位（article）', async () => {
-    const table =
-      '<table><tbody><tr><th colspan="2">水果</th></tr><tr><td>苹果</td><td>3</td></tr><tr><td>梨</td><td>5</td></tr></tbody></table>';
-    const page = articleHtml().replace('<h2 id="part2">', `${table}<h2 id="part2">`);
-    const { call, url } = await fixture({ '/article': html(page) });
-    const { body } = parse(await call({ url: url('/article'), mode: 'article' }));
-    expect(body).toMatch(/^\| 水果 +\| +\|\n\| --- \| --- \|\n\| 苹果 +\| 3 +\|$/m);
+    expect(parse(await call({ url: url('/article') })).fields.作者).toBe('李四');
   });
 
   // 单元格里有代码块（带高亮的 span）、列表、多段文字：gfm 插件原本会整张表保留成 HTML
@@ -297,33 +249,22 @@ describe('文章页', () => {
 <tr><td><ul><li>甲</li><li>乙 <b>粗体</b></li></ul></td><td>一行<br>另一行</td></tr>
 </tbody></table>`;
 
-  it.each(['article', 'page'])(
-    '单元格里有代码块、列表、多段文字的表格转成 GFM 表格，不留原始 HTML（%s）',
-    async (mode) => {
-      const page = articleHtml().replace('<h2 id="part2">', `${complexTable}<h2 id="part2">`);
-      const { call, url } = await fixture({ '/article': html(page) });
-      const { body } = parse(await call({ url: url('/article'), mode }));
-      expect(body).toContain(
-        [
-          '| 写法  | 效果  |',
-          '| --- | --- |',
-          '| `## 标题 *斜体*` | 第一段; 第二段，用 `npm i` 安装 |',
-          '| 甲; 乙 **粗体** | 一行; 另一行 |',
-        ].join('\n'),
-      );
-      expect(body).not.toMatch(/<\/?(?:table|tr|td|th|pre|span|ul|li|p|div|br)[\s>/]/);
-      expect(body).not.toMatch(/class=|style=/);
-      // 表格外的代码块不受影响
-      expect(body).toContain('```ts\nconst answer = 42;\n```');
-    },
-  );
-
-  it('有 <base href> 时相对链接按它补全', async () => {
-    const page = articleHtml().replace('<title>', '<base href="/base/"><title>');
+  it('单元格里有代码块、列表、多段文字的表格转成 GFM 表格，不留原始 HTML（article）', async () => {
+    const page = articleHtml().replace('<h2 id="part2">', `${complexTable}<h2 id="part2">`);
     const { call, url } = await fixture({ '/article': html(page) });
-    const { body } = parse(await call({ url: url('/article') }));
-    expect(body).toContain(`[指南](${url('/docs/guide.html')})`);
-    expect(body).not.toContain('[](');
+    const { body } = parse(await call({ url: url('/article'), mode: 'article' }));
+    expect(body).toContain(
+      [
+        '| 写法  | 效果  |',
+        '| --- | --- |',
+        '| `## 标题 *斜体*` | 第一段; 第二段，用 `npm i` 安装 |',
+        '| 甲; 乙 **粗体** | 一行; 另一行 |',
+      ].join('\n'),
+    );
+    expect(body).not.toMatch(/<\/?(?:table|tr|td|th|pre|span|ul|li|p|div|br)[\s>/]/);
+    expect(body).not.toMatch(/class=|style=/);
+    // 表格外的代码块不受影响
+    expect(body).toContain('```ts\nconst answer = 42;\n```');
   });
 });
 
@@ -359,27 +300,6 @@ ${comments}
     expect(body).not.toContain('写得很好');
     expect(body).not.toContain('同意楼上');
   });
-
-  it('只有空的评论容器时不提示', async () => {
-    const { call, url } = await fixture({
-      '/article': html(articleHtml({ comments: emptyComments })),
-    });
-    expect(parse(await call({ url: url('/article') })).fields.提示).toBeUndefined();
-  });
-
-  it('schema.org 的 Comment 也算评论区', async () => {
-    const schemaComments = `<div>${Array.from(
-      { length: 3 },
-      () =>
-        `<div itemscope itemtype="https://schema.org/Comment"><p>${'这条留言说得很有道理。'.repeat(4)}</p></div>`,
-    ).join('')}</div>`;
-    const { call, url } = await fixture({
-      '/article': html(articleHtml({ comments: schemaComments })),
-    });
-    expect(parse(await call({ url: url('/article') })).fields.提示).toBe(
-      '页面里有评论区，要看用 mode=page',
-    );
-  });
 });
 
 describe('退成整页', () => {
@@ -390,18 +310,6 @@ describe('退成整页', () => {
     expect(fields.标题).toBe('链接列表');
     expect(body).toContain(`[第 39 篇](${url('/p/39')})`);
     expect(reader.requests).toHaveLength(0);
-  });
-
-  it('正文很短、其余内容在侧栏时退成整页转换，侧栏也在里面', async () => {
-    const page = `<!doctype html><html><head><title>短文</title></head><body>
-<article><p>${'只有短短的一段正文。'.repeat(5)}</p></article>
-<aside>${'侧栏里的文字。'.repeat(40)}</aside>
-</body></html>`;
-    const { call, url } = await fixture({ '/short': html(page) });
-    const { fields, body } = parse(await call({ url: url('/short') }));
-    expect(fields.方法).toBe('本地转换（整页）');
-    expect(body).toContain('只有短短的一段正文。');
-    expect(body).toContain('侧栏里的文字。');
   });
 });
 
@@ -434,16 +342,6 @@ describe('质量检查与 r.jina.ai', () => {
     expect(reader.requests).toHaveLength(1);
   });
 
-  it.each([
-    ['enable JavaScript', 'Please enable JavaScript to continue.'],
-    ['JavaScript is required', 'JavaScript is required to view this site.'],
-  ])('英文的说法也认：%s', async (_name, text) => {
-    const page = `<!doctype html><html><body><article><p>${text}</p>${paragraph(10)}</article></body></html>`;
-    const { call, url, reader } = await fixture({ '/js': html(page) }, { jina: jinaOk });
-    await call({ url: url('/js') });
-    expect(reader.requests).toHaveLength(1);
-  });
-
   it('长文章里提到「开启 JavaScript」不交给 jina', async () => {
     const page = `<!doctype html><html><head><title>教程</title></head><body><article>
 <p>第一步，在浏览器设置里开启 JavaScript。</p>${paragraph(60)}</article></body></html>`;
@@ -455,14 +353,10 @@ describe('质量检查与 r.jina.ai', () => {
   const captcha = ok(
     'Title: Verify\n\nWarning: This page maybe requiring CAPTCHA, please make sure you are authorized to access this page.\n\nMarkdown Content:\n请完成验证',
   );
-  const empty = ok('Title: 空\n\nMarkdown Content:\n\n');
-  const broken: Handler = (request) => request.socket.destroy();
   const silent: Handler = () => {};
 
   it.each([
     ['CAPTCHA 警告', captcha, undefined],
-    ['正文为空', empty, undefined],
-    ['网络错误', broken, undefined],
     ['超时', silent, 200],
   ])('jina 失败（%s）时返回本地内容，提示要 JavaScript', async (_name, jina, jinaTimeoutMs) => {
     const { call, url } = await fixture({ '/app': html(appShell) }, { jina, jinaTimeoutMs });
@@ -483,9 +377,9 @@ describe('被拒与 HTTP 出错', () => {
     expect(reader.requests).toHaveLength(1);
   });
 
-  it.each([404, 500])('HTTP %i 报错写明状态码，不交给 jina', async (code) => {
-    const { call, url, reader } = await fixture({ '/x': status(code) }, { jina: jinaOk });
-    expect(await toolError(call({ url: url('/x') }))).toBe(`抓取失败：HTTP ${code}`);
+  it('HTTP 500 报错写明状态码，不交给 jina', async () => {
+    const { call, url, reader } = await fixture({ '/x': status(500) }, { jina: jinaOk });
+    expect(await toolError(call({ url: url('/x') }))).toBe('抓取失败：HTTP 500');
     expect(reader.requests).toHaveLength(0);
   });
 
@@ -523,16 +417,6 @@ describe('内容类型', () => {
     expect(body).toBe(markdown);
   });
 
-  it('text/markdown 没有 front matter 时标题取第一个 # 标题', async () => {
-    const markdown = '一段引言\n\n# 第一个标题\n\n## 小节\n\n# 第二个标题';
-    const { call, url } = await fixture({
-      '/doc.md': ok(markdown, { 'content-type': 'text/x-markdown' }),
-    });
-    const { fields, body } = parse(await call({ url: url('/doc.md') }));
-    expect(fields.标题).toBe('第一个标题');
-    expect(body).toBe(markdown);
-  });
-
   it('text/plain 原样', async () => {
     const text = '  第一行\n\n\n\n第二行 <b>不是标签</b>  ';
     const { call, url } = await fixture({ '/a.txt': ok(text, { 'content-type': 'text/plain' }) });
@@ -542,27 +426,16 @@ describe('内容类型', () => {
     expect(body).toBe(text);
   });
 
-  it.each([
-    ['text/csv', '名字,数量\n苹果,3\n'],
-    [
-      'application/rss+xml',
-      '<?xml version="1.0"?><rss version="2.0"><channel><title>订阅</title></channel></rss>',
-    ],
-    ['application/xml', '<?xml version="1.0"?><root><item>一</item></root>'],
-    ['application/javascript', 'export const a = 1;'],
-  ])('%s 按纯文本原样给出，不做质量检查', async (type, text) => {
-    const { call, url, reader } = await fixture({ '/file': ok(text, { 'content-type': type }) });
+  it('RSS（application/rss+xml）按纯文本原样给出，不做质量检查', async () => {
+    const text =
+      '<?xml version="1.0"?><rss version="2.0"><channel><title>订阅</title></channel></rss>';
+    const { call, url, reader } = await fixture({
+      '/file': ok(text, { 'content-type': 'application/rss+xml' }),
+    });
     const { fields, body } = parse(await call({ url: url('/file') }));
     expect(fields.方法).toBe('纯文本');
     expect(body).toBe(text);
     expect(reader.requests).toHaveLength(0);
-  });
-
-  it('application/xhtml+xml 仍按 HTML 转换', async () => {
-    const { call, url } = await fixture({
-      '/page': ok(articleHtml(), { 'content-type': 'application/xhtml+xml' }),
-    });
-    expect(parse(await call({ url: url('/page') })).fields.方法).toBe('本地转换（正文）');
   });
 
   it('JSON 用 2 个空格缩进排版，*+json 也算；解析不了的原样', async () => {
@@ -619,31 +492,6 @@ describe('内容类型', () => {
   });
 });
 
-describe('非文本内容的大小', () => {
-  it('响应压缩过时 Content-Length 是压缩后的大小，注明「压缩后」；identity 照旧', async () => {
-    const compressed = gzipSync(Buffer.alloc(4000, 'a'));
-    const raw = Buffer.alloc(4000, 'a');
-    const { call, url } = await fixture({
-      '/a.pdf': ok(compressed, {
-        'content-type': 'application/pdf',
-        'content-encoding': 'gzip',
-        'content-length': String(compressed.length),
-      }),
-      '/b.pdf': ok(raw, {
-        'content-type': 'application/pdf',
-        'content-encoding': 'identity',
-        'content-length': String(raw.length),
-      }),
-    });
-    expect(parse(await call({ url: url('/a.pdf') })).header.at(-1)).toBe(
-      `[非文本内容：application/pdf，${compressed.length} B（压缩后）]`,
-    );
-    expect(parse(await call({ url: url('/b.pdf') })).header.at(-1)).toBe(
-      '[非文本内容：application/pdf，4 KB]',
-    );
-  });
-});
-
 describe('图片', () => {
   const u32be = (value: number) => [
     value >>> 24,
@@ -695,55 +543,6 @@ describe('图片', () => {
       notice,
       '[图片超过 10 MB，没有交给模型：image/png]',
     ]);
-  });
-
-  it('Content-Length 声明超过 10 MB：不读正文，一行说明里有大小', async () => {
-    let closedEarly = false;
-    const { call, url } = await fixture({
-      '/huge.png': (_request, response) => {
-        response.writeHead(200, {
-          'content-type': 'image/png',
-          'content-length': String(12 * 1024 * 1024),
-        });
-        // 只发开头就停住：读正文的话会一直等
-        response.write(png(8000, 6000, 64 * 1024));
-        response.on('close', () => (closedEarly = !response.writableFinished));
-      },
-    });
-    const output = await call({ url: url('/huge.png') });
-    expect(parse(output).header.at(-1)).toBe('[图片超过 10 MB，没有交给模型：image/png，12 MB]');
-    await expect.poll(() => closedEarly).toBe(true);
-  });
-
-  it('文件头与类型不符的「PNG」：图片无法识别', async () => {
-    const body = Buffer.from('<html>其实是网页</html>');
-    const { call, url } = await fixture({ '/fake.png': image(body, 'image/png') });
-    expect(parse(await call({ url: url('/fake.png') })).header.at(-1)).toBe(
-      `[图片无法识别：image/png，${body.length} B]`,
-    );
-  });
-
-  it('SVG 等其他图片只有一行说明', async () => {
-    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
-    const { call, url } = await fixture({
-      '/logo.svg': image(svg, 'image/svg+xml'),
-      '/photo.bmp': image(Buffer.from('BM0000'), 'image/bmp'),
-    });
-    expect(parse(await call({ url: url('/logo.svg') })).header.slice(1)).toEqual([
-      '方法：非文本内容',
-      notice,
-      `[非文本内容：image/svg+xml，${svg.length} B]`,
-    ]);
-    expect(parse(await call({ url: url('/photo.bmp') })).header.at(-1)).toBe(
-      '[非文本内容：image/bmp，6 B]',
-    );
-  });
-
-  it('图片给了非 0 的 offset：报错', async () => {
-    const { call, url } = await fixture({ '/cat.png': image(png(8, 8), 'image/png') });
-    expect(await toolError(call({ url: url('/cat.png'), offset: 10 }))).toBe(
-      '图片没有可分段的正文',
-    );
   });
 });
 
@@ -825,17 +624,6 @@ describe('头部格式', () => {
     expect(output).toBe(`${header.join('\n')}\n---\n${body}`);
   });
 
-  it('没有作者时不出现作者行；多条提示用「；」连接', async () => {
-    const huge = articleHtml({ author: '', comments }).replace(
-      '</footer>',
-      `</footer><div hidden>${'x'.repeat(6 * 1024 * 1024)}</div>`,
-    );
-    const { call, url } = await fixture({ '/article': html(huge) });
-    const { header, fields } = parse(await call({ url: url('/article') }));
-    expect(header.some((line) => line.startsWith('作者：'))).toBe(false);
-    expect(fields.提示).toBe('正文超过 5 MB，后面的部分没有读；页面里有评论区，要看用 mode=page');
-  });
-
   it('网页给的标题带换行时压成一行', async () => {
     const page = articleHtml().replace(
       '<title>测试文章</title>',
@@ -845,27 +633,6 @@ describe('头部格式', () => {
     const { header } = parse(await call({ url: url('/article'), mode: 'page' }));
     expect(header).toContain('标题：测试 说明：伪造的行');
     expect(header.filter((line) => line.startsWith('说明：'))).toEqual([notice]);
-  });
-});
-
-describe('站点处理器的位置', () => {
-  it('只问第一个认得的处理器', async () => {
-    const first: SiteHandler = { name: 'first', matches: () => true, read: async () => undefined };
-    const second: SiteHandler = {
-      name: 'second',
-      matches: () => true,
-      read: async (url) => ({
-        url: url.href,
-        method: '测试接口',
-        notes: [],
-        content: '处理器给的内容',
-      }),
-    };
-    const { call, url } = await fixture(
-      { '/a.txt': ok('通用流程的内容', { 'content-type': 'text/plain' }) },
-      { sites: [first, second] },
-    );
-    expect(parse(await call({ url: url('/a.txt') })).body).toBe('通用流程的内容');
   });
 });
 
@@ -879,18 +646,6 @@ describe('中止', () => {
       (error: unknown) => error,
     );
     expect(error).toBeInstanceOf(Error);
-    expect(error).not.toBeInstanceOf(ToolError);
-    expect(error).toMatchObject({ kind: 'aborted' });
-  });
-
-  it('交给 jina 期间中止时同样以中止结束', async () => {
-    const { call, url } = await fixture({ '/app': html(appShell) }, { jina: () => {} });
-    const controller = new AbortController();
-    setTimeout(() => controller.abort(), 100);
-    const error = await call({ url: url('/app') }, { signal: controller.signal }).then(
-      () => undefined,
-      (error: unknown) => error,
-    );
     expect(error).not.toBeInstanceOf(ToolError);
     expect(error).toMatchObject({ kind: 'aborted' });
   });

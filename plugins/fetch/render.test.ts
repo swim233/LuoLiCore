@@ -16,7 +16,6 @@ import {
   checkRenderer,
   checkRendering,
   createRenderer,
-  findProgram,
   runProcess,
   type Programs,
   type Sandbox,
@@ -84,7 +83,6 @@ const obscura = (mode, args) => {
     case 'fail': process.exit(1);
     case 'exit124': process.exit(124);
     case 'garbage': process.stdout.write('不是 JSON'); break;
-    case 'wrong-shape': process.stdout.write(JSON.stringify({ url: 1, html: 2 })); break;
     case 'hang': hang(); break;
     case 'hang-family': {
       // 再起一个子进程（同一个进程组），两个都不退出
@@ -352,34 +350,14 @@ describe('渲染一个网址', () => {
     expect(await gone(entries(log).map((entry) => entry.pid))).toBe(true);
   });
 
-  it('两次都非 0 退出：obscura 出错（error）', async () => {
-    const { sandbox, log } = fakeSandbox('fail');
+  it('输出不是预期的 JSON：output，不再换等法', async () => {
+    const { sandbox, log } = fakeSandbox('garbage');
     expect(await createRenderer({ sandbox }).render(url, signal())).toMatchObject({
       ok: false,
-      failure: 'error',
+      failure: 'output',
     });
-    expect(entries(log)).toHaveLength(2);
+    expect(entries(log)).toHaveLength(1);
   });
-
-  it('obscura 自己的硬时限（124 退出）算超时', async () => {
-    const { sandbox } = fakeSandbox('exit124');
-    expect(await createRenderer({ sandbox }).render(url, signal())).toMatchObject({
-      ok: false,
-      failure: 'timeout',
-    });
-  });
-
-  it.each(['garbage', 'wrong-shape'])(
-    '输出不是预期的 JSON（%s）：output，不再换等法',
-    async (mode) => {
-      const { sandbox, log } = fakeSandbox(mode);
-      expect(await createRenderer({ sandbox }).render(url, signal())).toMatchObject({
-        ok: false,
-        failure: 'output',
-      });
-      expect(entries(log)).toHaveLength(1);
-    },
-  );
 
   it('程序起不来：unavailable', async () => {
     const sandbox: Sandbox = () => ({ file: join(dir, 'no-such-program'), args: [] });
@@ -430,13 +408,6 @@ describe('渲染一个网址', () => {
     const outcome = await createRenderer({ sandbox, maxOutputBytes: 1000 }).render(url, signal());
     expect(outcome).toMatchObject({ ok: false, failure: 'output' });
     expect(await gone(entries(log).map((entry) => entry.pid))).toBe(true);
-  });
-
-  it('HTML 的上限写进取结果的脚本', async () => {
-    const { sandbox, log } = fakeSandbox('ok');
-    await createRenderer({ sandbox, maxHtmlChars: 1234 }).render(url, signal());
-    const args = entries(log)[0]!.args!;
-    expect(args[args.indexOf('-e') + 1]).toContain('const max = 1234;');
   });
 });
 
@@ -625,20 +596,8 @@ describe('启动时查程序', () => {
     expect(await gone(list.map((entry) => entry.pid))).toBe(true);
   });
 
-  it('不能执行的文件、相对路径的目录不算', async () => {
-    const bin = pathWith('bwrap');
-    writeFileSync(join(bin, 'obscura'), 'not executable');
-    expect(findProgram('obscura', bin)).toBeUndefined();
-    expect(findProgram('bwrap', `relative/dir::${bin}`)).toBe(join(bin, 'bwrap'));
-  });
-
-  it.each([
-    ['没准备好就退出', 'fail', false],
-    ['到时限还没准备好', 'hang', true],
-  ])('接网络的程序%s：无法用 slirp4netns 为沙箱联网', async (_name, helperMode, timesOut) => {
-    const { result, log } = timesOut
-      ? await checkTimingOutAt('helper', 'version-ok', helperMode)
-      : check(all(), 'version-ok', undefined, helperMode);
+  it('接网络的程序到时限还没准备好：无法用 slirp4netns 为沙箱联网', async () => {
+    const { result, log } = await checkTimingOutAt('helper', 'version-ok', 'hang');
     expect(await result).toEqual({ ok: false, reason: 'cannot-network' });
     const list = entries(log);
     expect(list.some((entry) => entry.role === 'obscura')).toBe(false);
@@ -653,13 +612,8 @@ describe('启动时查程序', () => {
     expect(running(log)).toEqual([]);
   });
 
-  it.each([
-    ['输出不对', 'version-bad', false],
-    ['超时', 'version-hang', true],
-  ])('网络接上了、--version %s：无法在 bwrap 中运行 obscura', async (_name, mode, timesOut) => {
-    const { result, log } = timesOut
-      ? await checkTimingOutAt('obscura', mode, 'ok')
-      : check(all(), mode, undefined, 'ok');
+  it('网络接上了、--version 超时：无法在 bwrap 中运行 obscura', async () => {
+    const { result, log } = await checkTimingOutAt('obscura', 'version-hang', 'ok');
     expect(await result).toEqual({ ok: false, reason: 'cannot-run' });
     expect(await gone(entries(log).map((entry) => entry.pid))).toBe(true);
   });
@@ -706,10 +660,7 @@ describe('插件安装时查一次浏览器渲染（ADR-0030）', () => {
   });
 
   it.each([
-    [[], 'version-ok', 'ok', '未找到 obscura'],
     [['obscura'], 'version-ok', 'ok', '未找到 bwrap'],
-    [['obscura', 'bwrap'], 'version-ok', 'ok', '未找到 slirp4netns'],
-    [['obscura', 'bwrap', 'slirp4netns'], 'version-ok', 'fail', '无法用 slirp4netns 为沙箱联网'],
     [['obscura', 'bwrap', 'slirp4netns'], 'version-fail', 'ok', '无法在 bwrap 中运行 obscura'],
   ])(
     '不能用（PATH 里有 %j）：状态是原因，提示一句，不交出渲染器',

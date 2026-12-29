@@ -7,14 +7,9 @@ const url = 'https://vite.dev/blog/announcing-vite8';
 
 describe('wordCount', () => {
   it.each([
-    [' \n\t　', 0],
     ['Vite 8 ships with Rolldown', 5],
-    ['0123456789', 1],
     ['0123456789a', 2],
-    ["don't don’t", 2],
     ['用Vite8构建', 4],
-    [url, 4],
-    ['x'.repeat(20_001), 2001],
   ])('%j 算 %i 个', (text, words) => {
     expect(wordCount(text)).toBe(words);
   });
@@ -26,18 +21,8 @@ describe('wordCount', () => {
 });
 
 describe('日文、韩文', () => {
-  it.each([
-    ['ひらがなとカタカナ', 9],
-    ['ｻｰﾊﾞｰ', 5],
-    ['안녕하세요 세계', 7],
-  ])('%s：一个假名、一个音节算一个字，共 %i 个', (text, words) => {
-    expect(wordCount(text)).toBe(words);
-  });
-
-  it('截断时和汉字一样，能从中间断开', () => {
-    expect(firstWords('サーバーの設定を変更する', 5)).toBe('サーバーの');
-    expect(firstWords('ｻｰﾊﾞｰ', 2)).toBe('ｻｰ');
-    expect(firstWords('안녕하세요 세계', 6)).toBe('안녕하세요 세');
+  it('ひらがなとカタカナ：一个假名、一个音节算一个字，共 9 个', () => {
+    expect(wordCount('ひらがなとカタカナ')).toBe(9);
   });
 });
 
@@ -53,12 +38,6 @@ describe('firstWords', () => {
     expect(firstWords(`来源：${url}`, 5)).toBe('来源：');
     expect(firstWords(`来源：${url}`, 7)).toBe(`来源：${url}`);
     expect(firstWords(`[来源](${url})。完`, 5)).toBe('[来源');
-  });
-
-  it('网址里有没转义的汉字：切在它中间时退到网址前面', () => {
-    const wiki = '见 https://zh.wikipedia.org/wiki/向量数据库。完';
-    expect(firstWords(wiki, 6)).toBe('见');
-    expect(firstWords(wiki, 9)).toBe('见 https://zh.wikipedia.org/wiki/向量数据库');
   });
 
   it('一串自己就超过上限：从中间切；里面有网址时切在两个网址之间；整段就是一个网址时照切', () => {

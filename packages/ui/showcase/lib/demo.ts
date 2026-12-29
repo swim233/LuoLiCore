@@ -2,7 +2,7 @@ import type { Control, Step, Values } from '../pages/types';
 import { pointerInBox } from './home';
 
 /* 组件页预览里的纯逻辑：各项的初始值、改过没有、自动演示走一步以后的值、复制的内容、假指针要不要出现、假指针的位置。
-   不碰 DOM、不用 React，测试在 demo.test.ts。 */
+   不碰 DOM、不用 React。 */
 
 /** 各项的初始值（照 controls 里写的 init） */
 export function initialValues(controls: readonly Control[]): Values {

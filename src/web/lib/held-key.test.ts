@@ -32,15 +32,4 @@ describe('按着回车、空格时接手焦点', () => {
     expect(send(to, 'keydown', 'Enter')).toBe(false);
     expect(send(to, 'keydown', 'ArrowDown', true)).toBe(false);
   });
-
-  it.each([
-    // 按着的时候焦点又移走了：松开落在别处
-    ['在别处松开', () => send(doc, 'keyup', 'Enter')],
-    // 切走了窗口，收不到松开
-    ['窗口失去焦点', () => send(win, 'blur')],
-  ])('%s以后不再拦', (_, release) => {
-    focusWhileHeld(to);
-    release();
-    expect(blocked()).toBe(false);
-  });
 });

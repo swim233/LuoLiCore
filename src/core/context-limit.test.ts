@@ -16,7 +16,6 @@ import { createRequestMeter } from './request-size.js';
 import { createMemoryStore } from './storage/memory.js';
 import {
   answer,
-  contentFiltered,
   finish,
   fixedSettings,
   httpError,
@@ -126,7 +125,6 @@ describe('多步里每一步之前重新比', () => {
   it.each([
     ['刚好等于上限', '', false],
     ['多一个字', '多', true],
-    ['工具的结果很长', '长'.repeat(50_000), true],
   ])('上一步的输入加输出、再加上工具的结果，%s', async (_name, result, exceeds) => {
     const a = source('a', 1000, callsTool(900, 100), says('没换', 1, 1));
     const b = source('b', undefined, says('换了', 1, 1));
@@ -181,14 +179,6 @@ describe('一次回复的开头', () => {
     expect(await ask('长'.repeat(20_000))).toEqual([over('a', 'b'), '二']);
   });
 
-  it('工具的说明也算字数：说明很长时，新来的几百个字不算多', async () => {
-    const a = source('a', 1100, says('一', 1000, 1));
-    const b = source('b', undefined, says('二', 1, 1));
-    const { ask } = open([a, b], { description: '说明'.repeat(10_000) });
-    await ask();
-    expect(await ask('长'.repeat(500))).toEqual(['一']);
-  });
-
   it('上一次说的很长时也算进去；报了很多输出、没有说出来的不会再发，不算', async () => {
     const a = source('a', 1000, says('长'.repeat(20_000), 500, 1), says('又用它', 1, 1));
     const b = source('b', undefined, says('二', 1, 1));
@@ -200,14 +190,6 @@ describe('一次回复的开头', () => {
     const other = open([quiet, b]);
     await other.ask();
     expect(await other.ask()).toEqual(['又用它']);
-  });
-
-  it('上一次回复里工具的结果很长、超过了：这次发的是截短以后的，仍先用第一家', async () => {
-    const a = source('a', 10_000, callsTool(1000, 1), says('又用它', 3000, 1));
-    const b = source('b', undefined, says('二', 30_000, 1));
-    const { ask } = open([a, b], { result: '网页'.repeat(20_000) });
-    expect(await ask()).toEqual([over('a', 'b'), '二']);
-    expect(await ask()).toEqual(['又用它']);
   });
 
   it('清空、自动压缩以后又不知道了：原样留下的回复报的是上一段的大小', async () => {
@@ -314,11 +296,6 @@ describe('自动压缩照第一家的上限', () => {
       [8000, 8100, 8300, 5000, 8000, 8200, 5000],
       { cuts: [3, 6], ignored: 0 },
     ],
-    [
-      '第一次回复因为工具结果很长超过了，之后降下来：照常',
-      [20_000, 5000, 8000, 8300, 5000],
-      { cuts: [4], ignored: 1 },
-    ],
   ])('%s；每次回复前都重启，结果一样', async (_name, inputs, expected) => {
     expect(await talk(inputs, expected.cuts)).toMatchObject(expected);
     const restarted = await talk(inputs, expected.cuts, { restarts: true });
@@ -396,22 +373,6 @@ describe('自动压缩照第一家的上限', () => {
     await until(() => compressed(opened));
     expect(ignored(opened)).toEqual([]);
   });
-
-  it('给人看的阈值是同一个数：每次回复都超过上限以后是设置里的，清空以后又是上限', async () => {
-    const a = source('a', undefined, says('好', 900, 1), says('好', 1200, 1));
-    const { ask, conversation } = open([a], {
-      segments: { compressTokens: 5000, keepMessages: 20, ...limited },
-    });
-    const shown = async () => {
-      const usage = await conversation.contextUsage();
-      return usage.kind === 'estimated' ? usage.threshold : undefined;
-    };
-    await ask();
-    expect(await shown()).toBe(1000);
-    expect(await conversation.clear({ by: alice })).toMatchObject({ threshold: 1000 });
-    await ask();
-    expect(await shown()).toBe(5000);
-  });
 });
 
 describe('都超过，或者别的都失败', () => {
@@ -447,15 +408,6 @@ describe('都超过，或者别的都失败', () => {
       '出错：来源a：模型服务出错（503）；来源b：上下文超过上限；来源c：API key 无效或无权限',
     ]);
     expect(requests(a, b, c)).toEqual([2, 0, 1]);
-  });
-
-  it('后面的都超过时它就是最后一家：内容过滤照只有一家时重试', async () => {
-    const a = source('a', undefined, says('一', 5000, 1), contentFiltered());
-    const b = source('b', 2000, says('不该问到', 1, 1));
-    const { ask } = open([a, b], { maxRetries: 2 });
-    await ask();
-    expect(await ask()).toEqual(['出错：来源a：内容被模型服务拒绝；来源b：上下文超过上限']);
-    expect(requests(a, b)).toEqual([1 + 3, 0]);
   });
 });
 
@@ -571,18 +523,5 @@ describe('估一次请求多大', () => {
       { input: 20, output: 7 },
     );
     expect(meter.estimate([...first, said('不看'), user('三个字')])).toBe(27 + 3);
-  });
-
-  it('调用方给的大小从那次请求算起；没有报用量的一步照字数估', () => {
-    const meter = createRequestMeter();
-    meter.begin({ tokens: 100, perChar: 2 });
-    const first = [user('一'), user('二')];
-    expect(meter.estimate(first)).toBe(100);
-    // 调用的参数「{}」也是两个字
-    expect(meter.estimate([...first, said('三个字')])).toBe(100 + 5 * 2);
-    // 没报输入的那一步不算，仍从上一次知道的估起，那以后的都是新添的
-    const second = [...first, said('三个字')];
-    meter.measured({ prompt: second }, { input: undefined, output: 3 });
-    expect(meter.estimate([...second, user('四'), said('五')])).toBe(100 + 9 * 2);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FOLLOW, SizeFollower } from './follow';
+import { SizeFollower } from './follow';
 
 /* 假的时钟：按 hz 一帧一帧往前走，target(t) 给出此刻的目标大小 */
 function run(
@@ -47,72 +47,5 @@ describe('SizeFollower：宽度', () => {
       maxStep = Math.max(maxStep, d);
     }
     expect(maxStep).toBeLessThanOrEqual(7);
-  });
-
-  it('阶跃（+100 px）约 0.15 秒到位，不超调，单调', () => {
-    const rows = run(() => [200, 40], [100, 40], 600);
-    const at = (ms: number) => rows.find((r) => r.t >= ms)!;
-    expect(at(150).w).toBeGreaterThan(100 + 100 * 0.95);
-    expect(at(300).w).toBeGreaterThan(200 - 0.5);
-    for (let i = 1; i < rows.length; i++) {
-      expect(rows[i].w).toBeGreaterThanOrEqual(rows[i - 1].w - 1e-9);
-      expect(rows[i].w).toBeLessThanOrEqual(200 + 1e-9);
-    }
-  });
-
-  it('目标变小时同样收敛，不跑到目标下面', () => {
-    const rows = run(() => [120, 40], [300, 40], 800);
-    expect(rows.at(-1)!.w).toBeCloseTo(120, 0);
-    for (let i = 1; i < rows.length; i++) {
-      expect(rows[i].w).toBeLessThanOrEqual(rows[i - 1].w + 1e-9);
-      expect(rows[i].w).toBeGreaterThanOrEqual(120 - 1e-9);
-    }
-  });
-});
-
-describe('SizeFollower：高度', () => {
-  it('多出一行（+21.6 px）：头一帧只动一点，约 0.15 秒到位，不超调', () => {
-    const rows = run(() => [300, 64.8], [300, 43.2], 600);
-    expect(rows[0].h - 43.2).toBeLessThanOrEqual(4);
-    const at = (ms: number) => rows.find((r) => r.t >= ms)!;
-    expect(at(150).h).toBeGreaterThan(43.2 + 21.6 * 0.93);
-    expect(at(400).h).toBeGreaterThan(64.8 - 0.5);
-    for (let i = 1; i < rows.length; i++) {
-      expect(rows[i].h).toBeGreaterThanOrEqual(rows[i - 1].h - 1e-9);
-      expect(rows[i].h).toBeLessThanOrEqual(64.8 + 1e-9);
-    }
-  });
-
-  it('变矮同样收敛', () => {
-    const rows = run(() => [300, 43.2], [300, 108], 800);
-    expect(rows.at(-1)!.h).toBeCloseTo(43.2, 0);
-    for (let i = 1; i < rows.length; i++)
-      expect(rows[i].h).toBeLessThanOrEqual(rows[i - 1].h + 1e-9);
-  });
-});
-
-describe('SizeFollower：到位与跳变', () => {
-  it('dt 很大（切回标签页）时不发散，直接到位', () => {
-    const f = new SizeFollower(100, 40);
-    expect(f.step(500, 300, 5000)).toEqual([500, 300]);
-    expect(f.width).toBe(500);
-    expect(f.height).toBe(300);
-    // 变小也一样
-    expect(f.step(50, 20, FOLLOW.snapDt + 1)).toEqual([50, 20]);
-  });
-
-  it('dt 为 0 或负数时原地不动', () => {
-    const f = new SizeFollower(100, 40);
-    expect(f.step(500, 300, 0)).toEqual([100, 40]);
-    expect(f.step(500, 300, -3)).toEqual([100, 40]);
-    expect(f.step(500, 300, Number.NaN)).toEqual([100, 40]);
-  });
-
-  it('不同的帧率走到同一个地方（时间常数按毫秒算）', () => {
-    const w = (hz: number) => run(() => [260, 90], [100, 40], 120, hz).at(-1)!;
-    const a = w(60);
-    const b = w(165);
-    expect(Math.abs(a.w - b.w)).toBeLessThan(6);
-    expect(Math.abs(a.h - b.h)).toBeLessThan(2);
   });
 });

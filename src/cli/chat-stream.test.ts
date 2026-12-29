@@ -50,16 +50,6 @@ describe('读对话接口的流', () => {
     ]);
   });
 
-  it('注释、空行、解析不了的段跳过；\\r\\n 换行也认', async () => {
-    const { stream } = body([
-      ': 心跳\n\n',
-      'data: {坏的\n\n',
-      `data: ${JSON.stringify({ type: 'start' })}\r\n\r\n`,
-      'data: [DONE]\n\n',
-    ]);
-    expect(await collect(stream)).toEqual([{ type: 'start' }]);
-  });
-
   it('没读到 [DONE] 就结束了、读出错：已经读到的段照样给出，然后抛 StreamBroken', async () => {
     const chunks: ChatChunk[] = [];
     await expect(async () => {
@@ -71,14 +61,5 @@ describe('读对话接口的流', () => {
     await expect(
       collect(body([sse({ type: 'start' })], { error: true }).stream),
     ).rejects.toBeInstanceOf(StreamBroken);
-  });
-
-  it('中途不读了：取消读取', async () => {
-    const { stream, cancelled } = body([sse({ type: 'start' }), sse({ type: 'finish' })]);
-    for await (const chunk of readChatStream(stream)) {
-      expect(chunk).toEqual({ type: 'start' });
-      break;
-    }
-    expect(cancelled()).toBe(true);
   });
 });

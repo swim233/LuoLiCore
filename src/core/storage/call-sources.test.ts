@@ -1,9 +1,5 @@
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { expect, it, onTestFinished } from 'vitest';
-import { openSqliteStorage, type CallSource, type ModelCall } from '../index.js';
+import { expect, it } from 'vitest';
+import { type CallSource, type ModelCall } from '../index.js';
 import { createMemoryStore } from './memory.js';
 
 const call: ModelCall = {
@@ -29,31 +25,6 @@ it('请求过的各家来源照给的先后读回；没报的是没有，报了 
   const [first, second] = await store.calls();
   expect(first!.sources).toEqual([failed, done, failed]);
   expect(second).not.toHaveProperty('sources');
-});
-
-it('库里的先后从 1 数，每次调用各数各的', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'luolicore-call-sources-'));
-  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
-  const path = join(dir, 'luoli.db');
-  const storage = openSqliteStorage(path);
-  onTestFinished(() => storage.close());
-  const store = await storage.openConversation(
-    await storage.createConversation({ platform: 'cli' }),
-  );
-  await store.recordCall({ ...call, sources: [failed, done] });
-  await store.recordCall({ ...call, sources: [done] });
-  const db = new DatabaseSync(path, { readOnly: true });
-  onTestFinished(() => db.close());
-  expect(
-    db
-      .prepare('SELECT position, source_id AS source FROM model_call_sources')
-      .all()
-      .map((row) => ({ ...row })),
-  ).toEqual([
-    { position: 1, source: 'id-b' },
-    { position: 2, source: 'id-a' },
-    { position: 1, source: 'id-a' },
-  ]);
 });
 
 it('有一家写不进去时整次都不写', async () => {

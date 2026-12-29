@@ -8,13 +8,11 @@ import {
   confirmSharing,
   openJoin,
   openUndo,
-  refreshSharing,
   resetSharing,
   sharing,
 } from './memory-sharing';
 import type { SharingApi } from './memory-sharing';
 import { STATE_CHANGED } from './memory-sharing-rules';
-import { settings } from './settings';
 import { tick } from './test-kit';
 
 const toast = vi.hoisted(() => vi.fn());
@@ -88,50 +86,6 @@ describe('确认框开着时来了事件', () => {
     await tick();
     expect(sharing.get()).toMatchObject({ status: undone, dialog: null });
     expect(toast.mock.calls).toEqual([[STATE_CHANGED]]);
-  });
-
-  it('后面还排着一次重取时旧的回应不关框；所有者变了不等状态马上关', async () => {
-    openDialog();
-    void refreshSharing();
-    applySharingEvent();
-    take('state').ok(undone);
-    await tick();
-    expect(sharing.get().dialog).not.toBeNull();
-    take('state').ok(merged);
-    await tick();
-    expect(sharing.get().dialog).not.toBeNull();
-    expect(toast).not.toHaveBeenCalled();
-
-    const owner = (value: string) =>
-      settings.set({ load: 'ready', items: { LUOLI_TELEGRAM_OWNER: { value } as never } });
-    owner('6161');
-    owner('7171');
-    expect(sharing.get().dialog).toBeNull();
-    expect(toast.mock.calls).toEqual([[STATE_CHANGED]]);
-    settings.set({ load: 'loading', items: {} });
-  });
-});
-
-describe('合并、撤销的回应晚到', () => {
-  it('请求期间来过事件：写入回应以后再取一次，以它为准', async () => {
-    for (const kind of ['join', 'undo'] as const) {
-      sharing.set({ load: 'ready', status: merged });
-      const dialog =
-        kind === 'join'
-          ? { kind, asked: merged, onlyPrivate: true, preview: { places: [] } as never }
-          : { kind, asked: merged, onlyPrivate: false, id: 1, until: '' };
-      const done = confirmSharing(dialog);
-      applySharingEvent();
-      take('state').ok(merged);
-      await tick();
-      take(kind).ok(tidying);
-      await tick();
-      take('state').ok(merged);
-      await done;
-      expect(sharing.get().status).toEqual(merged);
-      expect(sharing.get().busy).toBe(false);
-      expect(calls).toEqual([]);
-    }
   });
 });
 

@@ -61,7 +61,7 @@ export const alice: Trigger = { author: { id: 'u-alice', name: 'Alice' }, messag
 export const bob: Trigger = { author: { id: 'u-bob', name: 'Bob' }, messageId: 'm2' };
 
 /** worker 的指令（固定副本，填好字数）：请求的 system 以它开头的就是 worker 的（能存文本文件时末尾多一句） */
-export const workerSystem = fixture('worker.md').replace('{{maxChars}}', '2000');
+const workerSystem = fixture('worker.md').replace('{{maxChars}}', '2000');
 const systemOf = ({ prompt }: CallOptions) =>
   prompt[0]?.role === 'system' ? prompt[0].content : '';
 export const isWorker = (options: CallOptions) => systemOf(options).startsWith(workerSystem);

@@ -673,17 +673,13 @@ export async function startFakeTelegram() {
     /**
      * from 点了一条消息底下写着 button 的按钮（编辑以后没有按钮了也点得出来，像对方的客户端还没刷新），返回这次点击的
      * id。button 是 { data } 时像改过的客户端：什么消息都能点，带的数据随便填。消息的字、底下的按钮（reply_markup）
-     * 照此刻的；inaccessible 时像太久以前的消息，不带内容；sender 是那条消息的发送者，默认是 bot 自己
+     * 照此刻的
      */
     click(
       from: TelegramUser,
       chatId: number,
       messageId: number,
       button: string | { data: string },
-      {
-        inaccessible = false,
-        sender = fakeBot,
-      }: { inaccessible?: boolean; sender?: TelegramUser } = {},
     ): string {
       const keyboard = keyboards.get(`${chatId}:${messageId}`);
       const data =
@@ -708,16 +704,14 @@ export async function startFakeTelegram() {
           from,
           chat_instance: String(chatId),
           data,
-          message: (inaccessible
-            ? { message_id: messageId, chat, date: 0 }
-            : {
-                message_id: messageId,
-                chat,
-                date: Math.floor(Date.now() / 1000),
-                from: sender,
-                text: shown?.text,
-                ...(shown?.buttons ? { reply_markup: { inline_keyboard: [keyboard] } } : {}),
-              }) as TelegramMessage,
+          message: {
+            message_id: messageId,
+            chat,
+            date: Math.floor(Date.now() / 1000),
+            from: fakeBot,
+            text: shown?.text,
+            ...(shown?.buttons ? { reply_markup: { inline_keyboard: [keyboard] } } : {}),
+          } as TelegramMessage,
         },
       });
       for (const wake of [...waiting]) wake();

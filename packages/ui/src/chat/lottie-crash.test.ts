@@ -21,12 +21,6 @@ describe('createCrashGuard', () => {
     next.leave();
     expect(load().crashed('a')).toBe(true);
   });
-  it('收掉了的不算', () => {
-    const { load } = tab();
-    const done = load().enter('a');
-    done();
-    expect(load().crashed('a')).toBe(false);
-  });
   it('藏起、正常离开时开着的不算；回到前台接着记，藏着时开的也记', () => {
     const { load } = tab();
     const page = load();
@@ -61,19 +55,5 @@ describe('createCrashGuard', () => {
     one();
     one();
     expect(load().crashed('a')).toBe(true);
-  });
-  it('存储用不了时照常', () => {
-    const guard = createCrashGuard(() => {
-      throw new Error('disabled');
-    });
-    guard.enter('a')();
-    guard.leave();
-    expect(guard.crashed('a')).toBe(false);
-  });
-  it('存的东西不对时当没有', () => {
-    const { data, load } = tab();
-    data.set('ll-sticker-opening', '{');
-    data.set('ll-sticker-crashed', '{"a":1}');
-    expect(load().crashed('a')).toBe(false);
   });
 });

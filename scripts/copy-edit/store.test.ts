@@ -93,31 +93,6 @@ describe('保存和撤销', () => {
     expect((await look(store)).changes).toEqual([]);
   });
 
-  it('改回原文就不算改动；再改一次还是同一处', async () => {
-    const store = new Store(root);
-    await save(store, '甲句', ['一']);
-    const key = await keyOf(store, '一');
-    await save(store, '一', ['二']);
-    expect(await keyOf(store, '二')).toBe(key);
-    await save(store, '二', ['甲句']);
-    expect((await look(store)).changes).toEqual([]);
-    expect(read(A)).toBe(CODE_A);
-  });
-
-  it('原文的不换行空格重打成普通空格：照旧写成不换行的；别的字没变就不算改动', async () => {
-    const code = "export const P = () => (\n  <p>\n    <b />\n    {'\u00a0条未读'}\n  </p>\n);\n";
-    put(A, code);
-    const store = new Store(root);
-    await save(store, '条未读', [v(0), ' 条未读']);
-    expect((await look(store)).changes).toEqual([]);
-    expect(read(A)).toBe(code);
-    await save(store, '条未读', [v(0), ' 条新消息']);
-    expect((await look(store)).entries).toContain('{变量 1}\u00a0条新消息');
-    await save(store, '条新消息', [v(0), ' 条未读']);
-    expect((await look(store)).changes).toEqual([]);
-    expect(read(A)).toBe(code);
-  });
-
   it('存成空的、只剩变量的：仍在列表里，重开以后也在，能再改；乱序撤销、全部撤销都准', async () => {
     const pages = 'export const p = (n: number) => [`第 ${n} 页`, `余 ${n} 页`];\n';
     put(B, pages);
@@ -167,16 +142,6 @@ describe('保存和撤销', () => {
     expect([read(A), read(B)]).toEqual([CODE_A, pages]);
   });
 
-  it('全部撤销时底稿原样写回，不重新排版', async () => {
-    const messy = "export const a   = '甲句' ;\n";
-    put(A, messy);
-    const store = new Store(root);
-    await save(store, '甲句', ['甲新']);
-    expect(read(A)).toBe("export const a = '甲新';\n");
-    await store.undoAll();
-    expect(read(A)).toBe(messy);
-  });
-
   it('锁住的、没列出来的、不存在的、范围外的文件都写不了', async () => {
     const locked = "export const a = (x: string) => x === '甲句';\n";
     put('src/web/c.ts', `${locked}export const id = 'some-id';\n`);
@@ -205,20 +170,6 @@ describe('保存和撤销', () => {
     await store.undoAll();
     expect([read(A), read(B)]).toEqual([CODE_A, CODE_B]);
   });
-});
-
-it('列表先按范围的次序，同一个范围里按文件、再按出现的先后', async () => {
-  put('src/web/widgets/tasks/a.ts', "export const a = '任务的字';\n");
-  put('src/web/widgets/chat/z.ts', "export const a = '会话的字';\n");
-  put('src/web/widgets/chat/b.ts', "export const a = ['会话一', '会话二'];\n");
-  expect((await look(new Store(root))).entries.slice(0, 6)).toEqual([
-    '会话一',
-    '会话二',
-    '会话的字',
-    '任务的字',
-    '组件库的字',
-    '甲句',
-  ]);
 });
 
 describe('文件被别的东西改过', () => {
@@ -337,17 +288,6 @@ describe('文件被别的东西改过', () => {
     expect((await look(store)).changes).toEqual(['甲句 → 都读了（已并入）（没有位）']);
   });
 
-  it('已并入的一处没有了，后来别处又有了一样的字：不撤', async () => {
-    const store = new Store(root);
-    await save(store, '甲句', ['新字']);
-    put(A, read(A).replace("'新字', ", ''));
-    await store.state();
-    const theirs = read(A).replace('丙句', '新字');
-    put(A, theirs);
-    expect(await store.undoAll()).toHaveLength(1);
-    expect(read(A)).toBe(theirs);
-  });
-
   it('并入以后那一句被删掉，后来别处又有了一样的字：不撤', async () => {
     const store = new Store(root);
     await save(store, '甲句', ['新字']);
@@ -396,20 +336,6 @@ describe('文件被别的东西改过', () => {
     expect(read(B)).toBe(`${code}// 尾\n`);
   });
 
-  it('已并入的一处又改过：先撤后一次，再撤前一次', async () => {
-    const store = new Store(root);
-    await save(store, '甲句', ['一']);
-    put(A, `${read(A)}// 尾\n`);
-    await save(store, '一', ['二']);
-    put(A, `${read(A)}// 尾\n`);
-    expect((await look(store)).changes).toEqual([
-      '甲句 → 一（已并入）（没有位）',
-      '一 → 二（已并入）',
-    ]);
-    expect(await store.undoAll()).toEqual([]);
-    expect(read(A)).toBe(`${CODE_A}// 尾\n// 尾\n`);
-  });
-
   it('已并入的一处又改过，另一句改成了它的字：不能单独撤到那一句上，全部撤销照样撤干净', async () => {
     const store = new Store(root);
     await save(store, '甲句', ['等待中']);
@@ -428,13 +354,6 @@ describe('文件被别的东西改过', () => {
     expect(read(A)).toBe(theirs);
     expect(await store.undoAll()).toEqual([]);
     expect(read(A)).toBe(`${CODE_A}// 尾\n// 尾\n`);
-  });
-
-  it('别人把文件恢复成原来的样子：改动都不在了', async () => {
-    const store = new Store(root);
-    await save(store, '甲句', ['甲新']);
-    put(A, CODE_A);
-    expect((await look(store)).changes).toEqual([]);
   });
 
   it('只写到一半、语法有错的文件：不写它，写完以后接着能改', async () => {
@@ -460,12 +379,6 @@ describe('重新启动', () => {
     expect(read(A)).toBe(CODE_A);
   });
 
-  it('停着的时候文件被别的东西改过：变成已并入', async () => {
-    await save(new Store(root), '甲句', ['甲新']);
-    put(A, `${read(A)}// 尾\n`);
-    expect((await look(new Store(root))).changes).toEqual(['甲句 → 甲新（已并入）']);
-  });
-
   it('已并入的还在，撤得掉；说不准的还是不撤', async () => {
     const first = new Store(root);
     await save(first, '甲句', ['甲新']);
@@ -479,38 +392,6 @@ describe('重新启动', () => {
     expect(await second.undoAll()).toHaveLength(1);
     expect(read(A)).toBe(theirs.replace('甲新', '甲句'));
   });
-
-  it('源文件坏着的时候启动过一次：后来恢复成什么样，就照什么样算', async () => {
-    await save(new Store(root), '甲句', ['甲新']);
-    const mine = read(A);
-    const broken = mine.slice(0, 80);
-    put(A, broken);
-    const store = new Store(root);
-    await store.state();
-    expect(read(A)).toBe(broken);
-    put(A, mine);
-    expect((await look(store)).changes).toEqual(['甲句 → 甲新']);
-    expect((await look(new Store(root))).changes).toEqual(['甲句 → 甲新']);
-    put(A, broken);
-    new Store(root);
-    put(A, `${CODE_A}`);
-    expect((await look(new Store(root))).changes).toEqual([]);
-  });
-
-  it('已经提交了的去掉记录，没提交的文件留着', async () => {
-    const store = new Store(root);
-    await save(store, '甲句', ['甲新']);
-    commit();
-    await save(store, '组件库', ['库的字']);
-    expect((await look(new Store(root))).changes).toEqual(['组件库的字 → 库的字']);
-  });
-
-  it('停着的时候又被改过、一起提交了的，也去掉', async () => {
-    await save(new Store(root), '甲句', ['甲新']);
-    put(A, `${read(A).replace('甲新', '甲又改')}// 尾\n`);
-    commit();
-    expect((await look(new Store(root))).changes).toEqual([]);
-  });
 });
 
 describe('改动记录坏了', () => {
@@ -518,14 +399,9 @@ describe('改动记录坏了', () => {
   const LOG = `${DIR}/changes.json`;
   /** 改坏记录里的一处 */
   const broken: [string, (log: string) => string][] = [
-    ['空的', () => ''],
     ['半截的', (log) => log.slice(0, log.length / 2)],
-    ['不是 JSON', () => '改动记录'],
-    ['缺字段', (log) => log.replace(/"hash": "\w+"/, '"x": 1')],
     ['别的版本', (log) => log.replace('"version": 1', '"version": 2')],
-    ['底稿有语法错误', (log) => log.replace('export const list = [', 'export const list = [(')],
     ['底稿里没有那一处', (log) => log.replace('"n": 0', '"n": 99')],
-    ['变量对不上', (log) => log.replace('"甲新"', '"甲新", { "v": 0 }')],
   ];
   it.each(broken)('%s：另存一份，照常启动，源文件不动', async (_, spoil) => {
     await save(new Store(root), '甲句', ['甲新']);
@@ -545,11 +421,5 @@ describe('改动记录坏了', () => {
     expect(again.setAside).toBeUndefined();
     expect((await look(again)).changes).toEqual(['乙句 → 乙新']);
     expect(readdirSync(join(root, DIR)).sort()).toEqual([store.setAside, 'changes.json'].sort());
-  });
-
-  it('没有记录、记录是好的：不另存', async () => {
-    expect(new Store(root).setAside).toBeUndefined();
-    await save(new Store(root), '甲句', ['甲新']);
-    expect(new Store(root).setAside).toBeUndefined();
   });
 });

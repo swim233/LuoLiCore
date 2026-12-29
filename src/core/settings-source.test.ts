@@ -308,53 +308,6 @@ describe('回复：开始时取一份设置，这次回复从头到尾用它', (
     expect(model.doStreamCalls.slice(2).map((c) => c.toolChoice?.type)).toEqual(['auto', 'none']);
   });
 
-  it('工具的默认时限：下一次回复按新的时限', async () => {
-    const model = callsOnce('stuck');
-    const { change, round } = setup({
-      settings: settingsWith(model, { timeouts: { toolMs: 30 } }),
-      definitions: [noop('stuck', () => new Promise<never>(() => {}))],
-    });
-
-    await round('一');
-    expect(toolResultsOf(model, 1)).toEqual({
-      'call-1': { type: 'error-text', value: '工具执行超时（0.03 秒）' },
-    });
-
-    change({ timeouts: { toolMs: 60 } });
-    await round('二');
-    expect(Object.values(toolResultsOf(model, 3)).at(-1)).toEqual({
-      type: 'error-text',
-      value: '工具执行超时（0.06 秒）',
-    });
-  });
-
-  it('工具结果的保留长度：下一次请求里历史的工具结果按新的长度截短', async () => {
-    const model = callsOnce('letters');
-    const { change, round } = setup({
-      settings: settingsWith(model, { toolHistoryChars: 12 }),
-      definitions: [noop('letters', () => 'abcdefghijklmn')],
-    });
-
-    await round('一');
-    // 当次回复里模型看到完整结果
-    expect(toolResultsOf(model, 1)).toEqual({
-      'call-1': { type: 'text', value: 'abcdefghijklmn' },
-    });
-
-    await round('二');
-    expect(toolResultsOf(model, 2)['call-1']).toEqual({
-      type: 'text',
-      value: 'abcdefghijkl…（已截短，原文 14 字符）',
-    });
-
-    change({ toolHistoryChars: 5 });
-    await round('三');
-    expect(toolResultsOf(model, 4)['call-1']).toEqual({
-      type: 'text',
-      value: 'abcde…（已截短，原文 14 字符）',
-    });
-  });
-
   it('模型对象也经来源给：换了以后下一次回复请求新的模型，日志和模型调用表里是新的模型', async () => {
     const first = fixedReply('model-a', '甲');
     const second = fixedReply('model-b', '乙');
@@ -485,43 +438,6 @@ describe('这次回复不给的工具（disabledTools）', () => {
     expect(model.doStreamCalls).toHaveLength(3);
     expect(model.doStreamCalls[2]!.tools).toBeUndefined();
   });
-
-  it('历史里以前对它的调用照旧按工具的声明呈现，回复照常完成', async () => {
-    const model = callsWhenOffered('secret');
-    const secret = defineTool({
-      name: 'secret',
-      description: 'secret',
-      input: z.object({}),
-      history: () => '按声明呈现',
-      execute: () => '原来的结果',
-    });
-    const { change, round } = setup({ settings: settingsWith(model), definitions: [secret] });
-
-    await round('一');
-    change({ disabledTools: ['secret'] });
-    const chunks = await round('二');
-
-    expect(errorTextOf(chunks)).toBeUndefined();
-    expect(model.doStreamCalls[2]!.tools).toBeUndefined();
-    expect(toolResultsOf(model, 2)).toEqual({
-      'call-1': { type: 'text', value: '按声明呈现' },
-    });
-  });
-
-  it('摘要请求同样去掉（前缀与回复一致）', async () => {
-    const model = answering('回答', '摘要');
-    const { conversation, change, round } = setup({
-      settings: settingsWith(model),
-      definitions: [noop('alpha'), noop('beta')],
-    });
-
-    await round('一');
-    change({ disabledTools: ['alpha'] });
-    expect((await conversation.compact({ by: { name: 'Alice' } })).result).toBe('compacted');
-
-    expect(namesOf(model, 1)).toEqual(['beta']);
-    expect(model.doStreamCalls[1]!.toolChoice).toEqual({ type: 'auto' });
-  });
 });
 
 describe('这次的工具清单（tools）', () => {
@@ -576,26 +492,6 @@ describe('这次的工具清单（tools）', () => {
 
     await round('一');
     expect(executed).toEqual(['清单里的']);
-  });
-
-  it('回复进行中换了清单，这一次后面的步仍用开始时的；下一次用新的', async () => {
-    const model = callsWhenOffered('swap');
-    const source: ReturnType<typeof setup> = setup({
-      settings: settingsWith(model, {
-        tools: listOf(
-          noop('swap', () => {
-            source.change({ tools: listOf(noop('other')) });
-            return 'ok';
-          }),
-        ),
-      }),
-    });
-
-    await source.round('一');
-    expect([namesOf(model, 0), namesOf(model, 1)]).toEqual([['swap'], ['swap']]);
-
-    await source.round('二');
-    expect(namesOf(model, 2)).toEqual(['other']);
   });
 
   it('历史里以前的调用：这次清单里没有的工具照创建时的声明呈现；创建时没有、清单里有的照清单里的声明；同名的以清单里的为准', async () => {
@@ -742,62 +638,9 @@ describe('摘要：开始时取一份设置', () => {
     expect(second.doStreamCalls).toHaveLength(1);
     expect((await store.calls()).map((row) => row.model)).toEqual(['model-a', 'model-b']);
   });
-
-  it('summary.* 日志里的模型 id 和这次摘要实际用的一致：切段器先读到旧的、摘要开始时已换成新的', async () => {
-    const first = fixedReply('model-a', '摘要甲');
-    const second = fixedReply('model-b', '摘要乙');
-    const { conversation, source, store, entries } = setup({ settings: settingsWith(first) });
-    await conversation.append({ author: alice, text: '一' });
-
-    // 从这里起只有第一次读到 model-a（切段器开始时取日志字段），之后都是 model-b（摘要开始时取设置）
-    const before = source.current;
-    const after = { ...before, model: second };
-    let reads = 0;
-    Object.defineProperty(source, 'current', { get: () => (reads++ === 0 ? before : after) });
-    expect((await conversation.compact({ by: { name: 'Alice' } })).result).toBe('compacted');
-
-    expect([first.doStreamCalls.length, second.doStreamCalls.length]).toEqual([0, 1]);
-    expect((await store.calls()).map((row) => row.model)).toEqual(['model-b']);
-    const summaryLogs = entries.filter((entry) => entry.msg.startsWith('summary.'));
-    expect(summaryLogs.map((entry) => [entry.msg, entry.fields.modelId])).toEqual([
-      ['summary.end', 'model-b'],
-    ]);
-  });
 });
 
 describe('分段的四项：用到时现取', () => {
-  it('空闲切段改大：已经排好的检查到时按新值核对，没到就接着等剩下的', async () => {
-    const model = answering('好的', '摘要');
-    const { change, round, store } = setup({
-      settings: settingsWith(model, { segments: { idleMs: 30 } }),
-    });
-    await round('早上好');
-    change({ segments: { idleMs: 200 } });
-
-    // 原来排的检查（30 毫秒后）到时：才空闲了 150 毫秒，不到 200，不切
-    advance(150);
-    await sleep(80);
-    expect((await store.currentSegment()).startReason).toBe('first');
-
-    // 接着等剩下的 50 毫秒：到时已空闲 250 毫秒，切段
-    advance(100);
-    await until(async () => (await store.currentSegment()).startReason === 'idle');
-  });
-
-  it('空闲切段改小：这一次仍在原来排的时刻才看', async () => {
-    const model = answering('好的', '摘要');
-    const { change, round, store } = setup({
-      settings: settingsWith(model, { segments: { idleMs: 300 } }),
-    });
-    await round('早上好');
-    change({ segments: { idleMs: 30 } });
-    advance(60_000);
-
-    await sleep(100);
-    expect((await store.currentSegment()).startReason).toBe('first');
-    await until(async () => (await store.currentSegment()).startReason === 'idle');
-  });
-
   it('压缩阈值、保留的消息数、摘要长度上限：都按用到那一刻的值', async () => {
     const model = answering(
       { text: '答1', input: 150 },

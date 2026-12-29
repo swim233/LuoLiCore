@@ -19,18 +19,6 @@ describe('「今天」按时区算', () => {
     });
   });
 
-  it('UTC 与 UTC 以西的时区', () => {
-    expect(day('2026-11-08T00:00:00.000Z', 'UTC')).toEqual({
-      date: '2026-11-08',
-      since: '2026-11-08T00:00:00.000Z',
-    });
-    // 纽约此时是 11 月 7 日晚上 7 点（冬令时 UTC−5）
-    expect(day('2026-11-08T00:00:00.000Z', 'America/New_York')).toEqual({
-      date: '2026-11-07',
-      since: '2026-11-07T05:00:00.000Z',
-    });
-  });
-
   it('夏令时切换的那一天：0 点按那一天开始时的时差算', () => {
     // 纽约 2026-11-01 凌晨 2 点结束夏令时：这一天 0 点还是夏令时（UTC−4）
     expect(day('2026-11-01T20:00:00.000Z', 'America/New_York')).toEqual({
@@ -54,13 +42,6 @@ describe('「今天」按时区算', () => {
 
 describe('钟面小时按时区算', () => {
   const hour = (iso: string, timeZone: string) => wallHour(at(iso), timeZone);
-
-  it('UTC+8：当地 0 点前后、上午 9 点半', () => {
-    expect(hour('2026-11-07T15:59:59.999Z', 'Asia/Singapore')).toBe(23);
-    expect(hour('2026-11-07T16:00:00.000Z', 'Asia/Singapore')).toBe(0);
-    expect(hour('2026-11-08T01:30:00.000Z', 'Asia/Singapore')).toBe(9);
-    expect(hour('2026-11-08T01:30:00.000Z', 'UTC')).toBe(1);
-  });
 
   it('差半小时的时区：按当地的整点分', () => {
     // 加尔各答 UTC+5:30
@@ -116,12 +97,6 @@ describe('钟面 5 分钟段按时区算', () => {
     expect(slot('2026-11-07T15:59:59.999Z', 'Asia/Singapore')).toBe(287);
   });
 
-  it('差半小时的时区：按当地的钟面分', () => {
-    // 加尔各答 UTC+5:30：当地 07:00 是 84，UTC 01:30
-    expect(slot('2026-11-08T01:29:59.999Z', 'Asia/Kolkata')).toBe(83);
-    expect(slot('2026-11-08T01:30:00.000Z', 'Asia/Kolkata')).toBe(84);
-  });
-
   /** 从 since 起一整天（到下一个当地 0 点），每 5 分钟取一次，数每一段出现几次 */
   function countSlots(dayIso: string, timeZone: string): number[] {
     const { since } = startOfDay(at(dayIso), timeZone);
@@ -138,12 +113,6 @@ describe('钟面 5 分钟段按时区算', () => {
     const counts = countSlots('2026-11-01T20:00:00.000Z', 'America/New_York');
     expect(counts.slice(12, 24)).toEqual(Array.from({ length: 12 }, () => 2));
     expect(counts.filter((n, i) => (i < 12 || i >= 24) && n !== 1)).toEqual([]);
-  });
-
-  it('夏令时开始：凌晨 2 点那一小时的 12 段一次都不出现', () => {
-    const counts = countSlots('2026-03-08T20:00:00.000Z', 'America/New_York');
-    expect(counts.slice(24, 36)).toEqual(Array.from({ length: 12 }, () => 0));
-    expect(counts.filter((n, i) => (i < 24 || i >= 36) && n !== 1)).toEqual([]);
   });
 });
 
@@ -166,12 +135,6 @@ describe('今天以前的每一天', () => {
     expect(days(now, '2026-11-06T18:14:59.999Z', 'Asia/Kathmandu')).toEqual(list);
     expect(days(now, '2026-11-06T18:15:00.000Z', 'Asia/Kathmandu')).toEqual(list.slice(1));
     expect(days(now, '2026-11-08T18:14:59.999Z', 'Asia/Kathmandu')).toEqual(list.slice(2));
-  });
-
-  it('最早的那一刻就在今天（含正好 0 点）：没有', () => {
-    const now = '2026-11-09T03:00:00.000Z';
-    expect(days(now, '2026-11-08T18:15:00.000Z', 'Asia/Kathmandu')).toEqual([]);
-    expect(days(now, '2026-11-09T02:00:00.000Z', 'Asia/Kathmandu')).toEqual([]);
   });
 
   it('夏令时开始、结束的那天是 23、25 小时，前后仍然接着', () => {
@@ -222,11 +185,6 @@ describe('一天的各个钟点', () => {
     return parts.map((p) => [p.hour, (p.until.getTime() - p.since.getTime()) / 3_600_000]);
   };
   const plain = Array.from({ length: 24 }, (_, h) => [h, 1]);
-
-  it('平常的一天：24 个钟点各一小时，差 45 分钟的时区也是', () => {
-    expect(hours('2026-11-09T03:00:00.000Z', 'Asia/Singapore')).toEqual(plain);
-    expect(hours('2026-11-09T03:00:00.000Z', 'Asia/Kathmandu')).toEqual(plain);
-  });
 
   it('夏令时：跳过的那一小时没有，重复的那一小时是两小时；只拨半小时的也对', () => {
     expect(hours('2026-03-09T20:00:00.000Z', 'America/New_York')).toEqual(

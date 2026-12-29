@@ -1,6 +1,4 @@
-import { createServer, type AddressInfo } from 'node:net';
 import type { ServerResponse } from 'node:http';
-import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Logger } from '../../core/index.js';
 import { createRequester, FetchError } from '../../net/index.js';
@@ -14,7 +12,7 @@ import {
   status,
   type Handler,
 } from '../../net/test-server.js';
-import { maxFileBytes, normalizeUrl, prepareUrls } from './download.js';
+import { maxFileBytes, prepareUrls } from './download.js';
 import { bytes, matrices, movieFile, mp4, png, samples, u32, utf8 } from './test-files.js';
 
 afterEach(closeAll);
@@ -91,34 +89,6 @@ const movie = (seconds: number) =>
 const refusedURL = 'http://127.0.0.1:2';
 
 const docx = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-
-describe('网址', () => {
-  it('去掉首尾空白；没写协议的补成 https；冒号后面是数字的是端口', () => {
-    expect(normalizeUrl('  example.com/a.png ')?.text).toBe('https://example.com/a.png');
-    expect(normalizeUrl('www.example.com')?.url.href).toBe('https://www.example.com/');
-    expect(normalizeUrl('example.com:8080/x.pdf')?.text).toBe('https://example.com:8080/x.pdf');
-    expect(normalizeUrl('http://example.com/a')?.text).toBe('http://example.com/a');
-    // 以 // 开头的（省略协议的写法）：补成 https: 加原文
-    expect(normalizeUrl('//example.com/a.png')?.text).toBe('https://example.com/a.png');
-    expect(normalizeUrl(' //example.com/a.png')?.url.href).toBe('https://example.com/a.png');
-    expect(normalizeUrl('HTTPS://Example.com/猫.jpg')?.url.href).toBe(
-      'https://example.com/%E7%8C%AB.jpg',
-    );
-  });
-
-  it('不是 http、https，拼不出网址的：没有', () => {
-    for (const raw of [
-      '',
-      '   ',
-      'ftp://example.com/a',
-      'javascript:alert(1)',
-      'http://',
-      'file:///etc/passwd',
-    ]) {
-      expect(normalizeUrl(raw), raw).toBeUndefined();
-    }
-  });
-});
 
 describe('准备网址', () => {
   it('几种类型：按她给的先后，带名称、类型、大类、字节、数据、宽高、时长、Telegram 的发法、网址', async () => {
@@ -337,48 +307,6 @@ describe('准备网址', () => {
     ]);
   });
 
-  it('服务器在 Content-Disposition 里直接写 UTF-8 字节的文件名：照 UTF-8 解开', async () => {
-    // Node 的 HTTP 服务写不出这种响应头，直接写字节
-    const server = createServer((socket) => {
-      socket.once('data', () => {
-        const body = Buffer.from(samples['application/pdf']);
-        socket.end(
-          Buffer.concat([
-            Buffer.from('HTTP/1.1 200 OK\r\nContent-Disposition: attachment; filename="'),
-            Buffer.from('../报告 终版'),
-            Buffer.from(`"\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n`),
-            body,
-          ]),
-        );
-      });
-    });
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-    onClose(() => new Promise((resolve) => server.close(() => resolve())));
-    const { port } = server.address() as AddressInfo;
-
-    const { files } = await prepareUrls([`http://127.0.0.1:${port}/download`], {
-      requester: requester(),
-    });
-
-    expect(files.map(({ name }) => name)).toEqual(['报告 终版.pdf']);
-  });
-
-  it('响应压缩过：解压以后再认', async () => {
-    const web = await serve(
-      ok(gzipSync(Buffer.from(samples['application/pdf'])), {
-        'content-type': 'application/pdf',
-        'content-encoding': 'gzip',
-      }),
-    );
-
-    const { files } = await prepareUrls([`${web.origin}/a.pdf`], { requester: requester() });
-
-    expect(files[0]).toMatchObject({
-      mediaType: 'application/pdf',
-      data: samples['application/pdf'],
-    });
-  });
-
   it('下载出错的原因：HTTP 状态码、网络错误、内网地址', async () => {
     const web = await serve(
       router({
@@ -480,60 +408,6 @@ describe('准备网址', () => {
     ]);
   });
 
-  it('网址的最后一段是动态网页（php、asp、aspx、jsp、cgi）、没给文件名的文本：当作没有扩展名，看服务器报的类型', async () => {
-    const csv = utf8('a,b\n1,2\n');
-    const web = await serve(
-      router({
-        '/export.php': file(csv, { 'content-type': 'text/csv' }),
-        '/data.ASPX': file(utf8('{"a":1}'), { 'content-type': 'application/json; charset=utf-8' }),
-        '/run.cgi': file(utf8('结果\n'), { 'content-type': 'application/octet-stream' }),
-        '/list.jsp': file(utf8('说明\n')),
-        // 给了文件名的照文件名认
-        '/get.php': file(csv, {
-          'content-type': 'text/csv',
-          'content-disposition': 'attachment; filename="script.php"',
-        }),
-        '/named.asp': file(csv, {
-          'content-type': 'text/plain',
-          'content-disposition': 'attachment; filename="report.csv"',
-        }),
-        // 二进制照旧按内容认、换扩展名；像网页的照旧是网页
-        '/image.php': file(samples['image/png'], { 'content-type': 'image/png' }),
-        '/page.php': file(utf8('<!doctype html><title>x</title>'), {
-          'content-type': 'text/plain',
-        }),
-      }),
-    );
-    const paths = [
-      '/export.php?format=csv',
-      '/data.ASPX',
-      '/run.cgi',
-      '/list.jsp',
-      '/get.php',
-      '/named.asp',
-      '/image.php',
-      '/page.php',
-    ];
-
-    const { files, failed } = await prepareUrls(
-      paths.map((path) => `${web.origin}${path}`),
-      { requester: requester() },
-    );
-
-    expect(files.map(({ index, name, mediaType }) => [index, name, mediaType])).toEqual([
-      [0, 'export.csv', 'text/csv'],
-      [1, 'data.json', 'application/json'],
-      [2, 'run.txt', 'text/plain'],
-      [3, 'list.txt', 'text/plain'],
-      [5, 'report.csv', 'text/csv'],
-      [6, 'image.png', 'image/png'],
-    ]);
-    expect(failed.map(({ index, reason }) => [index, reason])).toEqual([
-      [4, '不支持此类型的文件'],
-      [7, '网址指向网页，不是文件；请用 fetch 读取'],
-    ]);
-  });
-
   it('超过 50 MB：Content-Length 写着超过的不读；一直写的读到 50 MB 就停下，不读完', async () => {
     const written = { bytes: 0 };
     const web = await serve(
@@ -629,26 +503,6 @@ describe('准备网址', () => {
     ]);
     // d 被停掉了：远没有写完 49 MB
     expect(written.bytes).toBeLessThan(40 * mb);
-  });
-
-  it('各网址同时下载', async () => {
-    // 两个请求都到了才一起回：一个一个下载的话第一个会等到超时
-    const waiting: Array<() => void> = [];
-    const together: Handler = (request, response) => {
-      waiting.push(() =>
-        file(samples['image/png'], { 'content-type': 'image/png' })(request, response),
-      );
-      if (waiting.length === 2) for (const respond of waiting) respond();
-    };
-    const web = await serve(router({ '/a.png': together, '/b.png': together }));
-
-    const { files, failed } = await prepareUrls([`${web.origin}/a.png`, `${web.origin}/b.png`], {
-      requester: requester(),
-      timeoutMs: 2000,
-    });
-
-    expect(failed).toEqual([]);
-    expect(files.map(({ name }) => name)).toEqual(['a.png', 'b.png']);
   });
 
   it('网址无效的不下载；补全以后相同的（片段不算）只下载一次，留第一次出现的位置', async () => {

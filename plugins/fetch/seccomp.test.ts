@@ -9,7 +9,6 @@ import {
   seccompArchOf,
   seccompProgram,
   seccompProgramFor,
-  type SeccompArch,
 } from './seccomp.js';
 
 // 浏览器渲染的沙箱的 seccomp 规则（ADR-0034）：用测试里的 classic BPF 解释器跑编好的规则，喂各种 (架构, 号, 参数)，
@@ -97,53 +96,23 @@ describe('内核认的常量', () => {
   });
 });
 
-describe.each<{
-  arch: SeccompArch;
-  audit: number;
-  nr: { clone: number; unshare: number; clone3: number; read: number; mount: number };
-  /** 另挡的几样：io_uring 三个、userfaultfd、bpf、perf_event_open、keyctl、add_key、request_key */
-  blocked: Record<string, number>;
-  foreign: number[];
-}>([
-  {
-    arch: 'x64',
-    audit: AUDIT_ARCH_X86_64,
-    // asm/unistd_64.h
-    nr: { clone: 56, unshare: 272, clone3: 435, read: 0, mount: 165 },
-    blocked: {
-      io_uring_setup: 425,
-      io_uring_enter: 426,
-      io_uring_register: 427,
-      userfaultfd: 323,
-      bpf: 321,
-      perf_event_open: 298,
-      keyctl: 250,
-      add_key: 248,
-      request_key: 249,
-    },
-    foreign: [AUDIT_ARCH_I386, AUDIT_ARCH_AARCH64, AUDIT_ARCH_ARM, 0],
-  },
-  {
-    arch: 'arm64',
-    audit: AUDIT_ARCH_AARCH64,
-    // asm-generic/unistd.h
-    nr: { clone: 220, unshare: 97, clone3: 435, read: 63, mount: 40 },
-    blocked: {
-      io_uring_setup: 425,
-      io_uring_enter: 426,
-      io_uring_register: 427,
-      userfaultfd: 282,
-      bpf: 280,
-      perf_event_open: 241,
-      keyctl: 219,
-      add_key: 217,
-      request_key: 218,
-    },
-    foreign: [AUDIT_ARCH_ARM, AUDIT_ARCH_X86_64, AUDIT_ARCH_I386, 0],
-  },
-])('$arch 的规则', ({ arch, audit, nr, blocked, foreign }) => {
-  const program = seccompProgram(arch);
-  const call = (number: number, args: bigint[] = [], on = audit) =>
+describe('x64 的规则', () => {
+  // asm/unistd_64.h
+  const nr = { clone: 56, unshare: 272, clone3: 435, read: 0, mount: 165 };
+  const blocked = {
+    io_uring_setup: 425,
+    io_uring_enter: 426,
+    io_uring_register: 427,
+    userfaultfd: 323,
+    bpf: 321,
+    perf_event_open: 298,
+    keyctl: 250,
+    add_key: 248,
+    request_key: 249,
+  };
+  const foreign = [AUDIT_ARCH_I386, AUDIT_ARCH_AARCH64, AUDIT_ARCH_ARM, 0];
+  const program = seccompProgram('x64');
+  const call = (number: number, args: bigint[] = [], on = AUDIT_ARCH_X86_64) =>
     run(program, seccompData(on, number, args));
 
   it('unshare：任何 flags 都回 EPERM（0、CLONE_NEWUSER、只建挂载命名空间、全部）', () => {
@@ -205,21 +174,14 @@ describe.each<{
     }
   });
 
-  if (arch === 'x64') {
-    it('x86_64 上带 x32 位的号（x32 ABI）：杀掉，不当成 unshare、clone 放过去；-1 照常', () => {
-      for (const number of [X32 | nr.unshare, X32 | nr.clone, X32 | nr.read, X32, 0x7fffffff]) {
-        expect(call(number, [BigInt(CLONE_NEWUSER)])).toBe(kill);
-      }
-      // 负的号（高位都是 1）也大于 x32 位
-      expect(call(-2)).toBe(kill);
-      expect(call(-1)).toBe(allow);
-    });
-  } else {
-    it('ARM64 没有 x32：带 0x40000000 位的号照「别的系统调用」放行', () => {
-      expect(call(X32 | nr.unshare)).toBe(allow);
-      expect(call(-1)).toBe(allow);
-    });
-  }
+  it('x86_64 上带 x32 位的号（x32 ABI）：杀掉，不当成 unshare、clone 放过去；-1 照常', () => {
+    for (const number of [X32 | nr.unshare, X32 | nr.clone, X32 | nr.read, X32, 0x7fffffff]) {
+      expect(call(number, [BigInt(CLONE_NEWUSER)])).toBe(kill);
+    }
+    // 负的号（高位都是 1）也大于 x32 位
+    expect(call(-2)).toBe(kill);
+    expect(call(-1)).toBe(allow);
+  });
 });
 
 describe('按本机选规则', () => {

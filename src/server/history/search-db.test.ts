@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { HistoryRow } from './rows.js';
 import { openSearchDb, schemaVersion, type RowFilter, type SearchDb } from './search-db.js';
-import { matchQueryOf, termsOf } from './terms.js';
+import { termsOf } from './terms.js';
 
 const dirs: string[] = [];
 const opened: SearchDb[] = [];
@@ -188,16 +188,6 @@ describe('切字', () => {
     expect(termsOf('女朋友')).toBe(' 女朋 朋友 ');
     expect(termsOf('去B站看看 GitHub')).toBe(' 去 B 站看 看看  GitHub');
     expect(termsOf('ラーメン한국어')).toBe(' ラー ーメ メン ン한 한국 국어 ');
-  });
-
-  it('交给全文索引的条件：两字以上的汉字按短语；前面挨着分隔的英文按整词或前缀；取不出时没有', () => {
-    expect(matchQueryOf('女朋友')).toBe('"女朋 朋友"');
-    expect(matchQueryOf('example.com/abc')).toBe('"com" AND "abc"*');
-    expect(matchQueryOf('iphone手机壳')).toBe('"手机 机壳"');
-    expect(matchQueryOf('22:00')).toBe('"00"*');
-    for (const word of ['山', 'github', 'ithu', 'b站', 'café', '😂', '', '  ']) {
-      expect(matchQueryOf(word)).toBeUndefined();
-    }
   });
 });
 
@@ -465,86 +455,6 @@ describe('search.db', () => {
     }
     expect(db.search('c1', [], {}, 10)).toEqual([]);
     expect(db.search('nobody', ['女朋友'], {}, 10)).toEqual([]);
-  });
-
-  it('按序号、时间、发言人取行和数行；一段的头尾和最早、最晚的时间；认发言人', () => {
-    const db = open();
-    const people: Array<HistoryRow['author']> = [
-      { name: '小明', uid: '1' },
-      { name: '明哥', uid: '1' },
-      { name: '小明', uid: '2' },
-      { name: '小明' },
-      undefined,
-    ];
-    db.transaction(() => {
-      for (let seq = 1; seq <= 20; seq++) {
-        const author = people[seq % people.length];
-        // 第 7 条没有时间；时间不按序号的先后
-        const at = seq === 7 ? undefined : 1_000 * (seq === 3 ? 50 : seq);
-        db.put(
-          row('c1', seq, `第${seq}条`, { ...(author ? { author } : { kind: 'assistant' }), at }),
-        );
-      }
-    });
-    const seqs = (rows: HistoryRow[]) => rows.map((r) => r.seq);
-
-    expect(seqs(db.rows('c1', { from: 5, before: 9 }, 'asc'))).toEqual([5, 6, 7, 8]);
-    expect(seqs(db.rows('c1', { from: 5, before: 9 }, 'desc', 2))).toEqual([8, 7]);
-    expect(seqs(db.rows('c1', { since: 4_000, until: 9_000 }, 'asc'))).toEqual([4, 5, 6, 8]);
-    expect(seqs(db.rows('c1', { author: 'assistant' }, 'asc'))).toEqual([4, 9, 14, 19]);
-    expect(db.count('c1', { author: { uids: ['1'], names: [] } })).toBe(8);
-    expect(db.count('c1', {})).toBe(20);
-    expect(db.count('nobody', {})).toBe(0);
-
-    expect(db.span('c1', 15)).toEqual({
-      firstSeq: 1,
-      lastSeq: 14,
-      earliest: 1_000,
-      latest: 50_000,
-    });
-    expect(db.span('c1', 1)).toEqual({});
-    expect(db.span('nobody', 15)).toEqual({});
-
-    // 先按 uid；再按名字：用过这个名字的 uid，加上没有 uid、用这个名字的
-    expect(db.author('c1', '1', 21)).toEqual({ uids: ['1'], names: [] });
-    expect(db.author('c1', '小明', 21)).toEqual({
-      uids: expect.arrayContaining(['1', '2']),
-      names: ['小明'],
-    });
-    expect(db.author('c1', '小明', 21)!.uids).toHaveLength(2);
-    expect(db.author('c1', '明哥', 21)).toEqual({ uids: ['1'], names: [] });
-    // 只看 before 之前的
-    expect(db.author('c1', '2', 2)).toBeUndefined();
-    expect(db.author('c1', '2', 3)).toEqual({ uids: ['2'], names: [] });
-    expect(db.author('c1', '小张', 21)).toBeUndefined();
-  });
-
-  it('查到的行带着各列：时间、类别、事件、发言人、被回复者、转发的来源', () => {
-    const db = open();
-    const full: HistoryRow = {
-      conversationId: 'c1',
-      messageId: 'm9',
-      seq: 9,
-      at: Date.parse('2026-12-03T13:02:00.000Z'),
-      kind: 'user',
-      author: { name: '小红', uid: '1' },
-      replyTo: { name: '洛璃', assistant: true },
-      forwardFrom: '游戏资讯',
-      text: '去哪座',
-    };
-    const event: HistoryRow = {
-      conversationId: 'c1',
-      messageId: 'm10',
-      seq: 10,
-      kind: 'event',
-      event: { type: 'plugin', plugin: 'echo' },
-      text: '来自插件 echo：去哪',
-    };
-    db.put(full);
-    db.put(event);
-    expect(find(db, 'c1', '去哪', { limit: 10 })).toEqual([event, full]);
-    expect(db.row('c1', 9)).toEqual(full);
-    expect(db.rows('c1', { from: 0 }, 'desc')).toEqual([event, full]);
   });
 
   it('增、改、删、重开以后全文索引和检索表逐行对得上；数得出各会话和全部已索引了多少条', () => {

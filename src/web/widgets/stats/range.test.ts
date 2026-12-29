@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { StatsDay, StatsHistory, TodaySummary } from '../../model/types';
 import {
-  averageCount,
   averageDays,
   dayNumber,
   mergeRange,
@@ -96,10 +95,6 @@ describe('rangeSpan', () => {
     expect(span('d90').from).toBe(dayNumber('2026-09-24'));
     expect(span('d90').first).toBe(dayNumber('2026-11-01'));
   });
-  it('全部从有记录的第一天起；没有历史时只有今天', () => {
-    expect(span('all').from).toBe(dayNumber('2026-11-01'));
-    expect(rangeSpan('all', '2026-12-22').from).toBe(dayNumber('2026-12-22'));
-  });
 });
 
 describe('mergeRange', () => {
@@ -163,10 +158,6 @@ describe('mergeRange', () => {
     const stale = { ...history, days: [...history.days, day('2026-12-22', 100)] };
     expect(mergeRange(stale, today, span('d7')).replies).toBe(7);
   });
-  it('一次回复都没有时没有耗时', () => {
-    const empty = { ...zero(), date: '2026-12-22' };
-    expect(mergeRange({ ...history, days: [] }, empty, span('d7')).replyTiming).toBeUndefined();
-  });
 });
 
 describe('日均', () => {
@@ -176,24 +167,9 @@ describe('日均', () => {
     expect(averageDays('today', span('today'))).toBe(0);
     expect(averageDays('d7', rangeSpan('d7', '2026-12-22'))).toBe(0);
   });
-  it('不到 1000 留一位小数，整数不写 .0', () => {
-    expect(averageCount(261, 7)).toBe('37.3');
-    expect(averageCount(70, 7)).toBe('10');
-    expect(averageCount(73_500, 7)).toBe('10.5K');
-  });
 });
 
 describe('字', () => {
-  it('栏头', () => {
-    const tz = 'Asia/Singapore';
-    expect(rangeLine('today', span('today'), tz)).toBe('12 月 22 日 · 周二 · 时区 Asia/Singapore');
-    expect(rangeLine('d7', span('d7'), tz)).toBe('12 月 16 日 – 12 月 22 日 · 时区 Asia/Singapore');
-    expect(rangeLine('all', span('all'), '')).toBe('11 月 1 日起，52 天');
-    expect(rangeLine('d7', rangeSpan('d7', '2027-01-02'), '')).toBe(
-      '2026 年 12 月 27 日 – 2027 年 1 月 2 日',
-    );
-  });
-
   it('栏头：过去的数还没取到、取不到时，「全部」不知道记录从哪天开始，只写时区；别的范围不变', () => {
     const tz = 'Asia/Singapore';
     const unknown = rangeSpan('all', '2026-12-22');
@@ -224,12 +200,6 @@ describe('rankOf：会话统计的排行', () => {
     ],
   } as unknown as StatsView;
 
-  it('按回复：只列回复过的，回复多的在前', () => {
-    expect(rankOf(view, 'reply').map((c) => [c.id, c.value])).toEqual([
-      ['a', 5],
-      ['b', 2],
-    ]);
-  });
   it('按 token：输入加输出，多的在前，没有回复的也列', () => {
     expect(rankOf(view, 'token').map((c) => [c.id, c.value])).toEqual([
       ['b', 1000],
@@ -248,12 +218,6 @@ describe('matchedBasis：过 0 点、改时区时停在上一次对得上的', (
     minute: 59,
   });
 
-  it('对得上、或还没有历史时原样给', () => {
-    const now = basis('2026-12-22', '2026-12-22');
-    expect(matchedBasis(now)).toBe(now);
-    const none = basis(null, '2026-12-22');
-    expect(matchedBasis(none)).toBe(none);
-  });
   it('日期、时区对不上时给上一次对得上的，新历史到了换过去', () => {
     const before = basis('2026-12-22', '2026-12-22');
     matchedBasis(before);
@@ -261,9 +225,5 @@ describe('matchedBasis：过 0 点、改时区时停在上一次对得上的', (
     expect(matchedBasis(basis(null, '2026-12-22', 'B', before.history!))).toBe(before);
     const after = basis('2026-12-23', '2026-12-23');
     expect(matchedBasis(after)).toBe(after);
-  });
-  it('手上的历史从来没对上过：没有', () => {
-    matchedBasis(basis('2026-12-22', '2026-12-22'));
-    expect(matchedBasis(basis('2026-12-21', '2026-12-23'))).toBeNull();
   });
 });

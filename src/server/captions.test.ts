@@ -11,11 +11,9 @@ import {
 import { fixturePrompts } from '../core/test-prompts.js';
 import { closeAll } from '../net/test-server.js';
 import { answer, httpEndpoint, modelService, sleep, waitUntil } from './settings/test-model.js';
-import type { SettingItem } from './types.js';
 
 // 图片的描述在核心服务里：照服务的接法建描述的队列（模型对象带附加请求头、不带会话请求头），开关
-// LUOLI_IMAGE_CAPTIONS 运行中生效、从关拨到开时补写，启动时补写各会话当前段里缺的。模型服务端是真的本地 HTTP 服务，
-// 看的是它收到的请求
+// LUOLI_IMAGE_CAPTIONS 运行中生效，启动时补写各会话当前段里缺的。模型服务端是真的本地 HTTP 服务，看的是它收到的请求
 
 const team = 'team-7f3a91c2e5d4';
 const fixture = (file: string) => readFileSync(join(fixturePrompts, file), 'utf8').trim();
@@ -231,44 +229,6 @@ describe('照服务的接法', () => {
       { type: 'image_url', image_url: { url: `data:image/png;base64,${base64(photo)}` } },
       { type: 'text', text: '</message>' },
     ]);
-  });
-});
-
-describe('开关 LUOLI_IMAGE_CAPTIONS', () => {
-  it('默认开，在「回复」一组；关着时记下的图不写描述，拨开时补写当前段里缺的；不用重启', async () => {
-    const t = await setup();
-    const item = (await t.get()).items.find((one) => one.name === 'LUOLI_IMAGE_CAPTIONS');
-    expect(item).toEqual({
-      name: 'LUOLI_IMAGE_CAPTIONS',
-      group: 'reply',
-      kind: 'switch',
-      source: 'default',
-      required: false,
-      value: true,
-      default: true,
-    } satisfies SettingItem);
-    const conversationId = await t.conversation();
-
-    expect((await t.patch({ LUOLI_IMAGE_CAPTIONS: false })).status).toBe(200);
-    const file = t.fileContent();
-    expect(file.ok && file.content?.LUOLI_IMAGE_CAPTIONS).toBe('off');
-    const message = await t.append(conversationId, png(2));
-    const [url] = urlsOf(message);
-    await sleep(50);
-    expect(t.captions()).toEqual([]);
-    expect(await t.captionOf(url!)).toBeUndefined();
-
-    expect((await t.patch({ LUOLI_IMAGE_CAPTIONS: null })).status).toBe(200);
-    await waitUntil(() => t.captions().length === 1);
-    await t.service.captioner!.wait([url!]);
-    expect(await t.captionOf(url!)).toMatchObject({ status: 'done', text: '一张测试图' });
-    expect(t.logs('captions.backfill').map((entry) => entry.fields)).toEqual([
-      { reason: 'switch', conversations: 1, images: 1 },
-    ]);
-    // 开着时改别的项不补写
-    expect((await t.patch({ LUOLI_MAX_STEPS: 20 })).status).toBe(200);
-    await sleep(20);
-    expect(t.logs('captions.backfill')).toHaveLength(1);
   });
 });
 

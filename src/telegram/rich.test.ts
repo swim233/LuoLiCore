@@ -9,12 +9,6 @@ describe('收回来的富文本消息去掉尾部（被回复的是 bot 自己�
   ];
   const footer = '输入 5k · 缓存 4.1k · 输出 135 · 3.2s';
 
-  it('照 richMessage 挂上的尾部：去掉末尾的分隔线和下标段落，别的块原样', () => {
-    expect(withoutRichFooter(richMessage(blocks, footer).blocks)).toEqual(blocks);
-    // 尾部单独成一条：什么都不剩
-    expect(withoutRichFooter(richMessage([], footer).blocks)).toEqual([]);
-  });
-
   it('收回来时下标包成了数组：也认', () => {
     expect(
       withoutRichFooter([

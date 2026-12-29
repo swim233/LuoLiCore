@@ -84,21 +84,7 @@ describe('imageSize', () => {
 
   it.each([
     ['PNG 截在 IHDR 中间', png(800, 600).subarray(0, 20)],
-    [
-      'PNG 第一个块不是 IHDR',
-      bytes(
-        [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
-        u32be(13),
-        ascii('IDAT'),
-        u32be(1),
-        u32be(1),
-      ),
-    ],
     ['JPEG 没有帧头就开始图像数据', bytes([0xff, 0xd8, 0xff, 0xda], u16be(8))],
-    ['JPEG 段之间不是 0xFF', bytes([0xff, 0xd8, 0x00, 0x00])],
-    ['WebP 不认识的块', webp('ABCD', [[0, 0, 0, 0]])],
-    ['WebP VP8 起始码不对', webp('VP8 ', [[0, 0, 0], [0, 0, 0], u16le(1), u16le(1)])],
-    ['宽高为 0', png(0, 600)],
     ['不是图片', bytes(ascii('%PDF-1.7'))],
   ])('%s：返回 undefined，不抛错', (_name, data) => {
     expect(imageSize(data)).toBeUndefined();

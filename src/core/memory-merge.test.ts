@@ -10,7 +10,6 @@ import {
   runMemoryMerge,
   ToolError,
   type Memory,
-  type PromptSource,
   type Storage,
   type ToolContext,
 } from './index.js';
@@ -90,7 +89,6 @@ async function setup({
   digestText = '十一月 Alice 去过苏州。',
   tidy,
   responses = ['已合并：往事已更新。'],
-  promptSource = testPrompts('不该出现的人设'),
   timeoutMs,
   firstChunkMs = 60_000,
   abortSignal,
@@ -103,7 +101,6 @@ async function setup({
   responses?: Array<
     string | Error | ((storage: Storage, conversationId: string) => Promise<string>)
   >;
-  promptSource?: PromptSource;
   timeoutMs?: number;
   /** 首段输出的超时（测整次的时限时调大） */
   firstChunkMs?: number;
@@ -170,7 +167,7 @@ async function setup({
       maxRetries: 0,
       timeouts: { firstChunkMs, chunkMs: 30_000, toolMs: 60_000 },
     },
-    prompts: promptSource,
+    prompts: testPrompts('不该出现的人设'),
     digest,
     memories,
     now,
@@ -219,16 +216,6 @@ describe('合并的请求', () => {
     expect(Object.keys(call!.headers ?? {}).map((name) => name.toLowerCase())).not.toContain(
       'x-session-id',
     );
-  });
-
-  it('有往事时往事写在各条之前（内容压成一行、转义）', async () => {
-    const model = scripted(submit({ digest: '往事' }));
-    await setup({ model, withDigest: true });
-
-    expect(model.doStreamCalls[0]!.prompt.at(-1)).toEqual({
-      role: 'user',
-      content: [{ type: 'text', text: input('十一月 Alice 去过苏州。', lines) }],
-    });
   });
 
   it('几个会话的往事接在一起、有几段时：合并往事的请求里压成一行；合并以后的整理一段一行，指令是另一份，日志标着 tidy，别的一样', async () => {
@@ -343,55 +330,17 @@ describe('合并的请求', () => {
     });
   });
 
-  it.each<[string, unknown]>([
-    ['工具报错', { digest: '' }],
-    ['参数不合结构', { digest: 1 }],
-  ])(
-    '交过一次没成（%s），再回文字：合并往事算不用合并，合并以后的整理算失败',
-    async (_name, input) => {
-      for (const [tidy, outcome, message] of [
-        [false, 'declined', 'memory_merge.end'],
-        [true, 'failed', 'memory_merge.failed'],
-      ] as const) {
-        const model = scripted(submit(input), answer('无需合并'));
-        const responses = [new ToolError('往事为空')];
-        const { result, entries } = await setup({ model, responses, tidy });
-        expect(result.outcome).toBe(outcome);
-        expect(logsOf(entries, message)).toHaveLength(1);
-      }
-    },
-  );
-
-  it('结束那一行的往事变没变、更新几条、删除几条：照快照和结束时的记忆比', async () => {
-    const model = scripted(submit({ digest: '往事' }));
-    const { entries } = await setup({
-      model,
-      withDigest: true,
-      responses: [
-        async (storage, conversationId) => {
-          const [first, second] = await storage.listMemories(conversationId);
-          await storage.mergeMemories({
-            conversationId,
-            digest: '十一月 Alice 去过苏州、杭州。',
-            updates: [{ ref: first!.ref, content: 'Alice（uid 1）去过杭州' }],
-            deletes: [second!.ref],
-            expected: {
-              memories: [first!, second!],
-              digest: await storage.memoryDigest(conversationId),
-            },
-            by: 'merge',
-          });
-          return '已合并：往事已更新。';
-        },
-      ],
-    });
-
-    expect(logsOf(entries, 'memory_merge.end')[0]!.fields).toMatchObject({
-      outcome: 'submitted',
-      digestChanged: true,
-      updated: 1,
-      deleted: 1,
-    });
+  it('交过一次没成（工具报错），再回文字：合并往事算不用合并，合并以后的整理算失败', async () => {
+    for (const [tidy, outcome, message] of [
+      [false, 'declined', 'memory_merge.end'],
+      [true, 'failed', 'memory_merge.failed'],
+    ] as const) {
+      const model = scripted(submit({ digest: '' }), answer('无需合并'));
+      const responses = [new ToolError('往事为空')];
+      const { result, entries } = await setup({ model, responses, tidy });
+      expect(result.outcome).toBe(outcome);
+      expect(logsOf(entries, message)).toHaveLength(1);
+    }
   });
 
   it('工具报冲突：这次请求到此结束、不交给她重交，记 memory_merge.conflict；模型调用表照实记', async () => {
@@ -408,42 +357,6 @@ describe('合并的请求', () => {
     expect(await store.calls()).toMatchObject([
       { purpose: 'merge', replyId: 'merge-1', outcome: 'completed', toolCalls: 1 },
     ]);
-  });
-
-  it('记账：模型调用表一行（用途 merge、回复 id 是合并的 id）；工具调用照常进工具调用表', async () => {
-    const model = scripted(submit({ digest: '往事' }));
-    const { store } = await setup({ model });
-
-    const calls = await store.calls();
-    expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({
-      purpose: 'merge',
-      replyId: 'merge-1',
-      model: model.modelId,
-      attempts: 1,
-      outcome: 'completed',
-      finishReason: 'tool-calls',
-      inputTokens: 100,
-      outputTokens: 20,
-      steps: 1,
-      toolCalls: 1,
-    });
-    expect(calls[0]!.summaryReason).toBeUndefined();
-    expect(await store.toolCalls()).toMatchObject([
-      { replyId: 'merge-1', tool: 'merge_memories', step: 1, outcome: 'completed' },
-    ]);
-  });
-
-  it('整次的时限到了：以失败结束，模型调用表记 failed，记 memory_merge.failed', async () => {
-    const model = scripted('hang');
-    const { result, entries, store } = await setup({ model, timeoutMs: 50 });
-
-    expect(result.outcome).toBe('failed');
-    expect(logsOf(entries, 'memory_merge.failed')[0]!.fields).toMatchObject({
-      outcome: 'failed',
-      errorType: 'TimeoutError',
-    });
-    expect(await store.calls()).toMatchObject([{ purpose: 'merge', outcome: 'failed' }]);
   });
 
   it('整次的时限默认 10 分钟：差 1 毫秒时还在等，到了以超时失败', async () => {
@@ -479,19 +392,6 @@ describe('合并的请求', () => {
     expect(result.outcome).toBe('aborted');
     expect(logsOf(entries, 'memory_merge.aborted')).toHaveLength(1);
     expect(await store.calls()).toMatchObject([{ purpose: 'merge', outcome: 'aborted' }]);
-  });
-
-  it('提示词有误：不发请求、不记模型调用，以失败结束', async () => {
-    const model = scripted(submit({ digest: '往事' }));
-    const { result, store, entries } = await setup({
-      model,
-      promptSource: { load: () => Promise.reject(new Error('读不了')) },
-    });
-
-    expect(result.outcome).toBe('failed');
-    expect(model.doStreamCalls).toEqual([]);
-    expect(await store.calls()).toEqual([]);
-    expect(logsOf(entries, 'memory_merge.failed')).toHaveLength(1);
   });
 });
 

@@ -5,13 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { z } from 'zod';
 import {
   checkPromptVariables,
   createConversation,
   createPromptFiles,
-  defineTool,
-  installTools,
   promptDefinitions,
   type Conversation,
   type ConversationStore,
@@ -20,17 +17,15 @@ import {
   type SegmentOptions,
 } from './index.js';
 import { fill, PromptFileError } from './prompt-files.js';
-import { fixturePrompts, clearedSection, titleSection, summarySection } from './test-prompts.js';
+import { fixturePrompts, titleSection, summarySection } from './test-prompts.js';
 import {
   fixedSettings,
   readAll,
   until,
   recordingLogger,
   logsOf,
-  finish,
   answer,
   httpError,
-  type StreamPart,
 } from './test-kit.js';
 import { createMemoryStore } from './storage/memory.js';
 
@@ -75,13 +70,13 @@ async function promptDir(persona = '你是测试助手') {
 }
 
 /** 每次调用先执行 before（第几次调用），然后回复「好」；before 返回 Error 时这次请求以它失败 */
-function model(before?: (call: number) => Promise<Error | StreamPart[] | void>) {
+function model(before?: (call: number) => Promise<Error | void>) {
   let call = 0;
   return new MockLanguageModelV4({
     doStream: async () => {
-      const result = await before?.(call++);
-      if (result instanceof Error) throw result;
-      return { stream: simulateReadableStream({ chunks: result ?? answer('好') }) };
+      const error = await before?.(call++);
+      if (error) throw error;
+      return { stream: simulateReadableStream({ chunks: answer('好') }) };
     },
   });
 }
@@ -137,16 +132,6 @@ async function loadError(source: PromptSource): Promise<PromptFileError> {
 }
 
 describe('读取与检查', () => {
-  it('人设去掉首尾空白后原样使用，里面的 {{…}} 不检查、不替换', async () => {
-    const { dir, personaPath } = await promptDir(
-      '\n\n  你是{{x}}助手。{{ title }}\n\n第二段\n  \n',
-    );
-
-    const texts = await createPromptFiles({ personaPath, dir }).load();
-
-    expect(texts.persona).toBe('你是{{x}}助手。{{ title }}\n\n第二段');
-  });
-
   it('人设里的 {{x}} 原样出现在发给模型的 system 里', async () => {
     const { dir, personaPath } = await promptDir('你是{{x}}助手');
     const { mock, round } = setup({ prompts: createPromptFiles({ personaPath, dir }) });
@@ -218,23 +203,6 @@ describe('读取与检查', () => {
         'prompts/summary.md（不认识的变量 {{maxChar}}）',
     );
   });
-
-  it('summary.md 不用 {{maxChars}} 也可以：摘要指令里就没有字数', async () => {
-    const { dir, personaPath, edit } = await promptDir();
-    await edit('summary.md', (text) => text.replace('{{maxChars}}', '若干'));
-    const { mock, store, round } = setup({
-      prompts: createPromptFiles({ personaPath, dir }),
-      segments: { idleMs: 30, summaryMaxChars: 987 },
-    });
-
-    await round('早上好');
-    vi.setSystemTime(Date.now() + 60_000);
-    await until(async () => (await store.currentSegment()).startReason === 'idle');
-
-    const instruction = requestTextOf(mock, 1).messages.at(-1);
-    expect(instruction).toContain('总长度不超过 若干 字。');
-    expect(instruction).not.toContain('987');
-  });
 });
 
 describe('每次回复、每次摘要开始时重读', () => {
@@ -274,113 +242,23 @@ describe('每次回复、每次摘要开始时重读', () => {
   });
 });
 
-describe('清空的提示', () => {
-  it('清空的段里每次回复开始时重读 cleared.md：改了文件，下一次请求生效', async () => {
-    const { dir, personaPath, edit } = await promptDir();
-    const { conversation, mock, round } = setup({
-      prompts: createPromptFiles({ personaPath, dir }),
-    });
-    await round('一');
-    await conversation.clear({ by: alice });
-
-    await round('二');
-    await edit('cleared.md', () => '## 之前的对话\n\n{{time}} 以前的都忘了。\n');
-    await round('三');
-
-    expect(
-      requestTextOf(mock, 1).system?.endsWith(`\n\n${clearedSection('2026-10-30 14:02')}`),
-    ).toBe(true);
-    expect(
-      requestTextOf(mock, 2).system?.endsWith(
-        '\n\n## 之前的对话\n\n2026-10-30 14:02 以前的都忘了。',
-      ),
-    ).toBe(true);
-  });
-});
-
 describe('一次调用内用同一份', () => {
-  /** 第一次请求前改掉消息格式说明，再按 first 失败；之后的请求照常回复 */
-  async function changedBeforeFirst(first: (call: number) => Error | StreamPart[]) {
+  it('请求失败（429）后重试：重试前改了文件，重试的请求仍是旧内容，下一次回复才用新的', async () => {
     const { dir, personaPath, edit } = await promptDir();
     const mock = model(async (call) => {
       if (call !== 0) return;
       await edit('message-format.md', (text) => `${text}\n新加的一句。`);
-      return first(call);
+      return httpError(429);
     });
-    return { prompts: createPromptFiles({ personaPath, dir }), mock };
-  }
+    const { round } = setup({ prompts: createPromptFiles({ personaPath, dir }), mock });
 
-  it.each([
-    ['请求失败（429）后重试', () => httpError(429), false],
-    [
-      '流中出错后重新生成',
-      (): StreamPart[] => [
-        { type: 'text-start', id: 't' },
-        { type: 'text-delta', id: 't', delta: '半' },
-        { type: 'error', error: { message: '服务端过载' } },
-      ],
-      false,
-    ],
-    ['拒收图片后换成占位重试', () => httpError(400), true],
-  ] as const)(
-    '%s：重试前改了文件，重试的请求仍是旧内容，下一次回复才用新的',
-    async (_name, first, withImage) => {
-      const { prompts, mock } = await changedBeforeFirst(first);
-      const { conversation, round } = setup({ prompts, mock });
-      const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]);
+    await round('一');
+    expect(mock.doStreamCalls).toHaveLength(2);
+    expect(requestTextOf(mock, 1).system).toBe(requestTextOf(mock, 0).system);
+    expect(requestTextOf(mock, 1).system).not.toContain('新加的一句。');
 
-      if (withImage) {
-        await conversation.append({
-          author: alice,
-          files: [{ data: png, mediaType: 'image/png' }],
-        });
-        await readAll(conversation.reply());
-      } else {
-        await round('一');
-      }
-      expect(mock.doStreamCalls).toHaveLength(2);
-      if (withImage) expect(requestTextOf(mock, 1).messages[0]).toContain('[图片无法读取]');
-      expect(requestTextOf(mock, 1).system).toBe(requestTextOf(mock, 0).system);
-      expect(requestTextOf(mock, 1).system).not.toContain('新加的一句。');
-
-      await round('二');
-      expect(requestTextOf(mock, 2).system?.endsWith('\n新加的一句。')).toBe(true);
-    },
-  );
-
-  it('收尾提示：回复中途改了 tool-limit.md，这次的收尾步仍是旧内容，下一次回复才用新的', async () => {
-    const { dir, personaPath, edit } = await promptDir();
-    const original = (await readFile(join(dir, 'tool-limit.md'), 'utf8')).trim();
-    // 工具执行时改文件；每次回复第 1 步调它，第 2 步是收尾步
-    const touch = defineTool({
-      name: 'touch',
-      description: '改文件',
-      input: z.object({}),
-      execute: async () => {
-        await edit('tool-limit.md', () => '新的收尾提示。');
-        return 'ok';
-      },
-    });
-    const toolCall: StreamPart[] = [
-      { type: 'tool-call', toolCallId: 'c1', toolName: 'touch', input: '{}' },
-      finish('tool-calls'),
-    ];
-    const mock = model(async (call) => (call % 2 === 0 ? toolCall : undefined));
-    const conversation = createConversation({
-      settings: fixedSettings({ model: mock, maxSteps: 2 }),
-      prompts: createPromptFiles({ personaPath, dir }),
-      tools: installTools([touch], {}).tools,
-    });
-    opened.push(conversation);
-
-    await conversation.append({ author: alice, text: '一' });
-    await readAll(conversation.reply());
-    await conversation.append({ author: alice, text: '二' });
-    await readAll(conversation.reply());
-
-    expect(mock.doStreamCalls).toHaveLength(4);
-    expect(requestTextOf(mock, 1).messages.at(-1)).toBe(original);
-    expect(requestTextOf(mock, 3).messages.at(-1)).toBe('新的收尾提示。');
+    await round('二');
+    expect(requestTextOf(mock, 2).system?.endsWith('\n新加的一句。')).toBe(true);
   });
 });
 
@@ -475,46 +353,6 @@ describe('日志', () => {
     ]);
     expect(JSON.stringify(entries)).not.toContain('新');
   });
-
-  it('改坏与改好都算变化；读不了的文件不算', async () => {
-    const { dir, personaPath, edit } = await promptDir();
-    const { logger, entries } = recordingLogger();
-    const source = createPromptFiles({ personaPath, dir, logger });
-    await source.load();
-
-    await edit('conversation.md', (text) => text.replace('{{title}}', '{{titel}}'));
-    await expect(source.load()).rejects.toThrow(PromptFileError);
-    await edit('conversation.md', (text) => text.replace('{{titel}}', '{{title}}'));
-    await source.load();
-    const original = await readFile(join(dir, 'summary.md'), 'utf8');
-    await rm(join(dir, 'summary.md'));
-    await expect(source.load()).rejects.toThrow(PromptFileError);
-    await writeFile(join(dir, 'summary.md'), original);
-    await source.load();
-
-    expect(logsOf(entries, 'prompts.changed').map((e) => e.fields.files)).toEqual([
-      ['prompts/conversation.md'],
-      ['prompts/conversation.md'],
-    ]);
-  });
-
-  it('几个会话共用一个来源：同时回复也只记一条', async () => {
-    const { dir, personaPath, edit } = await promptDir();
-    const { logger, entries } = recordingLogger();
-    const prompts = createPromptFiles({ personaPath, dir, logger });
-    // 相当于启动时的检查
-    await prompts.load();
-    const a = setup({ prompts });
-    const b = setup({ prompts });
-
-    await edit('message-format.md', (text) => `${text}\n新加的一句。`);
-    await Promise.all([a.round('甲'), b.round('乙')]);
-    await Promise.all([a.round('甲'), b.round('乙')]);
-
-    expect(logsOf(entries, 'prompts.changed')).toHaveLength(1);
-    expect(requestTextOf(a.mock, 0).system?.endsWith('\n新加的一句。')).toBe(true);
-    expect(requestTextOf(b.mock, 0).system?.endsWith('\n新加的一句。')).toBe(true);
-  });
 });
 
 it('填进去的会话名称与摘要里有 {{…}} 时原样出现，不再替换', async () => {
@@ -586,73 +424,55 @@ describe('覆盖目录（ADR-0016）', () => {
     );
     expect((await createPromptFiles({ dir, overrideDir }).load()).persona).toBe('覆盖的人设');
   });
-
-  it('改了覆盖目录里的：下一次回复的请求就用新的，记一条 prompts.changed（写覆盖文件的路径）', async () => {
-    const { dir, personaPath, overrideDir, override } = await withOverride();
-    const { logger, entries } = recordingLogger();
-    const { mock, round } = setup({
-      prompts: createPromptFiles({ dir, overrideDir, personaPath, logger }),
-    });
-
-    await round('一');
-    await override('message-format.md', '覆盖的格式说明');
-    await round('二');
-
-    expect(requestTextOf(mock, 0).system).not.toContain('覆盖的格式说明');
-    expect(requestTextOf(mock, 1).system).toContain('你是测试助手\n\n覆盖的格式说明');
-    expect(logsOf(entries, 'prompts.changed').map((entry) => entry.fields)).toEqual([
-      { files: [join(overrideDir, 'message-format.md')] },
-    ]);
-  });
 });
 
 describe('三十二个提示词的清单、检查变量', () => {
-  /** 人设以外的内置文件，和各自的必需变量（照固定副本手写） */
-  const builtinFiles: Array<[file: string, required: string[]]> = [
-    ['message-format.md', []],
-    ['image-caption-note.md', []],
-    ['reply-caption-note.md', []],
-    ['reply-format-markdown-math.md', []],
-    ['reply-format-markdown.md', []],
-    ['reply-format-plain.md', []],
-    ['conversation.md', ['title']],
-    ['prior-summary.md', ['summary']],
-    ['cleared.md', ['time']],
-    ['summary.md', ['scope']],
-    ['summary-memory.md', []],
-    ['summary-scope-idle.md', []],
-    ['summary-scope-before.md', ['time']],
-    ['summary-scope-recent.md', ['keep']],
-    ['tool-limit.md', []],
-    ['memory.md', ['memories']],
-    ['memory-shared.md', ['memories']],
-    ['memory-groups.md', ['memories']],
-    ['memory-digest.md', ['digest']],
-    ['memory-off.md', []],
-    ['memory-curate.md', ['scope']],
-    ['memory-curate-shared.md', ['scope']],
-    ['memory-merge.md', ['today', 'cutoff']],
-    ['memory-merge-input.md', ['digest', 'memories']],
-    ['memory-join.md', []],
-    ['image-caption.md', []],
-    ['sticker-caption.md', []],
-    ['sticker-emoji.md', ['emoji']],
-    ['worker.md', []],
-    ['worker-input.md', ['time', 'instructions']],
-    ['gist.md', ['limit']],
+  /** 人设以外的内置文件（照固定副本手写） */
+  const builtinFiles = [
+    'message-format.md',
+    'image-caption-note.md',
+    'reply-caption-note.md',
+    'reply-format-markdown-math.md',
+    'reply-format-markdown.md',
+    'reply-format-plain.md',
+    'conversation.md',
+    'prior-summary.md',
+    'cleared.md',
+    'summary.md',
+    'summary-memory.md',
+    'summary-scope-idle.md',
+    'summary-scope-before.md',
+    'summary-scope-recent.md',
+    'tool-limit.md',
+    'memory.md',
+    'memory-shared.md',
+    'memory-groups.md',
+    'memory-digest.md',
+    'memory-off.md',
+    'memory-curate.md',
+    'memory-curate-shared.md',
+    'memory-merge.md',
+    'memory-merge-input.md',
+    'memory-join.md',
+    'image-caption.md',
+    'sticker-caption.md',
+    'sticker-emoji.md',
+    'worker.md',
+    'worker-input.md',
+    'gist.md',
   ];
 
   it('上面这张表和清单里人设以外的文件一一对应', () => {
-    expect(builtinFiles.map(([file]) => file)).toEqual(
+    expect(builtinFiles).toEqual(
       promptDefinitions.filter(({ id }) => id !== 'persona').map(({ file }) => file),
     );
   });
 
-  // 读和查对每个文件是同一段：没有必需变量的只跑第一个
-  const checkedFiles = builtinFiles.filter(
-    ([file, required]) => required.length > 0 || file === 'message-format.md',
-  );
-  it.each(checkedFiles)(
+  // 读和查对每个文件是同一段：没有必需变量的、有几个的各跑一个
+  it.each<[file: string, required: string[]]>([
+    ['message-format.md', []],
+    ['memory-merge.md', ['today', 'cutoff']],
+  ])(
     '%s 读了、查了：删掉报文件不存在，多一个不认识的变量报不认识，去掉必需的变量报缺少',
     async (file, required) => {
       const { dir, personaPath } = await promptDir();

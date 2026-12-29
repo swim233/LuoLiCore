@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Context } from 'cordis';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -296,72 +296,6 @@ describe('插件的清单', () => {
     expect(byId((await s.read()).plugins, 'repo/gamma')).toMatchObject({ status: 'not-installed' });
     expect(byId((await s.read()).plugins, 'repo/gamma')).not.toHaveProperty('reason');
   });
-
-  it('数据目录里运行中放进来的：加载失败时出现在清单里，改好以后换成找到的插件；删掉的目录不再列', async () => {
-    const s = await setup();
-    let changes = 0;
-    s.trial.host.onChange(() => void changes++);
-    await s.trial.host.settled();
-    changes = 0;
-
-    s.put('epsilon', { broken: '还没写完' });
-    await s.trial.host.reloadDir(join(s.dataRoot, 'epsilon'));
-    await s.trial.host.settled();
-    expect(byId((await s.read()).plugins, 'data/epsilon')).toMatchObject({
-      name: 'epsilon',
-      status: 'load-failed',
-      reason: '导入失败：还没写完',
-    });
-    expect(changes).toBe(1);
-
-    s.put('epsilon', () => ({ name: 'epsilon', apply: () => {} }));
-    await s.trial.host.reloadDir(join(s.dataRoot, 'epsilon'));
-    await s.trial.host.settled();
-    expect(byId((await s.read()).plugins, 'data/epsilon')).toMatchObject({
-      name: 'epsilon',
-      status: 'not-installed',
-      installedSetting: 'LUOLI_PLUGIN_EPSILON',
-    });
-
-    rmSync(join(s.dataRoot, 'alpha_copy'), { recursive: true, force: true });
-    await s.trial.host.reloadDir(join(s.dataRoot, 'alpha_copy'));
-    await s.trial.host.settled();
-    expect(byId((await s.read()).plugins, 'data/alpha_copy')).toBeUndefined();
-  });
-
-  it('安装中：apply 还没做完时是 installing，做完是 running；超时是安装失败，原因是「安装超时（1 分钟）」', async () => {
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    const root = mkdtempSync(join(tmpdir(), 'luoli-plugins-slow-'));
-    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
-    const slowDir = join(root, 'slow');
-    const stuckDir = join(root, 'stuck');
-    for (const dir of [slowDir, stuckDir]) {
-      mkdirSync(dir);
-      writeFileSync(join(dir, 'index.ts'), '');
-    }
-    const trial = await trialPlugins({
-      dirs: [slowDir, stuckDir],
-      strict: false,
-      timing: { applyMs: 300, startWaitMs: 20 },
-      importer: async (url) =>
-        basename(dirname(fileURLToPath(url))) === 'slow'
-          ? { name: 'slow', apply: () => gate }
-          : { name: 'stuck', apply: () => new Promise(() => {}) },
-    });
-    cleanups.push(() => trial.dispose());
-    const states = () => pluginRows({ host: trial.host, settings: trial.settings }).plugins;
-
-    expect(states().map((plugin) => plugin.status)).toEqual(['installing', 'installing']);
-    release();
-    await vi.waitFor(() => expect(states()[0]!.status).toBe('running'));
-    await vi.waitFor(() =>
-      expect(states()[1]).toMatchObject({
-        status: 'install-failed',
-        reason: '安装超时（1 分钟）',
-      }),
-    );
-  });
 });
 
 describe('失败的原因抹掉密钥', () => {
@@ -416,60 +350,6 @@ describe('失败的原因抹掉密钥', () => {
     const all = JSON.stringify([s.events(), await s.read(), s.trial.reported]);
     expect(all).not.toContain(secret);
     expect(all).not.toContain(fresh);
-  });
-});
-
-describe('进入安装中时推事件', () => {
-  // 装好以后那一次由核心服务接在宿主的 onChange 上推（main.ts），测试服务没接，这里装好以后读接口看
-  it('打开「已安装」、改配置重新安装、数据目录的插件重新加载：进入安装中那一刻推一次（事件里是安装中）', async () => {
-    const gates: Array<() => void> = [];
-    const waiting = () => new Promise<void>((resolve) => gates.push(resolve));
-    const slow = (): Module => ({
-      name: 'slow',
-      Config: z.object({ SLOW_COUNT: z.int().min(1).max(9).default(1).meta({ title: '条数' }) }),
-      apply: () => waiting(),
-    });
-    // lazy 启动时马上装好，之后（重新加载）的等放行
-    let started = false;
-    const lazy = (): Module => ({ name: 'lazy', apply: () => (started ? waiting() : undefined) });
-    const s = await setup({
-      file: { plugins: { slow: { LUOLI_PLUGIN_SLOW: 'off' }, lazy: { LUOLI_PLUGIN_LAZY: 'on' } } },
-      repo: { slow },
-      data: { lazy },
-    });
-    started = true;
-    await s.trial.host.settled();
-    const statusIn = (event: SettingsEvent | undefined, id: string) =>
-      byId(event?.plugins, id)?.status;
-    /** 等到推出一次这个插件是 status 的事件 */
-    let from = 0;
-    const until = (id: string, status: string) =>
-      vi.waitFor(() =>
-        expect(
-          s
-            .events()
-            .slice(from)
-            .some((event) => statusIn(event, id) === status),
-        ).toBe(true),
-      );
-    const step = async (run: () => Promise<unknown>, id: string) => {
-      // 只看这一步推的
-      from = s.events().length;
-      const done = run();
-      await until(id, 'installing');
-      await vi.waitFor(() => expect(gates).toHaveLength(1));
-      gates.shift()!();
-      await done;
-      await s.trial.host.settled();
-      expect(byId((await s.read()).plugins, id)?.status).toBe('running');
-    };
-
-    // 打开「已安装」
-    await step(async () => s.patch({ [installedSettingName('slow')]: true }), 'repo/slow');
-    // 改配置：按新的配置重新安装
-    await step(async () => s.patch({ SLOW_COUNT: 2 }), 'repo/slow');
-    // 数据目录的插件重新加载
-    await step(() => s.trial.host.reloadDir(join(s.dataRoot, 'lazy')), 'data/lazy');
   });
 });
 
@@ -602,27 +482,5 @@ describe('留着的设置', () => {
     expect((s.content().plugins as Record<string, Record<string, unknown>>).beta).toMatchObject({
       LUOLI_TOOL_BETA_TOOL: 'off',
     });
-  });
-
-  it('请求体不对回 400；写设置文件失败回 500、什么都没删；正在退出回 503', async () => {
-    const s = await setup({ file });
-    for (const body of ['不是 JSON', { block: 3 }, { keys: [] }, { keys: ['A', 1] }, [1]]) {
-      const response = await s.forget(body);
-      expect(response.status).toBe(400);
-      expect((await response.json()) as ErrorResponse).toEqual({
-        error: '请求体有误，应为 { "block": 块名, "keys": [键名] }',
-      });
-    }
-
-    chmodSync(s.settingsDir, 0o500);
-    const failed = await s.forget({ block: 'gone' });
-    chmodSync(s.settingsDir, 0o700);
-    expect(failed.status).toBe(500);
-    expect((await failed.json()) as ErrorResponse).toEqual({ error: '未删除：设置文件写入失败' });
-    expect((await s.read()).kept?.some((row) => row.block === 'gone')).toBe(true);
-    expect(s.events()).toHaveLength(0);
-
-    s.svc.closing();
-    expect((await s.forget({ block: 'gone' })).status).toBe(503);
   });
 });

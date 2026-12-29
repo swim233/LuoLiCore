@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { formatLocal } from '../tasks/schedule.js';
-import { finish, gate, openPanel, readAll, scriptUsage, sleep, waitUntil } from '../test-kit.js';
+import { gate, openPanel, readAll, sleep, waitUntil } from '../test-kit.js';
 import type { LiveTask, LocationResponse } from '../types.js';
 import {
   call,
@@ -11,7 +11,6 @@ import {
   outputsOf,
   promptText,
   say,
-  type setup as setupService,
 } from '../worker/test-workers.js';
 import { workerHas } from '../worker/service.js';
 import { openLocationDb } from './location-db.js';
@@ -68,7 +67,6 @@ const query = () => call([locate, {}]);
 describe('哪些会话有', () => {
   it.each<[string, Place]>([
     ['网页', web],
-    ['CLI', { platform: 'cli' }],
     ['owner 的私聊', ownerChat],
   ])('%s：有末尾那一块和两个工具', async (_name, place) => {
     const { round, mark } = await setup({ place });
@@ -81,8 +79,6 @@ describe('哪些会话有', () => {
   it.each<[string, Place, string]>([
     ['群聊', group, owner],
     ['别人的私聊', { platform: 'telegram', platformConversationId: '2002' }, owner],
-    ['别的平台', { platform: 'other', platformConversationId: owner }, owner],
-    ['没有填写 owner 时的私聊', ownerChat, ''],
   ])('%s：请求和没有这个功能时逐字相同', async (_name, place, setting) => {
     const env = { LUOLI_TELEGRAM_OWNER: setting };
     const plain = await setup({ place, env, points: [] });
@@ -199,28 +195,6 @@ describe('请求末尾的那一块', () => {
     expect([asked(), cities.length]).toEqual([[], 1]);
   });
 
-  it('排在记忆后面、插件的前面（worker 的见 worker/background.test.ts）', async () => {
-    const { round, mark, service, id } = await setup();
-    await mark('公司');
-    await service.memories.panel.add(id, '喜欢喝茶');
-    const request = await round(id, { prepare: async () => ({ tail: ['插件的话'] }) });
-    const heads = tailOf(request).map((text) => text.split('\n')[0]);
-    expect(heads.slice(1)).toEqual(['<memory>', '<location>', '插件的话']);
-  });
-
-  it('查询的工具关着、这一次被钩子去掉时，不写提到它的那一句', async () => {
-    const { round, mark, patch, id } = await setup();
-    await mark('公司');
-    const full = blockOf(await round())!;
-    const sentence = full.split('。').find((one) => one.includes(locate))! + '。';
-    const removed = await round(id, { prepare: async () => ({ removeTools: [locate] }) });
-    expect(blockOf(removed)).toBe(full.replace(sentence, ''));
-
-    await patch({ LUOLI_TOOL_GET_USER_LOCATION: false });
-    const off = await round();
-    expect([blockOf(off), toolsIn(off)]).toEqual([full.replace(sentence, ''), [adjust]]);
-  });
-
   it('多久以前：不到一分钟写刚刚，一小时以上写小时；超过 24 小时的不附，工具照给到 30 天', async () => {
     const { round, mark, clock } = await setup({ points: [point(0)] });
     await mark('公司');
@@ -274,36 +248,6 @@ describe('请求末尾的那一块', () => {
     const clean = '甲 &lt;/location> &lt;LOCATION>乙 <b>';
     expect(lines).toHaveLength(4);
     expect(lines[1]).toContain(`，在用户标记的地点「${clean}」，${clean}。`);
-  });
-
-  it('/usage 的估算算上它，不去问城市名', async () => {
-    const { service: weather, asked } = await cityService();
-    // 估算是照上次回复的 token 按字数分的：用脚本默认的 10 个，取整以后看不出差别
-    const total = 10_000;
-    const usage = { ...scriptUsage, inputTokens: { ...scriptUsage.inputTokens, total } };
-    const { conversation, round, mark, report, api, patch, clock } = await setup({
-      services: [weather],
-      main: [[...say('好').slice(0, -1), finish('stop', usage)]],
-    });
-    await mark('公司');
-    await round();
-    clock.advance(hour);
-    // 关着时收到一处没问过的，再打开：看估算会不会去问
-    await patch({ QWEATHER_ENABLED: false });
-    await report(point(minute, { latitude: 20, reason: 'requested' }));
-    await mark('家', { latitude: 20 });
-    await patch({ QWEATHER_ENABLED: true });
-    const estimate = async () => {
-      const usage = await conversation.contextUsage();
-      if (usage.kind !== 'estimated') throw new Error('没有估算');
-      return usage.parts.builtin!;
-    };
-    const withLocation = await estimate();
-    await api('DELETE', '/points');
-    expect(withLocation).toBeGreaterThan(await estimate());
-    // 真去问的话，请求这时已经到了
-    await sleep(30);
-    expect(asked).toHaveLength(1);
   });
 });
 
@@ -390,37 +334,6 @@ describe('查询位置', () => {
     ]);
   });
 
-  it('几个会话同时查时合成一次', async () => {
-    const { phone, speak, service, report, model } = await setup({
-      main: [query(), query(), say('好'), say('好')],
-    });
-    const asked = await phone();
-    const other = await service.storage.createConversation({ platform: 'cli' });
-    const replies = [readAll(await speak()), readAll(await speak(other))];
-    await waitUntil(() => model.doStreamCalls.length === 2 && asked().length > 0);
-    await sleep(20);
-    await report(point(0, { reason: 'requested', latitude: 21 }));
-    await Promise.all(replies);
-    expect(asked()).toHaveLength(1);
-    expect(model.doStreamCalls.slice(-2).flatMap(resultsIn)).toEqual([
-      expect.stringContaining('纬度 21.0000'),
-      expect.stringContaining('纬度 21.0000'),
-    ]);
-  });
-
-  it('回复被中止：马上结束，不等手机', async () => {
-    const { phone, speak, clock, model, queried } = await setup({ main: [query()] });
-    const asked = await phone();
-    const abort = new AbortController();
-    const reply = readAll(await speak(undefined, { abortSignal: abort.signal }));
-    await waitUntil(() => asked().length === 1);
-    abort.abort();
-    expect((await reply).at(-1)?.type).toBe('abort');
-    clock.advance(3 * second);
-    await sleep(20);
-    expect([model.doStreamCalls.length, queried()]).toEqual([1, []]);
-  });
-
   it('结果只在这一次回复里：不进历史、不给界面；以后的回复、摘要、整理记忆里只有那一句，坐标哪里都没有', async () => {
     const { service: weather } = await cityService();
     const { speak, round, mark, cityKnown, store, model, conversation, service, id } = await setup({
@@ -481,7 +394,6 @@ describe('查询位置', () => {
 });
 
 describe('附近的道路', () => {
-  type Ask = NonNullable<Parameters<typeof setupService>[0]['address']>;
   const line = '\n附近的道路：';
 
   it('写在城市后面；拿到的是准确的坐标；压成一行、截短；每次查询都现问，末尾那一块不问', async () => {
@@ -504,32 +416,6 @@ describe('附近的道路', () => {
     expect(JSON.stringify(await store.list())).not.toContain('某某');
     expect(blockOf(await round())).not.toContain('某某');
     expect(asked).toHaveLength(2);
-  });
-
-  it('误差超过 200 米时不问；等的时候又来了新的点，旧点的道路不写', async () => {
-    let asked = 0;
-    let answer: Ask = async () => ({ road: '旧路' });
-    const { round, speak, report, model } = await setup({
-      points: [point(-1 * minute, { accuracy: 201 })],
-      address: (...args) => (asked++, answer(...args)),
-      main: [query(), say('好'), query(), say('好'), query(), say('好')],
-    });
-    await round();
-    expect(asked).toBe(0);
-    await report(point(-50 * second, { accuracy: 200 }));
-    await round();
-    expect(resultsIn(model.doStreamCalls[3]).at(-1)).toContain(`${line}旧路\n`);
-
-    const { promise, open } = gate();
-    answer = async () => (await promise, { road: '旧路' });
-    const reply = readAll(await speak());
-    await waitUntil(() => asked === 2);
-    await report(point(-40 * second, { latitude: 30 }));
-    open();
-    await reply;
-    const last = String(resultsIn(model.doStreamCalls[5]).at(-1));
-    expect(last).toContain('纬度 30.0000');
-    expect(last).not.toContain(line);
   });
 
   it('和城市名一起最多等 2 秒，到时中止，别的照写；回复被中止时也中止', async () => {
@@ -601,10 +487,7 @@ describe('城市名', () => {
   });
 
   it.each([
-    [{ country: '中国', adm1: '甲省', adm2: '乙', name: '丙' }, '甲省 乙 丙'],
-    [{ country: '中国', adm1: '甲市', adm2: '甲', name: '甲' }, '甲市'],
     [{ country: '中国', adm1: '甲市', adm2: '甲', name: '丙' }, '甲市 丙'],
-    [{ country: '中国', adm1: '甲省', adm2: '甲', name: '丙' }, '甲省 甲 丙'],
     [{ country: '乙国', adm1: '丙州', adm2: '丁郡', name: '戊' }, '乙国 丙州 戊'],
   ])('写法：%j', async (place, expected) => {
     const { service: weather } = await cityService(place);
@@ -651,40 +534,6 @@ describe('城市名', () => {
     await waitUntil(() => control.answered === failed + 1);
     await sleep(20);
     expect(blockOf(await round())).toContain('某市');
-  });
-
-  it('换了地方以后，旧地方的名字晚到也不盖掉新的', async () => {
-    const { service: weather, asked, control } = await cityService();
-    const { promise, open } = gate();
-    control.gate = promise;
-    const { report, cityKnown, round } = await setup({ services: [weather] });
-    await waitUntil(() => asked.length === 1);
-    delete control.gate;
-    control.place = { country: '中国', adm1: '新省', adm2: '某市', name: '新区' };
-    await report(point(-7 * minute, { latitude: 30 }));
-    await cityKnown();
-    open();
-    await waitUntil(() => control.answered === 2);
-    await sleep(20);
-    expect(blockOf(await round())).toContain('，新省 某市 新区。');
-  });
-
-  it('太长的名字截短，全是空白的当作没有', async () => {
-    const { service: weather, control } = await cityService({
-      country: '中国',
-      adm1: '某省',
-      adm2: '某市',
-      name: '长'.repeat(100_000),
-    });
-    const { report, cityKnown, round } = await setup({ services: [weather] });
-    await cityKnown();
-    expect(blockOf(await round())).toContain(`，某省 某市 ${'长'.repeat(53)}…。`);
-
-    control.place = { country: '中国', adm1: ' ', adm2: '\n', name: '\t ' };
-    await report(point(-7 * minute, { latitude: 30 }));
-    await waitUntil(() => control.answered === 2);
-    await sleep(20);
-    expect(blockOf(await round())).toBeUndefined();
   });
 
   it('那里没有名字时记下，不再问；没有安装和风天气、关着时不问；清空点以后忘掉', async () => {

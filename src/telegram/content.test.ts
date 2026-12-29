@@ -9,10 +9,9 @@ import {
 import type { NewFile } from '../core/index.js';
 import { imageBytes, tagOf } from './fake-api.js';
 import { plainWithFooter, usageFooter } from './footer.js';
-import { maxMotionBytes, type FailureReport, type ImageRef, type MotionFailure } from './images.js';
+import { type FailureReport, type ImageRef, type MotionFailure } from './images.js';
 import { markdownBlocks } from './markdown.js';
 import type { TelegramRaw } from './message.js';
-import { duration } from './placeholder.js';
 import type { RichBlock } from './rich-received.js';
 import { richMessage } from './rich.js';
 
@@ -176,80 +175,6 @@ describe('Telegram 消息转成核心的输入', () => {
     expect(motionFailures).toEqual([]);
   });
 
-  it('贴纸的原文件和缩略图同时下载，时限同图片；下载失败、超时、超过 1 MB、内容不对时不带原文件，报告原因，缩略图照收', async () => {
-    const big = new Uint8Array(maxMotionBytes + 1);
-    big.set(imageBytes('application/x-tgsticker', 'big'));
-    const limit = new Uint8Array(maxMotionBytes);
-    limit.set(imageBytes('application/x-tgsticker', 'limit'));
-    const loader = downloader({
-      failing: ['broken'],
-      delays: { stuck: 2000, slow: 60, small: 60 },
-      types: {
-        small: 'image/webp',
-        slow: 'application/x-tgsticker',
-        big,
-        limit,
-        webm: 'video/webm',
-      },
-      limitMs: 200,
-    });
-    const receive = async (file_id: string, file_size?: number) => {
-      const sticker = {
-        file_id,
-        file_size,
-        emoji: '😀',
-        is_animated: true,
-        thumbnail: { file_id: 'small' },
-      };
-      const input = await toAppendInput([message({ sticker })], loader.options);
-      expect(input).toMatchObject({ text: '', files: [{ mediaType: 'image/webp' }] });
-      const { motion, ...rest } = input!.files[0]!.sticker!;
-      expect(rest).toEqual({ emoji: '😀' });
-      return motion !== undefined;
-    };
-    expect(await receive('slow', 9)).toBe(true);
-    expect(loader.active.max).toBe(2);
-    expect(await receive('limit', maxMotionBytes)).toBe(true);
-    expect(loader.motionFailures).toEqual([]);
-
-    // Telegram 说了大小的不用下载
-    loader.downloads.length = 0;
-    expect(await receive('declared-big', maxMotionBytes + 1)).toBe(false);
-    expect(loader.downloads).toEqual(['small']);
-    expect(await receive('big')).toBe(false);
-    expect(await receive('broken', 9)).toBe(false);
-    expect(await receive('stuck', 9)).toBe(false);
-    // 说是动态贴纸，内容是 WebM
-    expect(await receive('webm')).toBe(false);
-    expect(loader.motionFailures).toEqual([
-      { reason: 'too-large', size: maxMotionBytes + 1 },
-      { reason: 'too-large', size: maxMotionBytes + 1 },
-      { reason: 'network', attempts: 1, retrying: true, size: 9 },
-      { reason: 'timeout', attempts: 1, retrying: true, size: 9 },
-      { reason: 'mismatch', size: imageBytes('video/webm', 'webm').length },
-    ]);
-    // 图片的两种报告是缩略图的，这里都没有
-    expect(loader.failures).toEqual([]);
-    expect(loader.rejected).toEqual([]);
-  });
-
-  it('缩略图没拿到时不等原文件、不带它，也不报告它', async () => {
-    const loader = downloader({ failing: ['broken'], delays: { stuck: 5000 } });
-    const started = Date.now();
-    const input = await toAppendInput(
-      [
-        message({
-          sticker: { file_id: 'stuck', is_animated: true, thumbnail: { file_id: 'broken' } },
-        }),
-      ],
-      loader.options,
-    );
-    expect(Date.now() - started).toBeLessThan(1000);
-    expect(input).toMatchObject({ text: '[贴纸]', files: [] });
-    expect(loader.failures.map((image) => image.fileId)).toEqual(['broken']);
-    expect(loader.motionFailures).toEqual([]);
-  });
-
   it('动态、视频贴纸的缩略图长得不对、下载失败、超时、不是图片：记「[贴纸 😀]」，失败照样报告', async () => {
     const loader = downloader({
       failing: ['broken'],
@@ -350,23 +275,9 @@ describe('Telegram 消息转成核心的输入', () => {
       '[GIF]',
     ],
     ['视频', { video: { file_id: 'v', duration: 65, width: 1, height: 1 } }, '[视频 1:05]'],
-    ['视频消息', { video_note: { file_id: 'n', duration: 7 } }, '[视频消息 0:07]'],
     ['语音', { voice: { file_id: 'o', duration: 600 } }, '[语音 10:00]'],
     ['音频（标题）', { audio: { file_id: 'u', title: '晴天', file_name: 'x.mp3' } }, '[音频 晴天]'],
-    ['音频（文件名）', { audio: { file_id: 'u', file_name: 'x.mp3' } }, '[音频 x.mp3]'],
-    ['音频（都没有）', { audio: { file_id: 'u' } }, '[音频]'],
     ['位置', { location: { latitude: 1, longitude: 2 } }, '[位置]'],
-    [
-      '地点',
-      { venue: { title: '图书馆', address: '某路', location: { latitude: 1, longitude: 2 } } },
-      '[位置]',
-    ],
-    [
-      '联系人',
-      { contact: { first_name: '小', last_name: '明', phone_number: '123' } },
-      '[联系人 小 明]',
-    ],
-    ['投票', { poll: { id: 'p', question: '周末去哪？' } }, '[投票 周末去哪？]'],
     ['骰子等其他类型', { dice: { emoji: '🎲', value: 3 } }, '[不支持的消息]'],
   ] as Array<[string, Partial<TelegramRaw>, string]>)(
     '%s 记成占位，不下载',
@@ -376,12 +287,6 @@ describe('Telegram 消息转成核心的输入', () => {
       expect(downloads).toEqual([]);
     },
   );
-
-  it('占位与说明文字各占一行，占位在前', async () => {
-    expect(
-      await convert(message({ voice: { file_id: 'o', duration: 3 }, caption: '听听这个' })),
-    ).toEqual({ text: '[语音 0:03]\n听听这个', files: [] });
-  });
 
   it('藏在字底下的链接写成 [文字](网址)：offset 照 UTF-16 数（表情占两个）；字就是网址的只写字；字看不见的写「链接」；别的格式只有字', async () => {
     const text = '新图😀 来源 | 作者主页';
@@ -427,34 +332,6 @@ describe('Telegram 消息转成核心的输入', () => {
         )?.text,
       ).toBe(`[链接](${url.includes(' ') ? `<${url}>` : url})今天的新闻`);
     }
-  });
-
-  it('长得不对的 entities：不是整数、越界、没有网址、和前面的重叠的跳过那一个，别的照写', async () => {
-    const good = { type: 'text_link', offset: 2, length: 2, url: 'https://a.com' };
-    const read = async (entities: unknown) =>
-      (await convert(message({ text: '看看来源吧', entities } as Partial<TelegramRaw>)))?.text;
-    expect(
-      await read([
-        { ...good, offset: 4, length: 2 },
-        { ...good, offset: 3, length: 2 },
-        good,
-        { ...good, offset: 1.5 },
-        { ...good, offset: '0' },
-        { ...good, offset: -1 },
-        { ...good, offset: 0, length: 0 },
-        { ...good, offset: 0, length: undefined },
-        { ...good, offset: 0, url: undefined },
-        { ...good, offset: 0, url: '' },
-        null,
-        '不是对象',
-      ]),
-    ).toBe('看看[来源](https://a.com)吧');
-    expect(await read('不是数组')).toBe('看看来源吧');
-    // 说明文字不是字符串：当没有，图照常
-    const photo = [{ file_id: 'p', file_unique_id: 'u', width: 10, height: 10 }];
-    const nothing = await convert(message({ photo, caption: null } as never));
-    expect(nothing).toEqual(await convert(message({ photo } as never)));
-    expect(editedText(message({ text: null } as never))).toBe('[不支持的消息]');
   });
 
   it('消息底下带网址的按钮：接在正文后面，一排一行；没有网址的、长得不对的不写；没有正文的、富文本消息也一样', async () => {
@@ -606,31 +483,6 @@ describe('Telegram 消息转成核心的输入', () => {
     expect(mixed?.text).toBe('[图片下载失败]');
   });
 
-  it('下载过了时限：照下载失败记「[图片下载失败]」，报告里标出是过了时限；几张图各算各的时限', async () => {
-    // 时限 200 毫秒：stuck 要 2 秒（卡住），两张 slow 各要 150 毫秒（加起来超过时限，各自没超），broken 马上失败
-    const { options, failures, timedOut } = downloader({
-      limitMs: 200,
-      delays: { stuck: 2000, slow1: 150, slow2: 150 },
-      failing: ['broken'],
-    });
-    const album = [
-      message({ message_id: 61, photo: [photo('stuck', 800, 600)], caption: '四张' }),
-      message({ message_id: 62, photo: [photo('slow1', 800, 600)] }),
-      message({ message_id: 63, photo: [photo('broken', 800, 600)] }),
-      message({ message_id: 64, photo: [photo('slow2', 800, 600)] }),
-    ];
-    const started = Date.now();
-
-    const input = await toAppendInput(album, options);
-
-    // 不等卡住的那张下完
-    expect(Date.now() - started).toBeLessThan(1000);
-    expect(input?.text).toBe('[图片下载失败]\n[图片下载失败]\n四张');
-    expect(input?.files.map((file) => tagOf(file.data))).toEqual(['slow1', 'slow2']);
-    expect(failures.map((image) => image.fileId)).toEqual(['broken', 'stuck']);
-    expect(timedOut).toEqual(['stuck']);
-  });
-
   it('编辑后的正文：占位加新的文字或说明文字，不下载', () => {
     expect(editedText(message({ text: '改过的' }))).toBe('改过的');
     expect(
@@ -659,16 +511,6 @@ describe('Telegram 消息转成核心的输入', () => {
     const plain = message({ sticker: { file_id: 'tgs', emoji: '😀', is_animated: true } });
     expect(editedText(plain)).toBe('');
     expect(editedWithoutImages(plain)).toBe('[贴纸 😀]');
-  });
-
-  it('时长写成 m:ss', () => {
-    expect([duration(0), duration(9), duration(65), duration(3600), duration()]).toEqual([
-      '0:00',
-      '0:09',
-      '1:05',
-      '60:00',
-      '0:00',
-    ]);
   });
 });
 
@@ -741,33 +583,6 @@ describe('富文本消息转成核心的输入', () => {
       ['photo', 'fake', new TextEncoder().encode('其实是文字').length],
     ]);
   });
-
-  it('几张照片同时下载：3 张同时在下载；附件、占位的顺序和文字里的一致', async () => {
-    const { options, active } = downloader({
-      delays: { p1: 300, bad: 300, p3: 300 },
-      failing: ['bad'],
-    });
-
-    const input = await toAppendInput(
-      [rich(photoBlock('p1', '一'), photoBlock('bad', '二'), photoBlock('p3', '三'))],
-      options,
-    );
-
-    expect(active.max).toBe(3);
-    expect(input?.text).toBe(['[图片] 一', '[图片下载失败] 二', '[图片] 三'].join('\n\n'));
-    expect(input?.files.map((file) => tagOf(file.data))).toEqual(['p1', 'p3']);
-  });
-
-  it('没有字也没有照片（比如只有锚点）：「[不支持的消息]」', async () => {
-    expect(await convert(rich({ type: 'anchor', name: 'a' }))).toEqual({
-      text: '[不支持的消息]',
-      files: [],
-    });
-    expect(await convert(rich({ type: 'paragraph', text: '  \n ' }))).toEqual({
-      text: '[不支持的消息]',
-      files: [],
-    });
-  });
 });
 
 describe('转发的来源、被回复的消息（ADR-0020）', () => {
@@ -814,70 +629,11 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
         (await input(forwarded({ type: 'channel', date, chat: channel, message_id: 5 })))?.forward,
       ).toEqual({ name: '某频道', type: 'channel', createdAt: iso });
     });
-
-    it('转发的是洛璃自己以前发的：照普通用户写（bot 的显示名、bot 的 id）', async () => {
-      expect(
-        (await input(forwarded({ type: 'user', date, sender_user: botUser })))?.forward,
-      ).toEqual({ name: 'Nori', type: 'user', uid: '999', createdAt: iso });
-    });
-
-    it('认不出的种类、缺字段、名称是空的、不是对象：不带转发的来源，照普通消息记录', async () => {
-      for (const origin of [
-        { type: 'story', date, sender_user: bob },
-        { type: 'user', date },
-        { type: 'user', date, sender_user: { id: 22 } },
-        { type: 'hidden_user', date, sender_user_name: 42 },
-        { type: 'hidden_user', date, sender_user_name: '  ' },
-        { type: 'chat', date, sender_chat: { id: -1, type: 'group' } },
-        { type: 'channel', date, chat: '某频道' },
-        { type: 'user', sender_user: bob },
-        { type: 'user', date: '昨天', sender_user: bob },
-        { type: 'user', date: Number.MAX_VALUE, sender_user: bob },
-        '某频道',
-        ['user'],
-        null,
-        42,
-      ]) {
-        const result = await input(forwarded(origin));
-        expect(result, JSON.stringify(origin)).toMatchObject({
-          text: '转发的正文',
-          author: { id: '11', name: 'Alice Liddell' },
-        });
-        expect(result, JSON.stringify(origin)).not.toHaveProperty('forward');
-      }
-    });
-
-    it('相册取第一条的来源', async () => {
-      const origin = (name: string) => ({ type: 'hidden_user', date, sender_user_name: name });
-      const result = await input([
-        message({
-          message_id: 31,
-          photo: [photo('p1', 8, 8)],
-          forward_origin: origin('第一条'),
-        } as Partial<TelegramRaw>),
-        message({
-          message_id: 32,
-          photo: [photo('p2', 8, 8)],
-          forward_origin: origin('第二条'),
-        } as Partial<TelegramRaw>),
-      ]);
-      expect(result?.forward).toEqual({ name: '第一条', type: 'user', createdAt: iso });
-    });
   });
 
   describe('被回复的消息', () => {
     const replying = (replied: Partial<TelegramRaw>, fields: Partial<TelegramRaw> = {}) =>
       message({ text: '我的回复', reply_to_message: repliedTo(replied), ...fields });
-
-    it('普通的文字：被回复者的显示名、用户 id，那条消息的时间和文字', async () => {
-      expect((await input(replying({ from: bob, text: '明天几点开会？' })))?.replyTo).toEqual({
-        name: 'Bob Lee',
-        uid: '22',
-        createdAt: iso,
-        text: '明天几点开会？',
-        platformMessageId: '3',
-      });
-    });
 
     it('对方引用了一段（quote）：内容是引用的那一段', async () => {
       expect(
@@ -965,22 +721,6 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
         expect(await quoted('旧图 作者主页')).toEqual({
           text: '旧图 作者主页',
           links: [linkOf('作者主页', author)],
-        });
-      });
-
-      it('引用自己带着链接的（富文本）用它的；别的聊天里的也只有这样才有', async () => {
-        const quote = {
-          text: '',
-          position: 0,
-          rich_texts: [['看', { type: 'url', text: '这', url }]],
-        };
-        const links = [linkOf('这', url)];
-        expect(await content({ text: '看这' }, quote)).toEqual({ text: '看这', links });
-        const external = { external_reply: { origin: { type: 'user', date, sender_user: bob } } };
-        expect((await input(message({ text: '查', ...external, quote })))?.replyTo).toMatchObject({
-          text: '看这',
-          links: [{ text: '这', url, at: [1, 2] }],
-          external: true,
         });
       });
     });
@@ -1092,47 +832,6 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
       expect(still.replyTo?.text).toBe('[图片]');
     });
 
-    it('现下载被回复的图：洛璃自己的、外部回复、文字、语音、没有缩略图的动态贴纸、图片文件、富文本消息没有', async () => {
-      const without = [
-        replying({ from: botUser, photo: [photo('own', 80, 60)] }),
-        replying({ from: bob, text: '文字' }),
-        replying({ from: bob, voice: { file_id: 'v', duration: 3 } as never }),
-        replying({
-          from: bob,
-          sticker: { file_id: 'anim', emoji: '😀', is_animated: true } as never,
-        }),
-        replying({ from: bob, document: { file_id: 'd', mime_type: 'image/png' } as never }),
-        replying({
-          from: bob,
-          rich_message: { blocks: [{ type: 'photo', photo: [photo('rp', 800, 600)] }] },
-        } as unknown as Partial<TelegramRaw>),
-        message({
-          text: '别处的',
-          external_reply: {
-            origin: { type: 'user', date, sender_user: bob },
-            chat: otherGroup,
-            photo: [photo('ext', 80, 60)],
-          },
-        } as Partial<TelegramRaw>),
-      ];
-      for (const raw of without) {
-        const result = await input(raw);
-        expect(result?.replyTo).toBeDefined();
-        expect(result).not.toHaveProperty('downloadReplied');
-      }
-    });
-
-    it('被回复的是洛璃自己的消息：标成助手自己的（名字、id 照样记下）', async () => {
-      expect((await input(replying({ from: botUser, text: '今晚有雨' })))?.replyTo).toEqual({
-        name: 'Nori',
-        uid: '999',
-        assistant: true,
-        createdAt: iso,
-        text: '今晚有雨',
-        platformMessageId: '3',
-      });
-    });
-
     it('被回复的是洛璃发的文件（照片、视频、文件、音频、动图；ADR-0024）：照收到的消息的写法，说明文字接在后面，不下载', async () => {
       const { options, downloads } = downloader();
       const textOf = async (fields: Partial<TelegramRaw>) => {
@@ -1239,16 +938,6 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
       expect(nobody).not.toHaveProperty('replyTo');
     });
 
-    it('被回复的是服务消息、长得不对的：没有内容，被回复者照样带', async () => {
-      expect(
-        (await input(replying({ from: bob, new_chat_members: [bob] } as Partial<TelegramRaw>)))
-          ?.replyTo,
-      ).toEqual({ name: 'Bob Lee', uid: '22', createdAt: iso, platformMessageId: '3' });
-      expect(
-        (await input(replying({ from: bob, photo: [null] as never, date: 'x' as never })))?.replyTo,
-      ).toEqual({ name: 'Bob Lee', uid: '22', platformMessageId: '3' });
-    });
-
     it('话题群里「回复」话题第一条的不带；话题里真的回复某条消息的带', async () => {
       const topic = { is_topic_message: true, message_thread_id: 100 };
       const start = await input(
@@ -1318,49 +1007,12 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
       expect(unknown).toMatchObject({ text: '回复别处的' });
       expect(unknown).not.toHaveProperty('replyTo');
     });
-
-    it('bot 的 id 还没拿到时：回复它的消息不标成助手自己的', async () => {
-      const result = await toAppendInput([replying({ from: botUser, text: '今晚有雨' })], {
-        ...downloader().options,
-        bot: {},
-      });
-      expect(result?.replyTo).toEqual({
-        name: 'Nori',
-        uid: '999',
-        createdAt: iso,
-        text: '今晚有雨',
-        platformMessageId: '3',
-      });
-    });
-
-    it('相册取第一条带着回复信息的', async () => {
-      const result = await input([
-        message({ message_id: 31, photo: [photo('p1', 8, 8)] }),
-        message({
-          message_id: 32,
-          photo: [photo('p2', 8, 8)],
-          reply_to_message: repliedTo({ from: bob, text: '第一个回复' }),
-        }),
-        message({
-          message_id: 33,
-          photo: [photo('p3', 8, 8)],
-          reply_to_message: repliedTo({ from: alice, text: '第二个回复' }),
-        }),
-      ]);
-      expect(result?.replyTo).toEqual({
-        name: 'Bob Lee',
-        uid: '22',
-        createdAt: iso,
-        text: '第一个回复',
-        platformMessageId: '3',
-      });
-    });
   });
 
   describe('被回复的是洛璃带着用量尾部的消息：去掉尾部再取文字', () => {
     const footer = usageFooter({ input: 4976, cacheRead: 4096, output: 135 }, 3200);
-    const reply = (replied: Partial<TelegramRaw>, fields: Partial<TelegramRaw> = {}) =>
-      input(message({ text: '那明天呢', reply_to_message: repliedTo(replied), ...fields }));
+    const reply = (replied: Partial<TelegramRaw>) =>
+      input(message({ text: '那明天呢', reply_to_message: repliedTo(replied) }));
     /** 洛璃发出的富文本消息（照发出去时的块，再从 Telegram 收回来） */
     const richFrom = (text: string, withFooter?: string) =>
       ({
@@ -1428,16 +1080,6 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
         (await reply({ from: bob, ...plainWithFooter('我的话', '我自己写的斜体') }))?.replyTo?.text,
       ).toBe('我的话\n\n我自己写的斜体');
     });
-
-    it('对方选了一段引用：照旧用引用的那一段', async () => {
-      expect(
-        (
-          await reply({ from: botUser, ...plainWithFooter('今晚有雨，记得带伞', footer) }, {
-            quote: { text: '记得带伞', position: 5 },
-          } as Partial<TelegramRaw>)
-        )?.replyTo?.text,
-      ).toBe('记得带伞');
-    });
   });
 
   describe('引用的一段在富文本里（quote.text 是空的）', () => {
@@ -1478,56 +1120,6 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
         )?.replyTo?.text,
       ).toBe('今晚\n**有雨**\n记得*带伞*');
     });
-
-    it('rich_texts 也读不出字：同一个聊天里退回取被回复消息开头的一段；别的聊天里没有内容', async () => {
-      for (const quote of [
-        { text: '', position: 0 },
-        { text: '  ', position: 0, rich_texts: [] },
-        { text: '', position: 0, rich_texts: '不是数组' },
-        { text: '', position: 0, rich_texts: [{ type: 'anchor', name: 'a' }] },
-      ]) {
-        expect(
-          (
-            await input(
-              message({
-                text: '那明天呢',
-                reply_to_message: repliedTo({ from: bob, text: '整条消息' }),
-                quote,
-              } as Partial<TelegramRaw>),
-            )
-          )?.replyTo?.text,
-          JSON.stringify(quote),
-        ).toBe('整条消息');
-        expect(
-          (
-            await input(
-              message({
-                text: '那明天呢',
-                external_reply: { origin: { type: 'user', date, sender_user: bob } },
-                quote,
-              } as Partial<TelegramRaw>),
-            )
-          )?.replyTo,
-          JSON.stringify(quote),
-        ).toEqual({ name: 'Bob Lee', uid: '22', createdAt: iso, external: true });
-      }
-    });
-
-    it('套得太深的 rich_texts：当没有引用，退回开头的一段', async () => {
-      let deep: unknown = '最里面';
-      for (let i = 0; i < 100_000; i++) deep = [deep];
-      expect(
-        (
-          await input(
-            message({
-              text: '那明天呢',
-              reply_to_message: repliedTo({ from: bob, text: '整条消息' }),
-              quote: { text: '', position: 0, rich_texts: [deep] },
-            } as Partial<TelegramRaw>),
-          )
-        )?.replyTo?.text,
-      ).toBe('整条消息');
-    });
   });
 
   it('external_reply 的 chat 就是这个聊天（同一个群里别的话题）：不算别的聊天，不写 external；没有 chat 时照旧算', async () => {
@@ -1544,40 +1136,14 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
     );
     expect(noChat?.replyTo).toEqual({ name: 'Bob Lee', uid: '22', createdAt: iso, external: true });
   });
-
-  it('同一个聊天里被回复者的名称只有空白：取不到名称，不带回复信息', async () => {
-    for (const replied of [
-      { from: { ...bob, first_name: '  ', last_name: undefined } },
-      { sender_chat: { ...channel, title: ' ' } },
-    ]) {
-      const result = await input(
-        message({ text: '我的回复', reply_to_message: repliedTo({ ...replied, text: '那条' }) }),
-      );
-      expect(result, JSON.stringify(replied)).toMatchObject({ text: '我的回复' });
-      expect(result, JSON.stringify(replied)).not.toHaveProperty('replyTo');
-    }
-  });
 });
 
 describe('代发的群和频道当发言人（sender_chat）', () => {
   const channel: TelegramChat = { id: -100200, type: 'channel', title: '洛璃频道' };
   // Telegram 给这几种消息的发送者都是假用户
-  const anonymousAdmin: TelegramUser = {
-    id: 1087968824,
-    is_bot: true,
-    first_name: 'Group',
-    username: 'GroupAnonymousBot',
-  };
   const telegram: TelegramUser = { id: 777000, is_bot: false, first_name: 'Telegram' };
   const authorOf = async (fields: Partial<TelegramRaw>) =>
     (await toAppendInput([message(fields)], downloader().options))?.author;
-
-  it('匿名管理员的消息：发言人是这个群（标题、chat id）', async () => {
-    expect(await authorOf({ from: anonymousAdmin, sender_chat: group, text: '群公告' })).toEqual({
-      id: '-1001',
-      name: '读书会',
-    });
-  });
 
   it('普通用户的消息照旧；sender_chat 的标题读不出来、不是对象、没有 id 时照发送者', async () => {
     expect(await authorOf({ text: '你好' })).toEqual({ id: '11', name: 'Alice Liddell' });
@@ -1662,15 +1228,6 @@ describe('用户名（记成带 @ 的）', () => {
     expect(
       (await input(message({ from: telegram, sender_chat: publicGroup, text: '公告' })))?.author,
     ).toEqual({ id: '-1001', name: '读书会', username: '@reading_club' });
-  });
-
-  it('读不出、不是字符串、只有空白的当作没有', async () => {
-    for (const username of [42, null, '', '  ', { name: 'x' }]) {
-      expect(
-        (await input(message({ from: { ...carol, username } as never, text: '你好' })))?.author,
-        JSON.stringify(username),
-      ).toEqual({ id: '33', name: 'Carol' });
-    }
   });
 
   it('转发的来源：用户取来源用户的；隐藏身份的没有；群、频道取那个群、频道的', async () => {

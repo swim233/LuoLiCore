@@ -76,12 +76,10 @@ export const movieBox = (type: string, ...content: Uint8Array[]) =>
     ...content.map((part) => [...part]),
   );
 
-/** tkhd 的变换矩阵（a b u c d v x y w）：不转、转 90 度、180 度、270 度 */
+/** tkhd 的变换矩阵（a b u c d v x y w）：不转、转 90 度 */
 export const matrices = {
   none: [0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000],
   quarter: [0, 0x10000, 0, -0x10000, 0, 0, 0, 0, 0x40000000],
-  half: [-0x10000, 0, 0, 0, -0x10000, 0, 0, 0, 0x40000000],
-  threeQuarters: [0, -0x10000, 0, 0x10000, 0, 0, 0, 0, 0x40000000],
 } satisfies Record<string, number[]>;
 
 /** tkhd：version 0 或 1，宽高是 16.16 定点数的原值（像素乘 0x10000） */

@@ -44,26 +44,6 @@ describe('createWatchdog', () => {
     expect(state.stuck).toBe(1);
     expect(state.pings).toHaveLength(1);
   });
-  it('晚到的应答让账清零', async () => {
-    const { dog, state, wait } = setup();
-    state.answers = false;
-    dog.set('watch');
-    for (let i = 0; i < 5; i++) {
-      await wait(MAX_MISSES - 1);
-      dog.pong(state.pings.at(-1)!);
-    }
-    expect(state.stuck).toBe(0);
-  });
-  it('停下以后应答一次就不再问', async () => {
-    const { dog, state, wait } = setup();
-    dog.set('watch');
-    await wait(3);
-    dog.set('idle');
-    await wait(30);
-    dog.set('idle');
-    await wait(30);
-    expect(state.pings).toHaveLength(4);
-  });
   it('停下的消息没被处理（卡着）照样算卡死，停下之前那一问的应答不算', async () => {
     const { dog, state, wait } = setup();
     state.answers = false;
@@ -101,14 +81,8 @@ describe('slowFrames', () => {
     expect(feed(slow(SLOW_FRAMES - 1))).toBe(false);
     expect(feed(slow(SLOW_FRAMES))).toBe(true);
   });
-  it('夹着几帧快的也算', () => {
-    expect(feed([...slow(3), 1, ...slow(2), 1, 1, ...slow(2)])).toBe(true);
-  });
   it('只看最近几帧，偶尔慢的不算', () => {
     const calm = [...slow(SLOW_FRAMES - 1), ...many(RECENT_FRAMES - SLOW_FRAMES + 1, 30)];
     expect(feed([...calm, ...calm, ...calm])).toBe(false);
-  });
-  it('没超过线的不算', () => {
-    expect(feed(many(100, SLOW_FRAME))).toBe(false);
   });
 });

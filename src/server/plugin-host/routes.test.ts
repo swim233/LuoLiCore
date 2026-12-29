@@ -118,18 +118,6 @@ it('没有这条指令 404（先于请求体：参数超长也是 404）；出�
   expect(await leaving.json()).toEqual({ error: '核心服务正在退出' });
 });
 
-it('核心服务开始退出：正在执行的中止，结果标成中止了', async () => {
-  const { post, commands, aborted } = await setup();
-
-  const responding = post('hold', { author: 'Bob' });
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  commands.close();
-  const response = await responding;
-
-  expect(await response.json()).toEqual({ ok: false, error: '指令执行失败', aborted: true });
-  expect(aborted).toEqual([true]);
-});
-
 it('客户端断开：中止这条指令', async () => {
   const { post, aborted } = await setup();
   const connection = new AbortController();

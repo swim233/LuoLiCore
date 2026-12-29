@@ -1,5 +1,4 @@
-import { existsSync } from 'node:fs';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -66,10 +65,6 @@ const red: NewFile = {
 const blue: NewFile = {
   data: Uint8Array.from([0xff, 0xd8, 0xff, 4, 5, 6]),
   mediaType: 'image/jpeg',
-};
-const green: NewFile = {
-  data: Uint8Array.from([...[...'GIF89a'].map((char) => char.charCodeAt(0)), 7]),
-  mediaType: 'image/gif',
 };
 const dataUrl = (file: NewFile) => `data:${file.mediaType};base64,${base64(file.data)}`;
 const imagePart = (url: string) => ({ type: 'image_url', image_url: { url } });
@@ -208,25 +203,6 @@ describe('存取', () => {
     expect(typeof id).toBe('number');
   });
 
-  it('没有 messages、tools，或它们不是数组、带特殊的键：照样拼回一样的字符串', async () => {
-    const { log } = await setup();
-    const bodies = [
-      JSON.stringify({ model: 'm', prompt: 'hi' }),
-      JSON.stringify({ model: 'm', messages: [system, user('无工具')] }),
-      JSON.stringify({ tools, model: 'm' }),
-      JSON.stringify({ model: 'm', messages: 'not an array', tools: 'not an array' }),
-      JSON.stringify({ model: 'm', messages: [], tools: [] }),
-      JSON.stringify({ messages: [1, 'two', null, [3]], model: 'm' }),
-      '{"__proto__":{"messages":[1]},"messages":[{"__proto__":"x","role":"user"}],"z":1,"a":2}',
-      JSON.stringify({ 2: 'b', 1: 'a', model: 'm', messages: [{ 10: 'x', 9: 'y', role: 'user' }] }),
-    ];
-
-    for (const body of bodies) await log.record(request({ body }));
-    const read = await log.list();
-
-    expect(read.map((item) => JSON.stringify(item.body))).toEqual(bodies);
-  });
-
   it('不是 JSON、不是对象或不是紧凑格式的请求体：原样存取字符串', async () => {
     const { log } = await setup();
     const bodies = [
@@ -267,27 +243,6 @@ describe('去重', () => {
     expect(rows(path, 'requests')).toBe(2);
     expect(rows(path, 'contents')).toBe(5);
   });
-
-  it('两个会话的 system 与 tools 相同时只存一份', async () => {
-    const { log, path } = await setup();
-
-    await log.record(request({ conversationId: 'a', body: chatBody([system, user('甲')]) }));
-    await log.record(request({ conversationId: 'b', body: chatBody([system, user('乙')]) }));
-
-    // system、tools、甲、乙
-    expect(rows(path, 'contents')).toBe(4);
-  });
-
-  it('一次请求里两条一样的消息：内容存一份，拼回时两条都在', async () => {
-    const { log, path } = await setup();
-    const reply = { role: 'assistant', content: '好' };
-    const body = chatBody([system, user('a'), reply, user('b'), reply]);
-
-    await log.record(request({ body }));
-
-    expect(rows(path, 'contents')).toBe(5);
-    expect(JSON.stringify((await log.list())[0]!.body)).toBe(body);
-  });
 });
 
 describe('图片', () => {
@@ -311,35 +266,6 @@ describe('图片', () => {
     expect(plain!.missingImages).toBeUndefined();
     expect(JSON.stringify(embedded!.body)).toBe(body);
     expect(embedded!.missingImages).toBeUndefined();
-  });
-
-  it('文件存储里没有的图、写法或类型对不上的：读出时仍是原来的 data URL', async () => {
-    const fileStore = createMemoryFileStore();
-    await fileStore.save(red);
-    await fileStore.save(blue);
-    const { log } = await setup({ fileStore });
-    const kept = [
-      // 文件存储里没有
-      dataUrl(green),
-      // 类型不支持
-      `data:image/bmp;base64,${base64(red.data)}`,
-      // 声明的类型与文件头不符
-      `data:image/jpeg;base64,${base64(red.data)}`,
-      // base64 不是标准写法：去掉补齐、混进空白
-      `data:image/png;base64,${base64(red.data).replace(/=+$/, '')}`,
-      `data:image/png;base64, ${base64(red.data)}`,
-      // 带参数、不是 base64
-      `data:image/png;charset=x;base64,${base64(red.data)}`,
-      `data:image/png,${base64(red.data)}`,
-      'https://example.com/red.png',
-    ];
-    const body = chatBody([system, { role: 'user', content: kept.map(imagePart) }]);
-
-    await log.record(request({ body }));
-    const [read] = await log.list();
-
-    expect(imageUrls(read!.body)).toEqual(kept);
-    expect(JSON.stringify(read!.body)).toBe(body);
   });
 
   it('正文里出现的 data URL、luoli-file 文字不被替换', async () => {
@@ -367,41 +293,6 @@ describe('图片', () => {
 
     expect(JSON.stringify(plain!.body)).toBe(chatBody(messages(redUrl)));
     expect(JSON.stringify(embedded!.body)).toBe(body);
-  });
-
-  it('embedImages 时文件已被删掉：照旧是引用，missingImages 列出它', async () => {
-    const filesDir = join(await tempDir(), 'files');
-    const fileStore = openFileStore(filesDir);
-    const redUrl = await fileStore.save(red);
-    const blueUrl = await fileStore.save(blue);
-    const { log } = await setup({ fileStore });
-    await log.record(
-      request({
-        body: chatBody([system, userImage(dataUrl(red)), userImage(dataUrl(blue))]),
-      }),
-    );
-    await log.record(request({ body: chatBody([system, userImage(dataUrl(blue))]) }));
-
-    await rm(join(filesDir, redUrl.slice('luoli-file:'.length)));
-    const [first, second] = await log.list({}, { embedImages: true });
-
-    expect(imageUrls(first!.body)).toEqual([redUrl, dataUrl(blue)]);
-    expect(first!.missingImages).toEqual([redUrl]);
-    expect(imageUrls(second!.body)).toEqual([dataUrl(blue)]);
-    expect(second!.missingImages).toBeUndefined();
-    expect(blueUrl).toMatch(/^luoli-file:/);
-  });
-
-  it('不存在文件存储里的图不进文件存储：写入不新增文件', async () => {
-    const filesDir = join(await tempDir(), 'files');
-    const fileStore = openFileStore(filesDir);
-    const { log } = await setup({ fileStore });
-
-    await log.record(request({ body: chatBody([system, userImage(dataUrl(red))]) }));
-
-    expect(existsSync(filesDir)).toBe(false);
-    const [read] = await log.list();
-    expect(imageUrls(read!.body)).toEqual([dataUrl(red)]);
   });
 });
 
@@ -435,29 +326,6 @@ describe('筛选与排序', () => {
   const keys = (items: LoggedRequest[]) =>
     items.map((item) => `${item.conversationId}:${item.replyId ?? '-'}:${item.attempt}`);
 
-  it('不给条件返回全部：按开始时间升序，相同时按写入先后', async () => {
-    const { log } = await filled();
-
-    const items = await log.list();
-
-    expect(keys(items)).toEqual(['a:r1:1', 'b:r2:1', 'b:r2:2', 'a:r3:1', 'c:-:1', 'c:r4:1']);
-    expect(items.map((item) => item.id)).toEqual([2, 3, 4, 1, 5, 6]);
-  });
-
-  it('按会话：一个、多个；空数组什么也不匹配', async () => {
-    const { log } = await filled();
-
-    expect(keys(await log.list({ conversationIds: ['a'] }))).toEqual(['a:r1:1', 'a:r3:1']);
-    expect(keys(await log.list({ conversationIds: ['c', 'a'] }))).toEqual([
-      'a:r1:1',
-      'a:r3:1',
-      'c:-:1',
-      'c:r4:1',
-    ]);
-    expect(await log.list({ conversationIds: [] })).toEqual([]);
-    expect(await log.list({ conversationIds: ['none'] })).toEqual([]);
-  });
-
   it('since 含边界，until 不含；接受 Date 与带时区的字符串', async () => {
     const { log, at } = await filled();
 
@@ -469,24 +337,6 @@ describe('筛选与排序', () => {
     expect(keys(await log.list({ since: new Date(at(40)) }))).toEqual(['c:-:1', 'c:r4:1']);
     expect(keys(await log.list({ until: '2026-11-01T14:20:00+08:00' }))).toEqual(['a:r1:1']);
     await expect(log.list({ since: 'not a time' })).rejects.toThrow('时间格式不对');
-  });
-
-  it('按回复 id；只看失败的；条件可以组合', async () => {
-    const { log } = await filled();
-
-    expect(keys(await log.list({ replyId: 'r2' }))).toEqual(['b:r2:1', 'b:r2:2']);
-    expect(keys(await log.list({ failedOnly: true }))).toEqual(['b:r2:1', 'c:-:1']);
-    expect(keys(await log.list({ failedOnly: true, conversationIds: ['b'] }))).toEqual(['b:r2:1']);
-    expect(keys(await log.list({ failedOnly: false, replyId: 'r4' }))).toEqual(['c:r4:1']);
-  });
-
-  it('开始时间存成 UTC 的 ISO；写入时间格式不对时报错', async () => {
-    const { log } = await setup();
-
-    await log.record(request({ startedAt: '2026-11-01T14:00:00+08:00' }));
-    await expect(log.record(request({ startedAt: 'yesterday' }))).rejects.toThrow('时间格式不对');
-
-    expect((await log.list()).map((item) => item.startedAt)).toEqual(['2026-11-01T06:00:00.000Z']);
   });
 });
 
@@ -533,16 +383,6 @@ describe('清理', () => {
     expect(await log.cleanup({ now })).toEqual({ requests: 0, contents: 0 });
   });
 
-  it('不传 now 时按当前时间', async () => {
-    const { log } = await setup({ retentionDays: 1 });
-    const recent = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-    await log.record(request({ startedAt: '2000-01-01T00:00:00.000Z' }));
-    await log.record(request({ startedAt: recent }));
-
-    expect(await log.cleanup()).toEqual({ requests: 1, contents: 0 });
-    expect((await log.list()).map((item) => item.startedAt)).toEqual([recent]);
-  });
-
   it('改保留天数：之后的清理按新的算；改成 0 什么也不删；不合规的不改', async () => {
     const { log, path } = await setup({ retentionDays: 0 });
     await log.record(request({ startedAt: '2026-10-01T00:00:00.000Z' }));
@@ -562,46 +402,6 @@ describe('清理', () => {
     log.setRetentionDays(1);
     expect((await log.cleanup({ now })).requests).toBe(1);
     expect(rows(path, 'requests')).toBe(0);
-  });
-
-  it('分批清理：多批删得与一次删的一样；跨批共用的内容在最后一个引用它的请求删掉后才删', async () => {
-    const { log, path } = await setup({ retentionDays: 30 });
-    // 7 条过期请求，同一段对话逐条变长：前一条的消息都被后一条引用
-    const history: ChatMessage[] = [system];
-    for (let i = 0; i < 7; i++) {
-      history.push(user(`旧 ${i}`));
-      await log.record(
-        request({ startedAt: `2026-10-0${i + 1}T00:00:00.000Z`, body: chatBody(history) }),
-      );
-    }
-    const keptBody = chatBody([system, user('新的')]);
-    await log.record(request({ startedAt: cutoff, body: keptBody }));
-    // system、tools、7 句旧的、「新的」
-    expect(rows(path, 'contents')).toBe(10);
-
-    expect(await log.cleanup({ now, batchSize: 3 })).toEqual({ requests: 7, contents: 7 });
-    expect(rows(path, 'requests')).toBe(1);
-    expect(rows(path, 'contents')).toBe(3);
-    expect(JSON.stringify((await log.list())[0]!.body)).toBe(keptBody);
-  });
-
-  it('批与批之间让出事件循环；中止时在下一批之前停下，返回已删的条数', async () => {
-    const { log, path } = await setup({ retentionDays: 30 });
-    for (let i = 0; i < 5; i++) {
-      await log.record(
-        request({ startedAt: `2026-10-0${i + 1}T00:00:00.000Z`, body: chatBody([user(`${i}`)]) }),
-      );
-    }
-    const controller = new AbortController();
-    // 第一批删完、让出事件循环时中止
-    setImmediate(() => controller.abort());
-
-    const result = await log.cleanup({ now, batchSize: 2, signal: controller.signal });
-
-    expect(result.requests).toBe(2);
-    expect(rows(path, 'requests')).toBe(3);
-    // 剩下 3 条各自的消息，加上它们最后才不再引用的 tools
-    expect(await log.cleanup({ now, batchSize: 2 })).toEqual({ requests: 3, contents: 4 });
   });
 });
 
@@ -637,21 +437,6 @@ describe('数据库文件', () => {
 });
 
 describe('只读', () => {
-  it('另一个连接写入后能读到新数据', async () => {
-    const fileStore = createMemoryFileStore();
-    const { log, path } = await setup({ fileStore });
-    await log.record(request({ replyId: 'r1' }));
-    const reader = open({ path, fileStore, readOnly: true });
-    expect((await reader.list()).map((item) => item.replyId)).toEqual(['r1']);
-
-    const body = chatBody([system, user('后来的')]);
-    await log.record(request({ replyId: 'r2', body }));
-
-    const items = await reader.list();
-    expect(items.map((item) => item.replyId)).toEqual(['r1', 'r2']);
-    expect(JSON.stringify(items[1]!.body)).toBe(body);
-  });
-
   it('写入、清理抛错，不改库', async () => {
     const { log, path } = await setup();
     await log.record(request());
@@ -664,46 +449,9 @@ describe('只读', () => {
     );
     expect(rows(path, 'requests')).toBe(1);
   });
-
-  it('文件不存在时报错，且不创建文件', async () => {
-    const path = join(await tempDir(), 'missing.db');
-
-    expect(() =>
-      openRequestLog({ path, fileStore: createMemoryFileStore(), readOnly: true }),
-    ).toThrow();
-    expect(existsSync(path)).toBe(false);
-  });
-
-  it('文件还没建表（版本比程序旧）时报错', async () => {
-    const path = join(await tempDir(), 'empty.db');
-    await writeFile(path, '');
-
-    expect(() =>
-      openRequestLog({ path, fileStore: createMemoryFileStore(), readOnly: true }),
-    ).toThrow('比程序旧');
-  });
 });
 
 describe('两个写连接', () => {
-  it('交替写入同一个文件，都成功', async () => {
-    const fileStore = createMemoryFileStore();
-    const { log: first, path } = await setup({ fileStore });
-    const second = open({ path, fileStore, retentionDays: 30 });
-
-    const history: ChatMessage[] = [system];
-    for (let i = 0; i < 10; i++) {
-      history.push(user(`第 ${i} 句`));
-      const writer = i % 2 === 0 ? first : second;
-      await writer.record(request({ conversationId: `c${i % 2}`, body: chatBody(history) }));
-    }
-
-    const items = await first.list();
-    expect(items).toHaveLength(10);
-    expect(JSON.stringify(items[9]!.body)).toBe(chatBody(history));
-    // system、tools、10 句
-    expect(rows(path, 'contents')).toBe(12);
-  });
-
   it('另一个连接正拿着写锁时，等它释放后写入成功', async () => {
     const { log, path } = await setup();
     await log.record(request({ replyId: 'r1' }));

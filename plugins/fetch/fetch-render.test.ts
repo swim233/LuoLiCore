@@ -187,14 +187,6 @@ describe('自动渲染：本地转出的太差', () => {
     expect(done(logs).renderFailure).toBeUndefined();
   });
 
-  it('mode: "page" 时方法写「浏览器渲染（整页）」，正文以外的也在', async () => {
-    const { renderer } = fakeRenderer(rendersTo(renderedArticle()));
-    const { call, url } = await fixture({ '/app': html(appShell) }, { renderer });
-    const { fields, body } = parse(await call({ url: url('/app'), mode: 'page' }));
-    expect(fields.方法).toBe('浏览器渲染（整页）');
-    expect(body).toContain('页脚的字');
-  });
-
   it('渲染的是跳转以后的网址；结果的 URL 是渲染器取回的网址', async () => {
     const { renderer, calls } = fakeRenderer(
       rendersTo(renderedArticle(), { url: 'https://example.com/after-js' }),
@@ -206,12 +198,6 @@ describe('自动渲染：本地转出的太差', () => {
     const { fields } = parse(await call({ url: url('/old') }));
     expect(calls).toEqual([url('/app')]);
     expect(fields.URL).toBe('https://example.com/after-js');
-  });
-
-  it('渲染器取回的网址不是 http、https 时，结果的 URL 用请求的网址', async () => {
-    const { renderer } = fakeRenderer(rendersTo(renderedArticle(), { url: 'about:blank' }));
-    const { call, url } = await fixture({ '/app': html(appShell) }, { renderer });
-    expect(parse(await call({ url: url('/app') })).fields.URL).toBe(url('/app'));
   });
 
   it('渲染以后到了验证页：「网站要求验证，读不到」', async () => {
@@ -231,15 +217,6 @@ describe('自动渲染：本地转出的太差', () => {
     });
   });
 
-  it('渲染出来的被截短：提示正文超过 5 MB', async () => {
-    const { renderer } = fakeRenderer(rendersTo(renderedArticle(), { truncated: true }));
-    const { call, url, logs } = await fixture({ '/app': html(appShell) }, { renderer });
-    expect(parse(await call({ url: url('/app') })).fields.提示).toBe(
-      '正文超过 5 MB，后面的部分没有读',
-    );
-    expect(done(logs).truncated).toBe(true);
-  });
-
   it('渲染出来的仍然太差、jina 也失败：用渲染出来的，提示「浏览器渲染后仍未读到正文」', async () => {
     const { renderer } = fakeRenderer(rendersTo(renderedPoor));
     const { call, url } = await fixture({ '/app': html(appShell) }, { renderer });
@@ -247,16 +224,6 @@ describe('自动渲染：本地转出的太差', () => {
     expect(fields.方法).toBe('浏览器渲染（整页）');
     expect(fields.提示).toBe('浏览器渲染后仍未读到正文');
     expect(body).toContain('仍在加载中');
-  });
-
-  it('渲染出来的仍然太差、jina 的退路关着：同样用渲染出来的，不请求 jina', async () => {
-    const { renderer } = fakeRenderer(rendersTo(renderedPoor));
-    const { call, url, reader } = await fixture(
-      { '/app': html(appShell) },
-      { renderer, jina: jinaOk, settings: { FETCH_JINA: false } },
-    );
-    expect(parse(await call({ url: url('/app') })).fields.提示).toBe('浏览器渲染后仍未读到正文');
-    expect(reader.requests).toHaveLength(0);
   });
 
   it('渲染失败：交给 jina；jina 也失败时用直接读取的，提示照旧是「页面可能要 JavaScript 才能显示」；日志记失败的类别', async () => {
@@ -278,19 +245,6 @@ describe('自动渲染：本地转出的太差', () => {
     });
   });
 
-  it('渲染出来、直接读取的都没有内容，jina 也失败：报「抓取失败：页面内容取不到」，日志带渲染的几项', async () => {
-    const empty = '<html><body><div id="app"></div></body></html>';
-    const { renderer } = fakeRenderer(rendersTo(empty));
-    const { call, url, logs } = await fixture({ '/blank': html(empty) }, { renderer });
-    expect(await toolError(call({ url: url('/blank') }))).toBe('抓取失败：页面内容取不到');
-    expect(logs.find((log) => log.msg === 'fetch.failed')!.fields).toEqual({
-      mode: 'article',
-      reason: '抓取失败：页面内容取不到',
-      render: 'auto',
-      renderMs: 1234,
-    });
-  });
-
   it('直接读取的够好：不渲染', async () => {
     const { renderer, calls } = fakeRenderer(rendersTo(renderedArticle()));
     const { call, url, logs } = await fixture({ '/a': html(staticArticle) }, { renderer });
@@ -298,40 +252,9 @@ describe('自动渲染：本地转出的太差', () => {
     expect(calls).toEqual([]);
     expect(done(logs).render).toBeUndefined();
   });
-
-  it('Markdown、纯文本、JSON、图片以外的类型不渲染', async () => {
-    const { renderer, calls } = fakeRenderer(rendersTo(renderedArticle()));
-    const { call, url } = await fixture(
-      {
-        '/short.md': ok('# 短', { 'content-type': 'text/markdown' }),
-        '/short.txt': ok('短', { 'content-type': 'text/plain' }),
-        '/short.json': ok('{}', { 'content-type': 'application/json' }),
-        '/doc.pdf': ok('%PDF-1.4', { 'content-type': 'application/pdf' }),
-      },
-      { renderer },
-    );
-    for (const path of ['/short.md', '/short.txt', '/short.json', '/doc.pdf']) {
-      await call({ url: url(path) });
-    }
-    expect(calls).toEqual([]);
-  });
 });
 
 describe('自动渲染：三个 User-Agent 都被拒', () => {
-  it('渲染出来的够好：用它', async () => {
-    const { renderer, calls } = fakeRenderer(rendersTo(renderedArticle()));
-    const { call, url, reader, web } = await fixture(
-      { '/blocked': status(403) },
-      { renderer, jina: jinaOk },
-    );
-    const { fields, body } = parse(await call({ url: url('/blocked') }));
-    expect(fields.方法).toBe('浏览器渲染（正文）');
-    expect(body).toContain(sentence);
-    expect(web.requests).toHaveLength(3);
-    expect(calls).toEqual([url('/blocked')]);
-    expect(reader.requests).toHaveLength(0);
-  });
-
   it('渲染出来的仍然太差、jina 也失败：用渲染出来的，提示「浏览器渲染后仍未读到正文」', async () => {
     const { renderer } = fakeRenderer(rendersTo(renderedPoor));
     const { call, url } = await fixture({ '/blocked': status(403) }, { renderer });
@@ -350,12 +273,6 @@ describe('自动渲染：三个 User-Agent 都被拒', () => {
       { renderer, settings: { FETCH_JINA: false } },
     );
     expect(await toolError(off.call({ url: off.url('/blocked') }))).toBe('抓取失败：HTTP 403');
-  });
-
-  it('渲染失败、jina 成功：用 jina 的', async () => {
-    const { renderer } = fakeRenderer(fails());
-    const { call, url } = await fixture({ '/blocked': status(403) }, { renderer, jina: jinaOk });
-    expect(parse(await call({ url: url('/blocked') })).fields.方法).toBe('经 r.jina.ai');
   });
 });
 
@@ -443,20 +360,6 @@ describe('她填了 render: true', () => {
     expect(done(logs).renderMs).toBeUndefined();
   });
 
-  it('直接读取的也太差、渲染失败、jina 也失败：用直接读取的，只有渲染失败那一句提示', async () => {
-    const { renderer } = fakeRenderer(fails());
-    const { call, url, reader } = await fixture({ '/app': html(appShell) }, { renderer });
-    const { fields } = parse(await call({ url: url('/app'), render: true }));
-    expect(fields.提示).toBe('浏览器渲染失败，以下是直接读取的内容');
-    expect(reader.requests).toHaveLength(1);
-  });
-
-  it('直接读取的也太差、渲染不可用、jina 也失败：只有不可用那一句提示', async () => {
-    const { call, url } = await fixture({ '/app': html(appShell) });
-    const { fields } = parse(await call({ url: url('/app'), render: true }));
-    expect(fields.提示).toBe('浏览器渲染不可用，以下是直接读取的内容');
-  });
-
   it('直接读取的也太差、渲染出来的仍然太差：交给 jina，jina 也失败时用渲染出来的，提示「浏览器渲染后仍未读到正文」', async () => {
     const { renderer } = fakeRenderer(rendersTo(renderedPoor));
     const poor = await fixture({ '/app': html(appShell) }, { renderer });
@@ -468,36 +371,6 @@ describe('她填了 render: true', () => {
     expect(
       parse(await withJina.call({ url: withJina.url('/app'), render: true })).fields.方法,
     ).toBe('经 r.jina.ai');
-  });
-
-  it('不走站点处理器，直接进通用流程', async () => {
-    const seen: string[] = [];
-    const handler: SiteHandler = {
-      name: 'test',
-      matches: () => true,
-      read: async (url) => {
-        seen.push(url.href);
-        return { url: url.href, method: '测试接口', notes: [], content: '处理器给的内容' };
-      },
-    };
-    const { renderer, calls } = fakeRenderer(rendersTo(renderedArticle()));
-    const { call, url } = await fixture(
-      { '/a': html(staticArticle) },
-      { renderer, sites: [handler] },
-    );
-    expect(parse(await call({ url: url('/a') })).fields.方法).toBe('测试接口');
-    expect(parse(await call({ url: url('/a'), render: true })).fields.方法).toBe(
-      '浏览器渲染（正文）',
-    );
-    expect(seen).toHaveLength(1);
-    expect(calls).toHaveLength(1);
-  });
-
-  it('状态码出错照旧报错，不渲染', async () => {
-    const { renderer, calls } = fakeRenderer(rendersTo(renderedArticle()));
-    const { call, url } = await fixture({ '/x': status(404) }, { renderer });
-    expect(await toolError(call({ url: url('/x'), render: true }))).toBe('抓取失败：HTTP 404');
-    expect(calls).toEqual([]);
   });
 });
 

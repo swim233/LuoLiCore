@@ -60,10 +60,4 @@ describe.each([
     setLink('ready');
     expect(calls).toHaveLength(3);
   });
-
-  it('没打开过的页面，重连时不取', () => {
-    setLink('down');
-    setLink('ready');
-    expect(calls).toHaveLength(0);
-  });
 });

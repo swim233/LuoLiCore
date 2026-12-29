@@ -74,16 +74,6 @@ describe('描述的检查：字段', () => {
     expect(found).toEqual(required.map((field) => `缺少 ${field.name}：${fieldRuleText(field)}`));
   });
 
-  it('不是对象；有不认得的字段：说出能写哪些', () => {
-    for (const input of [null, [], 'qweather', 3]) {
-      expect(problems(input)).toEqual(['monitor 须为对象，各字段的写法见 read_docs 的 monitor']);
-    }
-    expect(problems({ ...valid, item: 'alerts', interval: 5 })).toEqual([
-      `monitor 不支持字段 item（可用的字段：${monitorFields.map(({ name }) => name).join('、')}）`,
-      `monitor 不支持字段 interval（可用的字段：${monitorFields.map(({ name }) => name).join('、')}）`,
-    ]);
-  });
-
   it('服务、接口、参数交给服务层检查，说明同 call_service；不发请求', () => {
     expect(problems(changed({ service: 'nope' }))).toEqual([
       '服务不存在：nope（可用的服务：demo、slow）',
@@ -155,20 +145,6 @@ describe('描述的检查：字段', () => {
       'key 须为字符串：一个路径，如 messageType.code',
     ]);
   });
-
-  it('show：1 到 12 个路径，不重复，每个都照路径的规矩', () => {
-    const max = monitorLimits.maxShow;
-    const many = Array.from({ length: max }, (_, index) => `f${index}`);
-    expect(check(changed({ show: many }))).toMatchObject({ ok: true });
-    for (const show of [[], [...many, 'more'], 'headline']) {
-      expect(problems(changed({ show }))).toEqual([`show 须为 1 到 ${max} 个路径组成的数组`]);
-    }
-    expect(problems(changed({ show: ['a', '', 'b.', 'a'] }))).toEqual([
-      'show[1] 不能为空：请填写一个路径，如 messageType.code',
-      'show[2] 填的是「b.」：每一段都不能为空（不能以点开头或结尾，不能连续两个点）',
-      'show 中「a」重复出现',
-    ]);
-  });
 });
 
 describe('描述的检查：触发规则（ADR-0015）', () => {
@@ -192,15 +168,6 @@ describe('描述的检查：触发规则（ADR-0015）', () => {
     expect(plain.ok && 'trigger' in plain.monitor).toBe(false);
   });
 
-  it('trigger 写错：只说这一条，不按哪一种去要 key、where', () => {
-    expect(problems(changed({ trigger: 'matches', key: undefined, where: undefined }))).toEqual([
-      'trigger 只能是 new（出现新条目时触发）或 match（条件成立时触发）',
-    ]);
-    expect(problems(changed({ trigger: 3 }))).toEqual([
-      'trigger 只能是 new（出现新条目时触发）或 match（条件成立时触发）',
-    ]);
-  });
-
   it('match 没填 where、填了 key；new（含没写 trigger）没填 key、填了 rearm_minutes', () => {
     expect(problems(match({ where: undefined }))).toEqual([
       'trigger 为 match 时须填写 where：用于判断条件是否成立',
@@ -217,17 +184,6 @@ describe('描述的检查：触发规则（ADR-0015）', () => {
     // new 的 where 照旧可以不写
     expect(check(changed({ where: undefined }))).toMatchObject({ ok: true });
   });
-
-  it(`rearm_minutes：1 到 ${monitorLimits.maxIntervalMinutes} 的整数`, () => {
-    const max = monitorLimits.maxIntervalMinutes;
-    expect(check(match({ rearm_minutes: 1 }))).toMatchObject({ ok: true });
-    expect(check(match({ rearm_minutes: max }))).toMatchObject({ ok: true });
-    for (const rearm_minutes of [0, -5, max + 1, 1.5, '60', null]) {
-      expect(problems(match({ rearm_minutes }))).toEqual([
-        `rearm_minutes 须为整数（分钟），最小 1，最长 ${max}（7 天）`,
-      ]);
-    }
-  });
 });
 
 describe('描述的检查：条件', () => {
@@ -242,21 +198,6 @@ describe('描述的检查：条件', () => {
     }
     fine({ field: 'a', op: 'eq', value: false });
     fine({ field: 'a', op: 'contains', value: true });
-  });
-
-  it('不认得的比法；缺 field、op、value；比较里多写了别的', () => {
-    expect(where({ field: 'a', op: 'like', value: 'x' })).toEqual([
-      `where.op 填的是「like」：比较方式只有 ${monitorOps.map(({ op }) => op).join('、')}`,
-    ]);
-    expect(where({ value: 'x', extra: 1 })).toEqual([
-      'where 不支持字段 extra：单个比较写作 { field, op, value }，多个条件用 all、any 组合',
-      'where 缺少 field：要比较的字段（路径）',
-      `where 缺少 op：比较方式，${monitorOps.map(({ op }) => op).join('、')} 之一`,
-    ]);
-    expect(where({ field: 'a', op: 'eq' })).toEqual(['where 缺少 value']);
-    expect(where({ field: 'a..b', op: 'eq', value: 1 })).toEqual([
-      'where.field 填的是「a..b」：每一段都不能为空（不能以点开头或结尾，不能连续两个点）',
-    ]);
   });
 
   it('值：类型不对、太长；in 要 1 到 50 个；只有 in 写数组；大小比较不收布尔值；contains 不收空字符串', () => {

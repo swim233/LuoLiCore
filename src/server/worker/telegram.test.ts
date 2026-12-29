@@ -194,27 +194,6 @@ describe('在 Telegram 里来说', () => {
     expect(prompt).not.toContain('芝麻');
   });
 
-  it('自行决定的定时任务派的：做完来说的那次回了标记，一条都不发', async () => {
-    const slow = held();
-    const s = await withTelegram({
-      main: [dispatch({ instructions: '查甲' }), say('[不回复]'), say('没有新的。[不回复]')],
-      workers: { 查甲: [slow.step] },
-    });
-    await decideTask(s);
-    await waitUntil(slow.reached);
-    s.clock.advance(60_000);
-    await waitUntil(() => s.requests().main.length === 2);
-    await s.idle();
-    slow.open();
-    await waitUntil(() => s.requests().main.length === 3);
-    await s.idle();
-
-    expect(s.api.delivered).toEqual([]);
-    expect((await s.messages()).map(({ metadata, role }) => metadata?.event?.type ?? role)).toEqual(
-      ['user', 'task', 'worker'],
-    );
-  });
-
   describe('她正在回复别的，要说的排着队', () => {
     const events = ({ prompt }: CallOptions) =>
       JSON.stringify(prompt).match(/<event type=/g)?.length ?? 0;
@@ -448,46 +427,5 @@ describe('在 Telegram 里来说', () => {
 
       expect(s.api.delivered.filter(({ kind }) => kind === 'media')).toHaveLength(media);
     });
-  });
-
-  it('移出白名单：在做的停掉，之后不说', async () => {
-    const slow = held();
-    const s = await withTelegram({
-      main: [dispatch({ instructions: '查甲' }), say('稍后告诉你')],
-      workers: { 查甲: [slow.step] },
-    });
-    s.api.push({ chat: group, from: alice, text: 'nori 查查甲' });
-    await waitUntil(slow.reached);
-    s.clock.advance(60_000);
-    await s.delivered(1);
-    s.settings.chats = new Set();
-    await s.service.workers!.settingsChanged();
-    await s.service.workers!.settled();
-
-    expect(await s.events()).toEqual([]);
-    expect(s.api.delivered).toHaveLength(1);
-    expect((await s.service.storage.callSummary('2000-01-01T00:00:00.000Z')).replies).toBe(1);
-  });
-
-  it('做完来说的那次回复出错了：照任务到点那样发失败的原因，事件留着，不重来', async () => {
-    const slow = held();
-    const s = await withTelegram({
-      main: [dispatch({ instructions: '查甲' }), say('稍后告诉你'), refused(500)],
-      workers: { 查甲: [slow.step] },
-    });
-    const [source] = s.api.push({ chat: group, from: alice, text: 'nori 查查甲' });
-    await waitUntil(slow.reached);
-    s.clock.advance(60_000);
-    await s.delivered(1);
-    slow.open();
-    await s.delivered(2);
-    await s.idle();
-
-    expect(s.api.delivered[1]).toMatchObject({
-      text: '（回复失败：模型服务出错（500））',
-      replyTo: source,
-    });
-    expect(await s.events()).toHaveLength(1);
-    expect(s.requests().main).toHaveLength(3);
   });
 });

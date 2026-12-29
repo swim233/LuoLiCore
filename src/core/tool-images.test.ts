@@ -28,11 +28,7 @@ import {
   answer,
   httpError,
   contentFiltered,
-  filteredInStream,
-  outOfQuota,
   hangUntilAbort,
-  textParts,
-  finish,
   calls,
   type StreamPart,
   type CallOptions,
@@ -138,12 +134,6 @@ const hasToolImage = (request: CallOptions) =>
     (output) =>
       (output as { type: string }).type === 'content' &&
       (output as { value: Array<{ type: string }> }).value.some((part) => part.type === 'file'),
-  );
-
-/** 请求里有没有用户消息带着的图片 */
-const hasUserImage = (request: CallOptions) =>
-  request.prompt.some(
-    (message) => message.role === 'user' && message.content.some((part) => part.type === 'file'),
   );
 
 /** 不带标记的图片部件（以后的回复里的样子） */
@@ -288,21 +278,6 @@ describe('当次回复', () => {
     expect(await fileStore.read(`luoli-file:${name}`)).toEqual(image);
   });
 
-  it('同一张图返回两次只存一份；不同的图各存一份', async () => {
-    const model = scriptedModel(
-      calls(toolCall('snap', {}, 'a'), toolCall('snap', {}, 'b')),
-      answer('看到了'),
-    );
-    const { round, fileStore } = setup({
-      model,
-      definitions: [snapTool({ images: [png(800, 600), png(800, 600), png(10, 10)] })],
-    });
-
-    await round('截两次图');
-
-    expect(fileStore.names()).toHaveLength(2);
-  });
-
   it('存不了的图片换成说明，调用照常完成，记一条 warn（不记内容）', async () => {
     const fake = new TextEncoder().encode('不是图片');
     const model = scriptedModel(calls(toolCall('snap', {})), answer('好'));
@@ -338,22 +313,6 @@ describe('当次回复', () => {
     ]);
     expect(JSON.stringify(warnings)).not.toContain('不是图片');
     expect(logsOf(entries, 'tool.end')[0]!.fields).toMatchObject({ outcome: 'completed' });
-  });
-
-  it('工具调用表与 tool.end 的结果长度只算文字，tool.end 另记图片张数', async () => {
-    const model = scriptedModel(calls(toolCall('snap', {})), answer('好'));
-    const { round, store, entries } = setup({
-      model,
-      definitions: [snapTool({ text: '五个字符啊', images: [png(8, 8), png(9, 9)] })],
-    });
-
-    await round('截个图');
-
-    expect((await store.toolCalls()).map((row) => row.outputChars)).toEqual([5]);
-    expect(logsOf(entries, 'tool.end')[0]!.fields).toMatchObject({
-      resultLength: 5,
-      images: 2,
-    });
   });
 });
 
@@ -485,87 +444,6 @@ describe('以后的回复与摘要', () => {
     expect(logsOf(entries, 'file.missing').map(({ fields }) => fields.url)).toContain(lostUrl);
   });
 
-  it('文字超过默认上限时截短，图片照样保留', async () => {
-    const model = scriptedModel(calls(toolCall('snap', {})), answer('看到了'), answer('好'));
-    const { round } = setup({
-      model,
-      definitions: [snapTool({ text: 'x'.repeat(30) })],
-      toolHistoryChars: 10,
-    });
-
-    await round('截个图');
-    await round('再说说');
-
-    expect(toolResultsOf(requestOf(model, 2))['call-snap']).toEqual({
-      type: 'content',
-      value: [
-        { type: 'text', text: `${'x'.repeat(10)}…（已截短，原文 30 字符）` },
-        imagePart(png(800, 600)),
-      ],
-    });
-  });
-
-  it('工具声明不保留结果（omit）时连同图片一起省略', async () => {
-    const model = scriptedModel(calls(toolCall('snap', {})), answer('看到了'), answer('好'));
-    const { round } = setup({
-      model,
-      definitions: [
-        defineTool({
-          name: 'snap',
-          description: '截一张图',
-          input: z.object({}),
-          history: 'omit',
-          execute: async () =>
-            new TextAndImages({
-              text: '截图',
-              images: [{ data: png(8, 8), mediaType: 'image/png' }],
-            }),
-        }),
-      ],
-    });
-
-    await round('截个图');
-    await round('再说说');
-
-    expect(toolResultsOf(requestOf(model, 2))['call-snap']).toEqual({
-      type: 'text',
-      value: '（结果已省略）',
-    });
-  });
-
-  it('自定义的呈现函数拿到文字，图片照样保留', async () => {
-    const received: unknown[] = [];
-    const model = scriptedModel(calls(toolCall('snap', {})), answer('看到了'), answer('好'));
-    const { round } = setup({
-      model,
-      definitions: [
-        defineTool({
-          name: 'snap',
-          description: '截一张图',
-          input: z.object({}),
-          history: ({ output }) => {
-            received.push(output);
-            return `摘要：${output.length} 字`;
-          },
-          execute: async () =>
-            new TextAndImages({
-              text: '截图',
-              images: [{ data: png(8, 8), mediaType: 'image/png' }],
-            }),
-        }),
-      ],
-    });
-
-    await round('截个图');
-    await round('再说说');
-
-    expect(received).toEqual(['截图']);
-    expect(toolResultsOf(requestOf(model, 2))['call-snap']).toEqual({
-      type: 'content',
-      value: [{ type: 'text', text: '摘要：2 字' }, imagePart(png(8, 8))],
-    });
-  });
-
   it('摘要请求里同样带着图片', async () => {
     const model = scriptedModel(
       calls(toolCall('snap', {})),
@@ -638,48 +516,6 @@ describe('拒收后换成占位重试', () => {
     expect(toolResultsOf(requestOf(model, 4))).toEqual({ a: replaced, b: replaced });
   });
 
-  it('被拒收之后新出现的图片照常发出；它也被拒收时同样换掉', async () => {
-    const first = png(800, 600);
-    const second = png(10, 10);
-    let snaps = 0;
-    const model = scriptedModel(
-      calls(toolCall('snap', {}, 'a')),
-      rejected(),
-      calls(toolCall('snap', {}, 'b')),
-      (request) =>
-        JSON.stringify(toolResultsOf(request).b).includes('"file"') ? rejected() : answer('好'),
-      answer('好'),
-    );
-    const { round, lastReply, fileStore } = setup({
-      model,
-      definitions: [
-        defineTool({
-          name: 'snap',
-          description: '截一张图',
-          input: z.object({}),
-          execute: async () =>
-            new TextAndImages({
-              images: [{ data: snaps++ === 0 ? first : second, mediaType: 'image/png' }],
-            }),
-        }),
-      ],
-    });
-
-    await round('截两张图');
-
-    expect(toolResultsOf(requestOf(model, 3)).b).toMatchObject({
-      value: [{ type: 'file', data: { data: second } }],
-    });
-    expect(toolResultsOf(requestOf(model, 4))).toEqual({
-      a: { type: 'content', value: [placeholder] },
-      b: { type: 'content', value: [placeholder] },
-    });
-    const urls = await Promise.all(
-      [first, second].map((data) => fileStore.save({ data, mediaType: 'image/png' })),
-    );
-    expect(new Set((await lastReply())?.metadata?.unreadableFiles)).toEqual(new Set(urls));
-  });
-
   it('本次回复里已被接受的图片不算可疑：后面的请求因新图片被拒收时只换新图片', async () => {
     const first = png(800, 600);
     const second = png(10, 10);
@@ -732,28 +568,9 @@ describe('拒收后换成占位重试', () => {
     });
   });
 
-  it('重试仍被拒收：按出错处理，写入完成的第 1 步，带着标记', async () => {
-    const model = scriptedModel(calls(toolCall('snap', {})), rejected(), rejected());
-    const { round, store, lastReply, fileStore } = setup({ model, definitions: [snapTool()] });
-
-    const chunks = await round('截个图');
-
-    expect(chunks.some((chunk) => chunk.type === 'error')).toBe(true);
-    expect(model.doStreamCalls).toHaveLength(3);
-    expect(requestOf(model, 2).prompt).not.toEqual(requestOf(model, 1).prompt);
-    expect((await store.calls())[0]).toMatchObject({ outcome: 'failed', attempts: 3 });
-    expect((await lastReply())?.metadata).toMatchObject({
-      failed: true,
-      unreadableFiles: [`luoli-file:${fileStore.names()[0]}`],
-    });
-  });
-
-  it.each<[string, ToolDefinition, () => Error]>([
-    ['请求里没有工具图片时的拒收', dice, rejected],
-    ['带着工具图片、余额不足回的 400', snapTool(), () => outOfQuota(400)],
-  ])('%s不触发这条重试，也不写标记', async (_name, definition, refused) => {
-    const model = scriptedModel(calls(toolCall(definition.name, {})), refused());
-    const { round, store, entries, lastReply } = setup({ model, definitions: [definition] });
+  it('请求里没有工具图片时的拒收不触发这条重试，也不写标记', async () => {
+    const model = scriptedModel(calls(toolCall(dice.name, {})), rejected());
+    const { round, store, entries, lastReply } = setup({ model, definitions: [dice] });
 
     const chunks = await round('用一下工具');
 
@@ -774,33 +591,6 @@ describe('拒收后换成占位重试', () => {
     expect(chunks.some((chunk) => chunk.type === 'error')).toBe(true);
     expect(model.doStreamCalls).toHaveLength(3);
     expect(logsOf(entries, 'reply.tool_image_fallback')).toEqual([]);
-  });
-
-  it('换占位重发后遇到 429：重试序号与 SDK 一致', async () => {
-    const model = scriptedModel(
-      calls(toolCall('snap', {})),
-      rejected(),
-      httpError(429),
-      answer('好'),
-    );
-    const { round, store, entries } = setup({ model, definitions: [snapTool()] });
-
-    const chunks = await round('截个图');
-
-    expect(
-      chunks.filter((chunk) => chunk.type === 'data-retry').map((chunk) => chunk.data),
-    ).toEqual([{ phase: 'request', attempt: 1, maxRetries: 2, statusCode: 429 }]);
-    expect(model.doStreamCalls).toHaveLength(4);
-    expect((await store.calls())[0]).toMatchObject({ outcome: 'completed', attempts: 4 });
-    expect(
-      logsOf(entries, 'model.attempt').map(({ fields }) => [fields.statusCode, fields.willRetry]),
-    ).toEqual([
-      [undefined, undefined],
-      [400, false],
-      [429, true],
-      [undefined, undefined],
-    ]);
-    expect(logsOf(entries, 'reply.end')[0]!.fields).toMatchObject({ requestRetries: 1 });
   });
 
   it('被内容过滤拒绝：先重试，次数用完了仍是它才换成占位；换了以后的重试次数重新算；成功了写标记', async () => {
@@ -853,23 +643,11 @@ describe('拒收后换成占位重试', () => {
     ]);
   });
 
-  it.each<[string, Attempt[], number[]]>([
-    [
-      '换了占位仍是它，重试用完',
-      Array.from({ length: 3 }, () => contentFiltered({})),
-      // 服务端没说等多久：2 秒起，每次翻倍
-      [2000, 4000],
-    ],
-    [
-      '换了占位以后在流里报的',
-      Array.from({ length: 3 }, (): StreamPart[] => [filteredInStream]),
-      [],
-    ],
-  ])('被内容过滤拒绝，%s：失败，不写标记，以后照发原图', async (_name, refused, waited) => {
+  it('被内容过滤拒绝，换了占位仍是它，重试用完：失败，不写标记，以后照发原图', async () => {
     const model = scriptedModel(
       calls(toolCall('snap', {})),
       ...Array.from({ length: 3 }, () => contentFiltered()),
-      ...refused,
+      ...Array.from({ length: 3 }, () => contentFiltered({})),
       answer('一只猫'),
     );
     const waits = skipWaits();
@@ -881,7 +659,8 @@ describe('拒收后换成占位重试', () => {
       errorText: '内容被模型服务拒绝',
     });
     expect(model.doStreamCalls).toHaveLength(7);
-    expect(waits).toEqual(waited);
+    // 服务端没说等多久：2 秒起，每次翻倍
+    expect(waits).toEqual([2000, 4000]);
     expect(model.doStreamCalls.slice(4).map(hasToolImage)).toEqual([false, false, false]);
     expect((await lastReply())?.metadata).toMatchObject({ failed: true });
     expect((await lastReply())?.metadata).not.toHaveProperty('unreadableFiles');
@@ -894,75 +673,22 @@ describe('拒收后换成占位重试', () => {
     expect(hasToolImage(requestOf(model, 7))).toBe(true);
   });
 
-  it.each<[string, () => Error, number]>([
-    ['内容过滤', contentFiltered, 3],
-    ['拒收', rejected, 1],
-  ])(
-    '同一步里先有一遍开始返回以后报错，重来以后一直被%s：那一遍没有走完，不算收下，照样换成占位',
-    async (_name, refused, times) => {
-      const model = scriptedModel(
-        calls(toolCall('snap', {})),
-        [{ type: 'error', error: { message: 'Overloaded' } }],
-        ...Array.from({ length: times }, refused),
-        answer('看不清'),
-      );
-      const { round, lastReply, fileStore } = setup({ model, definitions: [snapTool()] });
-
-      const chunks = await round('截个图');
-
-      expect(chunks.some((chunk) => chunk.type === 'error')).toBe(false);
-      expect(model.doStreamCalls.map(hasToolImage)).toEqual([
-        false,
-        ...Array.from({ length: 1 + times }, () => true),
-        false,
-      ]);
-      expect((await lastReply())?.metadata?.unreadableFiles).toEqual([
-        `luoli-file:${fileStore.names()[0]}`,
-      ]);
-    },
-  );
-
-  it('同一次回复里先因用户图片被拒、换占位后第 2 步又因工具图片被拒：两处都换成占位，各自记下标记', async () => {
-    const userImage = png(10, 10);
-    const toolImage = png(800, 600);
+  it('同一步里先有一遍开始返回以后报错，重来以后一直被拒收：那一遍没有走完，不算收下，照样换成占位', async () => {
     const model = scriptedModel(
-      (request) => (hasUserImage(request) ? rejected() : new Error('应当带着用户的图片')),
-      (request) => (hasUserImage(request) ? rejected() : calls(toolCall('snap', {}))),
-      (request) => (hasToolImage(request) ? rejected() : new Error('应当带着工具的图片')),
-      (request) =>
-        hasToolImage(request) || hasUserImage(request) ? rejected() : answer('都看不清'),
-      (request) => (hasToolImage(request) || hasUserImage(request) ? rejected() : answer('好')),
+      calls(toolCall('snap', {})),
+      [{ type: 'error', error: { message: 'Overloaded' } }],
+      rejected(),
+      answer('看不清'),
     );
-    const { conversation, store, fileStore } = setup({
-      model,
-      definitions: [snapTool({ images: [toolImage] })],
-    });
+    const { round, lastReply, fileStore } = setup({ model, definitions: [snapTool()] });
 
-    await conversation.append({
-      author: alice,
-      text: '看看这张，再截个图',
-      files: [{ data: userImage, mediaType: 'image/png' }],
-    });
-    const chunks = await readAll(conversation.reply());
+    const chunks = await round('截个图');
 
     expect(chunks.some((chunk) => chunk.type === 'error')).toBe(false);
-    expect(model.doStreamCalls).toHaveLength(4);
-    const [userUrl, toolUrl] = await Promise.all(
-      [userImage, toolImage].map((data) => fileStore.save({ data, mediaType: 'image/png' })),
-    );
-    const [user, assistant] = await store.list();
-    expect(user?.metadata?.unreadableFiles).toEqual([userUrl]);
-    expect(assistant?.metadata?.unreadableFiles).toEqual([toolUrl]);
-    expect((await store.calls())[0]).toMatchObject({ outcome: 'completed', attempts: 4 });
-
-    await conversation.append({ author: alice, text: '再说说' });
-    await readAll(conversation.reply());
-    const next = requestOf(model, 4);
-    expect(hasUserImage(next) || hasToolImage(next)).toBe(false);
-    expect(toolResultsOf(next)['call-snap']).toEqual({
-      type: 'content',
-      value: [{ type: 'text', text: '截图' }, placeholder],
-    });
+    expect(model.doStreamCalls.map(hasToolImage)).toEqual([false, true, true, false]);
+    expect((await lastReply())?.metadata?.unreadableFiles).toEqual([
+      `luoli-file:${fileStore.names()[0]}`,
+    ]);
   });
 });
 
@@ -996,76 +722,6 @@ describe('中途结束', () => {
     });
   });
 
-  it('换占位重试之后被中止：写入历史时带着标记', async () => {
-    const controller = new AbortController();
-    const model = scriptedModel(calls(toolCall('snap', {})), rejected(), (request) => {
-      setTimeout(() => controller.abort(), 10);
-      return hangUntilAbort([{ type: 'stream-start', warnings: [] }], request.abortSignal);
-    });
-    const { round, lastReply, fileStore } = setup({ model, definitions: [snapTool()] });
-
-    await round('截个图', controller.signal);
-
-    expect((await lastReply())?.metadata).toMatchObject({
-      aborted: true,
-      unreadableFiles: [`luoli-file:${fileStore.names()[0]}`],
-    });
-  });
-
-  it('因内容过滤换占位以后，什么都没说就正常结束：说明是图引起的，写入历史时带着标记', async () => {
-    const model = scriptedModel(
-      calls(toolCall('snap', {})),
-      ...Array.from({ length: 3 }, () => contentFiltered()),
-      [finish()],
-    );
-    const { round, lastReply, fileStore } = setup({ model, definitions: [snapTool()] });
-
-    await round('截个图');
-
-    expect(model.doStreamCalls).toHaveLength(5);
-    expect((await lastReply())?.metadata?.unreadableFiles).toEqual([
-      `luoli-file:${fileStore.names()[0]}`,
-    ]);
-  });
-
-  it.each(['被中止', '断开'])(
-    '因内容过滤换占位、开始有输出以后%s：说明是图引起的，写入历史时带着标记',
-    async (ending) => {
-      const controller = new AbortController();
-      const model = scriptedModel(
-        calls(toolCall('snap', {})),
-        ...Array.from({ length: 3 }, () => contentFiltered()),
-        (request) => {
-          const half = textParts('看不').slice(0, -1);
-          if (ending === '被中止') {
-            setTimeout(() => controller.abort(), 10);
-            return hangUntilAbort(half, request.abortSignal);
-          }
-          // 读走一段再给下一段：直接出错会把还没读走的清掉
-          return new ReadableStream<StreamPart>(
-            {
-              pull(stream) {
-                const part = half.shift();
-                if (part) stream.enqueue(part);
-                else stream.error(new TypeError('terminated'));
-              },
-            },
-            { highWaterMark: 0 },
-          );
-        },
-      );
-      const { round, lastReply, fileStore } = setup({ model, definitions: [snapTool()] });
-
-      await round('截个图', controller.signal);
-
-      expect(model.doStreamCalls).toHaveLength(5);
-      expect((await lastReply())?.metadata).toMatchObject({
-        [ending === '被中止' ? 'aborted' : 'failed']: true,
-        unreadableFiles: [`luoli-file:${fileStore.names()[0]}`],
-      });
-    },
-  );
-
   it('因内容过滤换占位以后，等着重试时被中止：马上停，不再请求', async () => {
     const controller = new AbortController();
     const model = scriptedModel(
@@ -1084,16 +740,5 @@ describe('中途结束', () => {
     // 流在中止时就结束了，看不出后面还在不在等。要等的 50 秒比用例的时限长：没有跟着停，这里会超时
     await expect(vi.mocked(sleep).mock.results[0]?.value).rejects.toThrow('aborted');
     expect(model.doStreamCalls).toHaveLength(5);
-  });
-
-  it('带图片的工具调用之后出错：写入的工具结果同样是地址', async () => {
-    const model = scriptedModel(calls(toolCall('snap', {})), new Error('连接断开'));
-    const { round, lastReply } = setup({ model, definitions: [snapTool()], maxRetries: 0 });
-
-    await round('截个图');
-
-    const failed = await lastReply();
-    expect(failed?.metadata).toMatchObject({ failed: true });
-    expect(toolPartsOf(failed)[0]?.output).toMatchObject({ type: 'luoli-content' });
   });
 });

@@ -6,8 +6,7 @@ import { definePage, methodsTable, named, propsTable, typing } from './types';
 
 /* 页面定义的类型守卫，只给类型检查用（pnpm typecheck）：没有文件引用它，不会运行。
    下面每一行 @ts-expect-error 都是一处故意写错的地方，类型检查必须在那里报错；没有这个标记的是写对的写法，守卫不能把它们拦掉。
-   守卫失效（比如属性表的名字不再受检）时，那一行没有错可报，类型检查会反过来说「没用到的 @ts-expect-error」。
-   运行时的行为在 types.test.ts */
+   守卫失效（比如属性表的名字不再受检）时，那一行没有错可报，类型检查会反过来说「没用到的 @ts-expect-error」。 */
 
 const base = {
   zoom: 1,

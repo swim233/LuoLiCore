@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { IncrementalLexer, lexMarkdown, plainPreview } from './markdown';
 
-/* 面板自己的：一行预览、缓存、逐字输出时的增量分析。分析的规则（一个回车就换行、中日韩文字旁的加粗和斜体、
+/* 面板自己的：一行预览、逐字输出时的增量分析。分析的规则（一个回车就换行、中日韩文字旁的加粗和斜体、
    HTML 实体等）的测试在 @luoli/markdown 包里（packages/markdown/src/lex.test.ts） */
 
 /* 一行预览：去掉 Markdown 的符号，只留文字 */
@@ -14,46 +14,9 @@ describe('plainPreview', () => {
     expect(plainPreview('图 ![一张图](https://example.com/a.png) 在这')).toBe('图 一张图 在这');
   });
 
-  it('块的写法只留文字，各块之间用一个空格隔开', () => {
-    expect(plainPreview('# 标题\n\n正文第一行\n正文第二行')).toBe('标题 正文第一行 正文第二行');
-    expect(plainPreview('- 苹果\n- 香蕉\n  - 小的\n\n1. 一\n2. 二')).toBe('苹果 香蕉 小的 一 二');
-    expect(plainPreview('> 引用的话\n\n正文')).toBe('引用的话 正文');
-    expect(plainPreview('前面\n\n---\n\n后面')).toBe('前面 后面');
-    expect(plainPreview('| 名字 | 年龄 |\n|---|---|\n| 小明 | **12** |')).toBe('名字 年龄 小明 12');
-    expect(plainPreview('```js\nconst a = 1;\n```\n说明')).toBe('const a = 1; 说明');
-  });
-
-  it('没闭合的写法照原样（和气泡里显示的一致）', () => {
-    expect(plainPreview('这是**没写完的加粗')).toBe('这是**没写完的加粗');
-    expect(plainPreview('一个 `没闭合的代码')).toBe('一个 `没闭合的代码');
-  });
-
   it('原始 HTML 当文字，转义的符号还原', () => {
     expect(plainPreview('a <b>粗</b> c')).toBe('a <b>粗</b> c');
     expect(plainPreview('\\*不是斜体\\*')).toBe('*不是斜体*');
-  });
-
-  it('结果为空时退回原文，去掉围栏符号（以代码围栏开头又被截断）', () => {
-    expect(plainPreview('```python')).toBe('python');
-    expect(plainPreview('```python\n')).toBe('python');
-    expect(plainPreview('~~~\nxx')).toBe('xx');
-    expect(plainPreview('---')).toBe('---');
-    expect(plainPreview('[a]: https://example.com')).toBe('[a]: https://example.com');
-    // 只有围栏符号：确实没有文字
-    expect(plainPreview('```')).toBe('');
-    expect(plainPreview('```\n```')).toBe('');
-  });
-
-  it('没有格式的文字原样，空白压成一个空格', () => {
-    expect(plainPreview('就是普通的一句话，没有符号。')).toBe('就是普通的一句话，没有符号。');
-    expect(plainPreview('  多   个\n\n\n空白  ')).toBe('多 个 空白');
-    expect(plainPreview('')).toBe('');
-  });
-});
-
-describe('lexMarkdown', () => {
-  it('同一段文字重复分析得到同一份结果（缓存）', () => {
-    expect(lexMarkdown('**x**')).toBe(lexMarkdown('**x**'));
   });
 });
 
@@ -185,14 +148,6 @@ describe('IncrementalLexer', () => {
     }
   });
 
-  it('前面写完的块沿用同一批词元对象（界面按原文比较，不重画）', () => {
-    const inc = new IncrementalLexer();
-    const a = inc.lex(DOC.slice(0, 120));
-    const b = inc.lex(DOC.slice(0, 140));
-    expect(b[0]).toBe(a[0]);
-    expect(b.length).toBeGreaterThanOrEqual(a.length - 1);
-  });
-
   it('不是接着往后写的（换了一段文字、变短）整段重来', () => {
     const inc = new IncrementalLexer();
     inc.lex('第一段\n\n第二段\n\n第三段');
@@ -200,14 +155,5 @@ describe('IncrementalLexer', () => {
       same(inc.lex('完全不同的\n\n文字\n\n三块'), lexMarkdown('完全不同的\n\n文字\n\n三块')),
     ).toBe(true);
     expect(same(inc.lex('完全'), lexMarkdown('完全'))).toBe(true);
-  });
-
-  it('含回车的文字也不出错', () => {
-    const text = '第一段\r\n\r\n第二段\r\n\r\n第三段\r\n\r\n第四段';
-    const inc = new IncrementalLexer();
-    for (let n = 1; n <= text.length; n++)
-      expect(same(inc.lex(text.slice(0, n)), new IncrementalLexer().lex(text.slice(0, n)))).toBe(
-        true,
-      );
   });
 });

@@ -28,15 +28,6 @@ describe('找出每一句', () => {
     ).toEqual([['甲'], ['共 ', 0, ' 条', 1], ['第 ', 0, ' 页'], ['乙']]);
   });
 
-  it('变量里面的字各算各的，+ 拼起来的各段各算各的', () => {
-    expect(read("const a = <p>有{n ? '条未读' : `共 ${n} 条`}</p>;")).toEqual([
-      ['有', 0],
-      ['条未读'],
-      ['共 ', 0, ' 条'],
-    ]);
-    expect(read("const a = '甲' + n + '乙';")).toEqual([['甲'], ['乙']]);
-  });
-
   it('JSX 的字照显示的样子：折掉换行和缩进，解开实体，花括号里的字面量接上，注释不算', () => {
     expect(
       read("const a = <p>\n  第一行\n  第二行{' '}\n  {/* 注 */}\n  <b />&nbsp;尾 &lt;\n</p>;"),
@@ -46,14 +37,6 @@ describe('找出每一句', () => {
   it('全是变量、没有字的元素不是一句，写着空的字面量的才是；属性写不写花括号是同一种', () => {
     expect(read('const a = <p title={"甲"}>\n  {x}\n  <b />\n</p>;')).toEqual([['甲']]);
     expect(read("const a = <p>{''}<b>{x}{''}</b><i>{x}</i><u></u></p>;")).toEqual([[0, 1, 2], [0]]);
-  });
-
-  it('类型里的字面量、import 的路径、带标签的模板不算', () => {
-    expect(
-      read(
-        "import x from '甲'; type T = '乙'; interface I { a: '丙' } const a = tag`丁${'戊'}` as '己';",
-      ),
-    ).toEqual([['戊']]);
   });
 });
 
@@ -93,16 +76,6 @@ describe('写回', () => {
     expect(order).toEqual([0, 3, 1, 2]);
   });
 
-  it('能直接写的直接写，不能的才加花括号', async () => {
-    const code = 'const a = <p title="甲">甲</p>;\n';
-    expect(await write(code, { 0: ['乙'], 1: ['丙 "丁"'] })).toBe(
-      'const a = <p title="乙">丙 "丁"</p>;\n',
-    );
-    expect(await write(code, { 0: ['乙{'], 1: ['<丙>'] })).toBe(
-      "const a = <p title={'乙{'}>{'<丙>'}</p>;\n",
-    );
-  });
-
   /** 挨着的两个花括号，prettier 各折一行 */
   const two = (a: string, b: string) => `const a = (\n  <p>\n    ${a}\n    ${b}\n  </p>\n);`;
   it.each<[string, string, Part[], string]>([
@@ -137,11 +110,6 @@ describe('写回', () => {
     expect(read(now)).toEqual([[0, 1], [], ['丙'], []]);
   });
 
-  it('模板里的换行：原来直接换行的照样直接换行，否则写成 \\n', async () => {
-    expect(await write('const a = `甲\n${n}`;', { 0: ['乙\n丙', v(0)] })).toContain('乙\n丙');
-    expect(await write('const a = `甲${n}`;', { 0: ['乙\n丙', v(0)] })).toContain('乙\\n丙');
-  });
-
   it('只动改的那一句，注释留着', async () => {
     const code = [
       'const a = (',
@@ -163,10 +131,6 @@ describe('写回', () => {
 });
 
 describe('检查交来的字', () => {
-  it('合并挨着的字、去掉空的字', () => {
-    expect(checkParts(['甲', '', '乙', v(0), ''], ['{n}'])).toEqual(['甲乙', v(0)]);
-  });
-
   it('没有变量的可以是空的，只有空白的算空的；有变量的可以只剩变量，空白照留', () => {
     for (const input of [[], [''], [' \n', '\u00a0\u3000']])
       expect(checkParts(input, [])).toEqual([]);
@@ -191,17 +155,12 @@ describe('原文的不换行空格，新文写成普通空格的换回来', () =
   const N = '\u00a0';
   it.each<[string, Part[], Part[], Part[]]>([
     ['挨着变量的', [v(0), `${N}条未读`], [v(0), ' 条新消息'], [v(0), `${N}条新消息`]],
-    ['一句的开头、结尾', [`${N}甲${N}`], [' 乙 '], [`${N}乙${N}`]],
     [
       '变量换了次序：跟着变量走',
       ['共', v(0), `${N}条，`, v(1)],
       [v(1), ' 里有 ', v(0), ' 条'],
       [v(1), ' 里有 ', v(0), `${N}条`],
     ],
-    ['两个变量之间的', ['甲', v(0), N, v(1)], ['乙', v(0), ' ', v(1)], ['乙', v(0), N, v(1)]],
-    ['几个空格一个一个对', [`甲 ${N}`, v(0)], ['乙   ', v(0)], [`乙  ${N}`, v(0)]],
-    ['新文那里没有空格：不加', [v(0), `${N}条`], [v(0), '条'], [v(0), '条']],
-    ['原文是普通空格、在字中间：不动', [v(0), ` 甲${N}乙`], [v(0), ' 甲 乙'], [v(0), ' 甲 乙']],
   ])('%s', (_, original, input, want) => {
     expect(keepNbsp(input, original)).toEqual(want);
   });

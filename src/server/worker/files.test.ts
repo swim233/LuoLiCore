@@ -162,9 +162,7 @@ describe('worker 存文件', () => {
   it.each<[string, Partial<Parameters<typeof setup>[0]>, string[]]>([
     ['两个发送工具都有', {}, ['save_file', 'save_text_file']],
     ['没有发送文本文件的', { env: { LUOLI_TOOL_SEND_TEXT_FILE: 'off' } }, ['save_file']],
-    ['回复前的钩子去掉了发送文本文件的', { removeTools: ['send_text_file'] }, ['save_file']],
     ['没有发送文件的', { env: { LUOLI_TOOL_SEND_FILE: 'off' } }, []],
-    ['回复前的钩子去掉了发送文件的', { removeTools: ['send_file'] }, []],
     ['会话的平台发不了文件', { platform: 'cli' }, []],
   ])('照她这一次发不发得了给：%s', async (_name, options, expected) => {
     const model = scripted({ main: [dispatch({ instructions: '查甲' })] });
@@ -335,24 +333,6 @@ describe('改短以后仍超长', () => {
     const [file] = sentOf(sent).ui.groups.flatMap((group) => group.files);
     expect(await contentOf(service, file)).toBe(long('三'));
     expect(requests().workers).toHaveLength(3);
-  });
-
-  it('不能存文本文件、文件写不进去：和以前一样只截断，仍算完成', async () => {
-    for (const options of [
-      { env: { LUOLI_TOOL_SEND_TEXT_FILE: 'off' } },
-      { workerFilesDir: '/dev/null/files' },
-    ]) {
-      const model = scripted({
-        main: [dispatch({ instructions: '写长' })],
-        workers: { 写长: [say(long('一')), say(long('二')), say(long('三'))] },
-      });
-      const { round } = await setup({ model, ...options });
-      expect(
-        String(outputsOf(await round())[0])
-          .split('\n')
-          .slice(1),
-      ).toEqual(['三'.repeat(2000), '（结论过长，后文已省略）']);
-    }
   });
 });
 

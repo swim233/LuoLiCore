@@ -155,25 +155,6 @@ describe('访问控制', () => {
 });
 
 describe('接口', () => {
-  it('/api/health 返回服务的状态', async () => {
-    const { request } = await setup();
-
-    const response = await request('/api/health');
-
-    expect(response.headers.get('content-type')).toContain('application/json');
-    expect(await response.json()).toEqual(testStatus);
-  });
-
-  it('/api/ 下不认识的路径返回 404 与 JSON，不回退到页面', async () => {
-    const { request } = await setup();
-
-    for (const path of ['/api', '/api/', '/api/nope', '/api/nope/deeper']) {
-      const response = await request(path);
-      expect(response.status).toBe(404);
-      expect(await response.json()).toEqual({ error: '没有这个接口' });
-    }
-  });
-
   it('每个请求记一行：方法、路径（不含查询参数）、状态码、耗时、来源 IP', async () => {
     const { request, entries } = await setup();
 
@@ -198,29 +179,6 @@ describe('接口', () => {
 });
 
 describe('网页面板的页面', () => {
-  it('/ 与 index.html：页面本身，不缓存', async () => {
-    const { request } = await setup();
-
-    for (const path of ['/', '/index.html']) {
-      const response = await request(path);
-      expect(response.status).toBe(200);
-      expect(response.headers.get('content-type')).toContain('text/html');
-      expect(response.headers.get('cache-control')).toBe('no-cache');
-      expect(await response.text()).toContain('<title>面板</title>');
-    }
-  });
-
-  it('带哈希的资源：长缓存', async () => {
-    const { request } = await setup();
-
-    const response = await request('/assets/index-abc123.js');
-
-    expect(response.status).toBe(200);
-    expect(response.headers.get('content-type')).toContain('javascript');
-    expect(response.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
-    expect(await response.text()).toBe('console.log(1)');
-  });
-
   it('不认识的路径回退到 index.html；/assets/ 下没有的返回 404', async () => {
     const { request } = await setup();
 

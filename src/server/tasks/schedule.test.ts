@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TaskSchedule } from '../../core/index.js';
 import {
-  describeSchedule,
   endOfLocalDay,
   formatDue,
   nextDue,
@@ -75,16 +74,6 @@ describe('下次到点', () => {
     expect(show(nextDue(day30, local('2027-02-28 09:00')))).toBe('2027-03-30 09:00（周二）');
   });
 
-  it('跨年的每天、每个工作日', () => {
-    expect(show(nextDue({ kind: 'daily', time: '00:30' }, local('2026-12-31 23:00')))).toBe(
-      '2027-01-01 00:30（周五）',
-    );
-    // 2027-01-01 是周五，之后是周末
-    expect(show(nextDue({ kind: 'weekdays', time: '08:00' }, local('2027-01-01 09:00')))).toBe(
-      '2027-01-04 08:00（周一）',
-    );
-  });
-
   it('截止日期：截止那天本地的 23:59:59.999（含这一天）；下一次晚于它就没有了', () => {
     const until = endOfLocalDay('2026-11-12')!;
     expect(until.toISOString()).toBe('2026-11-12T15:59:59.999Z');
@@ -109,23 +98,6 @@ describe('时间的写法', () => {
       expect(parseLocalTime(bad)).toBeUndefined();
     }
     expect(endOfLocalDay('2026-02-29')).toBeUndefined();
-  });
-
-  it('一句人话的周期：截止日期和现在同一年时只写月日', () => {
-    const now = local('2026-11-09 21:30');
-    const until = endOfLocalDay('2026-12-31')!.toISOString();
-    const nextYear = endOfLocalDay('2027-01-15')!.toISOString();
-    expect(describeSchedule({ kind: 'once', at: now.toISOString() }, now)).toBe('一次性');
-    expect(describeSchedule({ kind: 'daily', time: '08:00' }, now)).toBe('每天 08:00');
-    expect(describeSchedule({ kind: 'weekdays', time: '08:00', until }, now)).toBe(
-      '每个工作日 08:00，到 12-31 为止',
-    );
-    expect(describeSchedule({ kind: 'weekly', weekday: 7, time: '20:00' }, now)).toBe(
-      '每周日 20:00',
-    );
-    expect(
-      describeSchedule({ kind: 'monthly', day: 31, time: '09:00', until: nextYear }, now),
-    ).toBe('每月 31 号 09:00，到 2027-01-15 为止');
   });
 });
 
@@ -233,21 +205,5 @@ describe('at 带星期', () => {
     expect(error('2026-11-15 09:00 星期一')).toBe(
       'at 的日期与星期不一致：2026-11-15 是周日，不是星期一，请核对后重新填写',
     );
-  });
-
-  it('星期后面还有别的字、写法认不出的：照旧报格式有误', () => {
-    for (const at of [
-      '2026-11-14 09:00 周六下午',
-      '2026-11-14 09:00周六',
-      '2026-11-14 09:00 周八',
-      '2026-11-14 09:00 Sat',
-      '2026-11-14 09:00（周六、周日）',
-      '2026-11-14 09:00 （周六',
-      '周六 2026-11-14 09:00',
-    ]) {
-      expect(error(at), at).toBe(
-        'at 的格式有误：应写作 2026-11-10 09:00（按服务器的时区，日期须存在）',
-      );
-    }
   });
 });

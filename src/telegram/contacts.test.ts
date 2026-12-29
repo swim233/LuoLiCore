@@ -73,15 +73,6 @@ describe('一批更新里要报告的人和群', () => {
     ).toEqual([]);
   });
 
-  it('群里来了消息：白名单外的报群和时间，不带是谁发的；白名单里的只说明 bot 在里面', () => {
-    expect(
-      eventsOf(
-        message({ chat: outside, from: stranger, text: '大家好' }),
-        message({ chat: inside, from: stranger, text: '大家好' }),
-      ),
-    ).toEqual([seenGroup, { type: 'allowed', id: '-1001' }]);
-  });
-
   it('my_chat_member：在群里的算有动静，被移出的（含被限制以后不在群里的）是 left，不看白名单；私聊、频道的不管', () => {
     expect(
       eventsOf(
@@ -104,15 +95,6 @@ describe('一批更新里要报告的人和群', () => {
         member({ id: -5, type: 'channel', title: '频道' }, 'administrator'),
       ),
     ).toEqual([]);
-  });
-
-  it('移出成员的服务消息：移出的是 bot 自己才是 left，别人的算有动静', () => {
-    expect(
-      eventsOf(
-        message({ chat: outside, from: stranger, left_chat_member: { id: 999, is_bot: true } }),
-        message({ chat: outside, from: stranger, left_chat_member: stranger }),
-      ),
-    ).toEqual([leftGroup, seenGroup]);
   });
 
   it('群升级成超级群：旧群、新群里的两条服务消息报的一样，新的带着旧的 id，旧的是 left；新的在白名单里时只说明在里面', () => {

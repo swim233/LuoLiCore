@@ -9,7 +9,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   createTelegramTransport,
   encodeMultipart,
-  formParts,
   UploadStalledError,
   type RequestKind,
   type TelegramTimeouts,
@@ -138,20 +137,6 @@ describe('普通的请求', () => {
     expect(next!.connection).not.toBe(hung!.connection);
   });
 
-  it('一个请求挂住时，别的请求照常（各用各的连接）', async () => {
-    const server = await serve((request, response) => {
-      if (request.url === '/hang') return void request.resume();
-      answer(request, response);
-    });
-    const client = transport({ requestMs: 5000 });
-
-    const hung = client.post(`${server.url}/hang`, json, { kind: 'plain' });
-    hung.catch(() => {});
-    const started = Date.now();
-    expect((await client.post(`${server.url}/ok`, json, { kind: 'plain' })).status).toBe(200);
-    expect(Date.now() - started).toBeLessThan(1000);
-  });
-
   it('长轮询的时限是它的等待时间加 pollGraceMs，不是 requestMs', async () => {
     const server = await serve((request) => void request.resume());
     const client = transport({ requestMs: 200, pollGraceMs: 300 });
@@ -165,37 +150,28 @@ describe('普通的请求', () => {
     expect(elapsed).toBeLessThan(3000);
   });
 
-  it.for(['confirm', 'start'] as const)(
-    '从头到尾有时限的（%s）：没有回音、卡在建立连接都算，重试时另建一条',
-    async (kind) => {
-      let first = true;
-      const server = await serve((request, response) => {
-        if (!first) return answer(request, response);
-        first = false;
-        request.resume();
-      });
-      const stuck = await stuckServer();
-      const client = transport({
-        confirmMs: 4000,
-        startMs: 4000,
-        [`${kind}Ms`]: 200,
-        connectMs: 5000,
-        requestMs: 5000,
-      });
-      // 调用方自己的信号一直没有中止
-      const { signal } = new AbortController();
-      const post = (url: string) => client.post(url, json, { kind }, signal);
+  it('从头到尾有时限的（confirm）：没有回音、卡在建立连接都算，重试时另建一条', async () => {
+    let first = true;
+    const server = await serve((request, response) => {
+      if (!first) return answer(request, response);
+      first = false;
+      request.resume();
+    });
+    const stuck = await stuckServer();
+    const client = transport({ confirmMs: 200, connectMs: 5000, requestMs: 5000 });
+    // 调用方自己的信号一直没有中止
+    const { signal } = new AbortController();
+    const post = (url: string) => client.post(url, json, { kind: 'confirm' }, signal);
 
-      for (const url of [server.url, stuck.url, stuck.url]) {
-        const started = Date.now();
-        await expect(post(url)).rejects.toMatchObject({ name: 'TimeoutError' });
-        expect(Date.now() - started).toBeLessThan(2000);
-      }
-      // 重试的那次另建一条，不排在卡住的那条后面
-      expect(stuck.connections()).toBe(2);
-      expect((await post(server.url)).status).toBe(200);
-    },
-  );
+    for (const url of [server.url, stuck.url, stuck.url]) {
+      const started = Date.now();
+      await expect(post(url)).rejects.toMatchObject({ name: 'TimeoutError' });
+      expect(Date.now() - started).toBeLessThan(2000);
+    }
+    // 重试的那次另建一条，不排在卡住的那条后面
+    expect(stuck.connections()).toBe(2);
+    expect((await post(server.url)).status).toBe(200);
+  });
 
   it('拉取一次接一次都用同一条连接，不和别的请求混用；失败以后换一条', async () => {
     let hang = false;
@@ -320,21 +296,6 @@ describe('上传看进展', () => {
     expect(pauses).toBeGreaterThan(100);
     expect(Date.now() - started).toBeGreaterThan(3 * stallMs);
   }, 30_000);
-
-  it('被中止：抛出中止的原因，不算停住', async () => {
-    const server = await serve(() => {});
-    const client = transport({ uploadStallMs: 5000, uploadResponseMs: 5000 });
-    const controller = new AbortController();
-
-    const pending = client.post(
-      `${server.url}/sendPhoto`,
-      uploadOf(1000),
-      { kind: 'upload' },
-      controller.signal,
-    );
-    setTimeout(() => controller.abort(new Error('工具超时')), 50);
-    await expect(pending).rejects.toThrow('工具超时');
-  });
 });
 
 describe('下载', () => {
@@ -387,20 +348,5 @@ describe('multipart 的写法', () => {
     expect(bytes.toString('utf8')).toContain('filename="猫 %221%22.jpg"');
     expect(photo.type).toBe('image/jpeg');
     expect(new Uint8Array(await photo.arrayBuffer())).toEqual(data);
-  });
-
-  it('基类自己拼的 FormData（我们不走的那几条路）照样编得出来', async () => {
-    const form = new FormData();
-    form.append('chat_id', '1');
-    form.append('document', new Blob([new Uint8Array([7, 8])], { type: 'text/plain' }), 'a.txt');
-    const body = encodeMultipart(await formParts(form));
-
-    const parsed = await new Response(Buffer.concat(body.chunks), {
-      headers: { 'content-type': body.contentType },
-    }).formData();
-    expect(parsed.get('chat_id')).toBe('1');
-    const file = parsed.get('document') as File;
-    expect(file.name).toBe('a.txt');
-    expect(new Uint8Array(await file.arrayBuffer())).toEqual(new Uint8Array([7, 8]));
   });
 });

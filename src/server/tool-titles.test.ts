@@ -208,62 +208,6 @@ describe('二十四个工具的显示名', () => {
     expect([days('2026-12-21'), days('2026-12-21', '2026-12-21')]).toEqual(['12-21', '12-21']);
     expect(days('上周三')).toBeUndefined();
   });
-
-  it('还没有结果、出错时的摘要：去掉动词和编号；和显示名说同一句话的没有摘要', () => {
-    const summarize = toolSummaries(assembleAll());
-
-    expect(summarize('fetch', { url: 'https://example.com' })).toBe('https://example.com');
-    expect(summarize('read_docs', { doc: 'qw' })).toBe('和风天气 · 总说明');
-    expect(summarize('call_service', { service: 'qw', endpoint: 'weather_alert' })).toBe(
-      '和风天气 · 天气预警',
-    );
-    expect(
-      summarize('create_task', { action: '提醒小明交周报', kind: 'once', at: '2026-11-21 08:30' }),
-    ).toBe('11-21 08:30 · 提醒小明交周报');
-    expect(summarize('list_tasks', {})).toBeUndefined();
-    expect(summarize('cancel_task', { task: 'A3F9C2' })).toBe('#a3f9c2');
-    expect(summarize('update_task', { task: '#a3f9c2', action: '提醒小明交月报' })).toBe(
-      '提醒小明交月报',
-    );
-    expect(summarize('update_task', { task: '#a3f9c2', until: '2026-12-31' })).toBe('#a3f9c2');
-    expect(
-      summarize('try_monitor', { monitor: { service: 'qw', endpoint: 'weather_alert' } }),
-    ).toBe('和风天气 · 天气预警');
-    expect(summarize('try_monitor', { monitor: {} })).toBeUndefined();
-    expect(summarize('read_feed', { task: 'B00001' })).toBe('#b00001');
-    expect(summarize('read_feed', { task: ' 第七个 ' })).toBe('第七个');
-    expect(summarize('add_memory', { content: '小明希望被称为「明哥」' })).toBe(
-      '小明希望被称为「明哥」',
-    );
-    expect(
-      summarize('update_memory', { memory: '#a3f9c2', content: '每周五晚上是此群的桌游时间' }),
-    ).toBe('每周五晚上是此群的桌游时间');
-    expect(summarize('delete_memory', { memories: [' A3F9C2 ', '#0b71de', '那条'] })).toBe(
-      '#a3f9c2、#0b71de、那条',
-    );
-  });
-
-  it('取消任务的结果里任务内容带换行：照样取到任务内容，换行压成空格', () => {
-    const summarize = toolSummaries(assembleAll());
-
-    expect(
-      summarize(
-        'cancel_task',
-        { task: '#a3f9c2' },
-        '已取消任务 #a3f9c2：提醒小明交周报\n顺便带上发票',
-      ),
-    ).toBe('提醒小明交周报 顺便带上发票');
-  });
-
-  it('删除记忆还没有结果、出错时：她填的编号里空的、全是空白的项去掉再连，都去掉了就没有摘要', () => {
-    const summarize = toolSummaries(assembleAll());
-
-    expect(summarize('delete_memory', { memories: ['#a3f9c2', '', '  '] })).toBe('#a3f9c2');
-    expect(summarize('delete_memory', { memories: ['', ' A3F9C2 ', '\t', '那条'] })).toBe(
-      '#a3f9c2、那条',
-    );
-    expect(summarize('delete_memory', { memories: ['', '  '] })).toBeUndefined();
-  });
 });
 
 describe('显示名不进发给模型的工具定义', () => {

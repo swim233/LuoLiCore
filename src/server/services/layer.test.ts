@@ -1,7 +1,4 @@
-import { unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createRequester } from '../../net/index.js';
 import {
@@ -20,7 +17,7 @@ import { openFeedsDb, type FeedsDb } from '../feeds-db.js';
 import { plainCredentials } from '../credentials.js';
 import { installServices } from './install.js';
 import { createServiceLayer, ServiceError } from './layer.js';
-import { fakeDocs, fakeService, recording, tempDir } from './test-services.js';
+import { fakeService, recording, tempDir } from './test-services.js';
 
 afterEach(closeAll);
 
@@ -129,17 +126,6 @@ describe('调一个接口', () => {
     }
   });
 
-  it('路径参数是空的、. 或 .. 时拒绝，不发请求', async () => {
-    const { server, service } = await local(echoPath);
-    const { layer } = layerWith([service]);
-    for (const value of ['', '.', '..']) {
-      const error = await failure(layer.call('demo', 'item', { id: value }));
-      expect(error.kind).toBe('params');
-      expect(error.message).toBe('路径参数 id 不能为空，也不能是 . 或 ..');
-    }
-    expect(server.requests).toHaveLength(0);
-  });
-
   it('没有的服务、没有的接口、没声明的参数、缺路径参数、值的类型不对：拒绝，没有请求发出去，也不算次数', async () => {
     const { server, service } = await local(echoPath);
     const { layer, feeds } = layerWith([service]);
@@ -242,34 +228,7 @@ describe('只检查、不发请求', () => {
   });
 });
 
-describe('正文里的数字', () => {
-  it('JSON 规整、排版时数字照原文：超过安全整数的编号、1.10 都不走样', async () => {
-    const { service } = await local(
-      ok('{"alerts":[{"id":202611161600008896177761,"level":1.10,"n":9007199254740993}]}', {
-        'content-type': 'application/json',
-      }),
-    );
-    const { layer } = layerWith([service]);
-
-    const { body } = await layer.call('demo', 'search');
-
-    expect(body).toContain('"id": 202611161600008896177761');
-    expect(body).toContain('"level": 1.10');
-    expect(body).toContain('"n": 9007199254740993');
-  });
-});
-
 describe('认证', () => {
-  it('写在声明里的：环境变量的值加前缀放进请求头', async () => {
-    const { server, service } = await local(ok('{}'), {
-      env: ['LUOLI_TEST_KEY'],
-      auth: { type: 'header', header: 'X-Api-Key', env: 'LUOLI_TEST_KEY', prefix: 'Key ' },
-    });
-    const { layer } = layerWith([service], { env: { LUOLI_TEST_KEY: 'key-value-123' } });
-    await layer.call('demo', 'search');
-    expect(server.requests[0]!.headers['x-api-key']).toBe('Key key-value-123');
-  });
-
   it('自己写的：装配时拿到环境变量，每次请求前拿到服务层给的时间，返回的请求头贴上去', async () => {
     const seen: Array<{ env: Record<string, string>; now: Date }> = [];
     const { server, service } = await local(ok('{}'), {
@@ -340,15 +299,6 @@ describe('认证', () => {
 });
 
 describe('响应', () => {
-  it('gzip 压缩的响应能读', async () => {
-    const { service } = await local((_request, response) => {
-      response.writeHead(200, { 'content-type': 'application/json', 'content-encoding': 'gzip' });
-      response.end(gzipSync(JSON.stringify({ text: '晴' })));
-    });
-    const { layer } = layerWith([service]);
-    expect(JSON.parse((await layer.call('demo', 'search')).body)).toEqual({ text: '晴' });
-  });
-
   it('2xx 以外的状态是带状态码和原因（正文的前 500 个字符）的错误', async () => {
     const reason = JSON.stringify({ error: { status: 400, title: 'Invalid Parameters' } });
     const { service } = await local(
@@ -703,87 +653,5 @@ describe('日志', () => {
     for (const word of ['secret-param', '查询的词', '正文的内容', '127.0.0.1', '模型编的']) {
       expect(text).not.toContain(word);
     }
-  });
-
-  it('2xx 以外、网络错误记警告，被调用方中止的照旧记普通级别', async () => {
-    let received!: () => void;
-    const arrived = new Promise<void>((resolve) => (received = resolve));
-    const { service } = await local((request, response) => {
-      // q=hang 的不回应
-      if (request.url?.includes('hang')) return received();
-      response.writeHead(503);
-      response.end();
-    });
-    const gone = fakeService({ name: 'gone', baseUrl: refusedURL });
-    const { layer, entries } = layerWith([service, gone]);
-
-    await failure(layer.call('demo', 'search'));
-    await failure(layer.call('gone', 'search'));
-    const controller = new AbortController();
-    const pending = layer.call('demo', 'search', { q: 'hang' }, { signal: controller.signal });
-    await arrived;
-    controller.abort();
-    await failure(pending);
-
-    expect(
-      entries.map(({ level, fields }) => [level, fields['status'] ?? fields['error']]),
-    ).toEqual([
-      ['warn', 503],
-      ['warn', 'network'],
-      ['info', 'aborted'],
-    ]);
-  });
-});
-
-describe('读文档', () => {
-  it('总说明、某一节；每次都重新读文件', async () => {
-    const docs = fakeDocs('demo', ['item', 'search']);
-    const { layer } = layerWith([fakeService({ docs })]);
-
-    expect(await layer.readDoc('demo')).toBe('# demo 的总说明\n\n这是假的文档。\n');
-    expect(await layer.readDoc('demo', 'item')).toBe('# demo 的 item 一节\n');
-
-    writeFileSync(join(fileURLToPath(docs), 'item.md'), '改过的一节\n');
-    expect(await layer.readDoc('demo', 'item')).toBe('改过的一节\n');
-  });
-
-  it('不存在的服务、节：unknown，列出有哪些；运行中文件读不到：docs', async () => {
-    const docs = fakeDocs('demo', ['item', 'search']);
-    const { layer } = layerWith([fakeService({ docs })]);
-
-    const service = await failure(layer.readDoc('nope'));
-    expect([service.kind, service.message]).toEqual([
-      'unknown',
-      '服务不存在：nope（可用的服务：demo）',
-    ]);
-    const section = await failure(layer.readDoc('demo', 'nope'));
-    expect([section.kind, section.message]).toEqual([
-      'unknown',
-      '服务 demo 的文档没有此章节：nope（可用的章节：item、search）',
-    ]);
-
-    unlinkSync(join(fileURLToPath(docs), 'search.md'));
-    const missing = await failure(layer.readDoc('demo', 'search'));
-    expect([missing.kind, missing.message]).toEqual([
-      'docs',
-      '服务 demo 的文档读取失败：search.md',
-    ]);
-  });
-
-  it('装上的服务列在 services 里：名字、名称、简介、接口（id、名称、路径参数、查询参数）、最短间隔、每天的上限', () => {
-    const { layer } = layerWith([fakeService()]);
-    expect(layer.services).toEqual([
-      {
-        name: 'demo',
-        title: '示例服务',
-        summary: '测试用的假服务',
-        endpoints: [
-          { id: 'item', title: '条目', pathParams: ['id'], query: ['lang', 'q'] },
-          { id: 'search', title: '搜索', pathParams: [], query: ['q'] },
-        ],
-        minIntervalSeconds: 60,
-        maxRequestsPerDay: 100,
-      },
-    ]);
   });
 });

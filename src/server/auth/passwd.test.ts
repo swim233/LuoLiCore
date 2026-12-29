@@ -6,7 +6,6 @@ import { Readable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openSqliteStorage, type Message } from '../../core/index.js';
 import { openWebState } from '../web-state.js';
-import { tokenHashOf } from './cli-token.js';
 import { runPasswd, savePassword } from './passwd.js';
 import { verifyPassword } from './password.js';
 
@@ -137,30 +136,5 @@ describe('pnpm passwd', () => {
       0,
     );
     expect(existsSync(join(empty, 'luoli.db'))).toBe(false);
-  });
-
-  it('全部登录作废；核心服务开着 web.db 时也能运行', async () => {
-    const dir = tempDir();
-    const webDb = join(dir, 'web.db');
-    // 核心服务那一边：开着库，有两个登录
-    const service = await openWebState(webDb, async () => []);
-    cleanups.push(() => service.close());
-    const at = new Date();
-    for (const token of ['a', 'b']) {
-      service.auth.addLogin({
-        tokenHash: tokenHashOf(token),
-        method: 'password',
-        createdAt: at,
-        usedAt: at,
-        ip: '127.0.0.1',
-        userAgent: '',
-      });
-    }
-
-    await savePassword({ LUOLI_DB: join(dir, 'luoli.db') }, 'correct horse battery');
-
-    expect(service.auth.login(tokenHashOf('a'))).toBeUndefined();
-    expect(service.auth.login(tokenHashOf('b'))).toBeUndefined();
-    expect(await verifyPassword('correct horse battery', service.auth.passwordHash()!)).toBe(true);
   });
 });

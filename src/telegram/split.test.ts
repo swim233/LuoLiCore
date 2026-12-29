@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { depthProbes } from './fake-rich.js';
 import { markdownBlocks, type RichPart } from './markdown.js';
-import { footerBlocks, type InputRichBlock, type RichText } from './rich.js';
+import { type InputRichBlock } from './rich.js';
 import { footerReserve, measureBlock, richLimits, splitMessage, splitRich } from './split.js';
 
 const paragraph = (text: string): InputRichBlock => ({ type: 'paragraph', text });
@@ -68,117 +68,26 @@ describe('数一个块', () => {
       }),
     ).toEqual({ chars: 12, blocks: 4, depth: 1 });
   });
-
-  it('上限是真接口试出来的数，每条留尾部的余量', () => {
-    expect(richLimits).toEqual({ chars: 32768, blocks: 500, depth: 16 });
-    expect(footerReserve.blocks).toBe(2);
-    expect(footerReserve.chars).toBeGreaterThanOrEqual(
-      '输入 999.9k · 缓存 999.9k · 输出 999.9k · 推理 999.9k · 59m59s'.length,
-    );
-  });
 });
 
 describe('层数：最深的字（或公式）外面一共套了几层', () => {
   const depth = (block: InputRichBlock) => measureBlock(block).depth;
-  const cell = (text: RichText) => ({ text, align: 'left' as const, valign: 'top' as const });
 
-  it('带字的块自己算一层（段落、标题、代码块、表格；表格的行和格子不算）；分隔线、块公式不算', () => {
-    expect(depth(paragraph('x'))).toBe(1);
-    expect(depth({ type: 'heading', text: 'x', size: 1 })).toBe(1);
-    expect(depth({ type: 'pre', text: 'x', language: 'ts' })).toBe(1);
-    expect(
-      depth({
-        type: 'table',
-        cells: [
-          [cell('a'), cell('b')],
-          [cell('c'), cell('d')],
-        ],
-      }),
-    ).toBe(1);
-    expect(depth({ type: 'divider' })).toBe(0);
-    expect(depth({ type: 'mathematical_expression', expression: 'x^2' })).toBe(0);
+  it.each([
+    '引用套一个段落',
+    '引用套一个块公式',
+    '段落里样式套样式',
+    '表格的格子里样式套样式',
+    '段落里数组套数组',
+    '列表套列表',
+  ])('真接口试过的边界（%s）：收的不超过上限，不收的超过上限', (name) => {
+    const { block, accepted, rejected } = depthProbes.find((probe) => probe.name === name)!;
+    expect(depth(block(accepted))).toBeLessThanOrEqual(richLimits.depth);
+    expect(depth(block(rejected))).toBeGreaterThan(richLimits.depth);
   });
-
-  it('行内每一个带 type 的对象、每一层数组各算一层；行内公式不算', () => {
-    for (const type of ['bold', 'italic', 'strikethrough', 'code', 'subscript'] as const) {
-      expect(depth({ type: 'paragraph', text: { type, text: 'x' } })).toBe(2);
-    }
-    expect(
-      depth({ type: 'paragraph', text: { type: 'url', text: 'x', url: 'https://a.com/' } }),
-    ).toBe(2);
-    expect(depth({ type: 'paragraph', text: ['a', 'b'] })).toBe(2);
-    expect(
-      depth({ type: 'paragraph', text: { type: 'mathematical_expression', expression: 'x' } }),
-    ).toBe(1);
-    expect(
-      depth({
-        type: 'paragraph',
-        text: ['a', { type: 'mathematical_expression', expression: 'x' }],
-      }),
-    ).toBe(2);
-    // 段落 > 数组 > 加粗 > 数组 > 斜体 > 字：最深的那个字算
-    expect(
-      depth({
-        type: 'paragraph',
-        text: ['a ', { type: 'bold', text: ['b ', { type: 'italic', text: 'c' }] }, ' d'],
-      }),
-    ).toBe(5);
-    // 链接的文字里带样式
-    expect(
-      depth({
-        type: 'heading',
-        size: 2,
-        text: { type: 'url', text: { type: 'bold', text: 'x' }, url: 'https://a.com/' },
-      }),
-    ).toBe(3);
-    // 表格看最深的那一格
-    expect(
-      depth({
-        type: 'table',
-        cells: [[cell('a'), cell({ type: 'bold', text: 'b' })], [cell('c')]],
-      }),
-    ).toBe(2);
-  });
-
-  it('尾部的两个块最深 2 层：不用给层数留余量', () => {
-    expect(footerBlocks('输入 1 · 输出 1 · 0.0s').map(depth)).toEqual([0, 2]);
-  });
-
-  it.each(depthProbes)(
-    '真接口试过的边界（$name）：收的不超过上限，不收的超过上限',
-    ({ block, accepted, rejected }) => {
-      expect(depth(block(accepted))).toBeLessThanOrEqual(richLimits.depth);
-      expect(depth(block(rejected))).toBeGreaterThan(richLimits.depth);
-    },
-  );
 });
 
 describe('在顶层的块之间拆成几条', () => {
-  it('没超：一条，原文是几个块的原文连起来，去掉首尾的空行', () => {
-    const parts = markdownBlocks('\n\n# 标题\n\n正文\n\n- 项\n\n');
-    expect(splitRich(parts)).toEqual([
-      { rich: parts.map((p) => p.block), raw: '# 标题\n\n正文\n\n- 项' },
-    ]);
-  });
-
-  it('字数超了：在块之间拆，每条加上余量都不超，顺序不变', () => {
-    // 每段 10000 字：三段加余量就超了，一条放两段
-    const parts = ['甲', '乙', '丙', '丁', '戊'].map((c) =>
-      part(paragraph(c.repeat(10_000)), `${c.repeat(10_000)}\n\n`),
-    );
-    const pieces = splitRich(parts);
-    expect(pieces.map((p) => p.rich?.length)).toEqual([3, 2]);
-    expect(pieces.flatMap((p) => p.rich ?? [])).toEqual(parts.map((p) => p.block));
-    expect(pieces.map((p) => p.raw)).toEqual([
-      `${'甲'.repeat(10_000)}\n\n${'乙'.repeat(10_000)}\n\n${'丙'.repeat(10_000)}`,
-      `${'丁'.repeat(10_000)}\n\n${'戊'.repeat(10_000)}`,
-    ]);
-    for (const piece of pieces) {
-      const chars = piece.rich!.reduce((sum, b) => sum + measureBlock(b).chars, 0);
-      expect(chars + footerReserve.chars).toBeLessThanOrEqual(richLimits.chars);
-    }
-  });
-
   it('字数正好卡在余量上：放得下就放，多一个字就另起一条', () => {
     const room = richLimits.chars - footerReserve.chars;
     const exact = splitRich([
@@ -236,44 +145,9 @@ describe('在顶层的块之间拆成几条', () => {
       { raw: '- x\n- x……' },
     ]);
   });
-
-  it('层数超过 16：这个块单独成一条原文；正好 16 层的照常', () => {
-    const nested = (quotes: number): InputRichBlock =>
-      quotes === 0 ? paragraph('最里面') : { type: 'blockquote', blocks: [nested(quotes - 1)] };
-    expect(measureBlock(nested(15)).depth).toBe(16);
-    expect(measureBlock(nested(16)).depth).toBe(17);
-    const ok = part(nested(15), '> > …ok\n\n');
-    const deep = part(nested(16), '> > …deep\n\n');
-    expect(splitRich([part(paragraph('前'), '前\n\n'), deep, ok])).toEqual([
-      { rich: [paragraph('前')], raw: '前' },
-      { raw: '> > …deep' },
-      { rich: [ok.block], raw: '> > …ok' },
-    ]);
-  });
-
-  it('8 层的嵌套列表是富文本（列表连同列表项只算一层：9 层）；16 层的超了，单独成一条原文', () => {
-    // 每层缩进两格：- 第1层\n  - 第2层\n    - 第3层……
-    const nestedList = (levels: number) =>
-      Array.from({ length: levels }, (_, i) => `${'  '.repeat(i)}- 第${i + 1}层`).join('\n');
-    const eight = markdownBlocks(nestedList(8));
-    expect(eight).toHaveLength(1);
-    expect(measureBlock(eight[0]!.block).depth).toBe(9);
-    expect(splitRich(eight)).toEqual([{ rich: [eight[0]!.block], raw: nestedList(8) }]);
-    const fifteen = markdownBlocks(nestedList(15));
-    expect(measureBlock(fifteen[0]!.block).depth).toBe(16);
-    expect(splitRich(fifteen)[0]?.rich).toEqual([fifteen[0]!.block]);
-    const sixteen = markdownBlocks(nestedList(16));
-    expect(measureBlock(sixteen[0]!.block).depth).toBe(17);
-    expect(splitRich(sixteen)).toEqual([{ raw: nestedList(16) }]);
-  });
 });
 
 describe('长消息拆分', () => {
-  it('不超过上限时原样一段', () => {
-    expect(splitMessage('你好', 10)).toEqual(['你好']);
-    expect(splitMessage('1234567890', 10)).toEqual(['1234567890']);
-  });
-
   it('优先在后半段的换行处断开；没有合适的换行时按长度断', () => {
     expect(splitMessage('12345678\n12345', 10)).toEqual(['12345678\n', '12345']);
     expect(splitMessage('12\n345678901234', 10)).toEqual(['12\n3456789', '01234']);

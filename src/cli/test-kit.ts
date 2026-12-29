@@ -36,13 +36,12 @@ type Service = {
 };
 
 /**
- * 网络的开关，测试随时改：down 为真时像服务没在运行（连不上）；ignoreAbort 为真时中止接口什么也不做；
- * breakAfter 给了时，回复的流读到含这段文字的数据后像连接断了一样出错
+ * 网络的开关，测试随时改：down 为真时像服务没在运行（连不上）；ignoreAbort 为真时中止接口什么也不做
  */
-export type TestNet = { down: boolean; ignoreAbort: boolean; breakAfter?: string };
+export type TestNet = { down: boolean; ignoreAbort: boolean };
 
 /**
- * 连 service 的 fetch：请求交给 service.bare（令牌由 CLI 自己读、自己带），照 net 模拟连不上、断流；
+ * 连 service 的 fetch：请求交给 service.bare（令牌由 CLI 自己读、自己带），照 net 模拟连不上；
  * 已经中止的请求像真的 fetch 一样抛出中止的原因
  */
 export function serviceFetch(service: Service): { fetch: Fetch; net: TestNet } {
@@ -52,25 +51,7 @@ export function serviceFetch(service: Service): { fetch: Fetch; net: TestNet } {
     if (net.down) throw new TypeError('fetch failed');
     const path = new URL(url).pathname;
     if (net.ignoreAbort && path.endsWith('/abort')) return Response.json({ aborted: false });
-    const response = await service.bare(path, init);
-    const breakAfter = net.breakAfter;
-    if (!breakAfter || !response.body) return response;
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    return new Response(
-      new ReadableStream<Uint8Array>({
-        async pull(controller) {
-          const read = await reader.read();
-          if (read.done) return controller.close();
-          controller.enqueue(read.value);
-          if (decoder.decode(read.value).includes(breakAfter)) {
-            controller.error(new TypeError('terminated'));
-            void reader.cancel();
-          }
-        },
-      }),
-      { status: response.status, headers: response.headers },
-    );
+    return service.bare(path, init);
   };
   return { fetch, net };
 }

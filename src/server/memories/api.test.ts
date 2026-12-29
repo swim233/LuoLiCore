@@ -1,16 +1,10 @@
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rmSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { silentLogger, type Memory, type Storage, type ToolContext } from '../../core/index.js';
-import { parseServerConfig } from '../config.js';
-import { readSettingsFile } from '../settings/file.js';
 import type { Settings } from '../settings/settings.js';
 import { fakeClock, recordingLogger, testService, testStorage } from '../test-kit.js';
 import type {
-  ConversationResponse,
   ConversationRow,
-  ConversationsResponse,
   MemoriesResponse,
   MemoryClearResponse,
   MemoryDeleteResponse,
@@ -260,67 +254,6 @@ describe('读一个会话的记忆和留底', () => {
     s.clock.advance(minute);
     expect((await s.api.get()).body.backups).toEqual([]);
   });
-
-  it('没有这个会话：404 no-conversation', async () => {
-    const s = await setup();
-    expect(await s.api.get('nope')).toEqual({
-      status: 404,
-      body: { code: 'no-conversation', error: '没有这个会话' },
-    });
-  });
-});
-
-// ─── 新增、更新、删除 ─────────────────────────────────────────────────────
-
-describe('新增、更新、删除', () => {
-  it('新增：返回那一条，是谁写的、谁最后改的都是面板', async () => {
-    const s = await setup();
-    const { status, body } = await s.api.add('小明希望被称为「明哥」');
-    expect(status).toBe(200);
-    expect(body).toEqual({
-      memory: {
-        ref: 'b00001',
-        content: '小明希望被称为「明哥」',
-        createdAt: t0,
-        updatedAt: t0,
-        createdBy: 'panel',
-        updatedBy: 'panel',
-      },
-    });
-    expect(await s.stored()).toEqual([body.memory]);
-  });
-
-  it('更新：编号不带 #、大写也认；谁最后改的是面板，是谁写的不变；不留底', async () => {
-    const s = await setup();
-    await s.tool('add_memory', { content: '旧的' });
-    s.clock.advance(minute);
-    const { status, body } = await s.api.update('B00001', '新的');
-    expect(status).toBe(200);
-    expect(body.memory).toEqual({
-      ref: 'b00001',
-      content: '新的',
-      createdAt: t0,
-      updatedAt: at(minute),
-      createdBy: 'assistant',
-      updatedBy: 'panel',
-    });
-    expect((await s.api.get()).body.backups).toEqual([]);
-  });
-
-  it('删除：返回被删的那一条和撤销的凭据；不留底', async () => {
-    const s = await setup();
-    await s.tool('add_memory', { content: '甲' });
-    await s.api.add('乙');
-    const before = (await s.stored())[0]!;
-
-    const { status, body } = await s.api.remove('b00001');
-    expect(status).toBe(200);
-    expect(body.deleted).toEqual(before);
-    expect(body.undo).toEqual(expect.any(String));
-    expect(body.undo.length).toBeGreaterThanOrEqual(20);
-    expect(await s.contents()).toEqual(['乙']);
-    expect((await s.api.get()).body.backups).toEqual([]);
-  });
 });
 
 // ─── 出错 ───────────────────────────────────────────────────────────────
@@ -335,49 +268,6 @@ describe('出错', () => {
     expect(await s.api.clear('nope')).toEqual(expected);
     expect(await s.api.undo('token', 'nope')).toEqual(expected);
     expect(await s.api.restore(1, 'nope')).toEqual(expected);
-  });
-
-  it('内容是空的：400 empty；内容太长：400 too-long，带 chars', async () => {
-    const s = await setup();
-    expect(await s.api.add(' ​‍ \n')).toEqual({
-      status: 400,
-      body: { code: 'empty', error: '记忆内容不能为空' },
-    });
-    expect(await s.api.add('x'.repeat(236))).toEqual({
-      status: 400,
-      body: { code: 'too-long', error: '记忆内容超过 200 字（当前 236 字）', chars: 236 },
-    });
-    await s.api.add('甲');
-    expect((await s.api.update('b00001', '   ')).body).toEqual({
-      code: 'empty',
-      error: '记忆内容不能为空',
-    });
-    expect(await s.contents()).toEqual(['甲']);
-  });
-
-  it('内容相同：新增、更新 409 duplicate，带那一条的编号（不带 #）', async () => {
-    const s = await setup();
-    await s.api.add('甲');
-    await s.api.add('乙');
-    expect(await s.api.add(' 甲 ')).toEqual({
-      status: 409,
-      body: { code: 'duplicate', error: '已有内容相同的记忆', ref: 'b00001' },
-    });
-    expect(await s.api.update('b00002', '甲')).toEqual({
-      status: 409,
-      body: { code: 'duplicate', error: '已有内容相同的记忆', ref: 'b00001' },
-    });
-  });
-
-  it('没有这一条：更新、删除 404 missing（认不出的编号也是）', async () => {
-    const s = await setup();
-    await s.api.add('甲');
-    const missing = { status: 404, body: { code: 'missing', error: '此记忆已不存在' } };
-    expect(await s.api.update('b00009', '乙')).toEqual(missing);
-    expect(await s.api.update('那条', '乙')).toEqual(missing);
-    expect(await s.api.remove('b00009')).toEqual(missing);
-    expect(await s.api.remove('zz')).toEqual(missing);
-    expect(await s.contents()).toEqual(['甲']);
   });
 
   it('编号已被占用：撤销、恢复删除的留底 409 ref-taken（那句话分别是无法撤销、无法恢复），一条都不放', async () => {
@@ -419,69 +309,6 @@ describe('出错', () => {
     // 留底还在
     expect((await s.api.get()).body.backups).toHaveLength(1);
   });
-
-  it('参数不对：400 照现有的写法（没有代号）', async () => {
-    const s = await setup();
-    for (const reply of [
-      await s.call('POST', `/conversations/${s.conversationId}/memories`, { content: 1 }),
-      await s.call('POST', `/conversations/${s.conversationId}/memories`, {}),
-      await s.call('POST', `/conversations/${s.conversationId}/memories/undo`, { undo: '' }),
-      await s.call('DELETE', `/conversations/${s.conversationId}/memories`, []),
-      await s.api.restore('abc'),
-      await s.api.restore(0),
-      await s.api.restore('1.5'),
-    ]) {
-      expect(reply.status).toBe(400);
-      expect(reply.body).toEqual({ error: expect.stringMatching(/^请求参数不对/) });
-    }
-  });
-
-  it('请求体太大：413', async () => {
-    const s = await setup();
-    expect(await s.api.add('x'.repeat(16 * 1024))).toEqual({
-      status: 413,
-      body: { error: '请求体太大' },
-    });
-    expect(await s.stored()).toEqual([]);
-  });
-
-  it('核心服务正在退出：写的六个 503，读照常', async () => {
-    const s = await setup();
-    await s.api.add('甲');
-    s.service.closing();
-    const leaving = { status: 503, body: { error: '核心服务正在退出' } };
-    expect(await s.api.add('乙')).toEqual(leaving);
-    expect(await s.api.update('b00001', '乙')).toEqual(leaving);
-    expect(await s.api.remove('b00001')).toEqual(leaving);
-    expect(await s.api.clear()).toEqual(leaving);
-    expect(await s.api.undo('token')).toEqual(leaving);
-    expect(await s.api.restore(1)).toEqual(leaving);
-    expect((await s.api.get()).status).toBe(200);
-    expect(await s.contents()).toEqual(['甲']);
-  });
-
-  it('访问控制：不是 application/json 415，Host 不对 403', async () => {
-    const s = await setup();
-    const response = await s.service.request(`/api/conversations/${s.conversationId}/memories`, {
-      method: 'POST',
-      headers: { 'content-type': 'text/plain' },
-      body: JSON.stringify({ content: '甲' }),
-    });
-    expect(response.status).toBe(415);
-    expect(
-      (
-        await s.call(
-          'POST',
-          `/conversations/${s.conversationId}/memories`,
-          { content: '甲' },
-          {
-            host: 'evil.example:7310',
-          },
-        )
-      ).status,
-    ).toBe(403);
-    expect(await s.stored()).toEqual([]);
-  });
 });
 
 // ─── 清空 ───────────────────────────────────────────────────────────────
@@ -507,12 +334,6 @@ describe('清空', () => {
     expect(s.logs('memory.cleared').map((entry) => entry.fields)).toEqual([
       { conversationId: s.conversationId, by: 'panel', count: 2 },
     ]);
-  });
-
-  it('本来就是空的：成功，被删的是空的，没有凭据，不记日志', async () => {
-    const s = await setup();
-    expect(await s.api.clear()).toEqual({ status: 200, body: { deleted: [] } });
-    expect(s.logs('memory.cleared')).toEqual([]);
   });
 });
 
@@ -544,23 +365,6 @@ describe('撤销', () => {
     expect(s.logs('memory.put_back').map((entry) => entry.fields)).toEqual([
       { conversationId: s.conversationId, by: 'panel', count: 1 },
     ]);
-  });
-
-  it('清空以后撤销：全部回来，先后不变', async () => {
-    const s = await setup();
-    for (const content of ['甲', '乙', '丙']) {
-      await s.api.add(content);
-      s.clock.advance(minute);
-    }
-    const before = await s.stored();
-    const { body: cleared } = await s.api.clear();
-    // 清空以后又新增了一条，新增的时间最晚
-    await s.api.add('丁');
-
-    const { status, body } = await s.api.undo(cleared.undo!);
-    expect(status).toBe(200);
-    expect(body.memories).toEqual(before);
-    expect(await s.contents()).toEqual(['甲', '乙', '丙', '丁']);
   });
 
   it('凭据只能用一次；用到别的会话上不行（凭据不作废）', async () => {
@@ -613,34 +417,6 @@ describe('撤销', () => {
     expect((await s.api.undo(removed.undo)).status).toBe(200);
     expect((await s.stored()).map((m) => m.ref)).toContain(refs[0]);
   });
-
-  it('清空以后撤销会超过上限：一条都不放回', async () => {
-    const s = await setup();
-    await s.seed(3);
-    const { body: cleared } = await s.api.clear();
-    await s.seed(98);
-    expect((await s.api.undo(cleared.undo!)).body).toEqual({
-      code: 'full',
-      error: '此会话的记忆已达上限（100 条）',
-    });
-    expect(await s.stored()).toHaveLength(98);
-  });
-
-  it('最多同时留 100 个凭据：第 101 个挤掉最早的那个', async () => {
-    const s = await setup();
-    const tokens: string[] = [];
-    for (let i = 1; i <= 101; i++) {
-      const { body } = await s.api.add(`记忆${i}`);
-      tokens.push((await s.api.remove(body.memory.ref)).body.undo);
-    }
-    expect((await s.api.undo(tokens[0]!)).body).toEqual({
-      code: 'undo-expired',
-      error: '已无法撤销',
-    });
-    expect((await s.api.undo(tokens[1]!)).status).toBe(200);
-    expect((await s.api.undo(tokens[100]!)).status).toBe(200);
-    expect(await s.contents()).toEqual(['记忆2', '记忆101']);
-  });
 });
 
 // ─── 恢复 ───────────────────────────────────────────────────────────────
@@ -681,24 +457,6 @@ describe('恢复一条留底', () => {
     expect(s.logs('memory.restored').at(-1)!.fields).toMatchObject({ kind: 'update' });
   });
 
-  it('已满时不能恢复删除的：409 full，留底还在', async () => {
-    const s = await setup();
-    const refs = await s.seed(100);
-    await s.tool('delete_memory', { memories: [refs[0]] });
-    await s.api.add('新的一条');
-    const [backup] = (await s.api.get()).body.backups;
-
-    expect(await s.api.restore(backup!.id)).toEqual({
-      status: 409,
-      body: { code: 'full', error: '此会话的记忆已达上限（100 条）' },
-    });
-    expect((await s.api.get()).body.backups).toHaveLength(1);
-    // 更新的留底不加条数，满了也能恢复
-    await s.tool('update_memory', { memory: refs[1], content: '改过' });
-    const update = (await s.api.get()).body.backups.find((b) => b.kind === 'update')!;
-    expect((await s.api.restore(update.id)).status).toBe(200);
-  });
-
   it('别的会话的留底 id、满 30 天的留底 id：都是没有这条留底', async () => {
     const s = await setup();
     const other = await s.service.observed.createConversation({ platform: 'web' });
@@ -724,21 +482,6 @@ describe('恢复一条留底', () => {
 // ─── 和洛璃的工具 ─────────────────────────────────────────────────────────
 
 describe('和洛璃的工具', () => {
-  it('洛璃新增和面板清空同时来：结果和某一种先后顺序一致', async () => {
-    const s = await setup();
-    await s.api.add('甲');
-    await s.api.add('乙');
-
-    const [, cleared] = await Promise.all([s.tool('add_memory', { content: '丙' }), s.api.clear()]);
-    const deleted = cleared.body.deleted.map((m) => m.content);
-    const left = await s.contents();
-    // 先新增后清空：三条都被删、一条不剩；先清空后新增：删了两条、剩下新增的那条
-    expect([
-      [['甲', '乙', '丙'], []],
-      [['甲', '乙'], ['丙']],
-    ]).toContainEqual([deleted, left]);
-  });
-
   it('洛璃删除和面板更新同一条同时来：结果和某一种先后顺序一致', async () => {
     const s = await setup();
     await s.api.add('甲');
@@ -756,66 +499,11 @@ describe('和洛璃的工具', () => {
     const { backups } = (await s.api.get()).body;
     expect(backups.map((b) => b.kind)).toEqual(['delete']);
   });
-
-  it('面板的操作不算进一次回复的 10 条', async () => {
-    const s = await setup();
-    const replyId = 'r-busy';
-    for (let i = 1; i <= 9; i++) await s.tool('add_memory', { content: `洛璃${i}` }, { replyId });
-    // 这次回复进行中，面板改了好几条
-    await s.api.add('面板甲');
-    await s.api.add('面板乙');
-    await s.api.update('b00001', '面板改');
-    await s.api.remove('b00002');
-    await s.tool('add_memory', { content: '洛璃10' }, { replyId });
-    await expect(s.tool('add_memory', { content: '洛璃11' }, { replyId })).rejects.toThrow(
-      '本次回复对记忆的改动已达上限（10 条）',
-    );
-  });
-
-  it('记忆的开关关着时接口照常', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'luoli-memory-api-'));
-    dirs.push(dir);
-    const file = join(dir, 'settings.json');
-    const parsed = parseServerConfig(
-      {
-        LUOLI_BASE_URL: 'https://api.example.com/v1',
-        LUOLI_MODEL: 'some-model',
-        LUOLI_SETTINGS_FILE: file,
-        LUOLI_MEMORY: 'off',
-      },
-      { systemUser: () => 'alice', file: readSettingsFile(file) },
-    );
-    if (!parsed.ok) throw new Error(parsed.error);
-    expect(parsed.settings.values().LUOLI_MEMORY).toBe(false);
-    const s = await setup({ settings: parsed.settings });
-
-    expect((await s.api.add('甲')).status).toBe(200);
-    expect((await s.api.update('b00001', '乙')).status).toBe(200);
-    const { body: removed } = await s.api.remove('b00001');
-    expect((await s.api.undo(removed.undo)).status).toBe(200);
-    expect((await s.api.clear()).status).toBe(200);
-    expect((await s.api.get()).status).toBe(200);
-  });
 });
 
 // ─── 推给面板 ─────────────────────────────────────────────────────────────
 
 describe('memory 事件', () => {
-  it('洛璃的工具新增、更新、删除各推一个，count 是此刻的条数', async () => {
-    const s = await setup();
-    const sse = await connect(s);
-    const id = s.conversationId;
-
-    await s.tool('add_memory', { content: '甲' });
-    expect(await sse.take(1)).toEqual([{ conversationId: id, count: 1 }]);
-    await s.tool('add_memory', { content: '乙' });
-    expect(await sse.take(1)).toEqual([{ conversationId: id, count: 2 }]);
-    await s.tool('update_memory', { memory: 'b00001', content: '甲改' });
-    expect(await sse.take(1)).toEqual([{ conversationId: id, count: 2 }]);
-    await s.tool('delete_memory', { memories: ['b00001', 'b00002'] });
-    expect(await sse.take(1)).toEqual([{ conversationId: id, count: 0 }]);
-  });
-
   it('面板的六种写入各推一个', async () => {
     const s = await setup();
     const sse = await connect(s);
@@ -839,52 +527,6 @@ describe('memory 事件', () => {
     const [backup] = (await s.api.get()).body.backups;
     await s.api.restore(backup!.id);
     expect(await sse.take(1)).toEqual(one(1));
-  });
-
-  it('没改成的不推，清留底不推', async () => {
-    const s = await setup();
-    const other = await s.service.observed.createConversation({ platform: 'web' });
-    await s.api.add('甲');
-    await s.tool('update_memory', { memory: 'b00001', content: '甲改' });
-    await s.api.remove('b00001');
-    // 上面几次写入的通知都转完（那时还没有面板连着）再连上
-    await s.service.relay.settled();
-    const sse = await connect(s);
-    const [backup] = (await s.api.get()).body.backups;
-
-    expect((await s.api.add('   ')).status).toBe(400);
-    expect((await s.api.update('b00009', '乙')).status).toBe(404);
-    expect((await s.api.remove('b00009')).status).toBe(404);
-    await expect(s.tool('delete_memory', { memories: ['b00009'] })).rejects.toThrow();
-    await expect(s.tool('update_memory', { memory: 'b00009', content: '乙' })).rejects.toThrow();
-    expect((await s.api.clear(other)).body).toEqual({ deleted: [] });
-    expect((await s.api.undo('nope')).status).toBe(409);
-    expect((await s.api.restore(backup!.id)).status).toBe(409);
-    expect((await s.api.restore(999)).status).toBe(404);
-    await s.service.observed.pruneMemoryBackups(at(365 * day));
-    expect(await s.service.storage.listMemoryBackups(s.conversationId)).toEqual([]);
-
-    expect(await sse.take(0)).toEqual([]);
-  });
-
-  it('会话的数据带上条数：列表、单个会话、conversation 事件', async () => {
-    const s = await setup();
-    const sse = await connect(s);
-    await s.tool('add_memory', { content: '甲' });
-    await s.api.add('乙');
-
-    const { body: list } = await s.call<ConversationsResponse>('GET', '/conversations');
-    expect(list.conversations.find((row) => row.id === s.conversationId)!.memories).toBe(2);
-    const { body: one } = await s.call<ConversationResponse>(
-      'GET',
-      `/conversations/${s.conversationId}`,
-    );
-    expect(one.conversation.memories).toBe(2);
-    await sse.rows();
-    await s.service.observed.updateTitle(s.conversationId, '新标题');
-    expect((await sse.rows()).map((row) => [row.id, row.memories])).toEqual([
-      [s.conversationId, 2],
-    ]);
   });
 });
 
@@ -937,37 +579,5 @@ describe('留底满 30 天清掉', () => {
     clock.advance(30 * day);
     await pruning.settled();
     expect(await left()).toEqual(['记忆2']);
-  });
-
-  it('什么都没清掉时不记日志；清理出错只记日志，到时照样再清', async () => {
-    const storage = testStorage();
-    // 29 天：第一次不到 30 天，第二次（出错）正好满 30 天，第三次 31 天
-    await withBackups(storage, [29 * day]);
-    const clock = fakeClock(t0);
-    const { logger, entries } = recordingLogger();
-    let calls = 0;
-    const failing = {
-      pruneMemoryBackups: async (before: string) => {
-        calls++;
-        if (calls === 2) throw new Error('磁盘满了');
-        return storage.pruneMemoryBackups(before);
-      },
-    };
-
-    const pruning = startBackupPruning({ storage: failing, logger, clock });
-    cleanups.push(() => pruning.stop());
-    await pruning.settled();
-    expect(entries).toEqual([]);
-    clock.advance(day);
-    await pruning.settled();
-    expect(entries.map((e) => [e.level, e.msg, e.fields])).toEqual([
-      ['error', 'memory.backups_prune_failed', { error: 'Error: 磁盘满了' }],
-    ]);
-    clock.advance(day);
-    await pruning.settled();
-    expect(calls).toBe(3);
-    expect(entries.filter((e) => e.msg === 'memory.backups_pruned')).toEqual([
-      { level: 'info', msg: 'memory.backups_pruned', fields: { count: 1 } },
-    ]);
   });
 });

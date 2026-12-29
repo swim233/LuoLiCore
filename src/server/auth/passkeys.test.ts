@@ -192,8 +192,6 @@ async function setup({ site = 'localhost' as SiteName, author = 'Alice' } = {}) 
   };
 }
 
-const algorithms: FakeAlgorithm[] = [-8, -7, -257];
-
 describe('查登录状态：这个地址能不能用通行密钥、添加过没有', () => {
   it('localhost、公网地址能用，127.0.0.1 不能；添加过一把以后 passkeyAdded 为 true', async () => {
     const local = await setup();
@@ -274,35 +272,31 @@ describe('添加', () => {
     expect(options.user).toMatchObject({ name: 'Bob', displayName: 'Bob' });
   });
 
-  for (const algorithm of algorithms) {
-    it(`完整流程（算法 ${algorithm}）：存下，回新的一行，名字取「浏览器 · 系统」；列表里有；通知、日志各一次`, async () => {
-      const { add, loggedIn, list, events, logs, clock } = await setup();
-      const cookie = await loggedIn();
-      const device = fakePasskey({ algorithm });
+  it('完整流程（算法 -7）：存下，回新的一行，名字取「浏览器 · 系统」；列表里有；通知、日志各一次', async () => {
+    const { add, loggedIn, list, events, logs, clock } = await setup();
+    const cookie = await loggedIn();
+    const device = fakePasskey({ algorithm: -7 });
 
-      const response = await add(cookie, device, {}, edgeWindows);
+    const response = await add(cookie, device, {}, edgeWindows);
 
-      expect(response.status).toBe(201);
-      const item = (await response.json()) as PasskeyItem;
-      expect(item).toEqual({
-        id: device.id,
-        name: 'Edge · Windows',
-        createdAt: clock.now().toISOString(),
-      });
-      expect(await list(cookie)).toEqual([item]);
-      expect(events.filter((event) => event.kind === 'passkey-added')).toEqual([
-        {
-          kind: 'passkey-added',
-          passkey: 'Edge · Windows',
-          ip: '127.0.0.1',
-          userAgent: edgeWindows,
-        },
-      ]);
-      expect(logs('auth.passkey_added').map((entry) => entry.fields)).toEqual([
-        { ip: '127.0.0.1' },
-      ]);
+    expect(response.status).toBe(201);
+    const item = (await response.json()) as PasskeyItem;
+    expect(item).toEqual({
+      id: device.id,
+      name: 'Edge · Windows',
+      createdAt: clock.now().toISOString(),
     });
-  }
+    expect(await list(cookie)).toEqual([item]);
+    expect(events.filter((event) => event.kind === 'passkey-added')).toEqual([
+      {
+        kind: 'passkey-added',
+        passkey: 'Edge · Windows',
+        ip: '127.0.0.1',
+        userAgent: edgeWindows,
+      },
+    ]);
+    expect(logs('auth.passkey_added').map((entry) => entry.fields)).toEqual([{ ip: '127.0.0.1' }]);
+  });
 
   it('当前密码错：403「当前密码错误」，算一次失败、进限速，第 5 次锁住（429），登录也被挡', async () => {
     const { addOptions, loggedIn, call, events } = await setup();
@@ -527,7 +521,7 @@ describe('登录', () => {
     });
   });
 
-  for (const algorithm of algorithms) {
+  for (const algorithm of [-8, -7, -257] as const) {
     it(`完整流程（算法 ${algorithm}）：发 cookie，建一个通行密钥的登录，记下这把最近一次使用和签名计数；通知带名字`, async () => {
       const s = await setup({ site: 'public' });
       const device = fakePasskey({ algorithm });

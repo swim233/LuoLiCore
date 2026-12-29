@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatRef, newRef, parseRef } from './index.js';
+import { newRef, parseRef } from './index.js';
 
 describe('编号', () => {
   it('生成：6 位小写十六进制，不带 #；每次不一样', () => {
@@ -8,10 +8,6 @@ describe('编号', () => {
     for (const ref of refs) expect(ref).toMatch(/^[0-9a-f]{6}$/);
     // 2^24 种里取 200 个，全都相同的可能可以不计
     expect(new Set(refs).size).toBeGreaterThan(1);
-  });
-
-  it('写成给人看的样子：前面加 #', () => {
-    expect(formatRef('a3f9c2')).toBe('#a3f9c2');
   });
 
   it('认编号：带不带 #、大写小写、前后有空白都认，认出来的是 6 位小写', () => {

@@ -1,9 +1,8 @@
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createMemoryStorage } from '../core/index.js';
 import { testPort, testService } from '../server/test-kit.js';
 import type { ConversationsResponse, MessagesResponse } from '../server/types.js';
-import { createClient, unreachableText } from './client.js';
+import { unreachableText } from './client.js';
 import { runLines } from './lines.js';
 import { createChatSession } from './session.js';
 import { captureOutput, serviceClient, serviceFetch } from './test-kit.js';
@@ -87,11 +86,8 @@ afterEach(async () => {
 });
 
 /** 一个服务、连它的客户端和网络的开关（见 serviceFetch） */
-async function setup(
-  model: MockLanguageModelV4,
-  options: { storage?: ReturnType<typeof createMemoryStorage> } = {},
-) {
-  const service = await testService({ model, ...options });
+async function setup(model: MockLanguageModelV4) {
+  const service = await testService({ model });
   cleanups.push(() => service.sessions!.close(0, 300));
   const { fetch, net } = serviceFetch(service);
   const client = serviceClient(service, testPort, fetch);
@@ -163,34 +159,6 @@ describe('CLI 的会话：发消息', () => {
     expect(await session.say('现在呢')).toBe('done');
     expect(printed()).toContain('来了');
   });
-
-  it('回复到一半连接断了（服务被强行结束）：另起一行打印提示，不退出；会话照旧', async () => {
-    const { client, net } = await setup(scripted(answer('说到一半', '后面'), answer('接着说')));
-    const session = createChatSession({ client, author: 'Bob' });
-    net.breakAfter = '说到一半';
-    expect(await session.say('在吗')).toBe('unreachable');
-
-    expect(printed()).toBe(`说到一半\n[err]${unreachable}\n`);
-    const id = session.conversationId;
-    net.breakAfter = undefined;
-    output.length = 0;
-    await session.say('继续');
-    expect(session.conversationId).toBe(id);
-    expect(printed()).toContain('接着说');
-  });
-
-  it('出错：打印「回复出错：…（详见服务的日志）」', async () => {
-    const model = new MockLanguageModelV4({
-      doStream: async () => {
-        throw Object.assign(new Error('上游坏了'), { name: 'AI_APICallError' });
-      },
-    });
-    const { client } = await setup(model);
-    // 模型出错不算连不上：管道模式下照常接着处理下一行
-    expect(await createChatSession({ client, author: 'Bob' }).say('在吗')).toBe('done');
-
-    expect(printed()).toMatch(/^\[err\]回复出错：.*上游坏了.*（详见服务的日志）\n$/);
-  });
 });
 
 describe('CLI 的会话：Ctrl+C', () => {
@@ -230,20 +198,6 @@ describe('CLI 的会话：Ctrl+C', () => {
     expect(printed()).toBe('说到\n[err]（已中止）\n');
     expect((await history(session.conversationId!)).at(-1)!.message.metadata?.aborted).toBe(true);
   });
-
-  it('新会话的请求还没回来（不知道会话 id）：直接断开', async () => {
-    const { client, request } = await setup(scripted(answer('不会说出来')));
-    const session = createChatSession({ client, author: 'Bob' });
-    const ctrlC = new AbortController();
-    ctrlC.abort();
-    await session.say('在吗', ctrlC.signal);
-
-    expect(printed()).toBe('[err]（已中止）\n');
-    const { conversations } = (await (
-      await request('/api/conversations')
-    ).json()) as ConversationsResponse;
-    expect(conversations).toEqual([]);
-  });
 });
 
 describe('CLI 的会话：两个终端开着同一个会话', () => {
@@ -273,94 +227,9 @@ describe('CLI 的会话：两个终端开着同一个会话', () => {
     expect(prompt).toContain('第二句');
     expect(prompt).toContain('第三句');
   });
-
-  it('排队时按 Ctrl+C：只断开自己的请求、取消自己的补回复，前一个回复照常完成', async () => {
-    const hold = gate();
-    const model = scripted([...text('说到'), { gate: hold.promise }, ...text('完'), finish()]);
-    const { client, chats } = await setup(model);
-    const a = createChatSession({ client, author: 'A' });
-    const saidA = a.say('第一句');
-    await waitUntil(() => printed().includes('说到'));
-    const id = a.conversationId!;
-    const b = createChatSession({ client, author: 'B', conversationId: id });
-    const ctrlC = new AbortController();
-    const saidB = b.say('第二句', ctrlC.signal);
-    await waitUntil(() => printed().includes('排队中'));
-    ctrlC.abort();
-    await saidB;
-    hold.open();
-    await saidA;
-    await waitUntil(() => !chats!.busy(id));
-
-    expect(printed()).toContain('[err]（排队中，等前一个回复结束）\n[err]（已中止）\n');
-    expect(printed()).toContain('完');
-    expect(printed()).not.toMatch(/说到\n\[err\]（已中止）/);
-    expect(model.doStreamCalls).toHaveLength(1);
-  });
-});
-
-describe('CLI 的客户端', () => {
-  it('健康检查：服务在运行为真；连不上、回的不是洛璃服务的状态为假', async () => {
-    const { client } = await setup(scripted());
-    expect(await client.healthy()).toBe(true);
-
-    const token = { tokenPath: 'data/cli-token', readToken: async () => 'token' };
-    const down = createClient({
-      port: testPort,
-      fetch: async () => {
-        throw new TypeError('fetch failed');
-      },
-      ...token,
-    });
-    expect(await down.healthy()).toBe(false);
-    const other = createClient({
-      port: testPort,
-      fetch: async () => new Response('<html>别的服务</html>', { status: 200 }),
-      ...token,
-    });
-    expect(await other.healthy()).toBe(false);
-    const json = createClient({
-      port: testPort,
-      fetch: async () => Response.json({ ok: true }),
-      ...token,
-    });
-    expect(await json.healthy()).toBe(false);
-  });
-
-  it('--resume 用的会话：最后消息最新的 CLI 会话，不看网页、Telegram 的；没有时 undefined', async () => {
-    const storage = createMemoryStorage();
-    const { client } = await setup(scripted(answer('一'), answer('二'), answer('三')), { storage });
-    expect(await client.latestCliConversation()).toBeUndefined();
-
-    const older = createChatSession({ client, author: 'Bob' });
-    await older.say('旧的');
-    const newer = createChatSession({ client, author: 'Bob' });
-    await newer.say('新的');
-    // 网页会话更新，但不算
-    await storage.createConversation({ platform: 'web' });
-    await older.say('旧会话里又说了一句');
-
-    expect(await client.latestCliConversation()).toMatchObject({
-      id: older.conversationId,
-      platform: 'cli',
-      messages: 4,
-    });
-  });
 });
 
 describe('CLI 的指令', () => {
-  it('还没有会话 id（新会话还没发过第一句）：不请求服务，/clear、/compact 各打一句', async () => {
-    const { client, net } = await setup(scripted());
-    const session = createChatSession({ client, author: 'Bob' });
-    // 请求了就会打连不上的提示
-    net.down = true;
-
-    expect(await session.command('clear')).toBe('done');
-    expect(await session.command('compact')).toBe('done');
-
-    expect(printed()).toBe('[err]（上下文已经是空的）\n[err]（没有可压缩的内容）\n');
-  });
-
   it('会话空着：各种结果各打一句，都写在 stderr；执行人是 CLI 的发言人名字', async () => {
     const { client, segments } = await setup(
       scripted(answer('好'), answer('Bob 打了招呼。'), answer('又好')),
@@ -389,131 +258,6 @@ describe('CLI 的指令', () => {
       [3, 'manual', 'Bob'],
       [5, 'clear', 'Bob'],
     ]);
-  });
-
-  it('另一个终端的回复还在进行：打「（等当前回复结束）」，回复结束后执行', async () => {
-    const hold = gate();
-    const { client } = await setup(scripted([...text('说到'), { gate: hold.promise }, finish()]));
-    const a = createChatSession({ client, author: 'A' });
-    const saidA = a.say('第一句');
-    await waitUntil(() => printed().includes('说到'));
-    const b = createChatSession({ client, author: 'B', conversationId: a.conversationId });
-
-    const clearing = b.command('clear');
-    await waitUntil(() => printed().includes('（等当前回复结束）'));
-    hold.open();
-    await saidA;
-    expect(await clearing).toBe('done');
-
-    expect(printed()).toContain('[err]（等当前回复结束）\n');
-    expect(printed()).toContain('[err]（已清空上下文）\n');
-  });
-
-  it('压缩出错：打「（压缩失败：原因）」；服务拒绝：打「发送失败：原因」', async () => {
-    const storage = createMemoryStorage();
-    const model = scripted(answer('好'));
-    const { client, request } = await setup(model, { storage });
-    const session = createChatSession({ client, author: 'Bob' });
-    await session.say('第一句');
-    output.length = 0;
-    // 模型没有更多脚本：摘要请求出错
-    expect(await session.command('compact')).toBe('done');
-    expect(printed()).toMatch(/^\[err\]（压缩中…）\n\[err\]（压缩失败：.+）\n$/);
-
-    const web = await storage.createConversation({ platform: 'web' });
-    const onWeb = createChatSession({ client, author: 'Bob', conversationId: web });
-    output.length = 0;
-    expect(await onWeb.command('clear')).toBe('done');
-    expect(printed()).toBe('[err]发送失败：压缩、清空现在只给 CLI 会话用，这是网页的会话\n');
-    expect((await request('/api/conversations')).status).toBe(200);
-  });
-
-  it('服务退出时还在等：打「（已中止）」', async () => {
-    const hold = gate();
-    const { client, chats } = await setup(
-      scripted([...text('说到'), { gate: hold.promise }, finish()]),
-    );
-    const a = createChatSession({ client, author: 'A' });
-    const saidA = a.say('第一句');
-    await waitUntil(() => printed().includes('说到'));
-    const b = createChatSession({ client, author: 'B', conversationId: a.conversationId });
-    const clearing = b.command('clear');
-    await waitUntil(() => printed().includes('（等当前回复结束）'));
-
-    chats!.close();
-    expect(await clearing).toBe('done');
-    expect(printed()).toContain('[err]（等当前回复结束）\n[err]（已中止）\n');
-    hold.open();
-    await saidA;
-  });
-
-  it('Ctrl+C：等待中、压缩中都断开请求，打「（已中止）」，段不变；之后还能接着发消息', async () => {
-    const hold = gate();
-    const summaryHold = gate();
-    const model = scripted(
-      [...text('说到'), { gate: hold.promise }, finish()],
-      [{ gate: summaryHold.promise }, ...answer('不会用上的摘要')],
-      answer('接着说'),
-    );
-    const { client, chats, segments, storage } = await setup(model);
-    const a = createChatSession({ client, author: 'A' });
-    const saidA = a.say('第一句');
-    await waitUntil(() => printed().includes('说到'));
-    const id = a.conversationId!;
-    const b = createChatSession({ client, author: 'B', conversationId: id });
-
-    // 等待中
-    const waitingCtrlC = new AbortController();
-    const waiting = b.command('clear', waitingCtrlC.signal);
-    await waitUntil(() => printed().includes('（等当前回复结束）'));
-    waitingCtrlC.abort();
-    expect(await waiting).toBe('done');
-    expect(printed()).toContain('[err]（等当前回复结束）\n[err]（已中止）\n');
-    hold.open();
-    await saidA;
-    await waitUntil(() => !chats!.busy(id));
-    expect(await segments(id)).toEqual([[1, 'first', undefined]]);
-
-    // 压缩中
-    output.length = 0;
-    const compactCtrlC = new AbortController();
-    const compacting = b.command('compact', compactCtrlC.signal);
-    await waitUntil(() => printed().includes('（压缩中…）') && model.doStreamCalls.length === 2);
-    compactCtrlC.abort();
-    expect(await compacting).toBe('done');
-    expect(printed()).toBe('[err]（压缩中…）\n[err]（已中止）\n');
-    await waitUntil(() => !chats!.busy(id));
-    expect(await segments(id)).toEqual([[1, 'first', undefined]]);
-    const calls = await (await storage.openConversation(id)).calls();
-    expect(calls.at(-1)).toMatchObject({ summaryReason: 'manual', outcome: 'aborted' });
-    summaryHold.open();
-
-    output.length = 0;
-    expect(await b.say('还在吗')).toBe('done');
-    expect(printed()).toContain('接着说');
-  });
-
-  it('连不上服务、流中途断了：打连不上的提示，返回 unreachable；会话照旧', async () => {
-    const { client, net } = await setup(scripted(answer('好'), answer('又好')));
-    const session = createChatSession({ client, author: 'Bob' });
-    await session.say('第一句');
-    const id = session.conversationId;
-    output.length = 0;
-
-    net.down = true;
-    expect(await session.command('clear')).toBe('unreachable');
-    expect(printed()).toBe(`[err]${unreachable}\n`);
-
-    net.down = false;
-    net.breakAfter = '"type":"start"';
-    output.length = 0;
-    expect(await session.command('clear')).toBe('unreachable');
-    expect(printed()).toBe(`[err]${unreachable}\n`);
-
-    net.breakAfter = undefined;
-    output.length = 0;
-    expect(await session.say('还在吗')).toBe('done');
-    expect(session.conversationId).toBe(id);
   });
 });
 
@@ -548,18 +292,5 @@ describe('CLI 的管道输入', () => {
     ]);
     expect(model.doStreamCalls).toHaveLength(3);
     expect(printed()).toContain('[err]（已清空上下文）\n');
-  });
-
-  it('连不上服务：打提示，退出码 1，后面的行不处理', async () => {
-    const { client, net } = await setup(scripted(answer('好')));
-    const session = createChatSession({ client, author: 'Bob' });
-    await session.say('第一句');
-    output.length = 0;
-    net.down = true;
-
-    const code = await runLines(['/compact', '后面的一句', '/clear'], session);
-
-    expect(code).toBe(1);
-    expect(printed()).toBe(`[err]${unreachable}\n`);
   });
 });

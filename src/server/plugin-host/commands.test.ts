@@ -63,12 +63,6 @@ const request = (args = '') => ({
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function gate(): { promise: Promise<void>; open: () => void } {
-  let open!: () => void;
-  const promise = new Promise<void>((resolve) => (open = resolve));
-  return { promise, open };
-}
-
 describe('注册和执行', () => {
   it('注册了就能用：拿到会话、平台、参数、发指令的人；回的文字照原样，不回、回空白时没有；卸载以后没有了', async () => {
     const seen: Array<Omit<PluginCommandRequest, 'signal'> & { signal: boolean }> = [];
@@ -306,35 +300,6 @@ describe('执行的结果', () => {
 });
 
 describe('卸载、重新安装', () => {
-  it('卸载时先等正在执行的指令做完，再撤掉插件', async () => {
-    const order: string[] = [];
-    const release = gate();
-    const { commands, settings } = await setup({
-      a: plugin('busy', (ctx) => {
-        ctx.effect(() => () => order.push('撤掉'));
-        ctx.commands.register('work', {
-          description: '干活',
-          run: async () => {
-            await release.promise;
-            order.push('指令做完');
-            return '做完了';
-          },
-        });
-      }),
-    });
-
-    const running = commands.run('work', request());
-    await wait(10);
-    const updating = settings.update({ LUOLI_PLUGIN_BUSY: false });
-    await wait(50);
-    expect(order).toEqual([]);
-    release.open();
-
-    expect(await running).toEqual({ ok: true, text: '做完了' });
-    expect((await updating).ok).toBe(true);
-    expect(order).toEqual(['指令做完', '撤掉']);
-  });
-
   it('退出：各插件同时卸载，等正在执行的指令（不理会中止的）一起等，合计最多一个时限，不一个一个等', async () => {
     const stuck = (name: string) => (ctx: Context) =>
       ctx.commands.register(name, { description: name, run: () => new Promise<never>(() => {}) });

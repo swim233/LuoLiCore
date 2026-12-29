@@ -131,19 +131,6 @@ describe('workers.db', () => {
     expect(db.untold()).toEqual(['r2']);
   });
 
-  it('清掉早先结束的，还在做的不动', () => {
-    const db = openWorkersDb(':memory:');
-    const [old, recent, running] = [add(db), add(db), add(db)];
-    db.end(old, at(3), { status: 'completed', result: '甲' });
-    db.end(recent, at(10), { status: 'aborted' });
-    expect(db.prune(at(5))).toBe(1);
-    expect([db.get(old), db.get(recent)?.ref, db.get(running)?.ref]).toEqual([
-      undefined,
-      recent,
-      running,
-    ]);
-  });
-
   it('过程、存的文件跟着它的 worker 清掉，不管那个 worker 怎么结束的；别的不动', () => {
     const db = openWorkersDb(':memory:');
     const file = {

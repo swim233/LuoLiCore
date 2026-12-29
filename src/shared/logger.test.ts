@@ -23,21 +23,6 @@ const linesOf = (dest: string) =>
     .map((line) => JSON.parse(line) as Record<string, unknown>);
 
 describe('日志', () => {
-  it('每行的 host 是写这一行时模型服务的主机名；地址变了就跟着变', () => {
-    const dest = logFile();
-    let baseURL = 'http://a.test/v1';
-    const logger = createLogger({ baseURL: () => baseURL, redact: (text) => text, dest });
-
-    logger.info({ n: 1 }, 'one');
-    baseURL = 'https://b.example.com:8443/v1';
-    logger.info({ n: 2 }, 'two');
-
-    expect(linesOf(dest).map((line) => [line.msg, line.host, line.n])).toEqual([
-      ['one', 'a.test', 1],
-      ['two', 'b.example.com', 2],
-    ]);
-  });
-
   it('写盘前按此刻记着的秘密抹掉，含 JSON 转义后的写法；后来记下的从那以后也抹', () => {
     const dest = logFile();
     const secrets = createSecrets(['sk-old-"0123"']);

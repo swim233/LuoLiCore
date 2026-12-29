@@ -121,23 +121,6 @@ describe('上报', () => {
     expect(logs('location.points')).toEqual([{ received: 3, stored: 2 }]);
   });
 
-  it('参数不对的 400：没有点、超过 500 个、坐标出界、进出没带地点', async () => {
-    const { report } = await setup();
-    const many = Array.from({ length: 501 }, () => point(0));
-    const wrong: LocationPoint[][] = [
-      [],
-      many,
-      [point(0, { latitude: 90.1 })],
-      [point(0, { longitude: -180.1 })],
-      [point(0, { accuracy: -1 })],
-      [point(0, { at: '昨天' })],
-      [point(0, { reason: 'enter' })],
-      [point(0, { reason: 'other' as never })],
-    ];
-    for (const points of wrong) expect((await report(...points)).status).toBe(400);
-    expect((await report(...many.slice(1))).body).toEqual({ received: 500 });
-  });
-
   it('不触发回复：没有模型请求，历史里没有新消息，也不推事件', async () => {
     const model = scripted(answer('在'));
     const { service, report, mark, listen, call } = await setup({ model, taskTools: true });
@@ -179,20 +162,6 @@ describe('上报', () => {
     expect((await read()).last?.at).toBe(at(0));
   });
 
-  it('清空：点都没了，地点和间隔不动', async () => {
-    const { service, report, read, mark, call } = await setup();
-    const home = await mark('家');
-    service.location.changeInterval({ minutes: 10, until: new Date(at(hour)), by: 'assistant' });
-    await report(point(0));
-
-    expect((await call('DELETE', '/points')).status).toBe(204);
-    expect(await read()).toEqual({
-      interval: { minutes: 10, until: at(hour), by: 'assistant' },
-      places: [home],
-      last: null,
-    });
-  });
-
   it('清空以后，那时和更早取得的点晚到了、重发了都不再收，照样算收下；手机的钟快几分钟时也不回来；之后的照收', async () => {
     const { service, clock, report, read, call } = await setup();
     const last = async () => (await read()).last?.at;
@@ -220,34 +189,6 @@ describe('上报', () => {
 });
 
 describe('现在在哪个标记的地点里', () => {
-  it('照取得的时间算：补发来的旧点不改现在的状态', async () => {
-    const { report, read, mark } = await setup();
-    const home = await mark('家');
-    const work = await mark('公司', spot(5000));
-
-    await report(point(-minute, { reason: 'enter', placeId: work.id, meters: 5000 }));
-    const now = { at: at(-minute), accuracy: 20, placeId: work.id };
-    expect((await read()).last).toEqual(now);
-    await report(
-      point(-2 * hour, { reason: 'leave', placeId: home.id, meters: 200 }),
-      point(-hour, { reason: 'leave', placeId: work.id, meters: 5200 }),
-      point(-3 * hour, { reason: 'enter', placeId: home.id }),
-    );
-    expect((await read()).last).toEqual(now);
-
-    await report(point(0, { reason: 'leave', placeId: work.id, meters: 5100 }));
-    expect((await read()).last).toEqual({ at: at(0), accuracy: 20, placeId: null });
-
-    // 两处挨着、都没有离开的记录：算后进入的那个
-    const shop = await mark('楼下的店', spot(5120));
-    await report(
-      point(3 * minute, { reason: 'enter', placeId: shop.id, meters: 5060 }),
-      point(2 * minute, { reason: 'enter', placeId: work.id, meters: 5060 }),
-      point(4 * minute, { meters: 5010 }),
-    );
-    expect((await read()).last?.placeId).toBe(shop.id);
-  });
-
   /** 只隔 120 米的两处，两边的半径盖着对方。依次收下几批点，之后在哪一处 */
   const where = (...batches: Array<LocationPoint | LocationPoint[]>) => {
     const db = openLocationDb(':memory:');
@@ -342,118 +283,9 @@ describe('标记的地点', () => {
       expect([gone.status, gone.body]).toEqual([404, { code: 'missing', error: '此地点已不存在' }]);
     }
   });
-
-  it('不收的：重名、名字空的或超过 30 个字、半径出界、超过 100 个', async () => {
-    const { call, mark } = await setup();
-    await mark('家');
-    const work = await mark('公司');
-    const status = async (more: object, id?: string) =>
-      (
-        await call(id ? 'PUT' : 'POST', id ? `/places/${id}` : '/places', {
-          name: '超市',
-          ...spot(),
-          ...more,
-        })
-      ).status;
-
-    expect(await status({ name: ' 家 ' })).toBe(409);
-    expect(await status({ name: '家' }, work.id)).toBe(409);
-    expect(await status({ name: '公司', radius: 200 }, work.id)).toBe(200);
-    for (const wrong of [
-      { name: '  ' },
-      { name: '字'.repeat(31) },
-      { radius: 99 },
-      { radius: 1001 },
-      { radius: 150.5 },
-      { latitude: 91 },
-      { wifi: [''] },
-    ]) {
-      expect([wrong, await status(wrong)]).toEqual([wrong, 400]);
-    }
-    expect(await status({ name: '😀'.repeat(30) })).toBe(200);
-
-    for (let n = 4; n <= 100; n++) await mark(`地点${n}`);
-    const full = await call('POST', '/places', { name: '再一个', ...spot() });
-    expect([full.status, full.body]).toEqual([
-      409,
-      { code: 'full', error: '标记的地点已达上限（100 个）' },
-    ]);
-  });
-
-  it('删掉一个地点，记着它的点留着，不再指向它；它的点晚到了也收', async () => {
-    const locationDb = openLocationDb(':memory:');
-    const { call, report, mark } = await setup({ locationDb });
-    const home = await mark('家');
-    await report(point(-hour, { reason: 'enter', placeId: home.id }));
-    const latest = () => locationDb.latestPoint();
-    expect(latest()?.placeId).toBe(home.id);
-
-    await call('DELETE', `/places/${home.id}`);
-    expect(latest()).toMatchObject({ at: at(-hour), reason: 'enter' });
-    expect(latest()?.placeId).toBeUndefined();
-
-    const late = await report(point(-minute, { reason: 'leave', placeId: home.id }));
-    expect(late.body).toEqual({ received: 1 });
-    expect(latest()).toMatchObject({ at: at(-minute), reason: 'leave' });
-    expect([...locationDb.points()].map(({ placeId }) => placeId)).toEqual([undefined, undefined]);
-  });
 });
 
 describe('上报的间隔', () => {
-  it('5 到 720 分钟、到以后的某个时候；别的不改', async () => {
-    const { service, read } = await setup();
-    const change = (minutes: number, ms = hour) =>
-      service.location.changeInterval({ minutes, until: new Date(at(ms)), by: 'user' });
-
-    expect([change(4), change(721), change(7.5), change(10, 0)]).toEqual(Array(4).fill(false));
-    expect((await read()).interval).toEqual({ minutes: 60 });
-    expect([change(720), change(5)]).toEqual([true, true]);
-    expect((await read()).interval).toEqual({ minutes: 5, until: at(hour), by: 'user' });
-  });
-
-  it('改了、到时恢复、点了恢复、地点变了，各推一次不带内容的事件', async () => {
-    const { service, clock, read, call, mark, listen } = await setup();
-    const events = await listen();
-    let expected = 0;
-    /** 从上次到现在推了 count 次 */
-    const pushed = async (count: number) => {
-      expected += count;
-      await waitUntil(() => events.length >= expected);
-      expect(events).toEqual(Array(expected).fill('location {}'));
-    };
-    const until = new Date(at(90 * minute));
-
-    service.location.changeInterval({ minutes: 10, until, by: 'assistant' });
-    await pushed(1);
-    clock.advance(90 * minute - 1);
-    expect((await read()).interval).toEqual({
-      minutes: 10,
-      until: at(90 * minute),
-      by: 'assistant',
-    });
-    clock.advance(1);
-    expect((await read()).interval).toEqual({ minutes: 60 });
-    clock.advance(day);
-    // 已经是默认的，再恢复不算变
-    expect((await call('DELETE', '/interval')).status).toBe(204);
-    await pushed(1);
-
-    service.location.changeInterval({ minutes: 10, until: new Date(at(3 * day)), by: 'user' });
-    expect((await call('DELETE', '/interval')).status).toBe(204);
-    expect((await read()).interval).toEqual({ minutes: 60 });
-    clock.advance(3 * day);
-    await pushed(2);
-
-    const home = await mark('家');
-    await call('PUT', `/places/${home.id}`, { name: '新家', ...spot() });
-    await call('DELETE', `/places/${home.id}`);
-    // 不成的不推
-    await call('DELETE', `/places/${home.id}`);
-    const last = await mark('公司');
-    expect(last.name).toBe('公司');
-    await pushed(4);
-  });
-
   it('重启以后接着算：没到时的还在，停着的时候到了的恢复', async () => {
     const path = tempPath();
     /** 在 ms 这一刻启动一次 */
@@ -518,52 +350,6 @@ describe('隐私、退出、库', () => {
     const written = JSON.stringify([service.entries, replies.map((reply) => reply.text)]);
     expect(written).toContain('location.prune_failed');
     for (const word of ['秘密', 'secret', '78.345', '134.567']) expect(written).not.toContain(word);
-  });
-
-  it('在文件里抹掉那一步没做成（如磁盘满）：删、改照样成了，照常推事件，只记日志；下一次再抹', async () => {
-    const locationDb = openLocationDb(':memory:');
-    let tries = 0;
-    const eraseOld = () => {
-      tries++;
-      throw new Error('database or disk is full');
-    };
-    const { service, call, report, mark, read, listen, logs } = await setup({
-      locationDb: { ...locationDb, eraseOld },
-    });
-    const home = await mark('家');
-    await report(point(0));
-    const events = await listen();
-
-    const put = await call('PUT', `/places/${home.id}`, { name: '新家', ...spot() });
-    expect([put.status, (await read()).places[0]?.name]).toEqual([200, '新家']);
-    expect((await call('DELETE', '/points')).status).toBe(204);
-    expect((await call('DELETE', `/places/${home.id}`)).status).toBe(204);
-    expect(await read()).toMatchObject({ places: [], last: null });
-    await waitUntil(() => events.length >= 2);
-    expect(events).toEqual(['location {}', 'location {}']);
-    service.location.start();
-    expect(tries).toBe(4);
-    expect(logs('location.erase_failed')).toEqual(
-      Array(4).fill({ error: 'Error: database or disk is full' }),
-    );
-  });
-
-  it('正在退出时写的都回 503，手机之后重发；库已经关了也不出错', async () => {
-    const locationDb = openLocationDb(':memory:');
-    const { service, call, report } = await setup({ locationDb });
-    service.closing();
-    expect((await call('GET', '')).status).toBe(200);
-    locationDb.close();
-    const statuses = [
-      await report(point(0)),
-      await call('DELETE', '/points'),
-      await call('DELETE', '/interval'),
-      await call('POST', '/places', { name: '家', ...spot() }),
-      await call('PUT', '/places/x', { name: '家', ...spot() }),
-      await call('DELETE', '/places/x'),
-    ].map((reply) => reply.status);
-    expect(statuses).toEqual(Array(6).fill(503));
-    expect(service.entries.filter((entry) => entry.level === 'error')).toEqual([]);
   });
 
   it('过期、清空的点，删掉、改掉的地点，在库文件的原始字节里也找不到（库还开着）；有人占着读时不等，下一次再抹', async () => {

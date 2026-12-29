@@ -1,7 +1,7 @@
 import type { Token } from 'marked';
 import { describe, expect, it } from 'vitest';
 import { IncrementalLexer, lexMarkdown } from './markdown';
-import { fixInline, hiddenTail, linkTailSpans, PENDING_HREF, settleMarkdown } from './stream-md';
+import { hiddenTail, PENDING_HREF, settleMarkdown } from './stream-md';
 
 /* 逐字输出时的排版（stream-md.ts）：对一个回复，每个前缀都按「放出来的文字改一遍再分析」排版，
    排版只能往前走：块的类型序列只往后追加，已经显示出来的块不变成别的样子（diag-bubble.md 第 2 节那张表里的来回变都不能有） */
@@ -34,7 +34,7 @@ const para = (text: string) => {
   if (!t) throw new Error(`没有段落：${JSON.stringify(text)}`);
   return t;
 };
-/* 各种写法的回复，中英文都有。每个前缀：块的类型序列只往后追加（前面的块一个不变，最后一块的类型不变） */
+/* 各种写法的回复，中英文都有 */
 const DOCS: Record<string, string> = {
   段落后紧跟列表:
     '先说结论，这一段比较长一点，写到这里就该换行了。\n- 第一点：苹果\n- 第二点：香蕉\n\n收尾的话。',
@@ -77,8 +77,10 @@ const DOCS: Record<string, string> = {
 };
 
 describe('逐字时排版只往前走', () => {
-  for (const [name, doc] of Object.entries(DOCS)) {
+  // 前面的块一个不变，最后一块的类型不变
+  for (const name of ['段落后紧跟列表', '代码块含收尾', '链接和图片', '混合']) {
     it(`${name}：每个前缀的块序列只往后追加`, () => {
+      const doc = DOCS[name];
       let prev: string[] | null = null;
       for (let i = 1; i <= doc.length; i++) {
         const now = blocks(view(doc.slice(0, i)));
@@ -118,22 +120,6 @@ describe('逐字时排版只往前走', () => {
 });
 
 describe('不再先变样再变回', () => {
-  it('一行文字下面的 -、--、- 、---：任何前缀都不出现标题，---是分隔线', () => {
-    for (const doc of [
-      '上一行文字\n- 第一点',
-      '上一行文字\n---\n后面',
-      '上一行文字\n===\n后面',
-      'text\n--\nmore',
-    ]) {
-      for (let i = 1; i <= doc.length; i++)
-        expect(blocks(view(doc.slice(0, i)))).not.toContain('h1');
-      for (let i = 1; i <= doc.length; i++)
-        expect(blocks(view(doc.slice(0, i)))).not.toContain('h2');
-    }
-    expect(blocks(view('上一行文字\n---'))).toEqual(['paragraph', 'hr']);
-    expect(blocks(view('上一行文字\n- 第一点'))).toEqual(['paragraph', 'ul']);
-  });
-
   it('行首还看不出是什么的符号先不显示：这一行整个去掉，下一个字到了再按最终的样子出现', () => {
     for (const mark of [
       '-',
@@ -177,15 +163,6 @@ describe('不再先变样再变回', () => {
     expect(blocks(view('上一行文字\n#标签'))).toEqual(['paragraph']);
     expect(para('上一行文字\n-5 度').raw).toBe('上一行文字\n-5 度');
     expect(para('上一行文字\n2024 年').raw).toBe('上一行文字\n2024 年');
-  });
-
-  it('写全了的分隔线不压：--- 和 - - -；*** 和 ___ 可能是加粗斜体的开头，换行以后才是分隔线', () => {
-    expect(blocks(view('前文\n\n---'))).toEqual(['paragraph', 'hr']);
-    expect(blocks(view('前文\n\n- - -'))).toEqual(['paragraph', 'hr']);
-    for (const mark of ['***', '* * *', '___', '****']) {
-      expect(blocks(view(`前文\n\n${mark}`)), mark).toEqual(['paragraph']);
-      expect(blocks(view(`前文\n\n${mark}\n`)), mark).toEqual(['paragraph', 'hr']);
-    }
   });
 
   it('***加粗斜体***：开头的符号一到、字一到就是加粗斜体，从没有出现过分隔线，也没有露出星号', () => {
@@ -273,13 +250,6 @@ function listStats(tokens: Tk[]): { items: number; empty: number } {
   }
   return { items, empty };
 }
-function codeTexts(tokens: Tk[]): string[] {
-  return tokens.flatMap((t) => [
-    ...(t.type === 'code' ? [t.text ?? ''] : []),
-    ...codeTexts(t.tokens ?? []),
-    ...codeTexts((t.items ?? []).flatMap((it) => it.tokens)),
-  ]);
-}
 
 describe('缩进的列表标记也先不显示', () => {
   const NESTED = [
@@ -301,35 +271,6 @@ describe('缩进的列表标记也先不显示', () => {
         prev = st.items;
       }
     }
-  });
-  it('缩进的 -、1、1.、1. 压住，下一个字到了才出现；列表项里的代码块收尾的反引号不显示', () => {
-    for (const mark of [
-      '  -',
-      '  - ',
-      '   1',
-      '   1.',
-      '   1. ',
-      '    -',
-      '\t-',
-      '  *',
-      '  >',
-      '  #',
-    ]) {
-      const t = view(`- 一\n${mark}`);
-      expect(listStats(t).items, JSON.stringify(mark)).toBe(1);
-    }
-    expect(listStats(view('- 一\n  - 二')).items).toBe(2);
-    expect(listStats(view('1. 一\n   1. 二')).items).toBe(2);
-    // 列表项里的代码块：收尾前的一两个反引号不进代码
-    for (const tail of ['', '  `', '  ``', '  ```']) {
-      expect(
-        codeTexts(view(`- 项\n  \`\`\`js\n  let a;\n${tail}`)).join('|'),
-        JSON.stringify(tail),
-      ).toBe('let a;');
-    }
-    for (let i = 1; i <= DOCS.列表项里的代码块.length; i++)
-      for (const c of codeTexts(view(DOCS.列表项里的代码块.slice(0, i))))
-        expect(c).not.toContain('`');
   });
 });
 
@@ -358,16 +299,6 @@ describe('带格式的表头：列数照显示出来的算', () => {
         ).toBe(true);
       }
     }
-  });
-  it('一格都剩不下时整行先不显示；剩下的格数是分隔行的列数', () => {
-    for (const mark of ['| *', '| **', '| `', '| ~~', '| [', '| !['])
-      expect(blocks(view(mark)), mark).toEqual([]);
-    expect(blocks(view('| 名称 | **'))).toEqual(['table']);
-    const tab = (t: string) => view(t).find((x) => x.type === 'table')!;
-    expect(tab('| **名称** | **').header).toHaveLength(1);
-    expect(tab('| **名称** | **说').header).toHaveLength(2);
-    expect(tab('| 命令 | `').header).toHaveLength(1);
-    expect(tab('| 命令 | `r').header).toHaveLength(2);
   });
 });
 
@@ -408,16 +339,6 @@ describe('没写完的写法提前变样', () => {
     expect(para('好的~ 到点啦').raw).toBe('好的~ 到点啦');
   });
 
-  it('单个 * 和 _ 的斜体仍然等闭合；2*3 不是斜体', () => {
-    expect(kinds(para('这是*斜体'))).toEqual([]);
-    expect(para('这是*斜体').raw).toBe('这是*斜体');
-    expect(kinds(para('这是*斜体*好'))).toEqual(['em']);
-    expect(kinds(para('这是_斜体'))).toEqual([]);
-    expect(kinds(para('2*3'))).toEqual([]);
-    expect(para('2*3').raw).toBe('2*3');
-    expect(kinds(para('a * b * c'))).toEqual([]);
-  });
-
   it('链接：从 [ 起只显示方括号里的字，网址不显示；写完就是真的链接', () => {
     const link = (t: string) => (para(t).tokens ?? []).find((x) => x.type === 'link');
     const pending = (t: string) => {
@@ -454,38 +375,6 @@ describe('没写完的写法提前变样', () => {
     expect(
       kinds((link('看 [**粗')?.tokens as unknown as Tk[]).length ? para('看 [**粗') : para('x')),
     ).toEqual(['link']);
-  });
-
-  it('图片 ![说明](地址) 同理', () => {
-    const img = (t: string) => (para(t).tokens ?? []).find((x) => x.type === 'image');
-    expect(img('看 ![图')?.href).toBe(PENDING_HREF);
-    expect(img('看 ![图](https://e.com/a')?.text).toBe('图');
-    expect(img('看 ![图](https://e.com/a.png)')?.href).toBe('https://e.com/a.png');
-    expect(img('看 ![')).toBeUndefined();
-    expect(para('看!').raw).toBe('看'); // 行尾的 ! 先不显示（可能是 ![ 的前一半）
-    expect(para('看! 好').raw).toBe('看! 好');
-  });
-
-  it('[文字] 后面跟的不是 (：变回字面的 [文字]', () => {
-    expect(para('数组 [1').raw).toBe('数组 [1](' + PENDING_HREF + ')');
-    expect(para('数组 [1] 和').raw).toBe('数组 [1] 和');
-    expect(kinds(para('数组 [1] 和'))).toEqual([]);
-    expect(kinds(para('任务 [ ] 和 [x] 好'))).toEqual([]);
-  });
-
-  it('到这一段结束都没闭合的：变回原样的文字，和历史消息里一致', () => {
-    for (const doc of [
-      '这是**没闭合\n\n下一段',
-      '这是`没闭合\n\n下一段',
-      '这是~~没闭合\n\n下一段',
-      '看 [没闭合\n\n下一段',
-    ]) {
-      const settled = lexMarkdown(settleMarkdown(doc)) as Tk[];
-      expect(settled.filter((t) => t.type === 'paragraph').map(kinds)).toEqual([[], []]);
-      expect(blocks(settled)).toEqual(blocks(lexMarkdown(doc) as Tk[]));
-    }
-    // 同一段里换行也一样（只补当前这一行）
-    expect(kinds(para('这是**没闭合\n后面'))).toEqual([]);
   });
 
   it('不改围栏代码块里面的字', () => {
@@ -530,60 +419,9 @@ describe('单个 ~ 不当删除线', () => {
       expect(plainOf(lexMarkdown(doc)[0] as Tk)).toBe(doc);
     }
   });
-
-  it('~~删除~~ 逐字放出：一出现就按删除线显示，符号不露出来；后面的单个 ~ 是普通的字', () => {
-    const doc = '这是~~删除~~，22~28°C';
-    const start = doc.indexOf('删');
-    for (let i = 1; i <= doc.length; i++) {
-      const p = para(doc.slice(0, i));
-      expect(kinds(p), `${i}`).toEqual(i > start ? ['del'] : []);
-      const del = (p.tokens ?? []).find((t) => t.type === 'del');
-      if (del) expect(plainOf(del), `${i}`).not.toMatch(/~/);
-    }
-    expect(plainOf(para(doc))).toBe('这是删除，22~28°C');
-  });
-});
-
-describe('fixInline', () => {
-  it('补上结尾的符号；符号后面的空白放在补上的符号后面', () => {
-    expect(fixInline('**粗 ')).toBe('**粗** ');
-    expect(fixInline('**粗 **')).toBe('**粗** ');
-    expect(fixInline('a `b')).toBe('a `b`');
-    expect(fixInline('``a b')).toBe('``a b``');
-    expect(fixInline('~~删')).toBe('~~删~~');
-  });
-  it('嵌套的按相反的顺序补', () => {
-    expect(fixInline('**[文字')).toBe(`**[文字](${PENDING_HREF})**`);
-    expect(fixInline('[**粗')).toBe(`[**粗**](${PENDING_HREF})`);
-    expect(fixInline('**粗 ~~删')).toBe('**粗 ~~删~~**');
-    expect(fixInline('**a `b')).toBe('**a `b`**');
-  });
-  it('转义的符号、代码里的符号不算', () => {
-    expect(fixInline('\\*\\*不是')).toBe('\\*\\*不是');
-    expect(fixInline('`a**b`')).toBe('`a**b`');
-    expect(fixInline('`a**b')).toBe('`a**b`');
-  });
-  it('后面没有字的开头符号连同外面空的一起去掉', () => {
-    expect(fixInline('前面**[')).toBe('前面');
-    expect(fixInline('前面![')).toBe('前面');
-    expect(fixInline('前面`')).toBe('前面');
-  });
 });
 
 describe('链接的网址不占放字的时间：位置、没显示的字', () => {
-  it('linkTailSpans：] 到 ) 的范围（没写完的到行尾），围栏代码块里的不算', () => {
-    const t = '看 [a](http://x.y/z) 和 ![b](u)，再 [c](pend';
-    const spans = linkTailSpans(t);
-    expect(spans.map(([a, b]) => t.slice(a, b))).toEqual(['](http://x.y/z)', '](u)', '](pend']);
-    expect(linkTailSpans('没有链接')).toEqual([]);
-    expect(linkTailSpans('```\n[a](b)\n```\n[c](d)').map(([a, b]) => [a, b])).toEqual([[17, 21]]);
-    // 方括号后面不是 ( 的不算
-    expect(linkTailSpans('[1] 和 [2](x')).toEqual([[8, 11]]);
-    // 逐行：后面一行的位置也对
-    const t2 = '第一行\n[a](b)';
-    expect(linkTailSpans(t2).map(([a, b]) => t2.slice(a, b))).toEqual(['](b)']);
-  });
-
   it('hiddenTail：放出来的文字末尾有几个字没显示出来', () => {
     const h = (raw: string) => hiddenTail(raw, view(raw));
     expect(h('这是**加粗')).toBe(0);

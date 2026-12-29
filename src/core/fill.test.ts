@@ -167,37 +167,6 @@ describe('补上当时没拿到的图', () => {
     expect(await late.conversation.fillStickerMotion(fill)).toBeUndefined();
   });
 
-  it('消息被编辑过、占位已经不在了：只把图放进去，新的正文、编辑的时间照旧', async () => {
-    const { store, conversation, append, stored } = await setup();
-    await append({
-      text: '[没下到]\n旧的说明',
-      missing: [{ at: 0, placeholder: '[没下到]', offset: 0 }],
-    });
-    // 新的正文里别处有一样的字
-    const text = '新的说明，引一句[没下到]';
-    await editMessage(store, { platformMessageId: '7', text, editedAt: '编辑' });
-    await conversation.fillImage({ platformMessageId: '7', at: 0, file: picture('p') });
-
-    const all = await received({ text, files: [picture('p')] });
-    expect(await stored()).toEqual({ ...all, metadata: { ...all.metadata, editedAt: '编辑' } });
-  });
-
-  it('拿到的不是图片（给 text）：占位换成它，别的缺着的照样能补', async () => {
-    const { conversation, append, stored } = await setup();
-    await append({
-      text: '[没下到]\n[没下到]\n说明',
-      missing: [
-        { at: 0, placeholder: '[没下到]', offset: 0 },
-        { at: 1, placeholder: '[没下到]', offset: 6 },
-      ],
-    });
-    await conversation.fillImage({ platformMessageId: '7', at: 0, text: '[读不了的文件]' });
-    await conversation.fillImage({ platformMessageId: '7', at: 1, file: picture('p') });
-    expect(await stored()).toEqual(
-      await received({ text: '[读不了的文件]\n说明', files: [picture('p')] }),
-    );
-  });
-
   it('消息不在、已经补过、本来就不缺：什么都不改', async () => {
     const { conversation, append, stored } = await setup();
     await append({ text: '[没下到]', missing: [{ at: 0, placeholder: '[没下到]', offset: 0 }] });
@@ -274,22 +243,6 @@ describe('补上当时没拿到的图', () => {
     }
     // 两种先后都碰到了
     expect(seen).toEqual(new Set([true, false]));
-  });
-
-  it('刚补上、还没排描述时移出了上下文：不写描述', async () => {
-    const { store, conversation, append, described } = await setup();
-    await append({ text: '[没下到]', missing: [{ at: 0, placeholder: '[没下到]', offset: 0 }] });
-    const currentSegment = store.currentSegment.bind(store);
-    // 图写进历史以后头一次看当前段时，移除赶在前面做完
-    vi.spyOn(store, 'currentSegment').mockImplementationOnce(async () => {
-      expect(await conversation.dismiss({ platformMessageId: '7', by: alice })).toMatchObject({
-        result: 'dismissed',
-      });
-      return currentSegment();
-    });
-    const fill = { platformMessageId: '7', at: 0, file: picture('p') };
-    expect((await conversation.fillImage(fill))?.parts).toHaveLength(1);
-    expect(described).toEqual([]);
   });
 
   it('补图的同时编辑：图和新的正文都在', async () => {

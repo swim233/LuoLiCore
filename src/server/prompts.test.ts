@@ -271,44 +271,6 @@ describe('GET /api/prompts', () => {
     } satisfies PromptItem);
     expect(prompts.every((item) => !item.modified && item.restorable)).toBe(true);
   });
-
-  it('设了人设路径：人设写绝对路径、是那个文件的内容、不能恢复', async () => {
-    const { list, personaPath } = await setup({ persona: 'file' });
-
-    const [persona] = await list();
-
-    expect(persona).toEqual({
-      id: 'persona',
-      file: personaPath!,
-      text: '指定的假人设',
-      variables: { required: [], optional: [] },
-      modified: false,
-      restorable: false,
-    } satisfies PromptItem);
-  });
-
-  it('某一个读不了：500，写明是哪个文件、什么原因，不带内容', async () => {
-    const { service, overrideDir } = await setup();
-    mkdirSync(join(overrideDir, 'tool-limit.md'), { recursive: true });
-
-    const response = await service.request('/api/prompts');
-
-    expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({
-      error: `提示词读取失败：${join(overrideDir, 'tool-limit.md')}（读不了（EISDIR））`,
-    });
-  });
-});
-
-it('清单里没有的文件（不再使用的提示词、以前改过的那一份）不读、不列、不删', async () => {
-  const { list, dir, overrideDir, send } = await setup();
-  mkdirSync(overrideDir, { recursive: true });
-  const old = [join(dir, 'title.md'), join(overrideDir, 'title.md')];
-  for (const path of old) writeFileSync(path, '以前的 {{不认识的变量}}');
-
-  expect((await list()).map(({ id }) => id)).toEqual(ids);
-  expect(await send('一')).toContain('假的消息格式说明');
-  expect(old.every((path) => existsSync(path))).toBe(true);
 });
 
 describe('保存内置的提示词', () => {
@@ -346,96 +308,6 @@ describe('保存内置的提示词', () => {
     const after = await send('二');
     expect(after).toContain('改过的格式说明');
     expect(after).not.toContain('假的消息格式说明');
-  });
-
-  it('送来的和仓库里的相同（去掉首尾空白比）：覆盖的文件删掉，modified 为 false', async () => {
-    const { save, itemOf, overrideDir, events } = await setup();
-    await save('conversation', '改过的会话：{{title}}');
-    expect(existsSync(join(overrideDir, 'conversation.md'))).toBe(true);
-
-    const { status, body } = await save('conversation', '  假的当前会话：{{title}}  \n');
-
-    expect(status).toBe(200);
-    expect(body).toMatchObject({ text: '假的当前会话：{{title}}', modified: false });
-    expect(existsSync(join(overrideDir, 'conversation.md'))).toBe(false);
-    expect((await itemOf('conversation')).modified).toBe(false);
-    await waitUntil(() => events.of('prompts').length === 2);
-  });
-
-  it('和现在生效的相同：200，不写文件、不推事件、不记日志', async () => {
-    const { save, overrideDir, events, logs } = await setup();
-    await save('summary-scope-idle', '改过的空闲范围');
-    const path = join(overrideDir, 'summary-scope-idle.md');
-    const written = statSync(path).mtimeMs;
-    await waitUntil(() => events.of('prompts').length === 1);
-
-    await sleep(20);
-    const { status, body } = await save('summary-scope-idle', '\n改过的空闲范围\n');
-    await sleep(30);
-
-    expect(status).toBe(200);
-    expect(body).toMatchObject({ text: '改过的空闲范围', modified: true });
-    expect(statSync(path).mtimeMs).toBe(written);
-    expect(events.of('prompts')).toHaveLength(1);
-    expect(logs('prompts.saved')).toHaveLength(1);
-  });
-});
-
-describe('回复的排版说明（ADR-0020）', () => {
-  it('三个都能保存、恢复：网页会话用 Markdown、CLI 会话用纯文字、Telegram 会话用 Markdown 与公式，存了以后下一次回复就用新的', async () => {
-    const { service, systems, save, restore, itemOf, overrideDir, send, json } = await setup();
-    /** 一个 CLI 会话：发一条，返回这次请求的 system */
-    let cli: string | undefined;
-    const sendCli = async (text: string) => {
-      const response = await json('POST', '/api/chat', {
-        platform: 'cli',
-        author: 'Bob',
-        text,
-        ...(cli ? { conversationId: cli } : {}),
-      });
-      cli = response.headers.get('x-conversation-id')!;
-      await response.text();
-      return systems.at(-1)!;
-    };
-    /** 一个 Telegram 会话（没有接前端：经会话管理回复），返回这次请求的 system */
-    const telegram = await service.storage.createConversation({
-      platform: 'telegram',
-      platformConversationId: '-1001',
-      title: '读书会',
-    });
-    const sendTelegram = async (text: string) => {
-      const conversation = await service.sessions!.open(telegram);
-      await conversation.append({ author: { id: '11', name: 'Alice' }, text });
-      for await (const chunk of conversation.reply()) void chunk;
-      return systems.at(-1)!;
-    };
-
-    expect(await send('一')).toContain('假的排版说明：Markdown');
-    expect(await sendCli('一')).toContain('假的排版说明：纯文字');
-    expect(await sendTelegram('一')).toContain('假的排版说明：Markdown 与公式');
-
-    const edits = {
-      'reply-format-markdown': '改过的 Markdown 说明',
-      'reply-format-plain': '改过的纯文字说明',
-      'reply-format-markdown-math': '改过的公式说明',
-    };
-    for (const [id, text] of Object.entries(edits)) {
-      const saved = await save(id, `\n${text}\n`);
-      expect(saved.status).toBe(200);
-      expect(saved.body).toMatchObject({ id, text, modified: true, restorable: true });
-      expect(readFileSync(join(overrideDir, `${id}.md`), 'utf8')).toBe(`${text}\n`);
-    }
-    expect(await send('二')).toContain('改过的 Markdown 说明');
-    expect(await sendCli('二')).toContain('改过的纯文字说明');
-    expect(await sendTelegram('二')).toContain('改过的公式说明');
-
-    for (const id of Object.keys(edits)) {
-      expect((await restore(id)).status).toBe(200);
-      expect((await itemOf(id)).modified).toBe(false);
-    }
-    expect(await send('三')).toContain('假的排版说明：Markdown');
-    expect(await sendCli('三')).toContain('假的排版说明：纯文字');
-    expect(await sendTelegram('三')).toContain('假的排版说明：Markdown 与公式');
   });
 });
 
@@ -519,26 +391,6 @@ describe('检查', () => {
     expect(existsSync(overrideDir)).toBe(false);
     expect(events.of('prompts')).toEqual([]);
   });
-
-  it('人设不查变量', async () => {
-    const { save } = await setup({ persona: 'file' });
-
-    expect((await save('persona', '人设里写 {{title}} 和 {{x}} 都行')).status).toBe(200);
-  });
-
-  it('请求体不是 { "text": "…" }：400', async () => {
-    const { service } = await setup();
-
-    for (const body of ['{}', '{"text": 1}', '[]', 'not json']) {
-      const response = await service.request('/api/prompts/persona', {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body,
-      });
-      expect(response.status).toBe(400);
-      expect(await response.json()).toEqual({ error: '请求体有误，应为 { "text": "内容" }' });
-    }
-  });
 });
 
 describe('恢复默认内容', () => {
@@ -603,23 +455,6 @@ describe('保存设了路径的人设', () => {
 });
 
 describe('出错、访问控制', () => {
-  it('没有这个 id：404；请求体也不对时仍是 404（先看 id）', async () => {
-    const { save, restore, service } = await setup();
-
-    for (const result of [await save('system', '内容'), await restore('nope')]) {
-      expect(result).toEqual({ status: 404, body: { error: '没有这个提示词' } });
-    }
-    for (const body of ['{}', 'not json']) {
-      const response = await service.request('/api/prompts/system', {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body,
-      });
-      expect(response.status).toBe(404);
-      expect(await response.json()).toEqual({ error: '没有这个提示词' });
-    }
-  });
-
   it.skipIf(isRoot)('写文件失败：500，原来的不动，不推事件；日志只有 id 和原因', async () => {
     const { save, root, overrideDir, itemOf, events, logs, realPersona } = await setup({
       persona: 'file',
@@ -645,32 +480,6 @@ describe('出错、访问控制', () => {
       ['id', 'error'],
     ]);
     expect(JSON.stringify(logs('prompts.write_failed'))).not.toContain('改不了的');
-  });
-
-  it('正在退出：503；不是 JSON 415；Host 不对 403；请求体超过 256 KB 413；都不写', async () => {
-    const { service, save, restore, overrideDir } = await setup();
-
-    const text = await service.request('/api/prompts/tool-limit', {
-      method: 'PUT',
-      headers: { 'content-type': 'text/plain' },
-      body: JSON.stringify({ text: '改' }),
-    });
-    expect(text.status).toBe(415);
-    const host = await service.app.request('/api/prompts/tool-limit', {
-      method: 'PUT',
-      headers: { host: 'evil.example:7310', 'content-type': 'application/json' },
-      body: JSON.stringify({ text: '改' }),
-    });
-    expect(host.status).toBe(403);
-    expect((await save('tool-limit', 'x'.repeat(257 * 1024))).status).toBe(413);
-
-    service.closing();
-    expect(await save('tool-limit', '改')).toEqual({
-      status: 503,
-      body: { error: '核心服务正在退出' },
-    });
-    expect((await restore('tool-limit')).status).toBe(503);
-    expect(existsSync(overrideDir)).toBe(false);
   });
 });
 

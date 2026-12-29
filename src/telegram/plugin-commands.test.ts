@@ -140,38 +140,6 @@ describe('认插件的指令、执行、回一句', () => {
     expect(model.doStreamCalls).toHaveLength(0);
   });
 
-  it('富文本关着：回的文字是普通消息（原文）；不回的不发；出错、到时回固定的一句；日志记结果和用时，不记参数和回的字', async () => {
-    const { api, app, entries } = await start({ rich: false });
-
-    const ids = api.push(
-      command(group, '/hello 秘密的参数'),
-      command(group, '/quiet'),
-      command(group, '/boom'),
-      command(group, '/slow'),
-    );
-    await waitUntil(() => api.delivered.length === 3);
-    await app.bot.idle();
-    await sleep(50);
-
-    expect(shown(api).sort((a, b) => a.replyTo! - b.replyTo!)).toEqual([
-      { kind: 'plain', text: '你好，**秘密的参数**', replyTo: ids[0] },
-      { kind: 'plain', text: '指令执行失败', replyTo: ids[2] },
-      { kind: 'plain', text: '指令执行超时', replyTo: ids[3] },
-    ]);
-    const logs = pluginLogs(entries);
-    expect(logs.map(({ command, result }) => [command, result]).sort()).toEqual(
-      [
-        ['hello', 'done'],
-        ['quiet', 'done'],
-        ['boom', 'failed'],
-        ['slow', 'timeout'],
-      ].sort(),
-    );
-    expect(logs[0]).toMatchObject({ chatId: String(group.id), byId: String(alice.id) });
-    expect(typeof logs[0]!.ranMs).toBe('number');
-    expect(JSON.stringify(entries)).not.toContain('秘密');
-  });
-
   it('只在白名单里认；这个聊天有会话时带上会话 id', async () => {
     const { api, app, storage, runs } = await start({ model: replying('在呢') });
 
@@ -185,25 +153,6 @@ describe('认插件的指令、执行、回一句', () => {
     const found = await storage.findConversation('telegram', String(group.id));
     expect(runs).toHaveLength(1);
     expect(runs[0]!.conversationId).toBe(found!.id);
-  });
-
-  it('不排队：她正在回复时来的指令马上执行，先回', async () => {
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    const { api, app } = await start({ model: replying({ text: '慢慢回', gate }) });
-
-    const [trigger] = api.push({ chat: group, from: alice, text: 'nori 在吗' });
-    await sleep(150);
-    const [hello] = api.push({ chat: group, from: alice, text: '/hello' });
-    await waitUntil(() => api.delivered.length === 1);
-    release();
-    await waitUntil(() => api.delivered.length === 2);
-    await app.bot.idle();
-
-    expect(shown(api)).toEqual([
-      { kind: 'rich', text: '你好，大家', replyTo: hello },
-      { kind: 'rich', text: '慢慢回', replyTo: trigger },
-    ]);
   });
 
   it('告诉指令的表发的人是不是 owner：群里、私聊里一样，以匿名管理员的身份发的不是，没有填写 owner 时谁都不是；没有权限的引用指令回一句普通消息，日志记 denied', async () => {

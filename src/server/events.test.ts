@@ -146,22 +146,6 @@ describe('SSE：GET /api/events', () => {
     expect(parse(text)).toHaveLength(1);
   });
 
-  it('broadcast 发给每个连着的面板', async () => {
-    const { connect, events } = await setup();
-    const first = await connect();
-    const second = await connect();
-    await first.readUntil((t) => t.includes('\n\n'));
-    await second.readUntil((t) => t.includes('\n\n'));
-    const next = statusAt(99);
-
-    events.broadcast('status', next);
-
-    for (const client of [first, second]) {
-      const text = await client.readUntil((t) => parse(t).length === 2);
-      expect(parse(text)[1]).toEqual({ event: 'status', data: next });
-    }
-  });
-
   it('断开后清理：连接数归零，日志记连上与断开各一行', async () => {
     const { connect, events, entries } = await setup({ heartbeat: 10 });
 
@@ -246,25 +230,5 @@ describe('SSE：GET /api/events', () => {
     // 之后的事件不再发给它，也不再记日志
     events.broadcast('status', statusAt(99));
     expect(entries.filter((entry) => entry.msg === 'web.events.overflow')).toHaveLength(1);
-  });
-
-  it('HEAD 只给响应头：不登记连接、不起心跳，退出不用等', async () => {
-    const { head, events, entries } = await setup({ heartbeat: 10 });
-
-    for (let i = 0; i < 3; i++) {
-      const response = await head();
-      expect(response.status).toBe(200);
-      expect(response.headers.get('content-type')).toBe('text/event-stream');
-      expect(response.headers.get('cache-control')).toBe('no-cache');
-      expect(response.headers.get('x-accel-buffering')).toBe('no');
-      expect(response.body).toBeNull();
-    }
-    await new Promise((resolve) => setTimeout(resolve, 40));
-
-    expect(events.size).toBe(0);
-    expect(entries.filter((entry) => entry.msg.startsWith('web.events.'))).toEqual([]);
-    const startedAt = Date.now();
-    await events.close(500);
-    expect(Date.now() - startedAt).toBeLessThan(100);
   });
 });

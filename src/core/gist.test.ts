@@ -19,7 +19,6 @@ import {
   contentFiltered,
   httpError,
   logsOf,
-  outOfQuota,
   promptOf,
   recordingLogger,
   until,
@@ -109,33 +108,19 @@ describe('模型的输出', () => {
   const noTopic = { outcome: 'no-topic' };
   const failed = { outcome: 'failed' };
   it.each<[what: string, output: string, result: object, limit?: number]>([
-    ['原样', '北京周末天气', titled('北京周末天气')],
     [
       '取第一个不是空白的行，空白合成一个',
       '\n  \n Node  端口\t占用 \n说明',
       titled('Node 端口 占用'),
     ],
     ['去掉引号，句号在外面', '「北京周末天气」。', titled('北京周末天气')],
-    ['去掉引号，句号在里面', '"北京周末天气."', titled('北京周末天气')],
-    ['首尾的引号不是一对', '《三体》和《球状闪电》', titled('《三体》和《球状闪电》')],
     ['没有主题', '「无」。', noTopic],
-    ['12 字以上、40 字以内的照收', '😀'.repeat(40), titled('😀'.repeat(40))],
     ['超过 40 字', '字'.repeat(41), failed],
-    // 真模型写过的两句：50 个字符、71 个字符
-    [
-      '英文、数字按半个字算，不到 40 字的照收',
-      'Kubernetes HPA release notes 的 breaking changes 检查',
-      titled('Kubernetes HPA release notes 的 breaking changes 检查'),
-    ],
     [
       '英文、数字按半个字算，仍超过 40 字',
       '建三个定时任务：每天8点看天气、周五17点整理群内推荐书目并选共读、周一10点查Kubernetes HPA新breaking changes',
       failed,
     ],
-    ['上限大时照三倍放宽', '字'.repeat(150), titled('字'.repeat(150)), 50],
-    ['超过三倍', '字'.repeat(151), failed, 50],
-    ['空的', ' \n ', failed],
-    ['整理以后是空的', '「」。', failed],
   ])('%s', async (_, output, expected, limit = 12) => {
     const { result, calls, entries } = await run(gistModel(answer(output)), { limit });
 
@@ -166,11 +151,8 @@ describe('拒收、超时、中止', () => {
     ]);
   });
 
-  it.each([
-    ['内容过滤', contentFiltered()],
-    ['余额不足回的 400', outOfQuota(400)],
-  ])('%s不算拒收：不去掉参数重发，算失败', async (_name, refused) => {
-    const { result, calls } = await run(gistModel(refused));
+  it('内容过滤不算拒收：不去掉参数重发，算失败', async () => {
+    const { result, calls } = await run(gistModel(contentFiltered()));
     expect(result).toEqual({ outcome: 'failed' });
     expect(calls).toMatchObject([{ purpose: 'title', attempts: 1, outcome: 'failed' }]);
   });

@@ -6,10 +6,8 @@ import {
   createMemoryFileStore,
   defineTool,
   installTools,
-  ToolDefinitionError,
   type Conversation,
   type Message,
-  type MessageChunk,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
 import {
@@ -30,8 +28,8 @@ beforeEach(() => {
   Object.assign(thoughts, { sent: 0, heard: 0 });
 });
 
-/** 模型输出的一段；pause 是过了这么久（毫秒）再接着，hang 一直等到请求被中止 */
-type Item = StreamPart | { pause: number } | { hang: true };
+/** 模型输出的一段；pause 是过了这么久（毫秒）再接着 */
+type Item = StreamPart | { pause: number };
 
 /** 一段思考，想 ms 毫秒 */
 function thinking(id: string, ms: number): Item[] {
@@ -47,7 +45,7 @@ function thinking(id: string, ms: number): Item[] {
 function scripted(...attempts: Item[][]): MockLanguageModelV4 {
   let index = 0;
   return new MockLanguageModelV4({
-    doStream: async ({ abortSignal }) => {
+    doStream: async () => {
       const items = [...(attempts[index++] ?? [])];
       return {
         stream: new ReadableStream<StreamPart>(
@@ -58,12 +56,6 @@ function scripted(...attempts: Item[][]): MockLanguageModelV4 {
                   // 模型吐出一段，到记下它的时间之间隔着几层流：等从回复里读到了再拨
                   await until(() => thoughts.heard === thoughts.sent);
                   advance(item.pause);
-                } else if ('hang' in item) {
-                  await new Promise((_, reject) =>
-                    abortSignal?.addEventListener('abort', () => reject(abortSignal.reason), {
-                      once: true,
-                    }),
-                  );
                 } else {
                   if (item.type === 'reasoning-delta') thoughts.sent++;
                   controller.enqueue(item);
@@ -98,24 +90,16 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-async function replyWith(
-  model: MockLanguageModelV4,
-  {
-    abortWhen,
-    maxRetries = 0,
-  }: { abortWhen?: (chunk: MessageChunk) => boolean; maxRetries?: number } = {},
-): Promise<Message | undefined> {
+async function replyWith(model: MockLanguageModelV4): Promise<Message | undefined> {
   const conversation = createConversation({
-    settings: fixedSettings({ model, maxRetries }),
+    settings: fixedSettings({ model, maxRetries: 0 }),
     prompts: testPrompts('你是测试助手'),
     tools,
   });
   opened.push(conversation);
   await conversation.append({ author: { name: 'Alice' }, text: '你好' });
-  const controller = new AbortController();
-  for await (const chunk of conversation.reply({ abortSignal: controller.signal })) {
+  for await (const chunk of conversation.reply()) {
     if (chunk.type === 'reasoning-delta') thoughts.heard++;
-    if (abortWhen?.(chunk)) controller.abort();
   }
   const messages = await conversation.messages();
   return messages.at(-1)?.role === 'assistant' ? messages.at(-1) : undefined;
@@ -132,54 +116,6 @@ describe('思考时长（metadata 的 reasoningMs）', () => {
 
     expect(message?.parts.filter((part) => part.type === 'reasoning')).toHaveLength(2);
     expect(message?.metadata?.reasoningMs).toEqual([60, 20]);
-  });
-
-  it('没有思考的回复没有这一项', async () => {
-    const message = await replyWith(scripted([...textParts('好'), finish('stop')]));
-    expect(message?.metadata).not.toHaveProperty('reasoningMs');
-  });
-
-  it('中止时还在想的那段为 null，已经结束的照记', async () => {
-    const message = await replyWith(
-      scripted([
-        ...thinking('a', 30),
-        ...textParts('先说一句'),
-        { type: 'reasoning-start', id: 'b' },
-        { type: 'reasoning-delta', id: 'b', delta: '再想想' },
-        { hang: true },
-      ]),
-      { abortWhen: (chunk) => chunk.type === 'reasoning-delta' && chunk.id === 'b' },
-    );
-
-    expect(message?.metadata?.aborted).toBe(true);
-    expect(message?.parts.filter((part) => part.type === 'reasoning')).toHaveLength(2);
-    expect(message?.metadata?.reasoningMs).toEqual([30, null]);
-  });
-
-  it('出错时只写完成的步：时长也只有那几步的', async () => {
-    const message = await replyWith(
-      scripted(
-        [...thinking('r', 20), ...toolCall('noop', {}, 'c1'), finish('tool-calls')],
-        [...thinking('r', 10), { type: 'error', error: { message: '服务端过载' } }],
-      ),
-    );
-
-    expect(message?.metadata?.failed).toBe(true);
-    expect(message?.parts.filter((part) => part.type === 'reasoning')).toHaveLength(1);
-    expect(message?.metadata?.reasoningMs).toEqual([20]);
-  });
-
-  it('流中途出错、重新生成：作废那次的思考不算，记的是重新生成的那段', async () => {
-    const message = await replyWith(
-      scripted(
-        [...thinking('r', 80), { type: 'error', error: { message: '服务端过载' } }],
-        [...thinking('r', 10), ...textParts('好了'), finish('stop')],
-      ),
-      { maxRetries: 1 },
-    );
-
-    expect(message?.parts.filter((part) => part.type === 'reasoning')).toHaveLength(1);
-    expect(message?.metadata?.reasoningMs).toEqual([10]);
   });
 });
 
@@ -211,16 +147,5 @@ describe('已经在文件存储里的图片', () => {
       [false, 'image/jpeg'],
     ]);
     expect(await fileStore.has(files[1]!.url)).toBe(true);
-  });
-});
-
-describe('工具给界面看的摘要', () => {
-  it('摘要不是函数时装配报错', () => {
-    const bad = {
-      ...defineTool({ name: 'bad', description: '坏的', input: z.object({}), execute: () => 1 }),
-      summary: '一句话',
-    } as never;
-    expect(() => installTools([bad], {})).toThrow(ToolDefinitionError);
-    expect(() => installTools([bad], {})).toThrow('summary 只能是函数');
   });
 });

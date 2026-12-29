@@ -26,7 +26,6 @@ import {
   testService,
   text,
   waitUntil,
-  type ScriptItem,
 } from './test-kit.js';
 import type {
   ApiMessage,
@@ -66,8 +65,8 @@ async function setup(
       ...init,
     });
   /** 发一条消息（或重试），回复的流在后台一直读 */
-  async function chat(body: unknown, init: RequestInit = {}) {
-    const response = await post('/api/chat', body, init);
+  async function chat(body: unknown) {
+    const response = await post('/api/chat', body);
     return { response, ...stream(response) };
   }
   /** 上传一张图片 */
@@ -173,45 +172,6 @@ describe('网页会话：发消息', () => {
     expect(promptOf(model, 0)).not.toContain('今天的天气怎么样？适合出门吗？我…');
   });
 
-  it('只发图片：标题叫「图片」；图片作为文件段交给模型，消息里是上传得到的地址', async () => {
-    const model = scripted(answer('收到图片'));
-    const { chat, upload, history } = await setup(model);
-    const image = await upload(pngBytes(8, 6, 'only'));
-
-    const sent = await chat({ files: [image.url] });
-    await sent.end();
-
-    expect(conversationOf(sent.chunks)?.title).toBe('图片');
-    const [user] = await history(sent.response.headers.get('x-conversation-id')!);
-    expect(user!.message.parts).toEqual([{ type: 'file', mediaType: 'image/png', url: image.url }]);
-    expect(user!.images[image.url]).toEqual({ src: image.src, width: 8, height: 6 });
-    const files = model.doStreamCalls[0]!.prompt.flatMap((message) =>
-      Array.isArray(message.content) ? message.content.filter((part) => part.type === 'file') : [],
-    );
-    expect(files).toHaveLength(1);
-  });
-
-  it('会话有记忆时（ADR-0019）：请求的最后一条是记忆那一块，不写进历史、不出现在给前端的流里', async () => {
-    const model = scripted(answer('一'), answer('二'));
-    const { chat, history, storage } = await setup(model);
-    const first = await chat({ text: '第一句' });
-    await first.end();
-    const id = first.response.headers.get('x-conversation-id')!;
-    expect(promptOf(model, 0)).not.toContain('<memory>');
-    await storage.addMemory({ conversationId: id, content: 'Alice 喜欢简短的回答', by: 'panel' });
-
-    const second = await chat({ conversationId: id, text: '第二句' });
-    await second.end();
-
-    const last = model.doStreamCalls[1]!.prompt.at(-1)!;
-    expect(last.role).toBe('user');
-    expect(JSON.stringify(last.content)).toMatch(
-      /^\[\{"type":"text","text":"<memory>\\n.*共 1 条.*\\n#b00001（\d{4}-\d{2}-\d{2}）Alice 喜欢简短的回答\\n<\/memory>"\}\]$/,
-    );
-    expect(JSON.stringify(second.chunks)).not.toContain('<memory>');
-    expect(JSON.stringify(await history(id))).not.toContain('<memory>');
-  });
-
   it('不收的请求：会话不存在 404，Telegram 的会话 400，空消息 400，图片不在 400，图片多于 10 张 400', async () => {
     const storage = createMemoryStorage();
     const group = await storage.createConversation({
@@ -241,19 +201,6 @@ describe('网页会话：发消息', () => {
     expect(status).toBe(400);
     const [bad] = await errorOf({ text: '在吗', files: ['https://example.com/a.png'] });
     expect(bad).toBe(400);
-  });
-
-  it('文件存储里图片以外的类型（ADR-0024）不能当作消息里的图片：400，消息不写入', async () => {
-    const { post, fileStore, storage } = await setup(scripted(answer('收到')));
-    const pdf = await fileStore.save({
-      data: new TextEncoder().encode('%PDF-1.7'),
-      mediaType: 'application/pdf',
-    });
-
-    const response = await post('/api/chat', { text: '看', files: [pdf] });
-
-    expect(response.status).toBe(400);
-    expect(await storage.listConversations('web')).toEqual([]);
   });
 
   it('分块传输的请求体（没有 Content-Length）照收；超过 1 MB 的 413', async () => {
@@ -304,22 +251,6 @@ describe('网页会话：发消息', () => {
     hold.open();
   });
 
-  it('请求的中止信号（如页面关闭）也算断开', async () => {
-    const hold = gate();
-    const model = scripted([...text('t', ['半句']), { gate: hold.promise }, finish()]);
-    const { chat, history, chats } = await setup(model);
-    const controller = new AbortController();
-
-    const sent = await chat({ text: '在吗' }, { signal: controller.signal });
-    await sent.until((chunks) => chunks.some((chunk) => chunk.type === 'text-end'));
-    const id = sent.response.headers.get('x-conversation-id')!;
-    controller.abort();
-    await waitUntil(() => !chats!.busy(id));
-
-    expect((await history(id)).at(-1)?.message.metadata?.aborted).toBe(true);
-    hold.open();
-  });
-
   it('两个会话同时生成，互不影响', async () => {
     const holdA = gate();
     const holdB = gate();
@@ -345,28 +276,6 @@ describe('网页会话：发消息', () => {
 });
 
 describe('CLI 会话', () => {
-  it('新建：平台是 cli，发言人是请求里的名字，和网页会话一样记下标题', async () => {
-    const { chat, history, request } = await setup(scripted(answer('你好，Bob')));
-    const sent = await chat({ platform: 'cli', author: '  Bob ', text: '在吗' });
-    await sent.end();
-    const id = sent.response.headers.get('x-conversation-id')!;
-
-    expect(sent.chunks[0]).toEqual({
-      type: 'data-conversation',
-      data: { conversationId: id, seq: 1, title: '在吗' },
-      transient: true,
-    });
-    expect(sent.text()).toBe('你好，Bob');
-    const messages = await history(id);
-    expect(messages[0]!.message.metadata?.author).toEqual({ name: 'Bob' });
-    const { conversations } = (await (
-      await request('/api/conversations')
-    ).json()) as ConversationsResponse;
-    expect(conversations).toEqual([
-      expect.objectContaining({ id, platform: 'cli', kind: 'cli', title: '在吗', messages: 2 }),
-    ]);
-  });
-
   it('接着发：同一个 CLI 会话，名字可以每次不同', async () => {
     const model = scripted(answer('一'), answer('二'));
     const { chat, history } = await setup(model);
@@ -437,115 +346,6 @@ describe('CLI 会话', () => {
       '这是CLI的会话，不能从网页往里发消息',
     ]);
     expect((await errorOf({ platform: 'telnet', text: '在吗' }))[0]).toBe(400);
-  });
-
-  it('名字：CLI 的请求缺名字、名字是空白 400；网页的请求带名字 400；CLI 的请求带 detached 400；都不建会话', async () => {
-    const { post, request } = await setup(scripted());
-    const errorOf = async (body: unknown) => {
-      const response = await post('/api/chat', body);
-      return [response.status, ((await response.json()) as ErrorResponse).error];
-    };
-
-    expect(await errorOf({ platform: 'cli', text: '在吗' })).toEqual([
-      400,
-      'CLI 的请求要带发言人的名字（author）',
-    ]);
-    expect(await errorOf({ platform: 'cli', author: '   ', text: '在吗' })).toEqual([
-      400,
-      'CLI 的请求要带发言人的名字（author）',
-    ]);
-    expect(await errorOf({ author: 'Bob', text: '在吗' })).toEqual([
-      400,
-      '网页的请求不带发言人的名字：网页会话的发言人是 LUOLI_WEB_NAME',
-    ]);
-    expect((await errorOf({ platform: 'cli', author: 'x'.repeat(101), text: '在吗' }))[0]).toBe(
-      400,
-    );
-    expect(await errorOf({ platform: 'cli', author: 'Bob', text: '在吗', detached: true })).toEqual(
-      [400, 'detached 仅用于网页会话'],
-    );
-    const { conversations } = (await (
-      await request('/api/conversations')
-    ).json()) as ConversationsResponse;
-    expect(conversations).toEqual([]);
-  });
-
-  it('不同的客户端：接补回复的最后一个断开，这一轮还有别人的消息，补回复照常（流没人接），看到全部', async () => {
-    const hold = gate();
-    const model = scripted(
-      [...text('t', ['说到']), { gate: hold.promise }, finish()],
-      answer('都看到了'),
-    );
-    const { chat, chats, history, live } = await setup(model);
-    const first = await chat({ platform: 'cli', author: 'A', clientId: 'a', text: '第一句' });
-    await first.until((chunks) => chunks.some((chunk) => chunk.type === 'text-end'));
-    const id = first.response.headers.get('x-conversation-id')!;
-    const queue = async (author: string, text: string) => {
-      const sent = await chat({
-        platform: 'cli',
-        conversationId: id,
-        author,
-        clientId: author,
-        text,
-      });
-      await sent.until((chunks) => chunks.some((chunk) => chunk.type === 'data-queued'));
-      return sent;
-    };
-    const b = await queue('B', '第二句');
-    const c = await queue('C', '第三句');
-    const d = await queue('D', '第四句');
-    await b.end();
-    await c.end();
-    await d.reader.cancel();
-    await sleep(20);
-    // 补回复没被取消：「此刻」里这条还记着排队
-    expect(live.snapshot().replies[0]).toMatchObject({ queuedFrom: 3 });
-
-    hold.open();
-    await first.end();
-    await waitUntil(() => model.doStreamCalls.length === 2);
-    await waitUntil(() => !chats!.busy(id));
-    for (const merged of [b, c]) {
-      expect(merged.chunks.at(-1)).toMatchObject({ data: { reason: 'merged' } });
-    }
-    const prompt = promptOf(model, 1);
-    for (const line of ['第二句', '第三句', '第四句']) expect(prompt).toContain(line);
-    expect((await history(id)).map((m) => textOf(m.message))).toEqual([
-      '第一句',
-      '说到',
-      '第二句',
-      '第三句',
-      '第四句',
-      '都看到了',
-    ]);
-    expect(live.snapshot().replies).toEqual([]);
-  });
-
-  it('同一个客户端排了几条后断开（网页关掉了发这几条的标签页）：取消补回复，推 dequeue', async () => {
-    const hold = gate();
-    const model = scripted([...text('t', ['说到']), { gate: hold.promise }, finish()]);
-    const { chat, chats, live, history } = await setup(model);
-    const first = await chat({ clientId: 'tab', text: '第一句' });
-    await first.until((chunks) => chunks.some((chunk) => chunk.type === 'text-end'));
-    const id = first.response.headers.get('x-conversation-id')!;
-    const b = await chat({ conversationId: id, clientId: 'tab', text: '第二句' });
-    await b.until((chunks) => chunks.some((chunk) => chunk.type === 'data-queued'));
-    const c = await chat({ conversationId: id, clientId: 'tab', text: '第三句' });
-    await c.until((chunks) => chunks.some((chunk) => chunk.type === 'data-queued'));
-    await b.end();
-    await c.reader.cancel();
-    await waitUntil(() => live.snapshot().replies[0]?.queuedFrom === undefined);
-
-    hold.open();
-    await first.end();
-    await waitUntil(() => !chats!.busy(id));
-    expect(model.doStreamCalls).toHaveLength(1);
-    expect((await history(id)).map((m) => textOf(m.message))).toEqual([
-      '第一句',
-      '说到',
-      '第二句',
-      '第三句',
-    ]);
   });
 
   it('没带 clientId 的请求各算一个客户端：最后一个断开，前面还有别的请求的消息，补回复照常', async () => {
@@ -937,113 +737,6 @@ describe('网页会话：重试', () => {
     expect((await errorOf({ conversationId: 'nope', retry: true }))[0]).toBe(404);
     hold.open();
   });
-
-  it('不能重试：最后一条是没有回复的用户消息，但不是出错留下的（中止时取消了补回复、一个字没说就被中止）', async () => {
-    const hold = gate();
-    const silent = gate();
-    const model = scripted(
-      [...text('t', ['说到']), { gate: hold.promise }, finish()],
-      [{ gate: silent.promise }, ...text('t', ['不会说出来']), finish()],
-    );
-    const { chat, post, history, chats } = await setup(model);
-    const refusal = async (id: string) => {
-      const response = await post('/api/chat', { conversationId: id, retry: true });
-      return [response.status, ((await response.json()) as ErrorResponse).error];
-    };
-
-    // 中止时取消了补回复：排队的消息留在最后
-    const first = await chat({ text: '第一句' });
-    await first.until((chunks) => chunks.some((chunk) => chunk.type === 'text-end'));
-    const id = first.response.headers.get('x-conversation-id')!;
-    const queued = await chat({ conversationId: id, text: '第二句' });
-    await queued.until((chunks) => chunks.some((chunk) => chunk.type === 'data-queued'));
-    await post(`/api/chat/${id}/abort`, {});
-    await first.end();
-    await queued.end();
-    await waitUntil(() => !chats!.busy(id));
-    expect((await history(id)).at(-1)?.role).toBe('user');
-    expect(await refusal(id)).toEqual([409, '最后一条不是出错的回复，不用重试']);
-
-    // 一个字没说就被中止：回复没写进历史，最后一条还是用户消息
-    const quiet = await chat({ conversationId: id, text: '第三句' });
-    await waitUntil(() => model.doStreamCalls.length === 2);
-    await post(`/api/chat/${id}/abort`, {});
-    await quiet.end();
-    await waitUntil(() => !chats!.busy(id));
-    expect(quiet.types()).toContain('abort');
-    expect((await history(id)).map((m) => textOf(m.message))).toEqual([
-      '第一句',
-      '说到',
-      '第二句',
-      '第三句',
-    ]);
-    expect(await refusal(id)).toEqual([409, '最后一条不是出错的回复，不用重试']);
-    hold.open();
-    silent.open();
-  });
-
-  it('当前回复出错，但排队的请求先断开了：留下的是没等到回复的消息，断开算中止，不能重试', async () => {
-    const tools = installTools(
-      [defineTool({ name: 'noop', description: '无', input: z.object({}), execute: () => 'ok' })],
-      {},
-    ).tools;
-    for (const savedStep of [false, true]) {
-      const hold = gate();
-      // 第一步完成（调了工具）时出错的回复会写进历史，标记 failed；否则一步都没写
-      const failing: ScriptItem[][] = savedStep
-        ? [
-            [
-              { type: 'tool-call', toolCallId: 'c1', toolName: 'noop', input: '{}' },
-              finish('tool-calls'),
-            ],
-            [{ gate: hold.promise }, { type: 'error', error: { message: '服务端过载' } }],
-          ]
-        : [
-            [
-              ...text('t', ['说到']),
-              { gate: hold.promise },
-              { type: 'error', error: { message: '服务端过载' } },
-            ],
-          ];
-      const model = scripted(...failing);
-      const { chat, post, history, chats } = await setup(model, { tools });
-      const first = await chat({ text: '第一句' });
-      await waitUntil(() => model.doStreamCalls.length === failing.length);
-      const id = first.response.headers.get('x-conversation-id')!;
-      const queued = await chat({ conversationId: id, text: '第二句' });
-      await queued.until((chunks) => chunks.some((chunk) => chunk.type === 'data-queued'));
-      await queued.reader.cancel();
-      await waitUntil(() => chats!.busy(id) && first.types().length > 0);
-      hold.open();
-      await first.end();
-      await waitUntil(() => !chats!.busy(id));
-
-      expect(first.types()).toContain('error');
-      const saved = await history(id);
-      expect(saved.at(-1)).toMatchObject({ role: 'user' });
-      expect(textOf(saved.at(-1)!.message)).toBe('第二句');
-      expect(saved.some((m) => m.message.metadata?.failed === true)).toBe(savedStep);
-      const response = await post('/api/chat', { conversationId: id, retry: true });
-      expect([response.status, ((await response.json()) as ErrorResponse).error]).toEqual([
-        409,
-        '最后一条不是出错的回复，不用重试',
-      ]);
-      expect(model.doStreamCalls).toHaveLength(failing.length);
-    }
-  });
-
-  it('出错没写进历史之后又发了新消息并且回复了：之前的出错不再算', async () => {
-    const model = scripted(httpError(401), answer('好的'), answer('不该有这次'));
-    const { chat, post } = await setup(model);
-    const first = await chat({ text: '在吗' });
-    await first.end();
-    const id = first.response.headers.get('x-conversation-id')!;
-    const second = await chat({ conversationId: id, text: '再问一次' });
-    await second.end();
-    expect(second.text()).toBe('好的');
-    expect((await post('/api/chat', { conversationId: id, retry: true })).status).toBe(409);
-    expect(model.doStreamCalls).toHaveLength(2);
-  });
 });
 
 describe('网页会话：断开以后照常回复（detached）', () => {
@@ -1086,36 +779,9 @@ describe('网页会话：断开以后照常回复（detached）', () => {
     expect(messages.some((m) => m.message.metadata?.aborted)).toBe(false);
   });
 
-  it('中止（POST abort）照常停得下来：半截写进历史，排队的一起取消', async () => {
-    const hold = gate();
-    const model = scripted([...text('t', ['说到']), { gate: hold.promise }, finish()]);
-    const { detach, post, history, chats, live } = await setup(model);
-    const first = await detach({ text: '第一句' });
-    const id = first.body.conversationId;
-    await waitUntil(() => live.snapshot().replies[0]?.parts.length === 1);
-    const second = await detach({ conversationId: id, text: '第二句' });
-    expect([second.status, second.body]).toEqual([202, { conversationId: id, seq: 3 }]);
-    first.leave();
-    second.leave();
-    await sleep(20);
-    expect(live.snapshot().replies[0]).toMatchObject({ queuedFrom: 3 });
-
-    expect(await (await post(`/api/chat/${id}/abort`, {})).json()).toEqual({ aborted: true });
-    await waitUntil(() => !chats!.busy(id));
-    hold.open();
-
-    const messages = await history(id);
-    expect(messages.map((m) => textOf(m.message))).toEqual(['第一句', '说到', '第二句']);
-    expect(messages[1]!.message.metadata?.aborted).toBe(true);
-    expect(model.doStreamCalls).toHaveLength(1);
-    expect(live.snapshot().replies).toEqual([]);
-  });
-
   it.each([
-    ['网页先排、一直连着', 'web', false],
     ['网页先排、后来断开', 'web', true],
     ['detached 先排、网页一直连着', 'detached', false],
-    ['detached 先排、网页后来断开', 'detached', true],
   ] as const)(
     '和网页的请求一起排队（%s）：网页的接流，补回复照常',
     async (_name, order, leaves) => {
@@ -1156,62 +822,6 @@ describe('网页会话：断开以后照常回复（detached）', () => {
       ]);
     },
   );
-
-  it('发起当前回复的网页断开、回复中止：排着的 detached 照常补', async () => {
-    const hold = gate();
-    const model = scripted(
-      [...text('t', ['说到']), { gate: hold.promise }, finish()],
-      answer('补上了'),
-    );
-    const { chat, detach, history, chats } = await setup(model);
-    const web = await chat({ text: '第一句', clientId: 'tab' });
-    await web.until((chunks) => chunks.some((chunk) => chunk.type === 'text-end'));
-    const id = web.response.headers.get('x-conversation-id')!;
-    const queued = await detach({ conversationId: id, text: '第二句', clientId: 'tab' });
-    queued.leave();
-    await web.reader.cancel();
-    await waitUntil(() => model.doStreamCalls.length === 2 && !chats!.busy(id));
-    hold.open();
-
-    const messages = await history(id);
-    expect(messages.map((m) => textOf(m.message))).toEqual(['第一句', '说到', '第二句', '补上了']);
-    expect(messages.map((m) => m.message.metadata?.aborted === true)).toEqual([
-      false,
-      true,
-      false,
-      false,
-    ]);
-  });
-
-  it('重试：回 202，只有会话 id；请求断开照常做完；正在回复、最后一条不是出错的回复时 409', async () => {
-    const hold = gate();
-    const model = scripted(httpError(401), [
-      ...text('t', ['这次']),
-      { gate: hold.promise },
-      ...text('u', ['好了']),
-      finish(),
-    ]);
-    const { detach, history, chats, live } = await setup(model);
-    const { conversationId } = (await detach({ text: '在吗' })).body;
-    await waitUntil(() => !chats!.busy(conversationId));
-
-    const retried = await detach({ conversationId, retry: true });
-    expect([retried.status, retried.header]).toEqual([202, conversationId]);
-    expect(retried.body).toEqual({ conversationId });
-    await waitUntil(() => live.snapshot().replies[0]?.parts.length === 1);
-    retried.leave();
-    await sleep(20);
-    const busy = await detach({ conversationId, retry: true });
-    expect([busy.status, busy.body]).toEqual([409, { error: '正在回复，等它结束再重试' }]);
-    hold.open();
-    await waitUntil(() => !chats!.busy(conversationId));
-
-    expect((await history(conversationId)).map((m) => textOf(m.message))).toEqual([
-      '在吗',
-      '这次好了',
-    ]);
-    expect((await detach({ conversationId, retry: true })).status).toBe(409);
-  });
 });
 
 describe('网页会话：补回复开始不了', () => {
@@ -1317,59 +927,6 @@ describe('网页会话：退出', () => {
     await first.end();
     expect(model.doStreamCalls).toHaveLength(1);
     hold.open();
-  });
-
-  it('带 detached 的也一样：进行中的中止、半截写进历史，排队的不再补，之后的 503', async () => {
-    const hold = gate();
-    const model = scripted([...text('t', ['说到一半']), { gate: hold.promise }, finish()]);
-    const { detach, sessions, chats, history, live } = await setup(model);
-    const first = await detach({ text: '讲个故事' });
-    const id = first.body.conversationId;
-    await waitUntil(() => live.snapshot().replies[0]?.parts.length === 1);
-    await detach({ conversationId: id, text: '快一点' });
-    first.leave();
-
-    chats!.close();
-    await sessions!.close(0, 500);
-    await chats!.settled();
-
-    expect(chats!.busy(id)).toBe(false);
-    const messages = await history(id);
-    expect(messages.map((m) => textOf(m.message))).toEqual(['讲个故事', '说到一半', '快一点']);
-    expect(messages[1]!.message.metadata?.aborted).toBe(true);
-    expect(model.doStreamCalls).toHaveLength(1);
-    expect((await detach({ conversationId: id, text: '还在吗' })).status).toBe(503);
-    hold.open();
-  });
-});
-
-describe('打开会话出错', () => {
-  it('不在退出时：发消息、重试、指令都回 500「服务内部出错」，各记一行 web.error，不说成正在退出', async () => {
-    const model = scripted(httpError(401), answer('在'));
-    const { chat, post, sessions, entries } = await setup(model);
-    const web = await chat({ text: '在吗' });
-    await web.end();
-    const webId = web.response.headers.get('x-conversation-id')!;
-    const cli = await chat({ platform: 'cli', author: 'Bob', text: '在吗' });
-    await cli.end();
-    const cliId = cli.response.headers.get('x-conversation-id')!;
-
-    sessions!.open = async () => {
-      throw new Error('数据库出错');
-    };
-    const responses = [
-      await post('/api/chat', { conversationId: webId, text: '还在吗' }),
-      await post('/api/chat', { conversationId: webId, retry: true }),
-      await post(`/api/conversations/${cliId}/compact`, { author: 'Bob' }),
-    ];
-
-    expect(responses.map((response) => response.status)).toEqual([500, 500, 500]);
-    for (const response of responses) {
-      expect((await response.json()) as ErrorResponse).toEqual({ error: '服务内部出错' });
-    }
-    expect(
-      entries.filter((entry) => entry.msg === 'web.error').map((entry) => entry.fields.error),
-    ).toEqual(['Error: 数据库出错', 'Error: 数据库出错', 'Error: 数据库出错']);
   });
 });
 

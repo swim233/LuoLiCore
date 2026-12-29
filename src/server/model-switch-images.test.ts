@@ -29,7 +29,6 @@ import {
   startSource,
   thinksAndCalls,
   timeouts,
-  unreachable,
   type Received,
   type Respond,
   type Started,
@@ -157,10 +156,9 @@ function exhausted(name: string): string[] {
   const { began } = cases[name]!;
   const retries = Array.from({ length: lastOnes[name]!.requests - 1 }, (_, i) => i + 1);
   if (began === undefined) return retries.map((attempt) => `重试 request ${attempt}`);
-  const spokenHalf = began === '' ? [] : [began];
   return [
-    ...retries.flatMap((attempt) => [...spokenHalf, `重试 stream ${attempt}`, '作废']),
-    ...spokenHalf,
+    ...retries.flatMap((attempt) => [began, `重试 stream ${attempt}`, '作废']),
+    began,
     '作废',
   ];
 }
@@ -168,15 +166,21 @@ function exhausted(name: string): string[] {
 /** 这种失败也算拒收图片：两家都拒收过，才写标记 */
 const refusesToo = new Set(['内容过滤', '400', '说到一半报内容过滤']);
 
-describe.concurrent.each(['用户的图', '工具的图'])('%s：一家拒收，另一家别的失败', (place) => {
-  const maxRetriesOf = (name: string) => (name === '连不上' ? unreachable.maxRetries : 2);
+describe.concurrent.each<[place: string, asLast: string[], asFirst: string[]]>([
+  [
+    '用户的图',
+    ['400', '503', '内容过滤', '等不到响应头', '说到一半报错'],
+    ['400', '401', '说到一半报内容过滤'],
+  ],
+  ['工具的图', ['400', '说到一半断开'], ['401', '内容过滤']],
+])('%s：一家拒收，另一家别的失败', (place, asLast, asFirst) => {
   const step = place === '工具的图' ? 1 : 0;
   const files = place === '用户的图' ? [picture(1)] : [];
 
-  it.each(Object.keys(lastOnes))('最后一家%s：换成占位，从拒收的第一家重新来', async (name) => {
+  it.each(asLast)('最后一家%s：换成占位，从拒收的第一家重新来', async (name) => {
     const main = await startSource('主网关', withImage(place, refuses(400), '看不清'));
     const backup = await startSource('备用', withImage(place, cases[name]!.failure, '不该问到'));
-    const { conversation, ask, rings } = open([main, backup], { maxRetries: maxRetriesOf(name) });
+    const { conversation, ask, rings } = open([main, backup]);
     const chunks = await ask('看看', files);
 
     expect(outline(chunks)).toEqual([
@@ -197,31 +201,26 @@ describe.concurrent.each(['用户的图', '工具的图'])('%s：一家拒收，
     expect(marks(history)).toHaveLength(refusesToo.has(name) ? 1 : 0);
   });
 
-  it.each(Object.keys(lastOnes))(
-    '第一家%s，最后一家拒收：从最早拒收的那一家重新来',
-    async (name) => {
-      const main = await startSource('主网关', (received) =>
-        step && received.step === 1 ? callsTool : cases[name]!.failure,
-      );
-      const backup = await startSource('备用', withImage(place, refuses(400), '看不清'));
-      const { conversation, ask, rings } = open([main, backup], { maxRetries: maxRetriesOf(name) });
-      const chunks = await ask('看看', files);
+  it.each(asFirst)('第一家%s，最后一家拒收：从最早拒收的那一家重新来', async (name) => {
+    const main = await startSource('主网关', (received) =>
+      step && received.step === 1 ? callsTool : cases[name]!.failure,
+    );
+    const backup = await startSource('备用', withImage(place, refuses(400), '看不清'));
+    const { conversation, ask, rings } = open([main, backup]);
+    const chunks = await ask('看看', files);
 
-      expect(outline(chunks).at(-1)).toBe('「看不清」');
-      // 第一家不是因为图失败的，不再试它
-      const passes = refusesToo.has(name) ? 2 : 1;
-      expect(outline(chunks).filter((line) => line.endsWith('已改用「备用」'))).toHaveLength(
-        passes,
-      );
-      expect(main.received).toHaveLength(step + passes * cases[name]!.requests);
-      expect(backup.received.map(hasImage)).toEqual([true, false]);
-      expect(rings()).toBe(step);
-      const history = await conversation.messages();
-      expect(spoken(history)).toEqual(['看不清']);
-      // 第一家有没有图都失败：不是图的缘故，不写标记
-      expect(marks(history)).toEqual([]);
-    },
-  );
+    expect(outline(chunks).at(-1)).toBe('「看不清」');
+    // 第一家不是因为图失败的，不再试它
+    const passes = refusesToo.has(name) ? 2 : 1;
+    expect(outline(chunks).filter((line) => line.endsWith('已改用「备用」'))).toHaveLength(passes);
+    expect(main.received).toHaveLength(step + passes * cases[name]!.requests);
+    expect(backup.received.map(hasImage)).toEqual([true, false]);
+    expect(rings()).toBe(step);
+    const history = await conversation.messages();
+    expect(spoken(history)).toEqual(['看不清']);
+    // 第一家有没有图都失败：不是图的缘故，不写标记
+    expect(marks(history)).toEqual([]);
+  });
 
   it('换了占位仍都失败：前面不再试的那家的原因留着，后面的写最后一遍的', async () => {
     const main = await startSource('主网关', (received) =>

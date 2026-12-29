@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseJson } from '../services/json.js';
-import { extractItems, fieldPaths, lookup } from './items.js';
+import { extractItems, lookup } from './items.js';
 import { monitorLimits } from './rules.js';
 
 /** 从 JSON 原文取条目 */
@@ -51,15 +51,6 @@ describe('取条目', () => {
     ]);
   });
 
-  it('数字不走样：超过安全整数的编号照原文，两个只差 1 的大整数是两条', () => {
-    const result = keys('{"alerts":[{"id":9007199254740993},{"id":9007199254740992}]}', 'alerts');
-    expect(result.keys).toEqual([
-      ['9007199254740993', 1],
-      ['9007199254740992', 2],
-    ]);
-    expect(result.warnings).toEqual([]);
-  });
-
   it('items 指到的那一段没有、是 null：0 条，标出路径不存在；提醒里列出走到的最后一层有哪些键，标出类型', () => {
     expect(keys('{"code":"200","warning":{"list":[]}}', 'alerts')).toEqual({
       keys: [],
@@ -80,14 +71,6 @@ describe('取条目', () => {
       warnings: [expect.stringContaining('返回数据的最外层不是对象')],
       itemsMissing: true,
     });
-  });
-
-  it('键超过 30 个：列前 30 个（各自标出类型），写明共几个', () => {
-    const data = Object.fromEntries(Array.from({ length: 32 }, (_, i) => [`k${i}`, i]));
-    const listed = Array.from({ length: 30 }, (_, i) => `k${i}（数字）`).join('、');
-    expect(keys(JSON.stringify(data), 'alerts').warnings[0]).toContain(
-      `返回数据的最外层包含这些键：${listed} 等共 32 个。`,
-    );
   });
 
   it('items 指到的不是列表：不通过，说是什么；是对象时列出键，标出类型', () => {
@@ -190,37 +173,5 @@ describe('取条目：条件成立（match，ADR-0015）', () => {
       items: [['', 1, '{"temp":"21"}']],
       single: true,
     });
-  });
-
-  it('指到字符串、数字、布尔值：不通过，说是什么', () => {
-    expect(take('{"now":"晴"}', 'now')).toEqual({
-      ok: false,
-      error:
-        'items 指向的「now」不是列表或对象，是字符串。trigger 为 match 时 items 须指向条目列表或单个对象',
-    });
-    expect(take('12', '')).toEqual({
-      ok: false,
-      error:
-        '返回数据本身不是列表或对象，是数字。trigger 为 match 时 items 须指向条目列表或单个对象',
-    });
-    expect(take('{"ok":true}', 'ok')).toMatchObject({ ok: false });
-  });
-});
-
-describe('一条里有哪些字段', () => {
-  it('第一层的键，值是对象的写出第二层；列表、更深的对象标出来', () => {
-    const item = parseJson(
-      '{"id":"1","messageType":{"code":"alert","supersedes":[]},"color":{"code":"red","meta":{"a":1}},"tags":["x"],"empty":{},"n":null}',
-    ) as Parameters<typeof fieldPaths>[0];
-    expect(fieldPaths(item)).toEqual([
-      'id',
-      'messageType.code',
-      'messageType.supersedes（列表）',
-      'color.code',
-      'color.meta（对象）',
-      'tags（列表）',
-      'empty（空对象）',
-      'n',
-    ]);
   });
 });

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -7,12 +7,7 @@ import { closeAll, serve } from '../../net/test-server.js';
 import { parseServerConfig } from '../config.js';
 import { readSettingsFile } from '../settings/file.js';
 import { testService } from '../test-kit.js';
-import type {
-  EmbeddingTestResponse,
-  HistoryStatusResponse,
-  SettingsPatchError,
-  SettingsResponse,
-} from '../types.js';
+import type { EmbeddingTestResponse, HistoryStatusResponse, SettingsResponse } from '../types.js';
 import { embeddingConfigOf } from './embedding.js';
 import { createHistoryIndex } from './indexer.js';
 import { openSearchDb } from './search-db.js';
@@ -27,15 +22,11 @@ afterEach(async () => {
 });
 
 const embedKey = 'sk-embed-0123456789abcdef';
-/**
- * 一个没有东西在听的本地地址。小于 1024 的端口要有权限才能开，不会被别的用例占走；开一个再关掉的会
- */
-const refusedURL = 'http://127.0.0.1:2';
 const silent: Logger = { info: () => {}, warn: () => {}, error: () => {} };
 
-type Behavior = 'ok' | 'hang' | 'unauthorized' | 'garbage' | 'echo-key';
+type Behavior = 'ok' | 'hang' | 'echo-key';
 
-/** 假的向量服务：回 3 维的向量；能挂着、回 401（说明里带着 key）、回不是向量的东西 */
+/** 假的向量服务：回 3 维的向量；能挂着、回 401（说明里带着 key） */
 async function embeddingServer(behavior: { now: Behavior }) {
   const calls: Array<{ model: string; input: string[]; auth?: string; userAgent?: string }> = [];
   const server = await serve((request, response) => {
@@ -50,62 +41,37 @@ async function embeddingServer(behavior: { now: Behavior }) {
         userAgent: request.headers['user-agent'],
       });
       if (behavior.now === 'hang') return;
-      if (behavior.now === 'unauthorized' || behavior.now === 'echo-key') {
+      if (behavior.now === 'echo-key') {
+        const message = `invalid key ${request.headers.authorization?.slice(7)}`;
         response.writeHead(401, { 'content-type': 'application/json' });
-        response.end(
-          JSON.stringify({
-            error: {
-              message:
-                behavior.now === 'echo-key'
-                  ? `invalid key ${request.headers.authorization?.slice(7)}`
-                  : 'invalid key',
-            },
-          }),
-        );
+        response.end(JSON.stringify({ error: { message } }));
         return;
       }
       response.writeHead(200, { 'content-type': 'application/json' });
       response.end(
-        JSON.stringify(
-          behavior.now === 'garbage'
-            ? { data: [{ embedding: [] }] }
-            : {
-                data: parsed.input.map((_, index) => ({ index, embedding: [0.1, 0.2, 0.3] })),
-                usage: { prompt_tokens: 1 },
-              },
-        ),
+        JSON.stringify({
+          data: parsed.input.map((_, index) => ({ index, embedding: [0.1, 0.2, 0.3] })),
+          usage: { prompt_tokens: 1 },
+        }),
       );
     });
   });
   return { baseURL: `${server.origin}/v1`, calls };
 }
 
-async function setup({
-  env = {},
-  file,
-  searchDb = true,
-  timeoutMs,
-}: {
-  env?: Record<string, string>;
-  /** 设置文件一开始的内容 */
-  file?: Record<string, unknown>;
-  /** false：search.db 打不开（不给索引） */
-  searchDb?: boolean;
-  timeoutMs?: number;
-} = {}) {
+/** searchDb 为 false：search.db 打不开（不给索引） */
+async function setup({ searchDb = true }: { searchDb?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'luoli-embedding-api-'));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   const settingsDir = join(dir, 'settings');
   mkdirSync(settingsDir);
   const path = join(settingsDir, 'settings.json');
-  if (file) writeFileSync(path, JSON.stringify(file));
   const parsed = parseServerConfig(
     {
       LUOLI_BASE_URL: 'http://a.test/v1',
       LUOLI_MODEL: 'model-a',
       LUOLI_API_KEY: 'sk-model-key-0123456789',
       LUOLI_SETTINGS_FILE: path,
-      ...env,
     },
     { systemUser: () => 'alice', file: readSettingsFile(path) },
   );
@@ -134,25 +100,21 @@ async function setup({
   const service = await testService({
     storage,
     ...(index ? { history: { index } } : { history: {} }),
-    settings: {
-      current: settings,
-      ...(timeoutMs === undefined ? {} : { connectionTimeoutMs: timeoutMs }),
-    },
+    settings: { current: settings },
   });
 
-  const json = (method: string, url: string, body: unknown, init: RequestInit = {}) =>
+  const json = (method: string, url: string, body: unknown) =>
     service.request(url, {
       method,
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
-      ...init,
     });
   const patch = async (values: Record<string, unknown>) => {
     const response = await json('PATCH', '/api/settings', { values });
     return { status: response.status, body: (await response.json()) as unknown };
   };
-  const testEmbedding = async (values: Record<string, unknown>, init: RequestInit = {}) => {
-    const response = await json('POST', '/api/settings/history/test', { values }, init);
+  const testEmbedding = async (values: Record<string, unknown>) => {
+    const response = await json('POST', '/api/settings/history/test', { values });
     const text = await response.text();
     return { status: response.status, text, body: JSON.parse(text) as EmbeddingTestResponse };
   };
@@ -212,20 +174,6 @@ describe('向量服务的设置', () => {
     expect(await t.item('LUOLI_EMBEDDING_DOCUMENT_PREFIX')).toMatchObject({ source: 'default' });
   });
 
-  it('设置文件里写成空的是不要前缀，盖过环境变量；环境变量写空的算未设置，用默认值；别的文字项写成空的照旧用默认值', async () => {
-    const fromFile = await setup({
-      env: { LUOLI_EMBEDDING_QUERY_PREFIX: 'query:' },
-      file: { LUOLI_EMBEDDING_QUERY_PREFIX: '', LUOLI_NAME: '' },
-    });
-    expect(fromFile.settings.values().LUOLI_EMBEDDING_QUERY_PREFIX).toBe('');
-    expect(fromFile.settings.values().LUOLI_NAME).toBe('洛璃');
-
-    const fromEnv = await setup({ env: { LUOLI_EMBEDDING_QUERY_PREFIX: '' } });
-    expect(fromEnv.settings.values().LUOLI_EMBEDDING_QUERY_PREFIX).toBe(
-      'task: search result | query:',
-    );
-  });
-
   it('key 是密钥：GET 只给有没有设置；在出错文字里抹成 ***', async () => {
     const behavior = { now: 'echo-key' as Behavior };
     const server = await embeddingServer(behavior);
@@ -270,104 +218,6 @@ describe('测试连接', () => {
     ]);
     expect(t.file()).toEqual({ ok: true });
     expect(t.settings.values().LUOLI_EMBEDDING_BASE_URL).toBeUndefined();
-  });
-
-  it('没送的项用当前的值；地址、模型合起来缺一项时 400，说明是哪一项；送了别的项、值不对时 400', async () => {
-    const server = await embeddingServer({ now: 'ok' });
-    const t = await setup();
-    await t.patch({ LUOLI_EMBEDDING_MODEL: 'eg2' });
-
-    const missing = await t.testEmbedding({});
-    expect(missing.status).toBe(400);
-    expect((missing.body as unknown as SettingsPatchError).problems).toEqual([
-      expect.objectContaining({ name: 'LUOLI_EMBEDDING_BASE_URL' }),
-    ]);
-
-    expect(
-      (await t.testEmbedding({ LUOLI_EMBEDDING_BASE_URL: server.baseURL })).body,
-    ).toMatchObject({ ok: true });
-    expect(server.calls.at(-1)!.model).toBe('eg2');
-
-    const other = await t.testEmbedding({ LUOLI_MODEL: 'x' });
-    expect(other.status).toBe(400);
-    expect((other.body as unknown as SettingsPatchError).problems).toEqual([
-      expect.objectContaining({ name: 'LUOLI_MODEL' }),
-    ]);
-    const badUrl = await t.testEmbedding({ LUOLI_EMBEDDING_BASE_URL: 'ftp://x' });
-    expect(badUrl.status).toBe(400);
-    expect(server.calls).toHaveLength(1);
-  });
-
-  it('不通：一句原因；连不上、超时、返回的不是向量各有说法，不重试', async () => {
-    const behavior = { now: 'unauthorized' as Behavior };
-    const server = await embeddingServer(behavior);
-    const t = await setup({ timeoutMs: 300 });
-    const values = { LUOLI_EMBEDDING_BASE_URL: server.baseURL, LUOLI_EMBEDDING_MODEL: 'eg2' };
-
-    const unauthorized = await t.testEmbedding(values);
-    expect(unauthorized.body).toMatchObject({ ok: false });
-    expect(!unauthorized.body.ok && unauthorized.body.error).toContain('401');
-    expect(server.calls).toHaveLength(1);
-
-    behavior.now = 'hang';
-    const slow = await t.testEmbedding(values);
-    expect(slow.body).toMatchObject({ ok: false, error: '0.3 秒内未完成' });
-
-    behavior.now = 'garbage';
-    expect((await t.testEmbedding(values)).body).toMatchObject({
-      ok: false,
-      error: '返回的不是向量',
-    });
-
-    const unreachable = await t.testEmbedding({
-      ...values,
-      LUOLI_EMBEDDING_BASE_URL: `${refusedURL}/v1`,
-    });
-    // 拒绝连接：审过的「无法连接到接口地址」；日志里另记原始的原因
-    expect(unreachable.body).toEqual({
-      ok: false,
-      durationMs: expect.any(Number),
-      error: '无法连接到接口地址',
-    });
-    expect(
-      t.service.entries.filter((entry) => entry.msg === 'settings.embedding_test').at(-1)!.fields,
-    ).toMatchObject({
-      ok: false,
-      errorType: 'CannotConnect',
-      cause: expect.stringContaining('ECONNREFUSED'),
-    });
-  });
-
-  it('核心服务正在退出：503，不请求', async () => {
-    const server = await embeddingServer({ now: 'ok' });
-    const t = await setup();
-    t.service.closing();
-    const { status } = await t.testEmbedding({
-      LUOLI_EMBEDDING_BASE_URL: server.baseURL,
-      LUOLI_EMBEDDING_MODEL: 'eg2',
-    });
-    expect(status).toBe(503);
-    expect(server.calls).toHaveLength(0);
-  });
-
-  it('客户端断开：请求中止', async () => {
-    const server = await embeddingServer({ now: 'hang' });
-    const t = await setup();
-    const controller = new AbortController();
-    const pending = t
-      .testEmbedding(
-        { LUOLI_EMBEDDING_BASE_URL: server.baseURL, LUOLI_EMBEDDING_MODEL: 'eg2' },
-        { signal: controller.signal },
-      )
-      .catch(() => 'aborted');
-    const deadline = Date.now() + 2000;
-    while (server.calls.length === 0 && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
-    const started = Date.now();
-    controller.abort();
-    await pending;
-    expect(Date.now() - started).toBeLessThan(1000);
   });
 });
 

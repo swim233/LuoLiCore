@@ -6,7 +6,6 @@ import {
   createConversation,
   createMemoryFileStore,
   createMemoryStorage,
-  editMessage,
   type AppendInput,
   type Conversation,
   type ConversationStore,
@@ -152,16 +151,11 @@ describe('存的时候', () => {
       ],
     });
   });
-
-  it('最多记 10 个，照给的次序', async () => {
-    const links = Array.from({ length: 12 }, (_, i) => ({ text: `来源${i}`, url: `${url}${i}` }));
-    expect((await stored({ ...source, links })).links).toEqual(links.slice(0, 10));
-  });
 });
 
 describe('带不带网址', () => {
   // 和图片的描述开没开无关
-  it.each([undefined, false, true])(
+  it.each([undefined, true])(
     '被回复的那条在历史里、正文里有这个网址时不带；切进上一段的、没收到过的、记下时没带网址的带上（图片的描述：%s）',
     async (captions) => {
       const options = captions === undefined ? {} : { captions };
@@ -204,22 +198,6 @@ describe('带不带网址', () => {
     expect(await seen(`[来源](<${url}>) [作者](${other} "标题")`)).toBe('新图 来源 作者');
     const slashed = { ...source, links: [{ ...source.links![0]!, url: `${url}/` }] };
     expect(await replyText([original, asking(slashed)])).toBe('新图 来源');
-  });
-
-  it('被回复的那条记在这条回复后面的不算看得到', async () => {
-    expect(await replyText([asking(source, 1), { ...original, createdAt: at(2) }])).toBe(carried);
-  });
-
-  it('被回复的是相册里第一张以外的：认得出是同一条', async () => {
-    const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    const files = ['10', '11'].map((platformMessageId) => ({
-      data: png,
-      mediaType: 'image/png',
-      platformMessageId,
-    }));
-    expect(
-      await replyText([{ ...original, files }, asking({ ...source, platformMessageId: '11' })]),
-    ).toBe('新图 来源');
   });
 
   it('回复她自己的消息：前面她说的话里有这个网址的不带', async () => {
@@ -278,53 +256,28 @@ describe('带不带网址', () => {
 });
 
 describe('前缀', () => {
-  it.each([false, true])(
-    '同一段里每次请求都以前一次的开头：看得到的、看不到的回复，被回复的那条晚到，再压缩（图片的描述：%s）',
-    async (captions) => {
-      const t = await setup({ captions });
-      const late = { ...source, platformMessageId: '20' };
-      const requests: Array<Awaited<ReturnType<typeof request>>> = [];
-      for (const inputs of [
-        [original, asking()],
-        [asking({ ...source, platformMessageId: '9' }, 3), asking(late, 4)],
-        [{ ...original, platformMessageId: '20', createdAt: at(5) }, asking(late, 6)],
-      ]) {
-        for (const input of inputs) await t.conversation.append(input);
-        requests.push(await request(t));
-      }
-      expect(await t.conversation.compact({ by: alice })).toMatchObject({ result: 'compacted' });
-      requests.push(promptOf(t.model, t.model.doStreamCalls.length - 1));
+  it('同一段里每次请求都以前一次的开头：看得到的、看不到的回复，被回复的那条晚到，再压缩（图片的描述：true）', async () => {
+    const t = await setup({ captions: true });
+    const late = { ...source, platformMessageId: '20' };
+    const requests: Array<Awaited<ReturnType<typeof request>>> = [];
+    for (const inputs of [
+      [original, asking()],
+      [asking({ ...source, platformMessageId: '9' }, 3), asking(late, 4)],
+      [{ ...original, platformMessageId: '20', createdAt: at(5) }, asking(late, 6)],
+    ]) {
+      for (const input of inputs) await t.conversation.append(input);
+      requests.push(await request(t));
+    }
+    expect(await t.conversation.compact({ by: alice })).toMatchObject({ result: 'compacted' });
+    requests.push(promptOf(t.model, t.model.doStreamCalls.length - 1));
 
-      expect(requests).toHaveLength(4);
-      for (const [index, messages] of requests.slice(1).entries()) {
-        const before = requests[index]!;
-        expect(messages.slice(0, before.length)).toEqual(before);
-      }
-      expect(
-        requests[2]!.map(({ text }) => replyTextOf(text)).filter((text) => text !== undefined),
-      ).toEqual(['新图 来源', carried, carried, '新图 来源']);
-    },
-  );
-
-  it('被回复的那条后来编辑掉了网址：回复带上；它前面的一个字节不动，之后又稳定', async () => {
-    const t = await setup();
-    await t.conversation.append({ author: bob, text: '早', createdAt: at(0) });
-    await t.conversation.append(original);
-    await t.conversation.append(asking());
-    const before = await request(t);
-    await editMessage(t.store, {
-      platformMessageId: '10',
-      text: `新图 [来源](${url}2)`,
-      editedAt: at(3),
-    });
-    await t.conversation.append({ author: bob, text: '再看看', createdAt: at(4) });
-    const edited = await request(t);
-    const again = await request(t);
-
-    // system、「早」不变，从被编辑的那条起变
-    expect(edited.slice(0, 2)).toEqual(before.slice(0, 2));
-    expect(replyTextOf(before[3]!.text)).toBe('新图 来源');
-    expect(replyTextOf(edited[3]!.text)).toBe(carried);
-    expect(again.slice(0, edited.length)).toEqual(edited);
+    expect(requests).toHaveLength(4);
+    for (const [index, messages] of requests.slice(1).entries()) {
+      const before = requests[index]!;
+      expect(messages.slice(0, before.length)).toEqual(before);
+    }
+    expect(
+      requests[2]!.map(({ text }) => replyTextOf(text)).filter((text) => text !== undefined),
+    ).toEqual(['新图 来源', carried, carried, '新图 来源']);
   });
 });

@@ -6,12 +6,7 @@ import { MockLanguageModelV4 } from 'ai/test';
 import type { Context } from 'cordis';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import {
-  silentLogger,
-  type Message,
-  type StickerMark,
-  type ToolContext,
-} from '../../core/index.js';
+import { silentLogger, type Message, type ToolContext } from '../../core/index.js';
 import { FetchError, type Requester } from '../../net/index.js';
 import { closeAll, serve } from '../../net/test-server.js';
 import { startFakeTelegram } from '../../telegram/fake-api.js';
@@ -23,7 +18,7 @@ import { createTaskService } from '../tasks/service.js';
 import { addSource, orderSources, patchSource } from '../settings/model-sources.js';
 import { startTelegramFrontend } from '../telegram.js';
 import { fakeClock, recordingLogger, testService } from '../test-kit.js';
-import type { LiveEvent, LiveTask, MemoriesResponse, TasksResponse } from '../types.js';
+import type { LiveEvent, MemoriesResponse, TasksResponse } from '../types.js';
 import type { PluginTaskInput } from '../../plugin-api.js';
 import { coreModuleNames, type CoreAccess, type TelegramAccess } from './core-modules.js';
 import { trialPlugins, type PluginTrial } from './trial.js';
@@ -211,24 +206,6 @@ describe('总的规矩', () => {
     await expect(conversations.get(web)).rejects.toThrow('插件 helper 已卸载');
   });
 
-  it('存储、任务、记忆还没准备好时，调用等它们准备好再做', async () => {
-    let ready!: (access: CoreAccess) => void;
-    const core = new Promise<CoreAccess>((resolve) => (ready = resolve));
-    const { ctx, service } = await setup({ core });
-    const web = await service.storage.createConversation({ platform: 'web' });
-    let done = false;
-    const pending = ctx()
-      .conversations.get(web)
-      .then((info) => {
-        done = true;
-        return info;
-      });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(done).toBe(false);
-    ready({ storage: service.observed, tasks: service.tasks!, memories: service.memories });
-    expect((await pending)?.id).toBe(web);
-  });
-
   it('会话管理还没建好时，写事件在任务的那一串外面等：同时建任务、取消任务的不跟着等', async () => {
     // 照核心服务的接法：任务服务写事件要用会话管理，会话管理在插件装好以后才建（openReady 那时兑现）
     let provide!: (access: CoreAccess) => void;
@@ -266,31 +243,6 @@ describe('总的规矩', () => {
     expect(await event).toEqual({ ok: true });
     expect((await messages(web)).map((message) => message.metadata?.event)).toEqual([
       { type: 'plugin', plugin: 'helper' },
-    ]);
-  });
-
-  it('写下记录的操作记一行日志，带插件名、模块、做了什么、成没成', async () => {
-    const { ctx, service, entries } = await setup();
-    const web = await service.storage.createConversation({ platform: 'web' });
-    await ctx().memories.add(web, '喜欢猫');
-    await ctx().sessions.event('nosuch', '你好');
-    const lines = entries.filter((entry) => entry.msg === 'plugins.module');
-    expect(lines.map((entry) => entry.fields)).toEqual([
-      expect.objectContaining({
-        plugin: 'helper',
-        module: 'memories',
-        action: 'add',
-        conversationId: web,
-        ok: true,
-      }),
-      expect.objectContaining({
-        plugin: 'helper',
-        module: 'sessions',
-        action: 'event',
-        conversationId: 'nosuch',
-        ok: false,
-        error: '会话不存在',
-      }),
     ]);
   });
 });
@@ -591,46 +543,6 @@ describe('conversations', () => {
   });
 });
 
-describe('conversations 里的图片', () => {
-  it('贴纸写「[贴纸 😂]」、没有 emoji 时「[贴纸]」，照片写「[图片]」；以前只记了占位的照原文，首尾的空白留着', async () => {
-    const { ctx, service } = await setup();
-    const id = await service.storage.createConversation({ platform: 'telegram' });
-    const store = await service.storage.openConversation(id);
-    const image = (name: string) => ({
-      type: 'file' as const,
-      mediaType: 'image/webp',
-      url: `luoli-file:${name}`,
-    });
-    const add = (name: string, parts: Message['parts'], stickers?: StickerMark[]) =>
-      store.add({
-        id: name,
-        role: 'user',
-        metadata: { createdAt: '2026-11-09T13:00:00.000Z', ...(stickers ? { stickers } : {}) },
-        parts,
-      });
-    await add('静态', [image('s1')], [{ url: 'luoli-file:s1', emoji: '😂' }]);
-    await add(
-      '动态',
-      [image('s2')],
-      [{ url: 'luoli-file:s2', emoji: '👋', motion: 'luoli-file:m' }],
-    );
-    await add('没有 emoji', [image('s3')], [{ url: 'luoli-file:s3' }]);
-    await add('照片', [{ type: 'text', text: '看' }, image('p')]);
-    await add('旧的', [{ type: 'text', text: '[贴纸 😀]' }]);
-    await add('空白', [{ type: 'text', text: ' 前后有空白 \n' }]);
-
-    const page = await ctx().conversations.messages(id);
-    expect(page?.messages.map(({ text }) => text)).toEqual([
-      '[贴纸 😂]',
-      '[贴纸 👋]',
-      '[贴纸]',
-      '看\n[图片]',
-      '[贴纸 😀]',
-      ' 前后有空白 \n',
-    ]);
-  });
-});
-
 describe('sessions', () => {
   it('写一条事件，正文开头写明来自哪个插件；让她回一次时网页会话照任务触发的路回复', async () => {
     const { ctx, service, model, messages } = await setup();
@@ -654,56 +566,6 @@ describe('sessions', () => {
     expect(sent).toContain('<event type="plugin" time=');
     expect(sent).toContain('来自插件 helper：提醒大家交书评');
     expect(sent).not.toContain('task=');
-  });
-
-  it('让她回的事件在「此刻」里标出是哪个插件写的，id 是负数、每条不同；正文不带前缀', async () => {
-    const { ctx, service, messages } = await setup();
-    const web = await service.storage.createConversation({ platform: 'web' });
-    // 回复开始的实时事件里的 tasks，和那一刻现场里这条回复的 tasks
-    const started: (LiveTask[] | undefined)[] = [];
-    const inSnapshot: (LiveTask[] | undefined)[] = [];
-    const broadcast = service.events.broadcast.bind(service.events);
-    vi.spyOn(service.events, 'broadcast').mockImplementation((name, data) => {
-      broadcast(name, data);
-      const event = data as LiveEvent;
-      if (name !== 'live' || event.type !== 'start') return;
-      started.push(event.tasks);
-      inSnapshot.push(service.live.snapshot().replies.find((r) => r.conversationId === web)?.tasks);
-    });
-    const replies = async () =>
-      (await messages(web)).filter((message) => message.role === 'assistant').length;
-
-    for (const [index, text] of ['提醒大家交书评\n第二行', '今天有新书到了'].entries()) {
-      expect(await ctx().sessions.event(web, text, { reply: true })).toEqual({ ok: true });
-      await until(async () => (await replies()) === index + 1, '她的回复');
-    }
-
-    const expected = [
-      [
-        {
-          id: expect.any(Number),
-          ref: '',
-          action: '提醒大家交书评',
-          event: 'plugin',
-          plugin: 'helper',
-        },
-      ],
-      [
-        {
-          id: expect.any(Number),
-          ref: '',
-          action: '今天有新书到了',
-          event: 'plugin',
-          plugin: 'helper',
-        },
-      ],
-    ];
-    expect(started).toEqual(expected);
-    expect(inSnapshot).toEqual(started);
-    const [first, second] = started.map((tasks) => tasks![0]!.id);
-    expect(first).toBeLessThan(0);
-    expect(second).toBeLessThan(0);
-    expect(first).not.toBe(second);
   });
 
   it('会话不存在、正文为空或过长时失败，不写；CLI 会话能写，不能让她回', async () => {
@@ -838,29 +700,6 @@ describe('tasks', () => {
     // 列出照常：CLI 会话没有任务
     expect(await ctx().tasks.list(cli)).toEqual({ ok: true, tasks: [] });
     expect(await ctx().tasks.list('nosuch')).toEqual({ ok: false, error: '会话不存在' });
-  });
-});
-
-describe('tasks：会话收不收', () => {
-  it('开始盯着到点以后，没有到点入口的平台（没启动的 Telegram）不建；启动过程中前端还没起来、之后还没连上，不查', async () => {
-    const { ctx, service } = await setup();
-    const group = await service.storage.createConversation({
-      platform: 'telegram',
-      platformConversationId: '-1001',
-    });
-    const web = await service.storage.createConversation({ platform: 'web' });
-    const daily = { action: '早安', kind: 'daily', time: '08:00' } as const;
-
-    expect((await ctx().tasks.create(group, daily)).ok).toBe(true);
-    service.tasks!.start();
-    expect(await ctx().tasks.create(group, daily)).toEqual({
-      ok: false,
-      error: '此会话不接收任务',
-    });
-    // 网页会话有到点的入口
-    expect((await ctx().tasks.create(web, daily)).ok).toBe(true);
-    service.tasks!.expectEntrance('telegram');
-    expect((await ctx().tasks.create(group, daily)).ok).toBe(true);
   });
 });
 

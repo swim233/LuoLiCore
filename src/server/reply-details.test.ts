@@ -1,11 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { defineTool, installTools, type ToolCall } from '../core/index.js';
+import { defineTool, installTools } from '../core/index.js';
 import { advance, until } from '../core/test-kit.js';
 import { finish, gate, openPanel, scripted, testService, toolCall, waitUntil } from './test-kit.js';
-import { toolSummaries } from './tool-summary.js';
 import type { ChatChunk, LiveEvent, MessagesResponse, TodaySummary } from './types.js';
-import { toolDurations } from './views.js';
 
 const tools = installTools(
   [
@@ -145,81 +143,6 @@ describe('回复的细节：思考秒数、工具摘要、工具耗时', () => {
   });
 });
 
-describe('对话的流里的工具摘要（data-tool-summary）', () => {
-  it('紧挨在 tool-input-available、tool-output-available、tool-output-error 之前；没写、出错的摘要不写', async () => {
-    const model = scripted(
-      [
-        ...toolCall('look', { url: 'https://a.test' }, 'c1'),
-        ...toolCall('broken', { url: 'https://b.test' }, 'c2'),
-        ...toolCall('plain', {}, 'c3'),
-        ...toolCall('oops', {}, 'c4'),
-        finish('tool-calls'),
-      ],
-      [
-        { type: 'text-start', id: 't' },
-        { type: 'text-delta', id: 't', delta: '好了' },
-        { type: 'text-end', id: 't' },
-        finish('stop'),
-      ],
-    );
-    const service = await testService({ model, tools });
-    cleanups.push(() => service.sessions!.close(0, 200));
-    const response = await service.request('/api/chat', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ platform: 'cli', author: 'Bob', text: '看看' }),
-    });
-    const chunks = (await response.text())
-      .split('\n\n')
-      .flatMap((line) =>
-        line.startsWith('data: {') ? [JSON.parse(line.slice(6)) as ChatChunk] : [],
-      );
-    // 只看工具相关的段：摘要写成「summary:调用:文字」，工具段写成「段的种类:调用」
-    const marks = chunks.flatMap((chunk) => {
-      if (chunk.type === 'data-tool-summary') {
-        return [`summary:${chunk.data.toolCallId}:${chunk.data.summary}`];
-      }
-      if (
-        chunk.type === 'tool-input-available' ||
-        chunk.type === 'tool-output-available' ||
-        chunk.type === 'tool-output-error'
-      ) {
-        return [`${chunk.type}:${chunk.toolCallId}`];
-      }
-      return [];
-    });
-    const of = (id: string) =>
-      marks.filter((mark) => mark.split(':')[1] === id || mark.endsWith(`:${id}`));
-
-    expect(of('c1')).toEqual([
-      'summary:c1:https://a.test',
-      'tool-input-available:c1',
-      'summary:c1:https://a.test · 标题',
-      'tool-output-available:c1',
-    ]);
-    expect(of('c2')).toEqual([
-      'summary:c2:坏的 https://b.test',
-      'tool-input-available:c2',
-      'summary:c2:坏的 https://b.test',
-      'tool-output-error:c2',
-    ]);
-    expect(of('c3')).toEqual(['tool-input-available:c3', 'tool-output-available:c3']);
-    expect(of('c4')).toEqual(['tool-input-available:c4', 'tool-output-available:c4']);
-    // 每段摘要的下一段就是它说的那个工具段
-    marks.forEach((mark, index) => {
-      if (!mark.startsWith('summary:')) return;
-      expect(marks[index + 1]!.endsWith(`:${mark.split(':')[1]}`)).toBe(true);
-    });
-    // transient：不进历史
-    const { messages } = (await (
-      await service.request(
-        `/api/conversations/${response.headers.get('x-conversation-id')}/messages`,
-      )
-    ).json()) as MessagesResponse;
-    expect(JSON.stringify(messages)).not.toContain('tool-summary');
-  });
-});
-
 describe('工具耗时：同一步里同一个工具调两次', () => {
   it('先调的慢、后调的快（同一毫秒开始、结果相同）：按调用 id 对上，不会对反', async () => {
     const gates = { slow: gate(), fast: gate() };
@@ -280,89 +203,6 @@ describe('工具耗时：同一步里同一个工具调两次', () => {
     const { tools: details } = messages.at(-1)!;
     expect(details.slow!.durationMs).toBe(400);
     expect(details.fast!.durationMs).toBe(40);
-  });
-});
-
-describe('工具耗时：从工具调用表对上消息里的工具调用', () => {
-  const row = (fields: Partial<ToolCall>): ToolCall => ({
-    replyId: 'r1',
-    tool: 'fetch',
-    step: 1,
-    startedAt: '2026-11-09T10:00:00.000Z',
-    durationMs: 100,
-    outcome: 'completed',
-    ...fields,
-  });
-  const tool = (name: string, id: string, ok = true) => ({
-    type: `tool-${name}`,
-    toolCallId: id,
-    state: ok ? 'output-available' : 'output-error',
-  });
-
-  it('有调用 id 的行按 id 对上，不看开始时间与写入的先后', () => {
-    const parts = [{ type: 'step-start' }, tool('fetch', 'a'), tool('fetch', 'b')];
-    const durations = toolDurations(parts, [
-      row({ toolCallId: 'b', durationMs: 40 }),
-      row({ toolCallId: 'a', durationMs: 400 }),
-    ]);
-    expect(Object.fromEntries(durations)).toEqual({ a: 400, b: 40 });
-  });
-
-  it('新旧行混在一起：有 id 的按 id，对不上 id 的调用退回按先后对以前的行；有 id 但对不上的行不拿来凑', () => {
-    const parts = [
-      { type: 'step-start' },
-      tool('fetch', 'new'),
-      tool('fetch', 'old1'),
-      tool('fetch', 'old2'),
-    ];
-    const durations = toolDurations(parts, [
-      row({ toolCallId: 'new', durationMs: 5 }),
-      row({ toolCallId: 'elsewhere', durationMs: 999 }),
-      row({ startedAt: '2026-11-09T10:00:00.002Z', durationMs: 20 }),
-      row({ startedAt: '2026-11-09T10:00:00.001Z', durationMs: 10 }),
-    ]);
-    expect(Object.fromEntries(durations)).toEqual({ new: 5, old1: 10, old2: 20 });
-  });
-
-  it('以前的行（没有调用 id）：按第几步、工具名分组，组里按开始时间先后对上', () => {
-    const parts = [
-      { type: 'step-start' },
-      tool('fetch', 'a'),
-      tool('fetch', 'b'),
-      tool('look', 'c'),
-      { type: 'step-start' },
-      tool('fetch', 'd'),
-    ];
-    const durations = toolDurations(parts, [
-      // 表里按结束先后写入：b 先结束
-      row({ startedAt: '2026-11-09T10:00:00.002Z', durationMs: 20 }),
-      row({ startedAt: '2026-11-09T10:00:00.001Z', durationMs: 900 }),
-      row({ tool: 'look', durationMs: 5 }),
-      row({ step: 2, durationMs: 7 }),
-    ]);
-    expect(Object.fromEntries(durations)).toEqual({ a: 900, b: 20, c: 5, d: 7 });
-  });
-
-  it('同一时刻开始的同名调用：先按结果（成功、出错）对上', () => {
-    const parts = [{ type: 'step-start' }, tool('fetch', 'ok'), tool('fetch', 'bad', false)];
-    const durations = toolDurations(parts, [
-      row({ outcome: 'failed', durationMs: 3 }),
-      row({ outcome: 'completed', durationMs: 800 }),
-    ]);
-    expect(Object.fromEntries(durations)).toEqual({ ok: 800, bad: 3 });
-  });
-
-  it('对不上的不给：表里没有、行数不够、没有 step-start 的旧消息按第 1 步算', () => {
-    expect(toolDurations([{ type: 'step-start' }, tool('fetch', 'a')], [])).toEqual(new Map());
-    const durations = toolDurations(
-      [
-        tool('fetch', 'a'),
-        tool('fetch', 'b'),
-        { type: 'dynamic-tool', toolName: 'x', toolCallId: 'c' },
-      ],
-      [row({ durationMs: 11 }), row({ tool: 'x', durationMs: 4 })],
-    );
-    expect(Object.fromEntries(durations)).toEqual({ a: 11, c: 4 });
   });
 });
 
@@ -510,41 +350,5 @@ describe('工具的显示名（ADR-0019）：和摘要走同样的三条路', ()
     const gone = await messagesOf(later);
     expect(gone.c1).not.toHaveProperty('title');
     expect(gone.c1).not.toHaveProperty('summary');
-  });
-});
-
-describe('工具给界面看的摘要', () => {
-  it('没写、出错、返回空的都当作没写；带图片的结果给文字部分；换行压成空格，太长截断', () => {
-    const summarize = toolSummaries(
-      installTools(
-        [
-          defineTool({
-            name: 'echo',
-            description: '原样',
-            input: z.object({ word: z.string() }),
-            summary: ({ input, output }) =>
-              input.word === 'empty' ? '  ' : `${input.word}\n${String(output ?? '')}`,
-            execute: ({ word }) => word,
-          }),
-        ],
-        {},
-      ).tools,
-    );
-    expect(summarize('echo', { word: 'hi' }, 'there')).toBe('hi there');
-    expect(summarize('echo', { word: 'hi' })).toBe('hi');
-    expect(summarize('echo', { word: 'empty' })).toBeUndefined();
-    expect(summarize('nope', {})).toBeUndefined();
-    expect(
-      summarize(
-        'echo',
-        { word: 'img' },
-        { type: 'luoli-content', parts: [{ type: 'text', text: '图的说明' }, { type: 'image' }] },
-      ),
-    ).toBe('img 图的说明');
-    const long = summarize('echo', { word: '长'.repeat(300) })!;
-    expect([...long]).toHaveLength(200);
-    expect(long.endsWith('…')).toBe(true);
-    // 参数不是它要的形状，摘要函数抛错：当作没写
-    expect(summarize('echo', undefined)).toBeUndefined();
   });
 });

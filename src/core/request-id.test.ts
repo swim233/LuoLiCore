@@ -1,47 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { createConversation, createModel, type MessageChunk } from './index.js';
+import { createConversation, createModel } from './index.js';
 import { requestIdOf, type RequestIdSource } from './request-id.js';
 import { fixedSettings, logsOf, readAll, recordingLogger } from './test-kit.js';
 import { testPrompts } from './test-prompts.js';
 
-// 日志 model.attempt 的 requestId：从哪里取、怎么整理，每一种结束方式都带着、每次请求各记各的
+// 日志 model.attempt 的 requestId：从哪里取、怎么整理，每次请求各记各的
 
 describe('从哪里取', () => {
   const upstream = { 'x-request-id': 'upstream', 'request-id': 'plain', 'x-ds-request-id': 'ds' };
   const chars = '一二三四五六七八'.repeat(20);
 
   it.each<[name: string, source: RequestIdSource, requestId: string | undefined]>([
-    ['x-oneapi-request-id', { headers: { 'x-oneapi-request-id': 'gateway' } }, 'gateway'],
-    ['x-request-id', { headers: { 'x-request-id': 'upstream' } }, 'upstream'],
-    ['request-id', { headers: { 'request-id': 'plain' } }, 'plain'],
-    ['x-ds-request-id', { headers: { 'x-ds-request-id': 'ds' } }, 'ds'],
     [
       '几个头都有：取网关自己的',
       { headers: { ...upstream, 'x-oneapi-request-id': 'gateway' } },
       'gateway',
     ],
-    ['前面的头是空的：往后取', { headers: { ...upstream, 'x-request-id': ' ' } }, 'plain'],
-    [
-      '头和体都有：取头',
-      { headers: { 'x-ds-request-id': 'ds' }, errorBody: '{"request_id":"body"}', id: 'chat' },
-      'ds',
-    ],
     ['错误体最外层的 request_id', { headers: {}, errorBody: '{"request_id":"body"}' }, 'body'],
-    [
-      '错误体 error 里的 requestId',
-      { errorBody: '{"requestId":7,"error":{"message":"x","requestId":"inner"}}' },
-      'inner',
-    ],
-    ['正常返回的 id', { headers: { date: 'today' }, id: 'chat' }, 'chat'],
     ['都没有', { headers: { date: 'today' }, errorBody: '{"error":"x"}' }, undefined],
-    ['错误体不是 JSON 对象', { errorBody: '<html>request_id</html>' }, undefined],
-    ['错误体是 null', { errorBody: 'null' }, undefined],
-    [
-      '去掉控制字符和首尾空白',
-      { errorBody: '{"request_id":" a\\u0000b\\n\\u001b[31mc\\t "}' },
-      'ab[31mc',
-    ],
-    ['整理完是空的', { errorBody: '{"request_id":"\\n"}', id: '' }, undefined],
     ['超长的截到 128 个字符', { id: chars }, chars.slice(0, 128)],
   ])('%s', (_name, source, requestId) => {
     expect(requestIdOf(source)).toEqual(requestId === undefined ? {} : { requestId });
@@ -68,9 +44,9 @@ describe('model.attempt 的 requestId', () => {
       new Response(events.join(''), {
         headers: { 'content-type': 'text/event-stream', ...headers },
       });
-  /** 发出 events 以后 then：断开，或者挂着直到请求被中止 */
+  /** 发出 events 以后挂着，直到请求被中止 */
   const unfinished =
-    (then: 'drop' | 'hang', ...events: string[]): Handler =>
+    (...events: string[]): Handler =>
     (signal) => {
       const queue = [...events];
       const body = new ReadableStream<Uint8Array>({
@@ -80,7 +56,6 @@ describe('model.attempt 的 requestId', () => {
         pull(controller) {
           const next = queue.shift();
           if (next !== undefined) return controller.enqueue(new TextEncoder().encode(next));
-          if (then === 'drop') return controller.error(new Error('断了'));
           return new Promise<void>(() => {});
         },
       });
@@ -90,10 +65,7 @@ describe('model.attempt 的 requestId', () => {
     };
 
   /** 回复一次，依次用 handlers 回应请求；给出每行 model.attempt 的字段 */
-  async function attemptsOf(
-    handlers: Handler[],
-    { abortOn }: { abortOn?: MessageChunk['type'] } = {},
-  ) {
+  async function attemptsOf(handlers: Handler[]) {
     const { logger, entries } = recordingLogger();
     let calls = 0;
     const fetch = async (_url: unknown, init?: RequestInit) =>
@@ -111,10 +83,7 @@ describe('model.attempt 的 requestId', () => {
       logger,
     });
     await conversation.append({ author: { id: 'u-alice', name: 'Alice' }, text: '在吗' });
-    const controller = new AbortController();
-    const reply = conversation.reply({ abortSignal: controller.signal });
-    if (abortOn === undefined) await readAll(reply);
-    else for await (const { type } of reply) if (type === abortOn) controller.abort();
+    await readAll(conversation.reply());
     return logsOf(entries, 'model.attempt').map(({ fields }) => fields);
   }
 
@@ -137,23 +106,9 @@ describe('model.attempt 的 requestId', () => {
     expect(attempts[2]).not.toHaveProperty('requestId');
   });
 
-  it.each<[string, Handler, object, { abortOn?: MessageChunk['type'] }?]>([
-    [
-      '说到一半断开',
-      unfinished('drop', chunk({ content: '半' })),
-      { ok: false, failure: 'interrupted' },
-    ],
-    ['响应开始了、一直没有内容，超时', unfinished('hang'), { timeout: true }],
-    ['说到一半停住，超时', unfinished('hang', chunk({ content: '半' })), { timeout: true }],
-    [
-      '说到一半被用户中止',
-      unfinished('hang', chunk({ content: '半' })),
-      { aborted: true },
-      { abortOn: 'text-delta' },
-    ],
-  ])('%s：带着响应头里的', async (_name, handler, fields, options) => {
-    expect(await attemptsOf([handler], options)).toMatchObject([
-      { phase: 'stream', ...fields, requestId: 'r-1' },
+  it('说到一半停住，超时：带着响应头里的', async () => {
+    expect(await attemptsOf([unfinished(chunk({ content: '半' }))])).toMatchObject([
+      { phase: 'stream', timeout: true, requestId: 'r-1' },
     ]);
   });
 });

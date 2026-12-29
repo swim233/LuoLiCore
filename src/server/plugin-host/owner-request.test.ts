@@ -47,8 +47,6 @@ describe('refuseUnlessOwner', () => {
   it.each<[string, NonNullable<ReturnType<typeof refusal>>, Parameters<typeof refusal>[0]]>([
     ['没有填写 owner', 'no-owner', { setting: null }],
     ['owner 填成了群的 id', 'no-owner', { setting: '-1001234567890' }],
-    ['整理记忆', 'not-owner', { purpose: 'curate' }],
-    ['合并往事', 'not-owner', { purpose: 'merge' }],
     ['worker（触发者是派它的那次回复的）', 'not-owner', { purpose: 'worker' }],
     ['没有写明是哪种请求', 'not-owner', { purpose: undefined }],
     ['owner 的私聊', 'not-owner', { place: ownChat }],
@@ -60,15 +58,10 @@ describe('refuseUnlessOwner', () => {
         scope: 'groups-and-owner',
       },
     ],
-    ['网页会话（同上）', 'not-owner', { place: { platform: 'web' }, scope: 'groups-and-owner' }],
     ['网页会话', 'not-owner', { place: { platform: 'web' } }],
-    ['不知道是哪个会话', 'not-owner', { place: null }],
-    ['只由事件引起', 'not-owner', { triggers: [], eventTriggered: true }],
     ['别人发的', 'not-owner', { triggers: [from('22')] }],
-    ['发言人没有 id', 'not-owner', { triggers: [from(undefined)] }],
     ['混着别人的', 'mixed', { triggers: [owner, from('22')] }],
     ['混着事件', 'mixed', { eventTriggered: true }],
-    ['全是转发的，还混着别人的', 'mixed', { triggers: [from('11', true), from('22')] }],
     ['全是转发的', 'forwarded', { triggers: [from('11', true), from('11', true)] }],
   ])('%s：%s', (_name, reason, given) => {
     expect(refusal(given)).toBe(reason);

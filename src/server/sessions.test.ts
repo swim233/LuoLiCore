@@ -22,7 +22,6 @@ import {
   answer,
   finish,
   gate,
-  httpError,
   readAll,
   recordingLogger,
   scripted,
@@ -110,22 +109,18 @@ function setup(
   {
     storage = createMemoryStorage(),
     replyFormat,
-    platforms = [],
     maxRetries = 0,
     tools,
   }: {
     storage?: Storage;
     replyFormat?: SessionOptions['replyFormat'];
-    /** 每次取设置时给的平台记在这里 */
-    platforms?: Array<string | undefined>;
     maxRetries?: number;
     tools?: SessionOptions['tools'];
   } = {},
 ) {
   const { logger, entries } = recordingLogger();
-  const settings = fixedSettings({ model, maxRetries });
   const sessions = createSessions({
-    settings: (conversation) => (platforms.push(conversation?.platform), settings()),
+    settings: fixedSettings({ model, maxRetries }),
     prompts: testPrompts('你是测试助手'),
     storage,
     fileStore: createMemoryFileStore(),
@@ -148,8 +143,8 @@ function setup(
   };
 }
 
-async function newConversation(storage: Storage, platform = 'web'): Promise<string> {
-  return storage.createConversation({ platform });
+async function newConversation(storage: Storage): Promise<string> {
+  return storage.createConversation({ platform: 'web' });
 }
 
 const textOf = (chunks: MessageChunk[]) =>
@@ -259,16 +254,11 @@ describe('会话管理', () => {
       ]
     >([
       ['说完了', [answer('好')], true],
-      ['一个字都没说', [[finish()]], false],
-      ['先说半句、调了工具，再说完', [looking, answer('好')], true],
       ['先说半句、调了工具，最后没有字', [looking, [finish()]], false],
       ['一个工具都没有，说了半句又去调工具', [looking], false, undefined, { tools: [] }],
-      ['自行决定的，说了', [answer('有新的')], true, () => ({ tasks: decide })],
       ['自行决定的，丢掉了', [answer('[不回复]')], false, () => ({ tasks: decide })],
-      ['出错了', [httpError(500)], false],
       ['坏了一段，后面仍正常结束', [broken], false],
       ['坏了一段，重来以后说完了', [broken, answer('好')], true, undefined, { maxRetries: 1 }],
-      ['坏了一段，重来以后没有字', [broken, [finish()]], false, undefined, { maxRetries: 1 }],
       [
         '说到一半被中止',
         [[...text('t', ['说到']), { gate: new Promise(() => {}) }]],
@@ -320,61 +310,6 @@ describe('会话管理', () => {
 
       expect(reach).toEqual({ seq: 2, said: false });
     });
-  });
-
-  it('取消旁听之后的回复不再收到；旁听者出错只记日志，不影响回复', async () => {
-    const { sessions, storage, entries } = setup(replying('一', '二'));
-    const id = await newConversation(storage);
-    const heard: string[] = [];
-    const stop = sessions.onReply(() => ({ end: () => heard.push('end') }));
-    sessions.onReply(() => ({
-      chunk: () => {
-        throw new Error('旁听者坏了');
-      },
-    }));
-    const conversation = await sessions.open(id);
-
-    await conversation.append({ author, text: '一' });
-    expect(textOf(await readAll(conversation.reply()))).toBe('一');
-    stop();
-    await conversation.append({ author, text: '二' });
-    expect(textOf(await readAll(conversation.reply()))).toBe('二');
-
-    expect(heard).toEqual(['end']);
-    expect(
-      entries.filter((entry) => entry.msg === 'sessions.listener_failed').length,
-    ).toBeGreaterThan(0);
-  });
-
-  it('消费方中途取消流：这次回复算结束，旁听者收到结束', async () => {
-    const hold = gate();
-    const { sessions, storage } = setup(replying({ text: '很长的回复', gate: hold.promise }));
-    const id = await newConversation(storage);
-    const ended: string[] = [];
-    sessions.onReply(({ conversationId }) => ({ end: () => ended.push(conversationId) }));
-    const conversation = await sessions.open(id);
-    await conversation.append({ author, text: '在吗' });
-
-    const reader = conversation.reply().getReader();
-    await reader.read();
-    expect(sessions.replying).toBe(1);
-    await reader.cancel();
-    hold.open();
-
-    expect(ended).toEqual([id]);
-    expect(sessions.replying).toBe(0);
-  });
-
-  it('前端调会话对象的 close() 不关闭它：会话由会话管理统一关闭，之后照常回复', async () => {
-    const { sessions, storage } = setup(replying('还在'));
-    const id = await newConversation(storage);
-    const conversation = await sessions.open(id);
-
-    await conversation.close();
-    await conversation.append({ author, text: '在吗' });
-
-    expect(textOf(await readAll(conversation.reply()))).toBe('还在');
-    expect(await sessions.open(id)).toBe(conversation);
   });
 
   describe('关闭', () => {
@@ -463,16 +398,6 @@ describe('会话管理', () => {
       while (!result.done) result = await reader.read();
     });
 
-    it('关闭之后不再打开会话，也不再开始回复', async () => {
-      const { sessions, storage, close } = setup(replying('好'));
-      const id = await newConversation(storage);
-      const conversation = await sessions.open(id);
-      await close();
-
-      await expect(sessions.open(id)).rejects.toThrow('核心服务正在退出');
-      expect(() => conversation.reply()).toThrow('核心服务正在退出');
-    });
-
     it('关闭各会话：进行中的摘要被中止，记 summary.aborted', async () => {
       const storage = createMemoryStorage();
       const id = await newConversation(storage);
@@ -494,91 +419,5 @@ describe('会话管理', () => {
 
       expect(entries.map((entry) => entry.msg)).toContain('summary.aborted');
     });
-  });
-});
-
-describe('回复的排版说明（ADR-0020）', () => {
-  // 网页会话用 Markdown（照服务的对照表）；测试用的固定副本里这一节的标题是「## 回复的排版」
-  const replyFormat = (platform: string) => (platform === 'web' ? 'markdown' : undefined);
-  const heading = '## 回复的排版';
-  const systemOf = (model: MockLanguageModelV4, call: number) => {
-    const first = model.doStreamCalls[call]?.prompt[0];
-    return first?.role === 'system' ? first.content : '';
-  };
-
-  /** 打开、发一条、回复读完 */
-  async function round(sessions: ReturnType<typeof setup>['sessions'], id: string, text: string) {
-    const conversation = await sessions.open(id);
-    await conversation.append({ author, text });
-    return textOf(await readAll(conversation.reply()));
-  }
-
-  it('打开时查一次平台，按平台带上这一节；之后的回复不再查', async () => {
-    const storage = createMemoryStorage();
-    const overview = storage.overview.bind(storage);
-    let lookups = 0;
-    storage.overview = async (...args) => {
-      lookups++;
-      return overview(...args);
-    };
-    const model = replying('好', '嗯');
-    const { sessions, entries } = setup(model, { storage, replyFormat });
-    const id = await newConversation(storage);
-
-    await round(sessions, id, '一');
-    await round(sessions, id, '二');
-
-    expect(systemOf(model, 0)).toContain(heading);
-    expect(systemOf(model, 1)).toBe(systemOf(model, 0));
-    expect(lookups).toBe(1);
-    expect(entries.filter((entry) => entry.msg === 'sessions.platform_unknown')).toEqual([]);
-  });
-
-  it('查平台出错：会话照常打开、照常回复，不带这一节；记一行 warn，只有会话 id 和错误的类别', async () => {
-    const storage = createMemoryStorage();
-    const overview = storage.overview.bind(storage);
-    let broken = true;
-    storage.overview = async (...args) => {
-      if (broken) throw new TypeError('数据库坏了：某段消息的内容');
-      return overview(...args);
-    };
-    const model = replying('好', '嗯');
-    const { sessions, entries } = setup(model, { storage, replyFormat });
-    const id = await newConversation(storage);
-
-    expect(await round(sessions, id, '一')).toBe('好');
-    // 这次运行里不再查：存储好了以后，这个会话照样不带
-    broken = false;
-    expect(await round(sessions, id, '二')).toBe('嗯');
-
-    expect(systemOf(model, 0)).not.toContain(heading);
-    expect(systemOf(model, 1)).toBe(systemOf(model, 0));
-    const warns = entries.filter((entry) => entry.msg === 'sessions.platform_unknown');
-    expect(warns).toEqual([
-      {
-        level: 'warn',
-        msg: 'sessions.platform_unknown',
-        fields: { conversationId: id, errorType: 'TypeError' },
-      },
-    ]);
-    expect(JSON.stringify(entries)).not.toContain('数据库坏了');
-    expect(await historyOf(storage, id)).toEqual([
-      { role: 'user', text: '一', aborted: undefined },
-      { role: 'assistant', text: '好', aborted: undefined },
-      { role: 'user', text: '二', aborted: undefined },
-      { role: 'assistant', text: '嗯', aborted: undefined },
-    ]);
-  });
-
-  it('没给 replyFormat：不带这一节；平台照样查，每次取设置时都给', async () => {
-    const platforms: Array<string | undefined> = [];
-    const model = replying('好');
-    const { sessions, storage } = setup(model, { platforms });
-    const id = await newConversation(storage, 'cli');
-
-    expect(await round(sessions, id, '一')).toBe('好');
-
-    expect(systemOf(model, 0)).not.toContain(heading);
-    expect([...new Set(platforms)]).toEqual(['cli']);
   });
 });

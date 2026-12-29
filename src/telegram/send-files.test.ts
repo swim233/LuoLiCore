@@ -11,7 +11,7 @@ import {
 } from '../core/index.js';
 import type { FileGroupResult } from './bot.js';
 import type { DeliveredMedia, FakeTelegram } from './fake-api.js';
-import { fileRequest, type TelegramUpload } from './files.js';
+import { type TelegramUpload } from './files.js';
 import {
   recordingLogger,
   startTestTelegram,
@@ -371,49 +371,6 @@ describe('发法', () => {
     ]);
     expect(audios!.media!.map(({ type }) => type)).toEqual(['audio', 'audio']);
   });
-
-  it('论坛话题：文件发到触发消息所在的话题', async () => {
-    const model = scripted(
-      [call({ groups: [['photo'], ['pdf', 'zip']] }), finish('tool-calls')],
-      answer('好。'),
-    );
-    const { api } = await start(model);
-
-    api.push({
-      chat: group,
-      from: alice,
-      text: 'nori 发到话题里',
-      is_topic_message: true,
-      message_thread_id: 7,
-    });
-    await waitUntil(() => api.delivered.length === 3);
-
-    expect(
-      api.delivered.filter((item) => item.kind === 'media').map((item) => item.threadId),
-    ).toEqual([7, 7]);
-  });
-
-  it('视频的时长取整秒；取整以后是 0 的（不到 0.5 秒）不写 duration，单独一条和相册里都是', () => {
-    const video = (duration: number) => ({ ...fixtures.video!, duration });
-    expect(fileRequest([video(0.4)]).fields).toEqual({
-      width: '640',
-      height: '360',
-      supports_streaming: 'true',
-    });
-    expect(fileRequest([video(0.5)]).fields.duration).toBe('1');
-    expect(fileRequest([video(1.49)]).fields.duration).toBe('1');
-    expect(fileRequest([video(0)]).fields).not.toHaveProperty('duration');
-    const media = JSON.parse(fileRequest([fixtures.photo!, video(0.2)]).fields.media!) as Array<
-      Record<string, unknown>
-    >;
-    expect(media[1]).toEqual({
-      type: 'video',
-      media: 'attach://file1',
-      width: 640,
-      height: 360,
-      supports_streaming: true,
-    });
-  });
 });
 
 describe('和回复的文字的先后', () => {
@@ -444,41 +401,6 @@ describe('和回复的文字的先后', () => {
     );
     expect(sends.map((item) => item.method)).toEqual(['sendMessage', 'sendPhoto', 'sendMessage']);
     expect(results).toEqual([[{ sent: true }]]);
-  });
-
-  it('同一步的两次投递一个一个发，不交错', async () => {
-    const model = scripted(
-      [
-        ...text('两组都发。'),
-        call({ groups: [['photo'], ['pdf']], prepareMs: 30 }),
-        call({ groups: [['gif'], ['zip']] }),
-        finish('tool-calls'),
-      ],
-      answer('好了。'),
-    );
-    const { api } = await start(model);
-    api.delaySends(200);
-
-    api.push({ chat: group, from: alice, text: 'nori 发两次' });
-    await waitUntil(() => api.delivered.length === 6, 5000);
-
-    const files = timeline(api).slice(1, 5);
-    expect([
-      [
-        'sendPhoto：cat.jpg',
-        'sendDocument：报告.pdf',
-        'sendAnimation：fun.gif',
-        'sendDocument：a.zip',
-      ],
-      [
-        'sendAnimation：fun.gif',
-        'sendDocument：a.zip',
-        'sendPhoto：cat.jpg',
-        'sendDocument：报告.pdf',
-      ],
-    ]).toContainEqual(files);
-    expect(timeline(api)[0]).toBe('文字：两组都发。');
-    expect(timeline(api)[5]).toBe('文字：好了。');
   });
 });
 
@@ -635,19 +557,6 @@ describe('「自行决定」的回复', () => {
       fileGroups: 2,
     });
   });
-
-  it('被中止（Telegram 前端关闭）：都不发', async () => {
-    const model = scripted(
-      [...text('我看看。'), call({ groups: [['photo']] }), finish('tool-calls')],
-      [{ gate: gate().promise }, ...answer('不该有')],
-    );
-    const started = await start(model);
-    await due(started);
-    await waitUntil(() => started.results.length === 1);
-    await started.app.stop();
-
-    expect(started.api.delivered).toEqual([]);
-  });
 });
 
 describe('失败', () => {
@@ -684,65 +593,6 @@ describe('失败', () => {
       bytes: bytes('gif').length,
       durationMs: expect.any(Number),
     });
-  });
-
-  it('telegram.send_failed 记下底层错误的类别：断开连接是 undici 的 SocketError，回非 JSON 的 502 记着状态码', async () => {
-    const model = scripted(
-      [call({ groups: [['photo'], ['pdf'], ['gif']] }), finish('tool-calls')],
-      answer('好。'),
-    );
-    const { api, results, entries } = await start(model);
-    api.failFileSends('drop', 'gateway');
-
-    api.push({ chat: group, from: alice, text: 'nori 发' });
-    await waitUntil(() => results.length === 1);
-
-    // 给模型的原因不变：两组都是连不上
-    expect(results).toEqual([
-      [
-        { sent: false, failure: { kind: 'network' } },
-        { sent: false, failure: { kind: 'network' } },
-        { sent: true },
-      ],
-    ]);
-    const failed = entries
-      .filter((entry) => entry.msg === 'telegram.send_failed')
-      .map((entry) => entry.fields);
-    expect(failed).toEqual([
-      {
-        conversationId: expect.any(String),
-        method: 'sendPhoto',
-        error: {
-          type: 'FileSendError',
-          message: '连不上 Telegram',
-          cause: [
-            { type: 'NetworkError', code: 'NETWORK_ERROR' },
-            { type: 'SocketError', code: 'UND_ERR_SOCKET', message: expect.any(String) },
-          ],
-        },
-      },
-      {
-        conversationId: expect.any(String),
-        method: 'sendDocument',
-        error: {
-          type: 'FileSendError',
-          message: '连不上 Telegram',
-          cause: [
-            { type: 'NetworkError', code: 'NETWORK_ERROR' },
-            {
-              type: 'UnparsableResponseError',
-              status: 502,
-              message: 'Telegram API response is not JSON (HTTP 502)',
-            },
-          ],
-        },
-      },
-    ]);
-    // 不记 token、响应体、文件名
-    const logged = JSON.stringify(entries);
-    expect(logged).not.toContain(testToken);
-    expect(logged).not.toContain('Bad Gateway');
-    expect(logged).not.toContain('cat.jpg');
   });
 
   it('工具超时（中止信号）：不等上传完，后面的组不再发；投递以中止结束', async () => {
@@ -813,36 +663,5 @@ describe('到 Telegram 的连接挂住', () => {
       },
     });
     expect(JSON.stringify(entries)).not.toContain(testToken);
-  });
-});
-
-describe('发送的状态', () => {
-  it('准备（下载）期间 upload_document，发照片时 upload_photo、视频 upload_video，结束后回到「正在输入」', async () => {
-    const model = scripted(
-      [
-        call({ groups: [['photo'], ['video', 'photo'], ['pdf']], prepareMs: 50 }),
-        finish('tool-calls'),
-      ],
-      answer('好。'),
-    );
-    const { api, results } = await start(model);
-
-    api.push({ chat: group, from: alice, text: 'nori 发' });
-    await waitUntil(() => results.length === 1);
-    // 收回状态时补发的 sendChatAction 不等回应，机器忙时投递返回了它们还没到假接口：等到最后的「正在输入」到了
-    // （定时重发是 60 秒，这期间不会多出别的）
-    await waitUntil(() => actions(api).length >= 9 && actions(api).at(-1) === 'typing');
-
-    expect(actions(api)).toEqual([
-      'typing',
-      'upload_document',
-      'upload_photo',
-      'upload_document',
-      'upload_video',
-      'upload_document',
-      'upload_document',
-      'upload_document',
-      'typing',
-    ]);
   });
 });

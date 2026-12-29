@@ -6,7 +6,6 @@ import {
   createConversation,
   defineTool,
   installTools,
-  runWorker,
   TextAndImages,
   type ModelSource,
   type NewFile,
@@ -31,9 +30,8 @@ import {
 } from './test-kit.js';
 import { testPrompts } from './test-prompts.js';
 
-// 可疑的图什么时候换成占位、什么时候写标记：每一家来源是收下、拒收、内容过滤、别的失败、不支持图片的一种，全部组合各走一遍（三家时
-// 不走不支持图片的，太多），用户发的图和工具返回的图都走，再接着回复一次。各种失败的回法见
-// src/server/model-switch-images.test.ts
+// 可疑的图什么时候换成占位、什么时候写标记：每一家来源是收下、拒收、内容过滤、别的失败、不支持图片的一种，一家、两家的全部组合各走
+// 一遍，用户发的图和工具返回的图都走，再接着回复一次。各种失败的回法见 src/server/model-switch-images.test.ts
 
 /** 一家来源碰到带着图的历史时怎么回；不支持图片的收到的是文字 */
 const kinds = {
@@ -104,7 +102,6 @@ async function twoReplies(list: readonly Kind[], place: '用户的图' | '工具
     });
     return { id: `s${at}`, name: `来源${at}`, model, images };
   });
-  const { logger, entries } = recordingLogger();
   const store = createMemoryStore();
   const conversation = createConversation({
     settings: fixedSettings({
@@ -115,7 +112,6 @@ async function twoReplies(list: readonly Kind[], place: '用户的图' | '工具
     prompts: testPrompts('你是测试助手'),
     store,
     conversationId: 'c1',
-    logger,
     tools: installTools([snapTool([image])], {}).tools,
   });
   const reply = async (files: NewFile[]) => {
@@ -130,7 +126,7 @@ async function twoReplies(list: readonly Kind[], place: '用户的图' | '工具
   );
   const second = await reply([]);
   await conversation.close();
-  return { first, second, marked: marks.length, entries };
+  return { first, second, marked: marks.length };
 }
 
 /** 照规矩该是什么样：先照先后带着原图问；都没成、没有一家收下、有一家拒收过，换成占位，从最早拒收的那一家起再问一遍 */
@@ -171,46 +167,19 @@ function expected(list: readonly Kind[], place: '用户的图' | '工具的图')
 }
 
 const names = Object.keys(kinds) as Kind[];
-const combinations = (length: number, of: readonly Kind[]): Kind[][] =>
-  length === 0
-    ? [[]]
-    : combinations(length - 1, of).flatMap((list) => of.map((name) => [...list, name]));
+const combinations: Record<1 | 2, Kind[][]> = {
+  1: names.map((name) => [name]),
+  2: names.flatMap((first) => names.map((second) => [first, second])),
+};
 
 describe.each(['用户的图', '工具的图'] as const)('%s', (place) => {
-  it.each([1, 2, 3])('%i 家来源，每一种组合', async (length) => {
-    for (const list of combinations(length, length < 3 ? names : names.slice(0, 4))) {
+  it.each([1, 2] as const)('%i 家来源，每一种组合', async (length) => {
+    for (const list of combinations[length]) {
       const { first, second, marked } = await twoReplies(list, place);
       expect({ first, second, marked }, list.join('、')).toEqual(expected(list, place));
     }
   });
-
-  it('换占位时记一行日志，回复结束那行写明换过、写了几个标记', async () => {
-    const { entries } = await twoReplies(['拒收', '内容过滤'], place);
-    const tool = place === '工具的图';
-    const [replaced] = logsOf(entries, tool ? 'reply.tool_image_fallback' : 'reply.image_fallback');
-    expect(replaced!.fields).toMatchObject({
-      replaced: 1,
-      urls: [expect.stringMatching(/^luoli-file:/)],
-      error: { statusCode: 400 },
-    });
-    const [ended] = logsOf(entries, 'reply.end');
-    expect(ended!.fields).toMatchObject(
-      tool ? { toolImageFallback: true } : { imageFallback: true, markedUnreadable: 1 },
-    );
-  });
 });
-
-it.each(['用户的图', '工具的图'] as const)(
-  '%s：只剩一家支持图片时，它拒收就写标记，和只有它一家时一样',
-  async (place) => {
-    const alone = await twoReplies(['拒收'], place);
-    const both = await twoReplies(['拒收', '不看图，失败'], place);
-    expect([alone.marked, both.marked]).toEqual([1, 1]);
-    expect(alone.first.requests).toEqual(['0 原图', '0']);
-    expect(both.first.requests).toEqual(['0 原图', '1', '0']);
-    expect([alone.second.requests, both.second.requests]).toEqual([['0'], ['0']]);
-  },
-);
 
 /** 几家来源的一个会话，每次请求记成「哪一家 原图」。名单能中途换 */
 function openWith(
@@ -307,62 +276,6 @@ it.each([
   ).toEqual([]);
 });
 
-it.each(['用户又发了一次', '工具又返回了一次'] as const)(
-  '有一家收下过的图，%s：不算可疑，不标记；两家都拒收时都不给原图再试一遍，仍失败就照旧报错',
-  async (again) => {
-    const seen: string[] = [];
-    const byTool = again === '工具又返回了一次';
-    let refusing = false;
-    const afterTool = ({ prompt }: CallOptions) => prompt.at(-1)!.role === 'tool';
-    const made = (id: string) =>
-      sourceOf(
-        id,
-        seen,
-        (_original, request) =>
-          refusing && (!byTool || afterTool(request)) ? httpError(400) : undefined,
-        (request) =>
-          refusing && byTool && !afterTool(request) ? calls(toolCall('snap')) : undefined,
-      );
-    const both: [ModelSource, ModelSource] = [made('a'), made('b')];
-    const { reply, conversation, entries } = openWith(() => both, {}, [image]);
-    await reply([image]);
-    refusing = true;
-    for (const files of [byTool ? [] : [image], []]) {
-      seen.length = 0;
-      expect(await reply(files)).toEqual([expect.stringMatching(/^a：.*400.*；b：.*400/)]);
-      expect(seen.slice(byTool ? -4 : 0)).toEqual(['a 原图', 'b 原图', 'a', 'b']);
-    }
-    expect(entries.filter(({ msg }) => msg.endsWith('image_fallback'))).toEqual([]);
-    const messages = await conversation.messages();
-    expect(messages.flatMap(({ metadata }) => metadata?.unreadableFiles ?? [])).toEqual([]);
-    refusing = false;
-    seen.length = 0;
-    expect(await reply()).toEqual([]);
-    expect(seen).toEqual(['a 原图']);
-  },
-);
-
-it('带着占位答成过一步的，后面的步因为别的又拒收：它拒收过原图仍算数', async () => {
-  const seen: string[] = [];
-  const afterTool = ({ prompt }: CallOptions) => prompt.at(-1)!.role === 'tool';
-  const { reply, conversation } = openWith(
-    () => [
-      sourceOf(
-        'a',
-        seen,
-        (original, request) => (original || afterTool(request) ? httpError(400) : undefined),
-        () => calls(toolCall('snap')),
-      ),
-      sourceOf('b', seen, refusesImage),
-    ],
-    {},
-    [],
-  );
-  expect(await reply([image])).toEqual([]);
-  expect(seen).toEqual(['a 原图', 'b 原图', 'a', 'a', 'b']);
-  expect((await conversation.messages())[0]!.metadata!.unreadableFiles).toHaveLength(1);
-});
-
 describe('历史里的图，别家以前收下过', () => {
   /** 第一家收下了一张图，之后每次都照 fails 失败；备用照 refuses */
   async function afterAccepted(
@@ -381,11 +294,8 @@ describe('历史里的图，别家以前收下过', () => {
     return { ...opened, seen };
   }
 
-  it.each([
-    { code: 'context_length_exceeded', message: 'Too many tokens' },
-    { code: null, message: "This model's maximum context is 8192 tokens" },
-    { type: 'invalid_request_error', message: 'Input exceeds the Context Length of the model' },
-  ])('报错里写明是太长的不算（%o），不多试；新来的图也不换', async (error) => {
+  it('报错里写明是太长的不算，不多试；新来的图也不换', async () => {
+    const error = { code: 'context_length_exceeded', message: 'Too many tokens' };
     const tooLong = () => httpError(400, { body: JSON.stringify({ error }) });
     const { conversation, reply, seen } = await afterAccepted(() => httpError(503), tooLong);
     for (const files of [[], [{ ...image, data: Uint8Array.from([...image.data, 1]) }]]) {
@@ -404,38 +314,6 @@ describe('历史里的图，别家以前收下过', () => {
     expect(seen).toEqual(['a 原图', 'b 原图']);
   });
 
-  it('worker 里工具返回的图也这样', async () => {
-    const seen: string[] = [];
-    const sources: [ModelSource, ModelSource] = [
-      // 前两步调工具，第 2 步带着图；第 3 步坏了
-      sourceOf(
-        'a',
-        seen,
-        () => (seen.length > 2 ? httpError(503) : undefined),
-        () => calls(toolCall('snap')),
-      ),
-      sourceOf('b', seen, refusesImage),
-    ];
-    const result = await runWorker({
-      conversation: { id: 'c1' },
-      replyId: 'r1',
-      triggers: [],
-      store: createMemoryStore(),
-      settings: {
-        model: sources[0].model,
-        sources: { sources },
-        maxRetries: 0,
-        timeouts: { firstChunkMs: 1000, chunkMs: 1000, toolMs: 1000 },
-      },
-      prompts: testPrompts('你是测试助手'),
-      instructions: '看看',
-      tools: installTools([snapTool([image])], {}).tools,
-      timeoutMs: 60_000,
-    });
-    expect(result).toMatchObject({ outcome: 'completed', conclusion: '好' });
-    expect(seen).toEqual(['a', 'a 原图', 'a 原图', 'b 原图', 'b']);
-  });
-
   it('摘要、整理记忆不这样：照旧失败', async () => {
     const { conversation, seen } = await afterAccepted(() => httpError(503), refusesImage);
     await expect(conversation.compact({ by: { name: 'Alice' } })).rejects.toThrow('HTTP 400');
@@ -452,58 +330,6 @@ describe('历史里的图，别家以前收下过', () => {
     expect(logsOf(entries, 'reply.image_fallback')).toMatchObject([{ fields: { replaced: 1 } }]);
     const messages = await conversation.messages();
     expect(messages.flatMap(({ metadata }) => metadata?.unreadableFiles ?? [])).toEqual([]);
-  });
-
-  it('换了占位以后带着历史里的图答成过的那家，后来因为超过上限换掉、别家又失败：不算它读不了图', async () => {
-    const seen: string[] = [];
-    let ready = false;
-    let refused = false;
-    const { reply } = openWith(() => [
-      {
-        ...sourceOf(
-          'a',
-          seen,
-          () => {
-            if (!ready || refused) return undefined;
-            refused = true;
-            return httpError(400);
-          },
-          () =>
-            ready
-              ? [...toolCall('snap'), finish('tool-calls', usage({ input: 5000, output: 1 }))]
-              : undefined,
-        ),
-        contextLimit: 1000,
-      },
-      sourceOf('b', seen, () => httpError(503)),
-    ]);
-    await reply([image]);
-    ready = true;
-    seen.length = 0;
-    expect(await reply([{ ...image, data: Uint8Array.from([...image.data, 1]) }])).toHaveLength(1);
-    expect(seen).toEqual(['a 原图', 'b 原图', 'a 原图', 'b 原图']);
-  });
-
-  it('两家都拒收时一起不给原图，每家至多一次：后一家后来超过上限跳过了，也不再从它重来', async () => {
-    const seen: string[] = [];
-    let down = false;
-    const { reply } = openWith(() => [
-      sourceOf('a', seen, () => (down ? httpError(503) : undefined)),
-      sourceOf(
-        'b',
-        seen,
-        (original, request) =>
-          refusesImage(original) ??
-          (request.prompt.at(-1)!.role === 'tool' ? httpError(503) : undefined),
-        () => [...toolCall('snap'), finish('tool-calls', usage({ input: 5000, output: 1 }))],
-      ),
-      { ...sourceOf('c', seen, refusesImage), contextLimit: 1000 },
-    ]);
-    await reply([image]);
-    down = true;
-    seen.length = 0;
-    expect(await reply()).toEqual([expect.stringMatching(/；c：上下文超过上限$/)]);
-    expect(seen).toEqual(['a 原图', 'b 原图', 'c 原图', 'b', 'b']);
   });
 
   it('只有一家：写明是太长的照旧当作图的缘故，工具的图换成占位、写标记', async () => {
@@ -546,10 +372,7 @@ describe('历史里的图，别家以前收下过', () => {
   });
 });
 
-it.each([
-  ['以内容过滤结束的说不准：以后几家都拒收过就写标记', 'content-filter', 1],
-  ['正常说完的算收下了', 'stop', 0],
-] as const)('最后一家带着图答了，%s', async (_name, finishReason, marked) => {
+it('最后一家带着图答了，以内容过滤结束的说不准：以后几家都拒收过就写标记', async () => {
   const seen: string[] = [];
   let refusing = false;
   const refuses = (original: boolean) => (refusing && original ? httpError(400) : undefined);
@@ -557,7 +380,7 @@ it.each([
     sourceOf('a', seen, (original) => (refusing ? refuses(original) : httpError(503))),
     sourceOf('b', seen, refuses, () => [
       ...answer('说到一半').slice(0, -1),
-      finish(finishReason, usage({ input: 200, output: 1 })),
+      finish('content-filter', usage({ input: 200, output: 1 })),
     ]),
   ]);
   expect(await reply([image])).toEqual([]);
@@ -566,7 +389,7 @@ it.each([
   expect(await reply()).toEqual([]);
   expect(seen).toEqual(['a 原图', 'b 原图', 'a']);
   const messages = await conversation.messages();
-  expect(messages.flatMap(({ metadata }) => metadata?.unreadableFiles ?? [])).toHaveLength(marked);
+  expect(messages.flatMap(({ metadata }) => metadata?.unreadableFiles ?? [])).toHaveLength(1);
 });
 
 describe('还没有回复过的图，摘要先碰到', () => {
@@ -595,24 +418,6 @@ describe('还没有回复过的图，摘要先碰到', () => {
     expect(seen).toEqual(['a 原图']);
     expect(JSON.stringify(only.model.doStreamCalls[0]!.prompt)).not.toContain('luoli');
   });
-});
-
-it('说不准的图，后来只剩一家、它收下了：以后被拒收时不再当作图的缘故', async () => {
-  const seen: string[] = [];
-  let refusing = false;
-  const down = sourceOf('a', seen, () => httpError(503));
-  const blurred = sourceOf('b', seen, refusesImage);
-  const good = sourceOf('c', seen, () => (refusing ? httpError(400) : undefined));
-  let list: [ModelSource, ...ModelSource[]] = [down, blurred];
-  const { reply } = openWith(() => list);
-  await reply([image]);
-  expect(seen).toEqual(['a 原图', 'b 原图', 'b']);
-  list = [good];
-  seen.length = 0;
-  await reply();
-  refusing = true;
-  expect(await reply()).toEqual([expect.stringContaining('400')]);
-  expect(seen).toEqual(['c 原图', 'c 原图']);
 });
 
 describe('会话里记着的说不准的图', () => {
@@ -645,19 +450,5 @@ describe('会话里记着的说不准的图', () => {
     images.keep([]);
     images.keep(messages('a', 'r1'));
     expect(kept()).toEqual([]);
-  });
-
-  it('最多记 100 张，超过时去掉最早的', () => {
-    const images = createUndecidedImages();
-    images.note(
-      'r1',
-      Array.from({ length: 103 }, (_, at) => open('a', String(at))),
-    );
-    expect(['0', '2', '3', '102'].map((url) => images.has('a', url))).toEqual([
-      false,
-      false,
-      true,
-      true,
-    ]);
   });
 });

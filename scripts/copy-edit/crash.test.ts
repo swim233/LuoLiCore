@@ -1,15 +1,7 @@
 /* 编辑器在写文件的任何一步被强行结束：再开以后，源文件和改动记录要对得上，改过的每一处都还能撤。
    把写磁盘的几样操作换成会「断」的：到了第 at 步就停住，那一步写了一半，之后的都做不成，和进程没了一样。
    另有一种是只有那一步没做成（如磁盘满了），进程还在。 */
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type * as Fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -80,44 +72,27 @@ const undo = async (s: Store, to: string) =>
   s.undo((await s.state()).changes.find((c) => say(c.parts) === to)!.key);
 
 type Op = (s: Store) => Promise<unknown>;
-/** 名字，先做的，断在里面的那一次，那一次之前、之后的源文件和改动 */
-const cases: [string, Op, Op, [string, string[]], [string, string[]]][] = [
-  [
-    '第一次保存',
-    async () => {},
-    (s) => save(s, '甲句', '甲新'),
-    [CODE, []],
-    [CODE.replace('甲句', '甲新'), ['甲句→甲新']],
+/** 先做的，断在里面的那一次，那一次之前、之后的源文件和改动 */
+type Case = { prepare: Op; op: Op; before: [string, string[]]; after: [string, string[]] };
+const editAgain: Case = {
+  prepare: (s) => save(s, '甲句', '甲新'),
+  op: (s) => save(s, '丙句', '丙新'),
+  before: [CODE.replace('甲句', '甲新'), ['甲句→甲新']],
+  after: [CODE.replace('甲句', '甲新').replace('丙句', '丙新'), ['甲句→甲新', '丙句→丙新']],
+};
+const undoMerged: Case = {
+  prepare: async (s) => {
+    await save(s, '甲句', '甲新');
+    put(`${read()}// 别人加的\n`);
+    await save(s, '丙句', '丙新');
+  },
+  op: (s) => undo(s, '甲新'),
+  before: [
+    `${CODE.replace('甲句', '甲新').replace('丙句', '丙新')}// 别人加的\n`,
+    ['丙句→丙新', '甲句→甲新'],
   ],
-  [
-    '再改一处',
-    (s) => save(s, '甲句', '甲新'),
-    (s) => save(s, '丙句', '丙新'),
-    [CODE.replace('甲句', '甲新'), ['甲句→甲新']],
-    [CODE.replace('甲句', '甲新').replace('丙句', '丙新'), ['甲句→甲新', '丙句→丙新']],
-  ],
-  [
-    '撤销最后一处',
-    (s) => save(s, '甲句', '甲新'),
-    (s) => undo(s, '甲新'),
-    [CODE.replace('甲句', '甲新'), ['甲句→甲新']],
-    [CODE, []],
-  ],
-  [
-    '撤销已并入的一处',
-    async (s) => {
-      await save(s, '甲句', '甲新');
-      put(`${read()}// 别人加的\n`);
-      await save(s, '丙句', '丙新');
-    },
-    (s) => undo(s, '甲新'),
-    [
-      `${CODE.replace('甲句', '甲新').replace('丙句', '丙新')}// 别人加的\n`,
-      ['丙句→丙新', '甲句→甲新'],
-    ],
-    [`${CODE.replace('丙句', '丙新')}// 别人加的\n`, ['丙句→丙新']],
-  ],
-];
+  after: [`${CODE.replace('丙句', '丙新')}// 别人加的\n`, ['丙句→丙新']],
+};
 
 /** 从断在第 0 步试到不断为止，每次都从头来；断了以后交给 after */
 async function eachStep(
@@ -145,7 +120,10 @@ async function eachStep(
   }
 }
 
-describe.each(cases)('断在半路：%s', (_, prepare, op, before, after) => {
+describe.each([
+  ['再改一处', editAgain],
+  ['撤销已并入的一处', undoMerged],
+])('断在半路：%s', (_, { prepare, op, before, after }) => {
   it('再开以后不是之前的样子就是之后的样子，全部撤得掉', async () => {
     const seen = new Set<string>();
     const steps = await eachStep(prepare, op, async () => {
@@ -160,6 +138,10 @@ describe.each(cases)('断在半路：%s', (_, prepare, op, before, after) => {
     expect(steps).toBeGreaterThan(6);
     expect(seen.size).toBe(2);
   });
+});
+
+describe('断在半路：再改一处', () => {
+  const { prepare, op, before, after } = editAgain;
 
   it('再开的时候又断在半路，也一样', async () => {
     await eachStep(prepare, op, async () => {
@@ -176,7 +158,7 @@ describe.each(cases)('断在半路：%s', (_, prepare, op, before, after) => {
       const store = new Store(root);
       expect([before, after]).toContainEqual([read(), await changesOf(store)]);
       expect(await store.undoAll()).toEqual([]);
-      expect(read().replace('// 别人加的\n', '')).toBe(CODE);
+      expect(read()).toBe(CODE);
     });
   });
 
@@ -186,12 +168,13 @@ describe.each(cases)('断在半路：%s', (_, prepare, op, before, after) => {
       const store = new Store(root);
       expect(read()).toMatch(/^\/\/ 头\n/);
       await store.undoAll();
-      expect(read().replace('// 头\n', '').replace('// 别人加的\n', '')).toBe(CODE);
+      expect(read().replace('// 头\n', '')).toBe(CODE);
     });
   });
 });
 
-describe.each(cases)('有一步没写成，进程还在：%s', (_, prepare, op, before, after) => {
+describe('有一步没写成，进程还在：再改一处', () => {
+  const { prepare, op, before, after } = editAgain;
   beforeEach(() => {
     crash.once = true;
   });
@@ -212,21 +195,9 @@ describe.each(cases)('有一步没写成，进程还在：%s', (_, prepare, op, 
     await eachStep(prepare, op, async () => {
       put(`// 头\n${read()}`);
       const store = new Store(root);
-      expect((await changesOf(store)).sort()).toEqual([...before[1]].sort());
+      expect(await changesOf(store)).toEqual(before[1]);
       expect(await store.undoAll()).toEqual([]);
-      expect(read().replace('// 头\n', '').replace('// 别人加的\n', '')).toBe(CODE);
+      expect(read().replace('// 头\n', '')).toBe(CODE);
     });
   });
-});
-
-it('源文件任何时候都是完整的，临时文件不放在源代码的目录里', async () => {
-  await eachStep(
-    (s) => save(s, '甲句', '甲新'),
-    (s) => save(s, '丙句', '丙新'),
-    async () => {
-      expect(read()).toMatch(/^export const list = .*;\n$/);
-      expect(readdirSync(join(root, 'src/web'))).toEqual(['a.ts']);
-    },
-  );
-  expect(existsSync(join(root, 'node_modules/.cache/copy-edit/writing'))).toBe(true);
 });

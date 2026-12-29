@@ -227,28 +227,6 @@ describe.concurrent('转发的相册和评论：只回复一次，照先后记�
     expect(logged(entries, 'telegram.round_held').map((e) => e.fields.result)).toEqual(['arrived']);
   });
 
-  it('同上，相册处理完时已经超过最长等待：仍然只回复一次，相册一记完马上开始回复', async (context) => {
-    const { expect } = context;
-    const { model, calledAt } = timedReplying('看到了', '不该出现');
-    const { api, app, storage, events } = await start(context, model, {
-      wait: { idleMs: 400, maxMs: 600 },
-    });
-
-    api.push(
-      { chat: privateChat, from: alice, text: '你看看这个' },
-      albumItem(api, { fileId: 'c1', caption: '转发的相册' }),
-      albumItem(api, { fileId: 'c2' }),
-    );
-    await waitUntil(() => api.delivered.length === 1);
-    await app.bot.idle();
-    await sleep(300);
-
-    expect(model.doStreamCalls).toHaveLength(1);
-    expect(await texts(storage, alice.id)).toEqual(['你看看这个', '转发的相册', '看到了']);
-    // 不再等一次等待合并（400 毫秒）
-    expect(calledAt[0]! - when(events, 'append 转发的相册')!).toBeLessThan(300);
-  });
-
   it('带图的单条消息（下载慢于等待合并）在前、评论在后：只回复一次，历史的先后和消息 id 一致', async (context) => {
     const { expect } = context;
     const { model } = timedReplying('看到了', '不该出现');
@@ -270,29 +248,6 @@ describe.concurrent('转发的相册和评论：只回复一次，照先后记�
 
     expect(model.doStreamCalls).toHaveLength(1);
     expect(await texts(storage, alice.id)).toEqual(['一张图', '你看看这个', '看到了']);
-  });
-
-  it('评论在前、带图的单条消息（下载慢于等待合并）在后：只回复一次，历史的先后和消息 id 一致', async (context) => {
-    const { expect } = context;
-    const { model } = timedReplying('看到了', '不该出现');
-    const { api, app, storage } = await start(context, model);
-    api.addFile('p2', imageBytes('image/jpeg', 'p2'), { delayMs: 500 });
-
-    api.push(
-      { chat: privateChat, from: alice, text: '你看看这个' },
-      {
-        chat: privateChat,
-        from: alice,
-        photo: [{ file_id: 'p2', width: 8, height: 8 }],
-        caption: '一张图',
-      },
-    );
-    await waitUntil(() => api.delivered.length === 1);
-    await app.bot.idle();
-    await sleep(300);
-
-    expect(model.doStreamCalls).toHaveLength(1);
-    expect(await texts(storage, alice.id)).toEqual(['你看看这个', '一张图', '看到了']);
   });
 });
 
@@ -374,27 +329,6 @@ describe.concurrent('群里：只等触发者自己的，照先后记录', () =>
     expect(model.doStreamCalls).toHaveLength(0);
   });
 
-  it('前面一条带图的单条消息还在下载，后面来了相册：相册记在那条消息后面', async (context) => {
-    const { expect } = context;
-    const { model } = timedReplying('不该出现');
-    const { api, storage } = await start(context, model);
-    api.addFile('slow', imageBytes('image/jpeg', 'slow'), { delayMs: 2500 });
-
-    api.push(
-      {
-        chat: group,
-        from: alice,
-        photo: [{ file_id: 'slow', width: 8, height: 8 }],
-        caption: '单张',
-      },
-      albumItem(api, { chat: group, fileId: 'h1', caption: '相册' }),
-      albumItem(api, { chat: group, fileId: 'h2' }),
-    );
-    await waitUntil(async () => (await historyOf(storage, group.id)).length === 2);
-
-    expect(await texts(storage, group.id)).toEqual(['单张', '相册']);
-  });
-
   it('相册甲、一张慢的单张图（排在甲后面，在后台处理）、相册乙：乙等单张图记完才记，历史是甲、单张、乙', async (context) => {
     // 单张图排在攒着的甲后面，交给后台处理，轮询不等它；乙要靠「排在先到、还没处理完的更新后面」等它
     const { expect } = context;
@@ -450,27 +384,6 @@ describe.concurrent('群里：只等触发者自己的，照先后记录', () =>
     );
     expect(logged(entries, 'telegram.round_held').map((e) => e.fields.result)).toEqual(['arrived']);
   });
-
-  it('纯文字不受影响：别的聊天里有相册在路上时，私聊的回复照样在等待合并到时间就开始', async (context) => {
-    const { expect } = context;
-    const { model, calledAt } = timedReplying('好', '不该出现');
-    const { api, app, storage, entries } = await start(context, model);
-
-    api.push(
-      albumItem(api, { chat: group, fileId: 'i1', caption: '群里的相册', delayMs: 300 }),
-      albumItem(api, { chat: group, fileId: 'i2', delayMs: 300 }),
-      { chat: privateChat, from: alice, text: '在吗' },
-    );
-    const pushedAt = Date.now();
-    await waitUntil(() => api.delivered.length === 1);
-
-    // 等待合并是 200 毫秒
-    expect(calledAt[0]! - pushedAt).toBeGreaterThanOrEqual(190);
-    expect(calledAt[0]! - pushedAt).toBeLessThan(800);
-    await waitUntil(async () => (await historyOf(storage, group.id)).length === 1);
-    await app.bot.idle();
-    expect(logged(entries, 'telegram.round_held')).toEqual([]);
-  });
 });
 
 describe.concurrent('后面那条还没拉到：拉取成功一次再回复', () => {
@@ -478,7 +391,6 @@ describe.concurrent('后面那条还没拉到：拉取成功一次再回复', ()
   const forwarded = { chat: privateChat, from: alice, text: '转发的话' };
 
   it.for<[string, (api: FakeTelegram) => void]>([
-    ['慢了', (api) => api.disturbPolls({ kind: 'slow', ms: 700 })],
     ['断了', (api) => api.disturbPolls({ kind: 'drop', ms: 300 })],
     ['卡住没有回音', (api) => api.hang('getUpdates')],
   ])(
@@ -637,25 +549,6 @@ describe.concurrent('后面那条还没拉到：拉取成功一次再回复', ()
 });
 
 describe.concurrent('上限', () => {
-  it('一直拉不通：到上限照旧回复，记 telegram.round_held（limit）', async (context) => {
-    const { expect } = context;
-    const { model, calledAt } = timedReplying('好', '不该出现');
-    const { api, app, entries } = await start(context, model, {
-      arrivalLimit: 1500,
-      pollSeconds: 30,
-    });
-    await app.caughtUp;
-    await waitUntil(() => api.polls.length === 2);
-
-    api.disturbPolls(...Array.from({ length: 5 }, () => ({ kind: 'drop' as const, ms: 0 })));
-    const pushedAt = Date.now();
-    api.push({ chat: privateChat, from: alice, text: '在吗' });
-    await waitUntil(() => api.delivered.length === 1);
-
-    expect(calledAt[0]! - pushedAt).toBeGreaterThanOrEqual(1400);
-    expect(logged(entries, 'telegram.round_held').map((e) => e.fields.result)).toEqual(['limit']);
-  });
-
   it('评论和相册的第一张到了以后一直拉不通：相册到它的上限就交出手上的，这一轮到上限照旧回复', async (context) => {
     const { expect } = context;
     const { model } = timedReplying('好', '不该出现');

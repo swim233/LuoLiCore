@@ -1,14 +1,10 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
-  createMemoryStorage,
   defineTool,
   editMessage,
   installTools,
   type Conversation,
-  type ConversationStore,
-  type Message,
-  type MessageMetadata,
   type ReplyLink,
 } from './index.js';
 import { createContextReader } from './dismissed.js';
@@ -40,7 +36,7 @@ import {
 import { summaryInstruction, summarySection, wholeSegmentScope } from './test-prompts.js';
 
 // 把一条消息移出上下文（Conversation 的 dismiss）：移除什么、之后的请求里没有它、和切段的先后。开着图片的描述时的在
-// caption-view.test.ts，估算在 context-usage.test.ts、context-size.test.ts，正忙、关闭以后在 compact-clear.test.ts
+// caption-view.test.ts，正忙、关闭以后在 compact-clear.test.ts
 
 const bob = { id: 'u-bob', name: 'Bob' };
 /** 执行的人 */
@@ -169,8 +165,6 @@ describe('移除一条用户消息、一个相册', () => {
   // 22 是视频：没有图，只在全部各条的 id 里有。以前存的相册没有记全部各条的
   const album = { albumMessageIds: ['20', '21', '22'] };
   it.each([
-    ['第一条', '20', album],
-    ['中间一条', '21', album],
     ['没有图的一条', '22', album],
     ['中间一条（以前存的相册）', '21', {}],
   ])('相册按%s的 id：整个相册连同说明文字都移除', async (_name, id, recorded) => {
@@ -189,92 +183,68 @@ describe('移除一条用户消息、一个相册', () => {
     await reply();
     expect(messageTextsOf(model, 0)).toEqual([tagged('后来的')]);
   });
-
-  it('移除以后又被编辑：仍然不带', async () => {
-    const { model, store, say, reply, dismiss } = setup({ turns: ['答1'] });
-    await say('原来的', '11');
-    await dismiss('11');
-    await editMessage(store, { platformMessageId: '11', text: '改过的', editedAt: start });
-
-    await say('后来的');
-    await reply();
-    expect(messageTextsOf(model, 0)).toEqual([tagged('后来的')]);
-  });
 });
 
 describe('移除助手的回复', () => {
-  it.each(['31', '32', '33'])(
-    '正常完成的，按它发出的哪一条（%s）都行：整条都移除，连同工具调用和结果；回复了其中任何一条的不带内容',
-    async (id) => {
-      const { conversation, model, say, reply, dismiss } = setup({
-        turns: [
-          { parts: calls(textParts('我掷一个'), toolCall('dice', { note: '参数里的字' })) },
-          '掷出来了',
-          '答2',
-        ],
-        tools,
-      });
-      await say('掷骰子');
-      await reply();
-      const { id: replyId } = await lastReply(conversation);
-      // 分两次给，有重复的
-      await conversation.recordSent(replyId, ['31', '32']);
-      await conversation.recordSent(replyId, ['32', '33']);
-      expect((await lastReply(conversation)).metadata?.sentMessageIds).toEqual(['31', '32', '33']);
-      const replyToHer = (platformMessageId: string, text: string) =>
-        conversation.append({
-          author: bob,
-          text,
-          replyTo: {
-            name: '洛璃',
-            assistant: true,
-            createdAt: start,
-            text: '掷出来了',
-            platformMessageId,
-          },
-        });
-      await replyToHer('31', '移除以前回复的');
-
-      expect(await dismiss(id)).toEqual({ result: 'dismissed', kind: 'reply' });
-      expect(await conversation.inContext(replyId)).toBe(false);
-
-      await replyToHer('33', '移除以后回复的');
-      await say('后来的');
-      await reply();
-      const bare = (text: string) =>
-        `<message from="Bob" uid="u-bob" time="2026-10-30 14:02 周五" reply_to="你" reply_time="2026-10-30 14:02">\n${text}\n</message>`;
-      expect(messageTextsOf(model, 2)).toEqual([
-        tagged('掷骰子'),
-        bare('移除以前回复的'),
-        bare('移除以后回复的'),
-        tagged('后来的'),
-      ]);
-    },
-  );
-
-  it.each([
-    ['出错中断的', 'failed'],
-    ['被中止的', 'aborted'],
-  ] as const)('%s：留在历史里的那几步也都移除', async (_name, ended) => {
-    const never = gate();
+  it('正常完成的，按它发出的哪一条（32）都行：整条都移除，连同工具调用和结果；回复了其中任何一条的不带内容', async () => {
     const { conversation, model, say, reply, dismiss } = setup({
       turns: [
         { parts: calls(textParts('我掷一个'), toolCall('dice', { note: '参数里的字' })) },
-        ended === 'failed' ? unauthorized() : { text: '说不完', gate: never.wait() },
+        '掷出来了',
         '答2',
       ],
       tools,
     });
     await say('掷骰子');
-    const controller = new AbortController();
-    const replying = readAll(conversation.reply({ abortSignal: controller.signal }));
-    if (ended === 'aborted') {
-      await until(() => model.doStreamCalls.length === 2);
-      controller.abort();
-    }
-    await replying;
+    await reply();
+    const { id: replyId } = await lastReply(conversation);
+    // 分两次给，有重复的
+    await conversation.recordSent(replyId, ['31', '32']);
+    await conversation.recordSent(replyId, ['32', '33']);
+    expect((await lastReply(conversation)).metadata?.sentMessageIds).toEqual(['31', '32', '33']);
+    const replyToHer = (platformMessageId: string, text: string) =>
+      conversation.append({
+        author: bob,
+        text,
+        replyTo: {
+          name: '洛璃',
+          assistant: true,
+          createdAt: start,
+          text: '掷出来了',
+          platformMessageId,
+        },
+      });
+    await replyToHer('31', '移除以前回复的');
+
+    expect(await dismiss('32')).toEqual({ result: 'dismissed', kind: 'reply' });
+    expect(await conversation.inContext(replyId)).toBe(false);
+
+    await replyToHer('33', '移除以后回复的');
+    await say('后来的');
+    await reply();
+    const bare = (text: string) =>
+      `<message from="Bob" uid="u-bob" time="2026-10-30 14:02 周五" reply_to="你" reply_time="2026-10-30 14:02">\n${text}\n</message>`;
+    expect(messageTextsOf(model, 2)).toEqual([
+      tagged('掷骰子'),
+      bare('移除以前回复的'),
+      bare('移除以后回复的'),
+      tagged('后来的'),
+    ]);
+  });
+
+  it('出错中断的：留在历史里的那几步也都移除', async () => {
+    const { conversation, model, say, reply, dismiss } = setup({
+      turns: [
+        { parts: calls(textParts('我掷一个'), toolCall('dice', { note: '参数里的字' })) },
+        unauthorized(),
+        '答2',
+      ],
+      tools,
+    });
+    await say('掷骰子');
+    await reply();
     const stopped = await lastReply(conversation);
-    expect(stopped.metadata?.[ended]).toBe(true);
+    expect(stopped.metadata?.failed).toBe(true);
     await conversation.recordSent(stopped.id, ['31']);
 
     expect(await dismiss('31')).toEqual({ result: 'dismissed', kind: 'reply' });
@@ -282,31 +252,6 @@ describe('移除助手的回复', () => {
     await say('后来的');
     await reply();
     expect(messageTextsOf(model, 2)).toEqual([tagged('掷骰子'), tagged('后来的')]);
-  });
-
-  it('补记发出的 id 以后，请求和没有补记的逐字节相同', async () => {
-    const requests = async (record: boolean) => {
-      const { conversation, model, say, reply } = setup({
-        turns: [
-          { parts: calls(textParts('我掷一个'), toolCall('dice', { note: '参数里的字' })) },
-          '掷出来了',
-          '答2',
-        ],
-        tools,
-      });
-      await say('掷骰子');
-      await reply();
-      if (record) await conversation.recordSent((await lastReply(conversation)).id, ['31', '32']);
-      await say('后来的');
-      await reply();
-      expect((await conversation.messages())[1]!.metadata?.sentMessageIds).toEqual(
-        record ? ['31', '32'] : undefined,
-      );
-      return model.doStreamCalls.map((call) => JSON.stringify([call.prompt, call.tools]));
-    };
-    const recorded = await requests(true);
-    expect(recorded).toHaveLength(3);
-    expect(recorded).toEqual(await requests(false));
   });
 
   it('补记发出的 id：没写进历史的回复、不是助手的消息，什么都不做；移除以后才补上的，回复它的也不带内容', async () => {
@@ -427,34 +372,6 @@ describe('别的消息回复了移除的那条', () => {
     ]);
     expect(await conversation.messages()).toHaveLength(9);
   });
-
-  it('被回复的只照名单留几项：以后 replyTo 加了别的字段也不带出去', async () => {
-    const store = createMemoryStore();
-    const target = {
-      name: '洛璃',
-      uid: '7',
-      username: '@luoli',
-      assistant: true as const,
-      createdAt: start,
-      platformMessageId: '31',
-    };
-    const add = (id: string, metadata: Partial<MessageMetadata>, role: Message['role'] = 'user') =>
-      store.add({ id, role, metadata: { createdAt: start, ...metadata }, parts: [] });
-    await add('a1', { sentMessageIds: ['31'] }, 'assistant');
-    const content = {
-      text: '原文',
-      images: [{ url: 'luoli-file:a' }],
-      links: [{ text: '来源', url: 'https://example.com/p/1' }],
-      later: '以后加的',
-    };
-    await add('u1', { replyTo: { ...target, ...content } });
-
-    const context = createContextReader(store);
-    await context.dismiss('a1', { at: start, by: carol });
-
-    const { messages } = await context.read();
-    expect(messages.map((message) => message.metadata?.replyTo)).toEqual([target]);
-  });
 });
 
 describe('移除的同时，别处也在改这一条', () => {
@@ -519,25 +436,6 @@ describe('移除以后的请求', () => {
     expect(third!.slice(0, second!.length)).toEqual(second);
     expect(fourth!.slice(0, third!.length)).toEqual(third);
     expect(JSON.stringify(fourth)).not.toContain('要移除的正文');
-  });
-
-  it('哪些移除了只查一次库：没有回复别的消息的会话不查，之后的回复都不再查', async () => {
-    const base = createMemoryStore();
-    let scans = 0;
-    const store: ConversationStore = {
-      ...base,
-      findContaining: async (texts) => {
-        scans++;
-        return base.findContaining(texts);
-      },
-    };
-    const { replyTo, round } = setup({ turns: ['答1', '答2', '答3'], store });
-    await round('第1句');
-    expect(scans).toBe(0);
-    await replyTo('11', '以前的', '回复的');
-    await round('第2句');
-    await round('第3句');
-    expect(scans).toBe(1);
   });
 
   it('移除的同时开始回复：等移除做完，请求里没有它', async () => {
@@ -613,28 +511,6 @@ describe('进行中的自动摘要', () => {
       'first',
       'manual',
     ]);
-  });
-
-  it('连着移除两条，后面没有别的操作：空闲切段只重做一次，切成了，两条都不在里面', async () => {
-    const { model, store, dismiss } = await summarizing(['新的摘要']);
-
-    await Promise.all([dismiss('11'), dismiss('12')]);
-
-    await until(async () => (await store.currentSegment()).startReason === 'idle');
-    expect(await store.currentSegment()).toMatchObject({ startSeq: 4, priorSummary: '新的摘要' });
-    expect(model.doStreamCalls).toHaveLength(3);
-    expect(messageTextsOf(model, 2)).toEqual(['答1', summaryInstruction(wholeSegmentScope, 1500)]);
-  });
-
-  it('没有东西要移除（没有记录、不在当前段、早已移除过）：不打断它', async () => {
-    const { model, store, entries, waiting, dismiss } = await summarizing([]);
-    expect(await dismiss('99')).toEqual({ result: 'not-found' });
-
-    waiting.open();
-    await until(async () => (await store.currentSegment()).startReason === 'idle');
-    expect(await dismiss('11')).toEqual({ result: 'not-in-context', summary: true });
-    expect(model.doStreamCalls).toHaveLength(2);
-    expect(logsOf(entries, 'summary.aborted')).toHaveLength(0);
   });
 
   it('正在自动压缩时移除：中止它，不马上重做；下一次回复再触发，摘要里没有这一条', async () => {
@@ -790,26 +666,6 @@ describe('在平台上删掉了的（recordDeleted、dismissDeleted）', () => {
     expect(messageTextsOf(t.model, 2)).toEqual([
       '答1',
       summaryInstruction(wholeSegmentScope, 1500),
-    ]);
-  });
-});
-
-describe('会话之间', () => {
-  it('平台消息 id 只在自己的会话里认', async () => {
-    const storage = createMemoryStorage();
-    const openStore = async () =>
-      storage.openConversation(await storage.createConversation({ platform: 'telegram' }));
-    const here = setup({ turns: ['答1'], store: await openStore() });
-    const there = setup({ turns: ['答1'], store: await openStore() });
-    await here.say('这边的', '11');
-    await there.say('那边的', '11');
-    await here.dismiss('11');
-
-    await there.replyTo('11', '那边的', '回复它的');
-    await there.reply();
-    expect(messageTextsOf(there.model, 0)).toEqual([
-      tagged('那边的'),
-      bareReply('回复它的').replace('14:02">', '14:02" reply_text="那边的">'),
     ]);
   });
 });

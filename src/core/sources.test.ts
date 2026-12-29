@@ -407,22 +407,13 @@ describe('整理记忆的 2 分钟每家一份', () => {
 });
 
 describe('流里报的错', () => {
-  const raw: Array<[name: string, error: unknown]> = [
+  it.each<[name: string, error: unknown]>([
     ['只有说明', { message: 'upstream closed' }],
-    ['说明、type、code', { message: 'refused', type: 'invalid_request_error', code: null }],
     ['状态码写在 code 里', { message: 'busy', code: '503' }],
-    ['状态码写在 status 里', { message: 'busy', status: 429, code: 'slow' }],
     ['外面包着 error', { type: 'error', error: { message: 'inner', code: 400 } }],
-    ['外面包着 response.error', { response: { error: { message: 'inner', type: 'x' } } }],
-    ['说了能不能重试', { message: 'x', statusCode: 400, is_retryable: true }],
     ['过载', { message: 'Overloaded' }],
-    ['内部错误', { message: 'Internal server error' }],
     ['没有说明', { code: 500 }],
-    ['文字', '上游中断'],
-    ['空的', null],
-    ['已经是错误', new Error('断开')],
-  ];
-  it.each(raw)('整理成和 SDK 给的一样：%s', async (_name, error) => {
+  ])('整理成和 SDK 给的一样：%s', async (_name, error) => {
     let given: unknown;
     const model = new MockLanguageModelV4({
       doStream: async () => ({

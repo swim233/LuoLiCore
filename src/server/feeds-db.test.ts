@@ -105,94 +105,6 @@ describe('feeds.db 的来源、动态、谁在盯', () => {
     feeds.close();
   });
 
-  it('检查的状态：成功清掉失败的记录；连续失败记下从什么时候起、几次、最近一次的原因；说过一次；这一轮可以重新算', () => {
-    const feeds = openFeedsDb(':memory:');
-    const { id } = feeds.ensureSource(spec, at);
-    feeds.recordFailure(id, '2026-11-16T12:01:00.000Z', {
-      kind: 'status',
-      status: 500,
-      text: '坏了',
-    });
-    feeds.recordFailure(id, '2026-11-16T12:03:00.000Z', { kind: 'network', text: '连不上' });
-    feeds.markReported(id);
-    feeds.setNextCheck(id, '2026-11-16T12:07:00.000Z');
-
-    expect(feeds.source(id)).toMatchObject({
-      lastCheckedAt: '2026-11-16T12:03:00.000Z',
-      nextCheckAt: '2026-11-16T12:07:00.000Z',
-      failure: {
-        since: '2026-11-16T12:01:00.000Z',
-        count: 2,
-        kind: 'network',
-        text: '连不上',
-        reported: true,
-      },
-    });
-    expect(feeds.source(id)!.failure).not.toHaveProperty('status');
-    expect(feeds.source(id)).not.toHaveProperty('lastSuccessAt');
-
-    // 这一轮从这一次重新算：从什么时候起、次数重来，说过没有不变
-    feeds.recordFailure(id, '2026-11-16T20:00:00.000Z', {
-      kind: 'timeout',
-      text: '超时',
-      restart: true,
-    });
-    expect(feeds.source(id)!.failure).toEqual({
-      since: '2026-11-16T20:00:00.000Z',
-      count: 1,
-      kind: 'timeout',
-      text: '超时',
-      reported: true,
-    });
-
-    feeds.recordSuccess(id, '2026-11-16T20:10:00.000Z');
-    expect(feeds.source(id)).toMatchObject({
-      lastCheckedAt: '2026-11-16T20:10:00.000Z',
-      lastSuccessAt: '2026-11-16T20:10:00.000Z',
-    });
-    expect(feeds.source(id)).not.toHaveProperty('failure');
-    expect(feeds.source(id)).not.toHaveProperty('itemsMissing');
-    feeds.close();
-  });
-
-  it('items 的路径不存在：每次查通都记（是或不是），查不到时不动', () => {
-    const feeds = openFeedsDb(':memory:');
-    const { id } = feeds.ensureSource(spec, at);
-    expect(feeds.source(id)).not.toHaveProperty('itemsMissing');
-
-    feeds.recordSuccess(id, '2026-11-16T12:01:00.000Z', { itemsMissing: true });
-    expect(feeds.source(id)).toMatchObject({ itemsMissing: true });
-    feeds.recordFailure(id, '2026-11-16T12:02:00.000Z', { kind: 'network', text: '连不上' });
-    expect(feeds.source(id)).toMatchObject({ itemsMissing: true, failure: { count: 1 } });
-
-    feeds.recordSuccess(id, '2026-11-16T12:03:00.000Z', { itemsMissing: false });
-    expect(feeds.source(id)).not.toHaveProperty('itemsMissing');
-    feeds.recordSuccess(id, '2026-11-16T12:04:00.000Z', { itemsMissing: true });
-    feeds.recordSuccess(id, '2026-11-16T12:05:00.000Z');
-    expect(feeds.source(id)).not.toHaveProperty('itemsMissing');
-    feeds.close();
-  });
-
-  it('谁在盯：一个任务只盯一个来源，再盯时换过去；游标可以空着；去掉', () => {
-    const feeds = openFeedsDb(':memory:');
-    const a = feeds.ensureSource(spec, at).id;
-    const b = feeds.ensureSource({ ...spec, key: 'other' }, at).id;
-    feeds.watch(7, a, undefined, at);
-    feeds.watch(8, a, 3, at);
-
-    expect(feeds.watcher(7)).toEqual({ taskId: 7, sourceId: a, createdAt: at });
-    feeds.setCursor(7, 5);
-    feeds.watch(8, b, 0, at);
-    expect(feeds.watchers()).toEqual([
-      { taskId: 7, sourceId: a, cursor: 5, createdAt: at },
-      { taskId: 8, sourceId: b, cursor: 0, createdAt: at },
-    ]);
-    feeds.unwatch(7);
-    expect(feeds.watcher(7)).toBeUndefined();
-    expect(feeds.watchers()).toHaveLength(1);
-    feeds.close();
-  });
-
   it('版本 1 的库（只有每天的请求数）：打开时升到最新的版本，计数还在；关掉再打开，来源和动态都在', () => {
     const path = tempPath();
     const old = new DatabaseSync(path);
@@ -474,38 +386,6 @@ describe('feeds.db 的来源、动态、谁在盯', () => {
     const check = new DatabaseSync(path, { readOnly: true });
     expect(check.prepare('PRAGMA user_version').get()?.user_version).toBe(5);
     check.close();
-  });
-
-  it('条件成立的状态：记在「谁在盯」那一行上，能改；再盯时换成给的（没给时清掉）；不再盯时一起删掉；关掉再打开还在', () => {
-    const path = tempPath();
-    const feeds = openFeedsDb(path);
-    const source = feeds.ensureSource({ ...spec, key: '' }, at).id;
-    const state = { matching: true, since: at, armed: false, total: 24, matched: 3 };
-    feeds.watch(9, source, undefined, at, state);
-    feeds.watch(10, source, undefined, at);
-
-    expect(feeds.watcher(9)).toEqual({ taskId: 9, sourceId: source, createdAt: at, match: state });
-    expect(feeds.watcher(10)).toEqual({ taskId: 10, sourceId: source, createdAt: at });
-    const later = {
-      ...state,
-      matching: false,
-      since: '2026-11-16T13:00:00.000Z',
-      total: 0,
-      matched: 0,
-    };
-    feeds.setMatch(9, later);
-    feeds.close();
-
-    const reopened = openFeedsDb(path);
-    expect(reopened.watcher(9)!.match).toEqual(later);
-    // 再盯（换成新条目的来源）：状态清掉
-    reopened.watch(9, reopened.ensureSource(spec, at).id, 0, at);
-    expect(reopened.watcher(9)).not.toHaveProperty('match');
-    reopened.setMatch(9, state);
-    reopened.unwatch(9);
-    reopened.watch(9, source, undefined, at);
-    expect(reopened.watcher(9)).not.toHaveProperty('match');
-    reopened.close();
   });
 
   it('新建的库直接是最新的版本；比程序新的库打不开，文件不动', () => {

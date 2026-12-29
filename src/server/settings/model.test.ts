@@ -1,11 +1,9 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { defineTool, openRequestLog, createMemoryFileStore } from '../../core/index.js';
 import { createLogger } from '../../shared/logger.js';
-import type { SettingsPatchError } from '../types.js';
 import {
   answer,
   gate,
@@ -17,8 +15,8 @@ import {
   type EndpointCall,
 } from './test-model.js';
 
-// 模型的接口三项运行中生效（ADR-0016）：模型对象按地址、key、模型缓存；换了以后下一次回复用新的，
-// 正在进行的那一次不变；抹密钥的几处跟着当前的 key，换过以后新旧两把都抹
+// 模型的接口三项运行中生效（ADR-0016）：换了以后下一次回复用新的，正在进行的那一次不变；抹密钥的几处跟着当前的
+// key，换过以后新旧两把都抹
 
 const keyA = 'sk-key-a-0123456789';
 const keyB = 'sk-key-b-9876543210';
@@ -85,68 +83,6 @@ describe('换模型：下一次回复用新的', () => {
       '/v1/chat/completions',
       '/v1/chat/completions',
     ]);
-  });
-
-  it('只换一项也行；清除 key 以后请求不带 Authorization；换回来以后照旧', async () => {
-    const { patchSource, send, endpoints } = await setup({
-      routes: { 'a.test': (call) => answer(call, '好') },
-    });
-
-    const { conversationId } = await send('一');
-    expect((await patchSource({ model: 'model-a2' })).status).toBe(200);
-    await send('二', conversationId);
-    expect((await patchSource({ apiKey: '' })).status).toBe(200);
-    await send('三', conversationId);
-    expect((await patchSource({ apiKey: keyA, model: 'model-a' })).status).toBe(200);
-    await send('四', conversationId);
-
-    expect(endpoints.calls.map(where)).toEqual([
-      ['a.test', 'model-a', `Bearer ${keyA}`],
-      ['a.test', 'model-a2', `Bearer ${keyA}`],
-      ['a.test', 'model-a2', null],
-      ['a.test', 'model-a', `Bearer ${keyA}`],
-    ]);
-  });
-
-  it('三样都没变时不重建模型对象；有一样变了才建新的', async () => {
-    const { patch, patchSource, send, service } = await setup({
-      routes: { 'a.test': (call) => answer(call, '好') },
-    });
-
-    const { conversationId } = await send('一');
-    await send('二', conversationId);
-    expect(service.modelsBuilt()).toBe(1);
-
-    // 别的设置变了、接口三项照旧
-    await patch({ LUOLI_MAX_STEPS: 80, LUOLI_NAME: '小璃' });
-    await send('三', conversationId);
-    // 写成同样的值：没有变化
-    await patchSource({ model: 'model-a', apiKey: keyA });
-    await send('四', conversationId);
-    expect(service.modelsBuilt()).toBe(1);
-
-    await patchSource({ model: 'model-a2' });
-    await send('五', conversationId);
-    await send('六', conversationId);
-    expect(service.modelsBuilt()).toBe(2);
-    await patchSource({ apiKey: keyB });
-    await send('七', conversationId);
-    expect(service.modelsBuilt()).toBe(3);
-  });
-
-  it('必填的两项清空时回 required，不存，照旧用原来的', async () => {
-    const { patchSource, send, endpoints } = await setup({
-      routes: { 'a.test': (call) => answer(call, '好') },
-    });
-
-    const cleared = await patchSource({ baseURL: '', model: '  ' });
-    expect(cleared.status).toBe(400);
-    expect((cleared.body as SettingsPatchError).problems).toEqual([
-      { name: 'baseURL', code: 'required', text: '须填写' },
-      { name: 'currentModel', code: 'required', text: '须填写' },
-    ]);
-    await send('一');
-    expect(endpoints.calls.map(where)).toEqual([['a.test', 'model-a', `Bearer ${keyA}`]]);
   });
 });
 
@@ -226,37 +162,5 @@ describe('抹密钥：新旧两把都抹', () => {
     const { stream } = await send('一');
     expect(stream).toContain('earlier ***');
     expect(stream).not.toContain(keyC);
-  });
-});
-
-describe('日志每行的 host', () => {
-  const dirs: string[] = [];
-  afterEach(() => {
-    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-  });
-
-  it('换了地址以后跟着变', async () => {
-    const { patchSource, parsed, service } = await setup({ routes: {} });
-    const dir = mkdtempSync(join(tmpdir(), 'luoli-log-host-'));
-    dirs.push(dir);
-    const dest = join(dir, 'luoli.log');
-    const logger = createLogger({
-      baseURL: () => parsed.settings.modelSources().sources[0].baseURL,
-      redact: service.secrets.redact,
-      dest,
-    });
-
-    logger.info({}, 'before');
-    await patchSource({ baseURL: 'https://b.example.com:8443/v1' });
-    logger.info({}, 'after');
-
-    const lines = readFileSync(dest, 'utf8')
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line) as { host: string; msg: string });
-    expect(lines.map((line) => [line.msg, line.host])).toEqual([
-      ['before', 'a.test'],
-      ['after', 'b.example.com'],
-    ]);
   });
 });

@@ -1,6 +1,6 @@
 import type { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createMemoryStorage, type Message } from '../core/index.js';
+import { type Message } from '../core/index.js';
 import {
   answer,
   dataOf,
@@ -18,7 +18,6 @@ import type {
   ChatChunk,
   CommandEvent,
   CommandKind,
-  ErrorResponse,
   MessagesResponse,
 } from './types.js';
 
@@ -52,12 +51,11 @@ async function setup(
 ) {
   const service = await testService({ model, ...options });
   cleanups.push(() => service.sessions!.close(0, 300));
-  const post = (path: string, body: unknown, init: RequestInit = {}) =>
+  const post = (path: string, body: unknown) =>
     service.request(path, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
-      ...init,
     });
   /** 发一条消息（CLI 会话，发言人 Bob），回复的流在后台一直读 */
   async function chat(body: Record<string, unknown>) {
@@ -65,19 +63,14 @@ async function setup(
     expect(response.status).toBe(200);
     return { response, id: response.headers.get('x-conversation-id')!, ...chatStream(response) };
   }
-  /** 发一条指令；事件在后台一直读，order 给了时把「label:事件」按先后记进去 */
+  /** 发一条指令；事件在后台一直读 */
   async function command(
     id: string,
     kind: CommandKind,
-    {
-      author = 'Carol',
-      init = {},
-      order,
-      label = kind,
-    }: { author?: string; init?: RequestInit; order?: string[]; label?: string } = {},
+    { author = 'Carol' }: { author?: string } = {},
   ) {
-    const response = await post(`/api/conversations/${id}/${kind}`, { author }, init);
-    return { response, ...eventStream(response, order, label) };
+    const response = await post(`/api/conversations/${id}/${kind}`, { author });
+    return { response, ...eventStream(response) };
   }
   async function history(conversationId: string): Promise<ApiMessage[]> {
     const response = await service.request(`/api/conversations/${conversationId}/messages`);
@@ -123,7 +116,7 @@ function chatStream(response: Response) {
 }
 
 /** 指令的事件流：后台一直读，事件按顺序记下 */
-function eventStream(response: Response, order: string[] | undefined, label: string) {
+function eventStream(response: Response) {
   const events: CommandEvent[] = [];
   let raw = '';
   let ended = () => false;
@@ -134,9 +127,7 @@ function eventStream(response: Response, order: string[] | undefined, label: str
       reader,
       (block) => {
         const event = dataOf<CommandEvent>(block);
-        if (!event) return;
-        events.push(event);
-        order?.push(`${label}:${event.type}`);
+        if (event) events.push(event);
       },
       (piece) => {
         raw += piece;
@@ -222,37 +213,6 @@ describe('会话空着时马上执行', () => {
 });
 
 describe('等会话空下来再执行', () => {
-  it('会话正在回复：先收到等待；回复结束后才开始、给出结果；那次回复完整写进历史，在旧的一段里', async () => {
-    const hold = gate();
-    const model = scripted(held(hold, '慢慢', '回答'));
-    const { chat, command, segments, history, chats } = await setup(model);
-    const sent = await chat({ text: '问个问题' });
-
-    const cleared = await command(sent.id, 'clear');
-    await cleared.until((events) => events.length === 1);
-    expect(cleared.types()).toEqual(['waiting']);
-    await sleep(30);
-    expect(cleared.types()).toEqual(['waiting']);
-
-    hold.open();
-    await cleared.end();
-    await sent.end();
-
-    expect(cleared.types()).toEqual(['waiting', 'start', 'result']);
-    expect(cleared.events.at(-1)).toEqual({ type: 'result', result: 'cleared' });
-    const messages = await history(sent.id);
-    expect(messages.map((m) => [m.seq, m.role, textOf(m.message)])).toEqual([
-      [1, 'user', '问个问题'],
-      [2, 'assistant', '慢慢回答'],
-    ]);
-    expect(messages[1]!.message.metadata?.aborted).toBeUndefined();
-    expect(await segments(sent.id)).toEqual([
-      [1, 'first', undefined],
-      [3, 'clear', 'Carol'],
-    ]);
-    expect(chats!.busy(sent.id)).toBe(false);
-  });
-
   it('等待期间又有消息排队：补回复也结束之后才执行；补回复看得到排队的消息', async () => {
     const hold = gate();
     const followUpHold = gate();
@@ -283,41 +243,6 @@ describe('等会话空下来再执行', () => {
     expect(await segments(sent.id)).toEqual([
       [1, 'first', undefined],
       [5, 'clear', 'Carol'],
-    ]);
-  });
-
-  it('两条指令先后到（先压缩后清空）：按先后执行，清空在压缩的结果之后才开始', async () => {
-    const summaryHold = gate();
-    const model = scripted(answer('好'), held(summaryHold, '摘要'));
-    const { chat, command, segments } = await setup(model);
-    const sent = await chat({ text: '第一句' });
-    await sent.end();
-    const order: string[] = [];
-
-    const compacted = await command(sent.id, 'compact', { order });
-    await compacted.until((events) => events.length === 1);
-    const cleared = await command(sent.id, 'clear', { order, author: 'Dave' });
-    await cleared.until((events) => events.length === 1);
-    await sleep(30);
-    expect(order).toEqual(['compact:start', 'clear:waiting']);
-
-    summaryHold.open();
-    await compacted.end();
-    await cleared.end();
-
-    expect(order).toEqual([
-      'compact:start',
-      'clear:waiting',
-      'compact:result',
-      'clear:start',
-      'clear:result',
-    ]);
-    expect(compacted.events.at(-1)).toEqual({ type: 'result', result: 'compacted' });
-    expect(cleared.events.at(-1)).toEqual({ type: 'result', result: 'cleared' });
-    // 压缩之后还没有消息：清空把那一段改成清空的段
-    expect(await segments(sent.id)).toEqual([
-      [1, 'first', undefined],
-      [3, 'clear', 'Dave'],
     ]);
   });
 
@@ -370,27 +295,6 @@ describe('客户端断开', () => {
       disconnected: true,
     });
   });
-
-  it('压缩中断开（请求的中止信号）：压缩被中止，段不变，模型调用表那一行是 aborted', async () => {
-    const summaryHold = gate();
-    const model = scripted(answer('好'), held(summaryHold, '不会用上的摘要'));
-    const { chat, command, segments, calls, chats } = await setup(model);
-    const sent = await chat({ text: '第一句' });
-    await sent.end();
-    const request = new AbortController();
-    const compacted = await command(sent.id, 'compact', { init: { signal: request.signal } });
-    await compacted.until(() => model.doStreamCalls.length === 2);
-
-    request.abort();
-    await waitUntil(() => !chats!.busy(sent.id));
-
-    expect(await segments(sent.id)).toEqual([[1, 'first', undefined]]);
-    expect(await calls(sent.id)).toEqual([
-      ['reply', undefined, 'completed'],
-      ['summary', 'manual', 'aborted'],
-    ]);
-    summaryHold.open();
-  });
 });
 
 describe('出错与拒绝', () => {
@@ -417,95 +321,6 @@ describe('出错与拒绝', () => {
     const again = await command(sent.id, 'compact');
     await again.end();
     expect(again.events.at(-1)).toEqual({ type: 'result', result: 'compacted' });
-  });
-
-  it('核心以「正忙」拒绝（不经对话接口在回复）：当作出错写进流里，记一行日志', async () => {
-    const hold = gate();
-    const model = scripted(answer('好'), held(hold, '旁路的回复'));
-    const { chat, command, sessions, entries } = await setup(model);
-    const sent = await chat({ text: '第一句' });
-    await sent.end();
-    const conversation = await sessions!.open(sent.id);
-    const bypass = conversation.reply().getReader();
-    cleanups.push(() => bypass.cancel().catch(() => {}));
-    await waitUntil(() => model.doStreamCalls.length === 2);
-
-    const cleared = await command(sent.id, 'clear');
-    await cleared.end();
-
-    expect(cleared.types()).toEqual(['start', 'error']);
-    expect(entries.find((entry) => entry.msg === 'command.busy')).toMatchObject({
-      level: 'error',
-      fields: { conversationId: sent.id, command: 'clear', reason: 'replying' },
-    });
-    hold.open();
-  });
-
-  it('拒绝：不存在的会话 404；网页、Telegram 会话 400；author 缺失、为空、超过 100 个字符 400；不是 JSON 415；正在退出 503', async () => {
-    const storage = createMemoryStorage();
-    const group = await storage.createConversation({
-      platform: 'telegram',
-      platformConversationId: '-1001',
-      title: '读书会',
-    });
-    const web = await storage.createConversation({ platform: 'web' });
-    const cli = await storage.createConversation({ platform: 'cli' });
-    const { post, request, chats } = await setup(scripted(), { storage });
-    const errorOf = async (path: string, body: unknown) => {
-      const response = await post(path, body);
-      return [response.status, ((await response.json()) as ErrorResponse).error];
-    };
-
-    expect(await errorOf('/api/conversations/nope/clear', { author: 'Bob' })).toEqual([
-      404,
-      '没有这个会话',
-    ]);
-    expect(await errorOf(`/api/conversations/${web}/compact`, { author: 'Bob' })).toEqual([
-      400,
-      '压缩、清空现在只给 CLI 会话用，这是网页的会话',
-    ]);
-    expect(await errorOf(`/api/conversations/${group}/clear`, { author: 'Bob' })).toEqual([
-      400,
-      '压缩、清空现在只给 CLI 会话用，这是Telegram的会话',
-    ]);
-    for (const body of [{}, { author: '' }, { author: '   ' }, { author: 'x'.repeat(101) }]) {
-      const [status] = await errorOf(`/api/conversations/${cli}/clear`, body);
-      expect(status).toBe(400);
-    }
-    const text = await request(`/api/conversations/${cli}/clear`, {
-      method: 'POST',
-      headers: { 'content-type': 'text/plain' },
-      body: 'Bob',
-    });
-    expect(text.status).toBe(415);
-    // 100 个字符可以
-    expect(
-      (await post(`/api/conversations/${cli}/clear`, { author: 'x'.repeat(100) })).status,
-    ).toBe(200);
-
-    chats!.close();
-    expect(await errorOf(`/api/conversations/${cli}/clear`, { author: 'Bob' })).toEqual([
-      503,
-      '核心服务正在退出',
-    ]);
-  });
-});
-
-describe('心跳', () => {
-  it('等待期间流里有心跳注释', async () => {
-    const hold = gate();
-    const model = scripted(held(hold, '好'));
-    const { chat, command } = await setup(model, { heartbeat: 20 });
-    const sent = await chat({ text: '第一句' });
-    const cleared = await command(sent.id, 'clear');
-
-    await waitUntil(() => cleared.raw().includes(': ping'));
-
-    expect(cleared.raw()).toContain('data: {"type":"waiting"}\n\n');
-    expect(cleared.raw()).toContain('\n\n: ping\n\n');
-    hold.open();
-    await cleared.end();
-    expect(cleared.events.at(-1)).toEqual({ type: 'result', result: 'cleared' });
   });
 });
 

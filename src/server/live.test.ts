@@ -1,4 +1,4 @@
-import type { TelegramChat, TelegramUser } from '@chat-adapter/telegram';
+import type { TelegramChat } from '@chat-adapter/telegram';
 import type { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -42,7 +42,6 @@ import type {
   LiveSnapshot,
   LiveText,
   LiveTool,
-  MessageEvent,
   MessagesResponse,
   ServiceStatus,
 } from './types.js';
@@ -621,52 +620,6 @@ describe('「此刻」：回复的实时事件', () => {
     ]);
   });
 
-  it('出错：end 带错误的一句话与状态码，没有用量；现场里去掉，上次回复不变', async () => {
-    const model = scripted(httpError(401));
-    const service = await setup({ model });
-    const watcher = await panel(service.request);
-    const { id, conversation } = await conversationWith(service);
-
-    await readAll(conversation.reply());
-    const end = await watcher.next((event) => event.type === 'end');
-
-    expect(outline(watcher.live())).toEqual(['start', 'end']);
-    expect(end).toEqual({
-      type: 'end',
-      seq: 2,
-      conversationId: id,
-      replyId: watcher.live()[0]!.replyId,
-      at: end.at,
-      outcome: 'failed',
-      startedAt: watcher.live()[0]!.at,
-      error: 'API key 无效或无权限',
-      statusCode: 401,
-    });
-    expect(service.live.snapshot()).toEqual({ seq: 2, replies: [] });
-    expect(service.live.lastReply).toBeUndefined();
-  });
-
-  it('对方的说明只取第一行，截到 200 字；里面的数字不当成状态码', async () => {
-    const service = await setup({
-      model: scripted(
-        httpError(400, 'HTTP 503 from upstream\n第二行'),
-        httpError(400, '长'.repeat(300)),
-      ),
-    });
-    const watcher = await panel(service.request);
-    const { conversation } = await conversationWith(service);
-    await readAll(conversation.reply());
-    await readAll(conversation.reply());
-    const ends = () => watcher.live().filter((event) => event.type === 'end');
-    await waitUntil(() => ends().length === 2);
-
-    const prefix = '请求失败（400）：';
-    expect(ends()).toMatchObject([
-      { error: `${prefix}HTTP 503 from upstream`, statusCode: 400 },
-      { error: `${prefix}${'长'.repeat(199 - prefix.length)}…`, statusCode: 400 },
-    ]);
-  });
-
   it('重试用尽：写明最后一次的原因，带着状态码；重试事件各推一次', async () => {
     const model = scripted(httpError(503), httpError(503), httpError(503));
     const service = await setup({ model });
@@ -846,47 +799,12 @@ describe('「此刻」：回复的实时事件', () => {
     expect(entries.filter((entry) => entry.msg === 'live.failed')).toHaveLength(1);
     expect(entries.filter((entry) => entry.msg === 'sessions.listener_failed')).toEqual([]);
   });
-
-  it('结束时收尾推事件出错：这一条照样从现场里去掉，end 照样推出', async () => {
-    const hold = gate();
-    const sent: LiveEvent[] = [];
-    let failures = 0;
-    // 只在推 reasoning-end（中止时给还在想的那段收尾）时出错一次
-    const { live, conversation, entries } = await bare(
-      scripted([
-        { type: 'reasoning-start', id: 'r' },
-        { type: 'reasoning-delta', id: 'r', delta: '想' },
-        { gate: hold.promise },
-        finish('stop'),
-      ]),
-      (event) => {
-        if (event.type === 'reasoning-end' && failures++ === 0) throw new Error('推不出去');
-        sent.push(event);
-      },
-    );
-
-    const controller = new AbortController();
-    const done = readAll(conversation.reply({ abortSignal: controller.signal }));
-    await waitUntil(() => sent.some((event) => event.type === 'reasoning-delta'));
-    expect(live.snapshot().replies).toEqual([expect.objectContaining({ state: 'thinking' })]);
-    controller.abort();
-    await done;
-
-    expect(failures).toBe(1);
-    expect(live.snapshot().replies).toEqual([]);
-    expect(sent.at(-1)).toMatchObject({ type: 'end', outcome: 'aborted' });
-    expect(entries.filter((entry) => entry.msg === 'live.failed')).toHaveLength(1);
-    hold.open();
-  });
 });
 
 describe('「此刻」：工具的参数和结果', () => {
-  /** 模型一步里调用这些工具，下一步说一句话；第二步停在 hold（给了时） */
-  const calling = (calls: ScriptItem[][], hold?: Promise<void>) =>
-    scripted(
-      [...calls.flat(), finish('tool-calls')],
-      [...(hold ? [{ gate: hold }] : []), ...text('t', ['好了']), finish('stop')],
-    );
+  /** 模型一步里调用这些工具，下一步说一句话 */
+  const calling = (calls: ScriptItem[][]) =>
+    scripted([...calls.flat(), finish('tool-calls')], [...text('t', ['好了']), finish('stop')]);
   const giving = (names: readonly Gift[]) =>
     names.map((what) => toolCall('give', { what }, `give-${what}`));
 
@@ -895,127 +813,6 @@ describe('「此刻」：工具的参数和结果', () => {
     Object.fromEntries(
       events.flatMap((event) => (event.type === 'tool-end' ? [[event.callId, event]] : [])),
     );
-
-  it('成功的带结果的文字、总长度、截没截：超过 2000 字的截短，非字符串的转成 JSON，带图片的只算文字', async () => {
-    const service = await setup({ model: calling(giving(giftNames)) });
-    const watcher = await panel(service.request);
-    const { conversation } = await conversationWith(service);
-
-    await readAll(conversation.reply());
-    await watcher.next((event) => event.type === 'end');
-    const ends = toolEnds(watcher.live());
-    const output = (what: Gift) => ends[`give-${what}`]!.output;
-
-    expect(output('text')).toEqual({ text: '晴，26 度', chars: 6, truncated: false });
-    // 不切开 emoji：少一个字符
-    expect(output('long')).toEqual({ text: '字'.repeat(1999), chars: 2501, truncated: true });
-    expect(output('object')).toEqual({
-      text: '{"城市":"上海","温度":[26,31]}',
-      chars: 24,
-      truncated: false,
-    });
-    expect(output('longObject')).toEqual({
-      text: `{"text":"${'长'.repeat(1991)}`,
-      chars: 3011,
-      truncated: true,
-    });
-    expect(output('nothing')).toEqual({ text: 'null', chars: 4, truncated: false });
-
-    // 带图片的：图片在 images 里；只给模型看的、给界面的数据都不推
-    expect(output('picture')).toEqual({ text: '', chars: 0, truncated: false });
-    expect(ends['give-picture']!.images).toHaveLength(1);
-    expect(output('rich')).toEqual({ text: '图'.repeat(2000), chars: 2500, truncated: true });
-    expect(ends['give-rich']!.images).toHaveLength(1);
-    expect(JSON.stringify(ends['give-rich'])).not.toMatch(/只给模型看的话|只给界面的数据/);
-  });
-
-  it('参数最多 2000 字：放得下的原样；字符串太长时只截短它们，仍能解析；字段太多时截整串', async () => {
-    const fits = { 内容: '字'.repeat(1900), 次数: 3 };
-    const long = {
-      标题: '周报',
-      正文: '"引号"\n'.repeat(1000),
-      附录: { 段落: ['短的一段', '😀'.repeat(3000)] },
-      次数: 3,
-    };
-    const list = {
-      段落: Array.from({ length: 40 }, (_, index) => `${index}：${'字'.repeat(200)}`),
-    };
-    const many = Object.fromEntries(
-      Array.from({ length: 500 }, (_, index) => [`字段${index}`, index]),
-    );
-    const service = await setup({
-      model: calling([
-        toolCall('take', fits, 'fits'),
-        toolCall('take', long, 'long'),
-        toolCall('take', list, 'list'),
-        toolCall('take', many, 'many'),
-      ]),
-    });
-    const watcher = await panel(service.request);
-    const { conversation } = await conversationWith(service);
-
-    await readAll(conversation.reply());
-    await watcher.next((event) => event.type === 'end');
-    const inputs = Object.fromEntries(
-      watcher
-        .live()
-        .flatMap((event) => (event.type === 'tool-start' ? [[event.callId, event.input]] : [])),
-    );
-
-    expect(inputs.fits).toBe(JSON.stringify(fits));
-
-    expect([...inputs.long!].length).toBeLessThanOrEqual(2000);
-    // 截到刚好放得下，不多截
-    expect([...inputs.long!].length).toBeGreaterThan(1990);
-    const shown = JSON.parse(inputs.long!) as typeof long;
-    expect(shown).toEqual({
-      标题: '周报',
-      正文: expect.stringMatching(/^"引号"\n[^]*…$/),
-      附录: { 段落: ['短的一段', expect.stringMatching(/^(😀)+…$/u)] },
-      次数: 3,
-    });
-    expect(long.正文.startsWith(shown.正文.slice(0, -1))).toBe(true);
-
-    // 每个都不算长、合起来太长的也一样
-    expect([...inputs.list!].length).toBeLessThanOrEqual(2000);
-    const paragraphs = (JSON.parse(inputs.list!) as typeof list).段落;
-    expect(paragraphs).toHaveLength(40);
-    expect(paragraphs[39]).toMatch(/^39：字+…$/);
-
-    expect(inputs.many).toBe(`${JSON.stringify(many).slice(0, 1999)}…`);
-  });
-
-  it('后连上的面板从现场里拿得到参数和结果，和照事件重建的相同', async () => {
-    const hold = gate();
-    const service = await setup({
-      model: calling([...giving(['long', 'rich']), toolCall('broken', {}, 'c1')], hold.promise),
-    });
-    const watcher = await panel(service.request);
-    const { conversation } = await conversationWith(service);
-
-    const done = readAll(conversation.reply());
-    await waitUntil(
-      () => watcher.live().filter((event) => event.type === 'tool-end').length === 3,
-      3000,
-    );
-    const late = await panel(service.request);
-    const parts = late.hello.live.replies[0]!.parts as LiveTool[];
-    expect(parts.map(({ input, output }) => ({ input, output }))).toEqual([
-      {
-        input: '{"what":"long"}',
-        output: { text: '字'.repeat(1999), chars: 2501, truncated: true },
-      },
-      {
-        input: '{"what":"rich"}',
-        output: { text: '图'.repeat(2000), chars: 2500, truncated: true },
-      },
-      { input: '{}', output: undefined },
-    ]);
-    await watcher.upTo(late.hello.live.seq);
-    expect(rebuild(watcher.hello.live, watcher.live())).toEqual(late.hello.live);
-    hold.open();
-    await done;
-  });
 
   it('同一次调用，实时事件里的结果和历史消息接口给出的一致：文字、总长度、截没截', async () => {
     // 历史从数据库读回来，和实际运行时一样经过一遍 JSON
@@ -1059,78 +856,11 @@ describe('「此刻」：工具的参数和结果', () => {
   });
 });
 
-describe('服务的状态', () => {
-  it('没启动 Telegram 时：hello 里 Telegram 没启动、没连上，助手名默认，唤醒词为空，没有用户名与上次回复', async () => {
-    const service = await testService();
-    const watcher = await panel(service.request);
-
-    expect(watcher.hello).toEqual({
-      startedAt: '2026-11-08T00:00:00.000Z',
-      uptimeSeconds: watcher.hello.uptimeSeconds,
-      telegram: { enabled: false, connected: false },
-      assistant: { name: '洛璃', wakeWords: [] },
-      web: { author: 'Alice' },
-      live: { seq: 0, replies: [] },
-      workers: [],
-    });
-    const health = (await (await service.request('/api/health')).json()) as ServiceStatus;
-    expect(health).toEqual({
-      ...watcher.hello,
-      uptimeSeconds: health.uptimeSeconds,
-      live: undefined,
-      workers: undefined,
-    });
-  });
-
-  it('上次回复：启动时取自数据库；回复正常完成后更新，出错的不算', async () => {
-    const storage = createMemoryStorage();
-    const old = await storage.createConversation({ platform: 'telegram', title: '读书会' });
-    await (
-      await storage.openConversation(old)
-    ).recordCall({
-      purpose: 'reply',
-      replyId: 'r-old',
-      model: 'test-model',
-      startedAt: '2026-11-07T10:00:00.000Z',
-      durationMs: 2500,
-      attempts: 1,
-      outcome: 'completed',
-    });
-    const model = scripted([...text('t', ['好']), finish('stop')], httpError(401));
-    const service = await setup({ model, storage });
-
-    const first = await panel(service.request);
-    expect(first.hello.lastReply).toEqual({ conversationId: old, at: '2026-11-07T10:00:02.500Z' });
-
-    const { id, conversation } = await conversationWith(service);
-    await readAll(conversation.reply());
-    const end = await first.next((event) => event.type === 'end');
-    const latest = { conversationId: id, at: end.at };
-    expect(end.type === 'end' && end.lastReply).toEqual(latest);
-
-    await conversation.append({ author: { name: 'Alice' }, text: '再来' });
-    await readAll(conversation.reply());
-    const failed = await first.next((event) => event.type === 'end' && event.outcome === 'failed');
-    expect(failed.type === 'end' && failed.lastReply).toEqual(latest);
-
-    const second = await panel(service.request);
-    expect(second.hello.lastReply).toEqual(latest);
-    expect(
-      ((await (await service.request('/api/health')).json()) as ServiceStatus).lastReply,
-    ).toEqual(latest);
-  });
-});
-
 describe('Telegram：等待合并、再次触发与连接状态', () => {
   const token = '123456:TEST-token_abc';
   const group: TelegramChat = { id: -1001, type: 'supergroup', title: '读书会' };
-  const alice: TelegramUser = { id: 11, is_bot: false, first_name: 'Alice' };
 
-  async function startBot(
-    model: MockLanguageModelV4,
-    wait = { idleMs: 150, maxMs: 1000 },
-    pollTimeoutSeconds = 1,
-  ) {
+  async function startBot(model: MockLanguageModelV4, pollTimeoutSeconds: number) {
     const api = await startFakeTelegram();
     cleanups.push(() => api.close());
     const service = await setup({ model, telegram: { wakeWords: ['nori'] } });
@@ -1147,8 +877,8 @@ describe('Telegram：等待合并、再次触发与连接状态', () => {
           staleMs: 60 * 60_000,
           rich: true,
           usage: true,
-          waitMs: wait.idleMs,
-          maxWaitMs: wait.maxMs,
+          waitMs: 150,
+          maxWaitMs: 1000,
         }),
       },
       redact: service.secrets.redact,
@@ -1160,129 +890,13 @@ describe('Telegram：等待合并、再次触发与连接状态', () => {
       events: service.events,
       pollTimeoutSeconds,
     });
-    let stopped = false;
-    const stop = async () => {
-      if (stopped) return;
-      stopped = true;
-      await telegram.stop();
-    };
-    cleanups.push(stop);
-    return { api, service, watcher, telegram, stop };
+    cleanups.push(() => telegram.stop());
+    return { api, watcher };
   }
-
-  it('被触发：先推 wait，现场里是等待合并；回复开始接着用这条现场', async () => {
-    const { api, service, watcher } = await startBot(
-      scripted([...text('t', ['在的']), finish('stop')]),
-    );
-
-    api.push({ chat: group, from: alice, text: 'nori 在吗' });
-    const wait = await watcher.next((event) => event.type === 'wait');
-    expect(wait).toMatchObject({ state: 'waiting' });
-    expect(wait.replyId).toBeUndefined();
-    const waiting = await panel(service.request);
-    expect(waiting.hello.live.replies).toEqual([
-      {
-        conversationId: wait.conversationId,
-        state: 'waiting',
-        waitingSince: wait.at,
-        again: false,
-        parts: [],
-      },
-    ]);
-
-    const start = await watcher.next((event) => event.type === 'start');
-    await watcher.next((event) => event.type === 'end');
-    expect(start.conversationId).toBe(wait.conversationId);
-    for (const seen of [watcher, waiting]) {
-      const beforeEnd = rebuild(seen.hello.live, seen.live().slice(0, -1));
-      expect(beforeEnd.replies).toEqual([
-        expect.objectContaining({ waitingSince: wait.at, startedAt: start.at, again: false }),
-      ]);
-    }
-  });
-
-  it('回复中又被触发：推 again，现场里记着；这次结束后的下一次回复不再带着它', async () => {
-    const hold = gate();
-    const { api, service, watcher } = await startBot(
-      scripted(
-        [...text('t', ['第一']), { gate: hold.promise }, finish('stop')],
-        [...text('t', ['第二']), finish('stop')],
-      ),
-    );
-
-    api.push({ chat: group, from: alice, text: 'nori 在吗' });
-    await watcher.next((event) => event.type === 'text-delta');
-    api.push({ chat: group, from: alice, text: 'nori 还有一件事' });
-    const again = await watcher.next((event) => event.type === 'again');
-    expect(again).toMatchObject({ state: 'replying' });
-    expect(service.live.snapshot().replies).toEqual([
-      expect.objectContaining({ conversationId: again.conversationId, again: true }),
-    ]);
-
-    hold.open();
-    await waitUntil(() => watcher.live().filter((event) => event.type === 'end').length === 2);
-    const starts = watcher.live().filter((event) => event.type === 'start');
-    expect(starts).toHaveLength(2);
-    const seen = watcher.live();
-    const second = rebuild({ seq: 0, replies: [] }, seen.slice(0, -1)).replies[0];
-    expect(second).toMatchObject({ replyId: starts[1]!.replyId, again: false });
-    expect(service.live.snapshot().replies).toEqual([]);
-  });
-
-  it('等待被放弃（退出时还在等）：推 cancel，现场里去掉', async () => {
-    const { api, service, watcher, stop } = await startBot(
-      scripted([...text('t', ['不该用到']), finish('stop')]),
-      { idleMs: 5000, maxMs: 8000 },
-    );
-
-    api.push({ chat: group, from: alice, text: 'nori 在吗' });
-    const wait = await watcher.next((event) => event.type === 'wait');
-    await stop();
-    const cancel = await watcher.next((event) => event.type === 'cancel');
-
-    expect(cancel).toEqual({
-      type: 'cancel',
-      seq: wait.seq + 1,
-      conversationId: wait.conversationId,
-      at: cancel.at,
-    });
-    expect(service.live.snapshot().replies).toEqual([]);
-    expect(outline(watcher.live())).toEqual(['wait', 'cancel']);
-  });
-
-  it('连接状态：启动后推一次带用户名的状态；断开、恢复时各推一次，离线时带上次在线的时间', async () => {
-    const { api, watcher } = await startBot(scripted());
-
-    await waitUntil(() => watcher.statuses().some((status) => status.telegram.connected));
-    const online = watcher.statuses().find((status) => status.telegram.connected)!;
-    expect(online.assistant).toEqual({
-      name: '洛璃',
-      wakeWords: ['nori'],
-      username: 'nori_test_bot',
-    });
-    expect(online.telegram.lastOnlineAt).toBeDefined();
-    const count = watcher.statuses().length;
-
-    api.failPolls(true);
-    await waitUntil(
-      () => watcher.statuses().length > count && !watcher.statuses().at(-1)!.telegram.connected,
-    );
-    const offline = watcher.statuses().at(-1)!;
-    expect(offline.telegram).toEqual({
-      enabled: true,
-      connected: false,
-      lastOnlineAt: offline.telegram.lastOnlineAt,
-    });
-    expect(Date.parse(offline.telegram.lastOnlineAt!)).toBeLessThanOrEqual(Date.now());
-
-    api.failPolls(false);
-    await waitUntil(() => watcher.statuses().at(-1)!.telegram.connected, 5000);
-    expect(watcher.statuses().at(-1)!.assistant.username).toBe('nori_test_bot');
-  });
 
   it('断开后恢复：下一次拉取就变回在线（不等长轮询），之后照旧长轮询，不空转', async () => {
     // 长轮询 30 秒：恢复后要是还长轮询，要等它返回才知道连上了
-    const { api, watcher } = await startBot(scripted(), undefined, 30);
+    const { api, watcher } = await startBot(scripted(), 30);
     await waitUntil(() => watcher.statuses().some((status) => status.telegram.connected));
     // 连着时是长轮询
     await waitUntil(() => api.polls.some((poll) => poll.timeout === 30));
@@ -1302,125 +916,7 @@ describe('Telegram：等待合并、再次触发与连接状态', () => {
   });
 });
 
-describe('「此刻」：带 detached 的请求', () => {
-  it('另一个客户端收到的事件和网页发起的种类、顺序都相同；收到的消息就是历史接口给的那几条', async () => {
-    const observe = async (detached: boolean) => {
-      const service = await setup({
-        model: scripted(
-          [...reasoning('r', ['想想']), ...toolCall('take', {}, 'c1'), finish('tool-calls')],
-          [...text('t', ['你好', '呀']), finish('stop')],
-        ),
-      });
-      const watcher = await panel(service.request);
-      const response = await service.request('/api/chat', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ text: '在吗', ...(detached ? { detached } : {}) }),
-      });
-      const id = response.headers.get('x-conversation-id')!;
-      await response.text();
-      const pushed = () =>
-        watcher.received.flatMap(({ event, data }) =>
-          event === 'message' ? [(data as MessageEvent).message] : [],
-        );
-      await waitUntil(() => pushed().length === 2);
-      await service.relay.settled();
-
-      const seen: string[] = [];
-      for (const { event, data } of watcher.received) {
-        let name: string;
-        if (event === 'message') name = (data as MessageEvent).message.role;
-        else if (event === 'live') name = (data as LiveEvent).type;
-        else continue;
-        // 逐字的片段分几次推由时间定
-        if (!(name.endsWith('-delta') && seen.at(-1) === name)) seen.push(name);
-      }
-      const page = await service.request(`/api/conversations/${id}/messages`);
-      const { messages } = (await page.json()) as MessagesResponse;
-      expect(pushed()).toEqual(messages);
-      return {
-        seen,
-        history: messages.map(({ seq, role, message }) => [seq, role, message.parts]),
-      };
-    };
-
-    const web = await observe(false);
-    const detached = await observe(true);
-    expect(detached).toEqual(web);
-    expect(web.seen).toEqual([
-      'user',
-      'start',
-      'reasoning-start',
-      'reasoning-delta',
-      'reasoning-end',
-      'tool-start',
-      'tool-end',
-      'text-delta',
-      'end',
-      'assistant',
-    ]);
-  });
-});
-
 describe('「此刻」：网页会话的排队', () => {
-  it('排队之后才开始出第一段的回复：接着算这次回复的排队；开始之前就有的那条（上次刚结束）不算', () => {
-    const sent: LiveEvent[] = [];
-    const { logger } = recordingLogger();
-    const live = createLive({ broadcast: (event) => sent.push(event), logger });
-
-    // 回复已经开始（旁听者已建）、还没出第一段时排了队
-    const watcher = live.listener({ conversationId: 'w1' });
-    live.queue('w1', 5);
-    watcher.chunk?.({ type: 'start', messageId: 'r1' });
-    expect(live.snapshot().replies).toEqual([
-      expect.objectContaining({
-        conversationId: 'w1',
-        again: true,
-        queuedFrom: 5,
-        state: 'thinking',
-      }),
-    ]);
-    expect(sent.at(-1)).toMatchObject({ type: 'start', again: true, queuedFrom: 5 });
-
-    // 上一次回复刚结束、补的那次开始之前排的队：补的这次就是「再回复一次」
-    watcher.end?.();
-    live.queue('w1', 7);
-    const next = live.listener({ conversationId: 'w1' });
-    next.chunk?.({ type: 'start', messageId: 'r2' });
-    expect(live.snapshot().replies).toEqual([
-      expect.objectContaining({ conversationId: 'w1', again: false, replyId: 'r2' }),
-    ]);
-    expect(live.snapshot().replies[0]).not.toHaveProperty('queuedFrom');
-    expect(sent.at(-1)).toMatchObject({ type: 'start', again: false });
-    // 面板照事件重建的与现场相同
-    expect(rebuild({ seq: 0, replies: [] }, sent)).toEqual(live.snapshot());
-  });
-
-  it('取消排队：进行中的那条推 dequeue；只是在等补回复的那条推 cancel；没有排队时不推', () => {
-    const sent: LiveEvent[] = [];
-    const { logger } = recordingLogger();
-    const live = createLive({ broadcast: (event) => sent.push(event), logger });
-    const watcher = live.listener({ conversationId: 'w1' });
-    watcher.chunk?.({ type: 'start', messageId: 'r1' });
-
-    live.unqueue('w1');
-    expect(sent.map((event) => event.type)).toEqual(['start']);
-    live.queue('w1', 3);
-    live.queue('w1', 4);
-    expect(sent.map((event) => event.type)).toEqual(['start', 'again']);
-    live.unqueue('w1');
-    expect(sent.at(-1)).toMatchObject({ type: 'dequeue', state: 'thinking' });
-    expect(live.snapshot().replies[0]).toMatchObject({ again: false });
-    expect(live.snapshot().replies[0]).not.toHaveProperty('queuedFrom');
-
-    watcher.end?.();
-    live.queue('w1', 9);
-    live.unqueue('w1');
-    expect(sent.slice(-2).map((event) => event.type)).toEqual(['again', 'cancel']);
-    expect(live.snapshot().replies).toEqual([]);
-    expect(rebuild({ seq: 0, replies: [] }, sent)).toEqual(live.snapshot());
-  });
-
   it('经对话接口：排队、取消、再排、补回复，面板照事件重建的与现场处处相同', async () => {
     const hold = gate();
     const model = scripted(

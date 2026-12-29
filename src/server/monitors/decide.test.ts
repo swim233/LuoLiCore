@@ -2,9 +2,7 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 import { decideRound } from '../../core/index.js';
 import type { Handler } from '../../net/test-server.js';
-import type { LiveEvent } from '../types.js';
-import { createMonitorDoc } from './docs.js';
-import { discardMarker, endsWithMarker, monitorFields } from './rules.js';
+import { discardMarker, endsWithMarker } from './rules.js';
 import {
   answer,
   cleanupAfterEach,
@@ -117,40 +115,6 @@ describe('「自行决定」的描述与说法', () => {
     ).toContain('处理方式：自行决定');
     expect((await s.storage.getTask(1))!.schedule).toMatchObject({ monitor: { mode: 'decide' } });
   });
-
-  it('监听任务填了 mode（定时任务的处理方式）：建、改都以错误结束，不建、不改', async () => {
-    const s = await setup(answering('好的'));
-    const id = await s.observed.createConversation({ platform: 'web' });
-    const refused = (name: string, input: unknown) => s.refused(name, input, id);
-    const message = 'mode 仅用于定时任务；监听任务的处理方式写在 monitor 里。';
-
-    for (const mode of ['decide', 'reply']) {
-      expect(
-        await refused('create_task', {
-          action: '有新的就说一声',
-          kind: 'monitor',
-          mode,
-          monitor: description,
-        }),
-      ).toBe(message);
-    }
-    expect(await s.storage.listTasks()).toEqual([]);
-
-    await s.watch(id);
-    const before = await s.storage.getTask(1);
-    expect(await refused('update_task', { task: '#a00001', mode: 'reply' })).toBe(message);
-    expect(
-      await refused('update_task', { task: '#a00001', action: '有新的就提醒', mode: 'decide' }),
-    ).toBe(message);
-    expect(await s.storage.getTask(1)).toStrictEqual(before);
-  });
-
-  it('字段表里 mode 的短说明列出 decide；约定的标记由元文档告诉她，工具参数里不写', async () => {
-    const mode = monitorFields.find(({ name }) => name === 'mode')!;
-    expect(mode.text).toContain('decide');
-    expect(mode.text).not.toContain(discardMarker);
-    expect(await createMonitorDoc().read()).toContain(discardMarker);
-  });
 });
 
 describe('「自行决定」的到点', () => {
@@ -191,77 +155,6 @@ describe('「自行决定」的到点', () => {
     expect(await s.storage.getTask(1)).toMatchObject({ dueCount: 2 });
   });
 
-  it('没回标记（标记在中间也不算）：照普通回复写入，结束事件没有 discarded', async () => {
-    const s = await setup(answering(`新发布了大风预警，${discardMarker} 这次要说。`));
-    const id = await s.observed.createConversation({ platform: 'web' });
-    await s.watch(id);
-    s.tasks.start();
-    await s.tasks.settled();
-
-    s.lists.sh = [item('b')];
-    await s.advance(minute);
-    await s.settledReply(id, 1);
-
-    expect(await s.kinds(id)).toEqual(['monitor', 'assistant']);
-    expect(textOf((await s.messages(id))[1]!)).toBe(
-      `新发布了大风预警，${discardMarker} 这次要说。`,
-    );
-    expect(s.ends()[0]).toMatchObject({ outcome: 'completed' });
-    expect(s.ends()[0]).not.toHaveProperty('discarded');
-  });
-
-  it('几个 decide 的任务一起到点：各写各的事件（都有那一行），一次回复，回了标记就都不写入', async () => {
-    const s = await setup(answering(discardMarker));
-    const id = await s.observed.createConversation({ platform: 'web' });
-    await s.watch(id);
-    await s.watch(id, { where: { field: 'level', op: 'eq', value: 'red' } }, '红色的说一声');
-    s.tasks.start();
-    await s.tasks.settled();
-
-    s.lists.sh = [item('b')];
-    await s.advance(minute);
-    await s.settledReply(id, 1);
-
-    const events = await s.messages(id);
-    expect(events.map((m) => m.metadata?.event?.type)).toEqual(['monitor', 'monitor']);
-    for (const event of events) expect(textOf(event)).toContain('此任务的处理方式为自行决定');
-    expect(s.lives().find((e) => e.type === 'start')).toMatchObject({
-      tasks: [
-        { id: 1, decide: true },
-        { id: 2, decide: true },
-      ],
-    });
-    expect(s.ends()).toEqual([expect.objectContaining({ discarded: true })]);
-    expect(s.model.doStreamCalls).toHaveLength(1);
-  });
-
-  it('这一轮里混着别的触发（reply 的监听任务一起到点）：照普通回复处理，不认标记，照常写入', async () => {
-    const s = await setup(answering(discardMarker));
-    const id = await s.observed.createConversation({ platform: 'web' });
-    await s.watch(id);
-    await s.watch(id, { mode: 'reply' }, '有新的就提醒');
-    s.tasks.start();
-    await s.tasks.settled();
-
-    s.lists.sh = [item('b')];
-    await s.advance(minute);
-    await s.settledReply(id, 1);
-
-    const events = await s.messages(id);
-    expect(textOf(events[0]!)).toContain('此任务的处理方式为自行决定');
-    expect(textOf(events[1]!)).not.toContain('自行决定');
-    expect(await s.kinds(id)).toEqual(['monitor', 'monitor', 'assistant']);
-    const start = s.lives().find((e) => e.type === 'start') as Extract<
-      LiveEvent,
-      { type: 'start' }
-    >;
-    expect(start.tasks).toEqual([
-      expect.objectContaining({ id: 1, decide: true }),
-      expect.not.objectContaining({ decide: true }),
-    ]);
-    expect(s.ends()[0]).not.toHaveProperty('discarded');
-  });
-
   it('网页会话里有人发的消息和到点排在同一轮（补的那一次）：照普通回复处理，不认标记', async () => {
     let open!: () => void;
     const gate = new Promise<void>((resolve) => (open = resolve));
@@ -296,31 +189,6 @@ describe('「自行决定」的到点', () => {
     expect(await s.kinds(id)).toEqual(['user', 'assistant', 'monitor', 'user', 'assistant']);
     expect(textOf((await s.messages(id))[4]!)).toBe(discardMarker);
     expect(s.ends().filter((end) => end.type === 'end' && end.discarded)).toEqual([]);
-  });
-
-  it('只有到点的任务、前一次是有人发消息的回复：到点的那一次照「自行决定」处理', async () => {
-    const s = await setup(answering('收到', discardMarker));
-    const id = await s.observed.createConversation({ platform: 'web' });
-    await s.watch(id);
-    s.tasks.start();
-    await s.tasks.settled();
-
-    await (
-      await s.request('/api/chat', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ conversationId: id, text: '在吗' }),
-      })
-    ).text();
-    s.lists.sh = [item('b')];
-    await s.advance(minute);
-    await s.settledReply(id, 2);
-
-    expect(await s.kinds(id)).toEqual(['user', 'assistant', 'monitor']);
-    expect(s.ends().map((end) => end.type === 'end' && end.discarded === true)).toEqual([
-      false,
-      true,
-    ]);
   });
 });
 

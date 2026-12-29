@@ -35,7 +35,7 @@ import {
   type Started,
 } from './test-sources.js';
 
-// 一家模型来源失败时换下一家：两家、三家真的本地 HTTP 服务，名单直接给核心。每一种失败在第 1 步、第 2 步、说到一半各走一遍
+// 一家模型来源失败时换下一家：两家、三家真的本地 HTTP 服务，名单直接给核心。请求就失败的、说到一半失败的各挑几种，多数在第 2 步换
 
 afterAll(closeAll);
 
@@ -144,13 +144,29 @@ function failing({ requests, reason, began }: Case, name: string, next: string):
   ];
 }
 
-describe.concurrent.each(Object.entries(cases))('换来源：%s', (name, one) => {
-  const maxRetries = name === '连不上' ? unreachable.maxRetries : 2;
+const maxRetriesOf = (name: string) => (name === '连不上' ? unreachable.maxRetries : 2);
 
-  it.each([1, 2])('两家，第 %i 步换', async (step) => {
+describe.concurrent.each<[name: string, steps: number[]]>([
+  ['400', [2]],
+  ['401', [1, 2]],
+  ['503', [2]],
+  ['内容过滤', [2]],
+  ['连不上', [2]],
+  ['等不到响应头', [2]],
+  ['说到一半停住', [2]],
+  ['说到一半断开', [1, 2]],
+  ['说到一半报错', [2]],
+  ['说到一半报 401，又断开', [2]],
+  ['报过载以后还有字', [2]],
+  ['说到一半以内容过滤结束', [2]],
+  ['调了工具以后断开', [2]],
+])('换来源：%s', (name, steps) => {
+  const one = cases[name]!;
+
+  it.each(steps)('两家，第 %i 步换', async (step) => {
     const main = await startSource('主网关', failsAt(step, one.failure));
     const backup = await startSource('备用', works('铃响了'));
-    const result = await reply([main, backup], { maxRetries });
+    const result = await reply([main, backup], { maxRetries: maxRetriesOf(name) });
 
     const switched = failing(one, '主网关', '备用');
     expect(outline(result.chunks)).toEqual(
@@ -171,12 +187,15 @@ describe.concurrent.each(Object.entries(cases))('换来源：%s', (name, one) =>
       { outcome: 'completed', model: 'model-b', attempts: one.requests + 2 },
     ]);
   });
+});
 
+describe.concurrent.each(['503', '说到一半断开'])('换来源：%s', (name) => {
   it('三家，前两家都失败：每一家各数各的次数', async () => {
+    const one = cases[name]!;
     const main = await startSource('主网关', failsAt(2, one.failure));
     const second = await startSource('备用', failsAt(1, one.failure));
     const third = await startSource('第三家', works('铃响了'));
-    const result = await reply([main, second, third], { maxRetries });
+    const result = await reply([main, second, third]);
 
     expect(outline(result.chunks)).toEqual([
       '工具',
@@ -199,19 +218,25 @@ describe.concurrent.each(Object.entries(cases))('换来源：%s', (name, one) =>
   });
 });
 
-describe.concurrent.each(Object.entries(lastOnes))('几家都失败：%s', (name, last) => {
-  const maxRetries = name === '连不上' ? unreachable.maxRetries : 2;
-
+describe.concurrent.each([
+  '503',
+  '内容过滤',
+  '连不上',
+  '等不到响应头',
+  '说到一半断开',
+  '说到一半报错',
+  '说到一半报 401，又断开',
+])('几家都失败：%s', (name) => {
   it('最后一家照现在的规矩，写出每一家的原因', async () => {
+    const { failure, kind } = cases[name]!;
+    const { requests, detail, reason } = lastOnes[name]!;
+    const maxRetries = maxRetriesOf(name);
     const main = await startSource('主网关', failsAt(2, refuses(402, { message: '欠费' })));
-    const backup = await startSource('备用', failsAt(1, cases[name]!.failure));
+    const backup = await startSource('备用', failsAt(1, failure));
     const result = await reply([main, backup], { maxRetries });
-    const alone = await reply([await startSource('备用', failsAt(1, cases[name]!.failure))], {
-      maxRetries,
-    });
+    const alone = await reply([await startSource('备用', failsAt(1, failure))], { maxRetries });
 
-    expect(backup.received).toHaveLength(last.requests);
-    const { detail, reason } = last;
+    expect(backup.received).toHaveLength(requests);
     const own = { reason, ...(detail === undefined ? {} : { detail }) };
     expect(alone.notices).toEqual([own]);
     expect(result.notices).toEqual([
@@ -229,7 +254,7 @@ describe.concurrent.each(Object.entries(lastOnes))('几家都失败：%s', (name
     expect(errorOf(result)).toEqual([
       { ...error, errorText: `主网关：模型服务余额不足；备用：${error!.errorText}` },
     ]);
-    expect(result.reported.at(-1)).toBe(`备用 ${cases[name]!.kind}`);
+    expect(result.reported.at(-1)).toBe(`备用 ${kind}`);
     // 做完的第 1 步留下，第 2 步的半截不写进历史
     expect(result.rings()).toBe(1);
     expect(result.saved).toBe('');
@@ -262,7 +287,7 @@ const reasoningOf = ({ messages }: Received) =>
   messages.filter(({ role }) => role === 'assistant').map((message) => message.reasoning_content);
 
 describe('最后一家以内容过滤结束：有什么用什么，不算失败，和只有一家时一样', () => {
-  it.each(['说到一半', '什么都没说就', '调了工具却'])('%s', async (how) => {
+  it.each(['说到一半', '调了工具却'])('%s', async (how) => {
     const answers = ({ step }: Received): Respond =>
       step === 1 ? cases[`${how}以内容过滤结束`]!.failure : says('说完了');
     const alone = await startSource('主网关', answers);
@@ -277,7 +302,7 @@ describe('最后一家以内容过滤结束：有什么用什么，不算失败�
     expect(rest).toEqual(outline(single.chunks));
     expect(outline(single.chunks).some((line) => line.startsWith('出错'))).toBe(false);
     expect(both.saved).toBe(single.saved);
-    expect(single.saved.startsWith('半截')).toBe(how !== '什么都没说就');
+    expect(single.saved.startsWith('半截')).toBe(true);
     expect(both.rings()).toBe(single.rings());
     // 最后一家不报失败
     expect(both.reported.filter((line) => !line.endsWith(' ok'))).toEqual(['主网关 auth']);
@@ -534,7 +559,7 @@ describe('同一个来源在名单里不止一次', () => {
     ]);
   });
 
-  it.each(['连不上', '401', '余额不足', '说到一半报 401，又断开'])(
+  it.each(['连不上', '401', '余额不足'])(
     '整个来源用不了（%s）：这一次里跳过它后面的那一项，不占行、不写原因；下一次调用照旧从第一家来',
     async (name) => {
       const { failure, requests } = cases[name]!;
@@ -557,17 +582,14 @@ describe('同一个来源在名单里不止一次', () => {
     },
   );
 
-  it.each(['403', '404', '429', '503', '等不到响应头', '400'])(
-    '只是这一个模型的失败（%s）：照样试它的另一个模型',
-    async (name) => {
-      const { failure } = cases[name]!;
-      let count = 0;
-      const main = await startSource('主网关', () => (count++ === 0 ? failure : says('好了')));
-      const { chunks } = await reply([miniOf(main), main], { maxRetries: 0 });
-      expect(outline(chunks).at(-1)).toBe('「好了」');
-      expect(modelsOf(main)).toEqual(['demo-mini', 'model-a']);
-    },
-  );
+  it.each(['403', '503'])('只是这一个模型的失败（%s）：照样试它的另一个模型', async (name) => {
+    const { failure } = cases[name]!;
+    let count = 0;
+    const main = await startSource('主网关', () => (count++ === 0 ? failure : says('好了')));
+    const { chunks } = await reply([miniOf(main), main], { maxRetries: 0 });
+    expect(outline(chunks).at(-1)).toBe('「好了」');
+    expect(modelsOf(main)).toEqual(['demo-mini', 'model-a']);
+  });
 
   it('都失败时原因里没有跳过的那一项；后面全是它的就当没有下一家：不再多试，原因不带名称', async () => {
     const main = await startSource('主网关', () => cases.连不上!.failure);

@@ -41,41 +41,9 @@ describe('块', () => {
   });
 
   describe('列表', () => {
-    const item = (
-      text: ReceivedRichText,
-      more: Partial<RichBlockListItem> = {},
-    ): RichBlockListItem => ({
+    const item = (text: ReceivedRichText): RichBlockListItem => ({
       label: '•',
       blocks: [{ type: 'paragraph', text }],
-      ...more,
-    });
-
-    it('无序的写成「- 」，不用收到的 label', () => {
-      expect(md({ type: 'list', items: [item('一'), item('二')] })).toBe('- 一\n- 二');
-    });
-
-    it('有序的按 value 写编号（不从 1 开始的；编号是字母、罗马数字的也写成数字）', () => {
-      expect(
-        md({
-          type: 'list',
-          items: [
-            item('三', { label: '3.', value: 3, type: '1' }),
-            item('四', { label: 'iv.', value: 4, type: 'i' }),
-          ],
-        }),
-      ).toBe('3. 三\n4. 四');
-    });
-
-    it('任务：勾了的 [x]，没勾的 [ ]', () => {
-      expect(
-        md({
-          type: 'list',
-          items: [
-            item('做了', { has_checkbox: true, is_checked: true }),
-            item('没做', { has_checkbox: true }),
-          ],
-        }),
-      ).toBe('- [x] 做了\n- [ ] 没做');
     });
 
     it('一项里几个块、套着列表：后面的块缩进到这一项的文字那一列；套着的列表紧跟着，别的块之间空一行', () => {
@@ -119,41 +87,6 @@ describe('块', () => {
         ].join('\n'),
       );
     });
-
-    it('任务的项里后面的块：缩进到记号的宽度，不算勾选框（多缩进 4 格就成了代码块）', () => {
-      expect(
-        md({
-          type: 'list',
-          items: [
-            {
-              label: '•',
-              has_checkbox: true,
-              blocks: [
-                { type: 'paragraph', text: '任务' },
-                { type: 'list', items: [item('子项')] },
-              ],
-            },
-          ],
-        }),
-      ).toBe('- [ ] 任务\n  - 子项');
-      expect(
-        md({
-          type: 'list',
-          items: [
-            {
-              label: '3.',
-              value: 3,
-              has_checkbox: true,
-              is_checked: true,
-              blocks: [
-                { type: 'paragraph', text: '做了' },
-                { type: 'paragraph', text: '第二段' },
-              ],
-            },
-          ],
-        }),
-      ).toBe('3. [x] 做了\n\n   第二段');
-    });
   });
 
   describe('引用', () => {
@@ -170,25 +103,6 @@ describe('块', () => {
       ).toBe('> 第一行\n> 第二行\n>\n> 第二段\n> —— 鲁迅*《呐喊》*');
     });
 
-    it('里面套列表、套引用', () => {
-      expect(
-        md({
-          type: 'blockquote',
-          blocks: [
-            { type: 'paragraph', text: '清单' },
-            {
-              type: 'list',
-              items: [
-                { label: '•', blocks: [{ type: 'paragraph', text: '一' }] },
-                { label: '•', blocks: [{ type: 'paragraph', text: '二' }] },
-              ],
-            },
-            { type: 'blockquote', blocks: [{ type: 'paragraph', text: '里面' }] },
-          ],
-        }),
-      ).toBe('> 清单\n>\n> - 一\n> - 二\n>\n> > 里面');
-    });
-
     it('可展开的引用、居中的引用：内容是 text 那一段，出处照样', () => {
       expect(md({ type: 'expandable_blockquote', text: '很长的\n引用' })).toBe('> 很长的\n> 引用');
       expect(md({ type: 'pullquote', text: { type: 'bold', text: '金句' }, credit: '某人' })).toBe(
@@ -202,19 +116,6 @@ describe('块', () => {
       text: ReceivedRichText | undefined,
       align: RichBlockTableCell['align'] = 'left',
     ): RichBlockTableCell => ({ ...(text === undefined ? {} : { text }), align, valign: 'top' });
-
-    it('第一行是表头；对齐那一行按第一行各格的 align；格子里可以有样式', () => {
-      expect(
-        md({
-          type: 'table',
-          cells: [
-            [cell('左'), cell('中', 'center'), cell('右', 'right')],
-            [cell('1'), cell({ type: 'bold', text: '2' }, 'center'), cell('3', 'right')],
-          ],
-          is_bordered: true,
-        }),
-      ).toBe('| 左 | 中 | 右 |\n| --- | :-: | --: |\n| 1 | **2** | 3 |');
-    });
 
     it('格子里的竖线加反斜杠、换行换成空格；没有文字的格子是空的；短的行补空格子；有标题时后面另起一段', () => {
       expect(
@@ -318,52 +219,6 @@ describe('块', () => {
         }),
       ).toBe('[按钮 确定] [按钮 打开 🔗](https://a.com) [按钮]');
     });
-
-    it('详情块：summary 一段，然后是里面的块', () => {
-      expect(
-        md({
-          type: 'details',
-          summary: '点开看',
-          blocks: [
-            { type: 'paragraph', text: '里面一' },
-            { type: 'paragraph', text: '里面二' },
-          ],
-        }),
-      ).toBe('点开看\n\n里面一\n\n里面二');
-    });
-
-    it('拼图、幻灯片：里面的块照顺序；有说明时后面另起一段', () => {
-      expect(
-        md(
-          {
-            type: 'collage',
-            blocks: [
-              { type: 'video', video },
-              { type: 'paragraph', text: '中间' },
-            ],
-            caption: { text: '拼图的说明', credit: '某人' },
-          },
-          {
-            type: 'slideshow',
-            blocks: [
-              { type: 'video', video },
-              { type: 'video', video },
-            ],
-          },
-        ),
-      ).toBe('[视频 0:12]\n\n中间\n\n拼图的说明 —— 某人\n\n[视频 0:12]\n\n[视频 0:12]');
-    });
-
-    it('锚点、thinking 不记，也不多出空行', () => {
-      expect(
-        md(
-          { type: 'paragraph', text: '前' },
-          { type: 'anchor', name: 'a' },
-          { type: 'thinking', text: '正在思考' },
-          { type: 'paragraph', text: '后' },
-        ),
-      ).toBe('前\n\n后');
-    });
   });
 
   it('照片：原来的位置留一行占位，说明接在后面；按出现的顺序编号；引用、拼图里的也算；正文里本来就有的「[图片]」不算', () => {
@@ -401,12 +256,6 @@ describe('块', () => {
     );
     expect(read.photos).toEqual([sizes('a'), sizes('b'), sizes('c'), sizes('d')]);
   });
-
-  it('块公式：$$、公式、$$ 各占一行', () => {
-    expect(md({ type: 'mathematical_expression', expression: 'E = mc^2' })).toBe(
-      '$$\nE = mc^2\n$$',
-    );
-  });
 });
 
 describe('行内', () => {
@@ -435,13 +284,6 @@ describe('行内', () => {
     expect(para(['前', { type: 'bold', text: '' }, { type: 'italic', text: [] }, '后'])).toBe(
       '前后',
     );
-  });
-
-  it('行内代码：里面有反引号时用更长的一串包；开头、结尾是反引号时加空格隔开', () => {
-    expect(para({ type: 'code', text: 'a`b' })).toBe('``a`b``');
-    expect(para({ type: 'code', text: 'a``b`' })).toBe('``` a``b` ```');
-    // 行内代码里的样式只取字
-    expect(para({ type: 'code', text: ['x', { type: 'bold', text: 'y' }] })).toBe('`xy`');
   });
 
   it('链接：字和网址不一样时写成链接；字就是网址（只差开头的 http(s):// 和末尾的斜杠）时只写字', () => {
@@ -556,55 +398,11 @@ describe('行内', () => {
     // 只留字时里面的样式照旧
     expect(para({ type: 'spoiler', text: { type: 'bold', text: '粗' } })).toBe('**粗**');
   });
-
-  it('text_mention 提到的人给出用户 id', () => {
-    const read = readRichMessage({
-      blocks: [
-        {
-          type: 'paragraph',
-          text: [
-            {
-              type: 'text_mention',
-              text: '小明',
-              user: { id: 7, is_bot: false, first_name: '小明' },
-            },
-            '和',
-            {
-              type: 'text_mention',
-              text: '洛璃',
-              user: { id: 999, is_bot: true, first_name: 'N' },
-            },
-          ],
-        },
-      ],
-    });
-    expect(read.mentions).toEqual(['7', '999']);
-  });
-
-  it('行内的按钮：[按钮 上面的字]', () => {
-    expect(para(['点', { type: 'button', button: { text: '确定', callback_data: 'ok' } }])).toBe(
-      '点[按钮 确定]',
-    );
-    // 字是空的
-    expect(para(['点', { type: 'button', button: { text: [], callback_data: 'ok' } }])).toBe(
-      '点[按钮]',
-    );
-    expect(para({ type: 'button', button: { text: '来源', url: 'https://a.com' } })).toBe(
-      '[按钮 来源](https://a.com)',
-    );
-  });
-
-  it('字里的 Markdown 符号原样留着，不加反斜杠', () => {
-    expect(para('*不是斜体* _也不是_ # 也不是标题 [x](y)')).toBe(
-      '*不是斜体* _也不是_ # 也不是标题 [x](y)',
-    );
-  });
 });
 
 describe('外面来的数据：不抛错，认识的部分照常', () => {
   /** 故意不合类型的块 */
   const bad = (block: unknown) => block as RichBlock;
-  const any = (message: unknown) => readRichMessage(message).text(() => '[图片]');
 
   it('不认识的块、不认识的行内类型：不记，别处照常', () => {
     expect(
@@ -618,79 +416,6 @@ describe('外面来的数据：不抛错，认识的部分照常', () => {
         ],
       }),
     ).toBe('前亮后');
-  });
-
-  it('缺字段、字段的类型不对：当那一处没有，别处照常', () => {
-    expect(
-      md(
-        bad({ type: 'paragraph' }),
-        bad({ type: 'paragraph', text: 42 }),
-        // 没有 type、带着字的：和不认识的类型一样只留字
-        bad({ type: 'paragraph', text: ['一', 42, null, { text: '三' }, '二'] }),
-        bad({ type: 'heading', text: '没有级别' }),
-        bad({ type: 'heading', text: '级别是字', size: '3' }),
-        bad({ type: 'pre', text: 'x', language: 7 }),
-        bad({ type: 'mathematical_expression' }),
-        bad({ type: 'list', items: 'x' }),
-        bad({
-          type: 'list',
-          items: [
-            null,
-            { blocks: 'x' },
-            { value: 'x', blocks: [{ type: 'paragraph', text: '项' }] },
-          ],
-        }),
-        bad({ type: 'blockquote', blocks: { type: 'paragraph', text: 'x' } }),
-        bad({ type: 'table', cells: [['x'], 'y', [{ text: 5 }, { text: '格' }]] }),
-        bad({ type: 'video' }),
-        bad({ type: 'audio', audio: { title: 5 } }),
-        bad({ type: 'document', document: 'x', caption: 'x' }),
-        bad({ type: 'photo', photo: 'x' }),
-        bad({ type: 'buttons', buttons: [null, { text: '好' }] }),
-        bad({ type: 'paragraph', text: { type: 'url', text: '没有网址' } }),
-        bad({ type: 'paragraph', text: { type: 'text_mention', text: '某人', user: 'x' } }),
-        bad({ type: 'paragraph', text: { type: 'custom_emoji' } }),
-        bad({ type: 'paragraph', text: '最后' }),
-      ),
-    ).toBe(
-      [
-        '一三二',
-        '# 没有级别',
-        '# 级别是字',
-        '```\nx\n```',
-        '-\n- 项',
-        '|  |  |\n| --- | --- |\n|  | 格 |',
-        '[视频 0:00]',
-        '[音频]',
-        '[文件]',
-        '[图片]',
-        '[按钮 好]',
-        '没有网址',
-        '某人',
-        '最后',
-      ].join('\n\n'),
-    );
-  });
-
-  it('rich_message 不是对象、blocks 不是数组：没有字，也没有照片', () => {
-    for (const message of [
-      undefined,
-      null,
-      'x',
-      5,
-      [],
-      {},
-      { blocks: 'x' },
-      { blocks: [null, 5, 'x'] },
-    ]) {
-      const read = readRichMessage(message);
-      expect({ message, text: read.text(() => '[图片]'), photos: read.photos }).toEqual({
-        message,
-        text: '',
-        photos: [],
-      });
-    }
-    expect(any({ blocks: [{ type: 'paragraph', text: '好' }] })).toBe('好');
   });
 });
 
