@@ -55,6 +55,7 @@ import dev.luoli.app.list.ListState
 import dev.luoli.app.list.Mood
 import dev.luoli.app.list.RowContent
 import dev.luoli.app.list.RowStyle
+import dev.luoli.app.list.clearingOf
 import dev.luoli.app.list.shownConversations
 import dev.luoli.app.login.Flight
 import dev.luoli.app.login.LoginGate
@@ -173,7 +174,9 @@ private fun Screens(deps: AppDeps, repo: LuoliRepository, link: Link, stage: Sta
         val at = rows?.indexOfFirst { it.conversation.id == chats.open?.id } ?: -1
         if (at < 0) dockBox(width, height - bottomGap.value - 4f) else {
             val scroll = bringIntoView(list, style, at, height, bottomGap.value, density)
-            rowBox(style, width, statusBar.value + LIST_TOP.value + at * style.pitch.value - scroll)
+            val top = statusBar.value + LIST_TOP.value + at * style.pitch.value - scroll
+            list.away.watch(rows!![at].conversation.id, at, top * density.density)
+            rowBox(style, width, top)
         }
     }
     val closed by rememberUpdatedState {
@@ -186,6 +189,14 @@ private fun Screens(deps: AppDeps, repo: LuoliRepository, link: Link, stage: Sta
             anchor = { anchor() }, onLeave = { focus.clearFocus() }, onClosed = { closed() },
         )
     }
+    // 途中列表滚了、行换了位置，窗跟着那一行走：它挪开了多少，画的时候才读。
+    val clearing = remember(height, statusBar, bottomGap) { clearingOf(height, statusBar.value, bottomGap.value) }
+    val drift = { row: RowBox ->
+        val px = density.density
+        list.away.top(list.scroll, above = (clearing.top - style.height.value) * px, below = height * px) / px - row.top
+    }
+    val at = rows?.indexOfFirst { it.conversation.id == chat?.id } ?: -1
+    SideEffect { if (at >= 0) list.away.index = at }
     // 走到一半时转了屏，那一行挪了地方。停着时不用管，收回去的时候会重新算。
     LaunchedEffect(width, height, statusBar, bottomGap) { if (chats.open != null && !morph.resting) morph.place() }
 
@@ -235,7 +246,8 @@ private fun Screens(deps: AppDeps, repo: LuoliRepository, link: Link, stage: Sta
     val slide = remember { Morph(scope, start = dockBox(width, height), opened = false, anchor = { dockBox(width, height) }, onLeave = {}, onClosed = { settings = false }) }
 
     ListScreen(
-        list, rows, mood(link, live, all), style, away = chat?.id, statusBar, bottomGap, keyboard,
+        list, rows, mood(link, live, all), style, away = chat?.id, awayAlpha = { if (morph.row.loose) 0f else Geometry.nearing(morph.p) },
+        statusBar, bottomGap, keyboard,
         onOpen = open, onNew = { enter(chats.of(null, Kind.WEB, null), null) }, onSettings = { settings = true; slide.prepare() }, flight,
         Modifier.graphicsLayer {
             val p = if (settings) slide.p else if (chats.open != null) morph.p else return@graphicsLayer
@@ -249,7 +261,7 @@ private fun Screens(deps: AppDeps, repo: LuoliRepository, link: Link, stage: Sta
             val head = ChatHead(conversation?.title ?: shown.title ?: "新对话", conversation?.avatarUrl, moon = shown.id == null || shown.id in deps.pinned)
             ChatWindow(
                 shown, head, rows?.firstOrNull { it.conversation.id == shown.id }, live[shown.id], morph, style,
-                width.dp, height.dp, statusBar, bottomGap, keyboard,
+                width.dp, height.dp, statusBar, bottomGap, clearing, drift, keyboard,
                 onPicture = { album.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, onOpen = { cover { picture = it } },
                 holding = stage.hold != null,
             )

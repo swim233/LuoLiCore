@@ -8,12 +8,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -215,6 +217,89 @@ class ScreensTest : OnFakes() {
         ui.onNodeWithText("谢啦，帮大忙了").assertIsDisplayed()
     }
 
+    @Test fun 收回去的途中滚列表_窗跟着那一行_收完正好接上() {
+        show()
+        swipeList(from = 700f, by = -50f, times = 5) // 先滚下去一截，两头都有得滚
+        ui.waitForIdle()
+        for ((from, by) in listOf(350f to -40f, 200f to 40f)) {
+            leaving("bill")
+            val start = place("bill")
+            val off = ArrayList<Float>()
+            swipeList(from, by, times = 4) { off += astray("bill") }
+            val released = place("bill")
+            assertTrue("手指拖动了 $start → $released", abs(released - start) > dp(80f))
+            var last = Float.NaN
+            while (shown("chat")) {
+                off += astray("bill")
+                last = top("face") - top("row:bill") - dp(11f)
+                ui.mainClock.advanceTimeByFrame()
+            }
+            assertTrue("松手以后还在滚 $released → ${place("bill", 0f)}", abs(place("bill", 0f) - released) > dp(40f))
+            assertTrue("往 $by 滚：一直跟着 $off", off.all { abs(it) < 2 })
+            assertEquals("往 $by 滚：接上了", 0f, last, 1f)
+            ui.mainClock.autoAdvance = true
+            ui.waitForIdle()
+        }
+    }
+
+    @Test fun 收回去的途中那一行滚到标题栏后面_窗不盖住标题栏_分类照样点得到() {
+        show()
+        val status = ui.activity.window.decorView.rootWindowInsets.getInsets(WindowInsets.Type.statusBars()).top
+        fun header() = ui.onRoot().captureToImage().toPixelMap().let { all ->
+            List((dp(94f) / 3).toInt() * (all.width / 3)) { i -> all[i % (all.width / 3) * 3, status + i / (all.width / 3) * 3].green }
+        }
+        val whole = header()
+        leaving("ride")
+        swipeList(from = 750f, by = -320f, times = 2) // 一帧就滚出屏幕，来不及一步步跟
+        while (progress() > .04f) ui.mainClock.advanceTimeByFrame()
+        assertTrue("还没收完", shown("chat"))
+        val off = header().zip(whole).count { (a, b) -> abs(a - b) > .15f }
+        assertTrue("标题栏差了 $off 个点，一共 ${whole.size}", off < whole.size / 200)
+        assertTrue("头像藏在标题栏后面 ${top("face")}", top("face") + dp(48f) < status + dp(94f))
+        ui.onNodeWithText("私聊").performClick()
+        ui.mainClock.advanceTimeByFrame()
+        assertTrue("点的时候还没收完", shown("chat"))
+        assertEquals(true, ui.onNodeWithText("私聊").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Selected))
+        ui.mainClock.autoAdvance = true
+        ui.waitForIdle()
+        assertTrue(!shown("chat"))
+    }
+
+    @Test fun 收回去的途中那一行挪到最上面_窗跟着挪_收完正好接上() {
+        show()
+        leaving("report")
+        val start = place("report")
+        ui.runOnUiThread { repo.arrive("report", 1) }
+        val off = ArrayList<Float>()
+        val faces = ArrayList<Float>()
+        var last = Float.NaN
+        while (shown("chat")) {
+            ui.mainClock.advanceTimeByFrame()
+            if (!shown("chat")) break
+            off += astray("report")
+            faces += top("face")
+            last = top("face") - top("row:report") - dp(11f)
+        }
+        assertTrue("挪到上面去了 $start → ${place("report", 0f)}", place("report", 0f) < start - dp(300f))
+        assertTrue("一直跟着 $off", off.all { abs(it) < 2 })
+        assertTrue("没有一下跳开 $faces", faces.zipWithNext().all { (a, b) -> abs(b - a) < dp(60f) })
+        assertEquals("接上了", 0f, last, 1f)
+    }
+
+    @Test fun 收回去的途中换了分类_列表里没有那一行了_窗停在它最后的地方() {
+        show()
+        leaving("cat")
+        ui.onNodeWithText("私聊").performClick()
+        val last = place("cat") + dp(11f)
+        var face = Float.NaN
+        while (shown("chat")) {
+            face = top("face")
+            ui.mainClock.advanceTimeByFrame()
+        }
+        assertTrue("那一行没了", !shown("row:cat"))
+        assertEquals(last, face, dp(4f))
+    }
+
     @Test fun 很快地往右一甩就回列表() {
         show()
         open("ride")
@@ -305,6 +390,44 @@ class ScreensTest : OnFakes() {
         assertTrue("长出了一屏", ui.onNodeWithTag("messages").fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].let { it.value() > 0f || it.maxValue() > it.value() })
         val end = texts("下午的两班遇上大风可能停航", substring = true).last()
         assertTrue("最后一行在输入框上面", end.positionInRoot.y + end.size.height <= top("draft"))
+    }
+
+    /** 打开一行再返回，走到窗让出了上下的列表、手指按得到的时候 */
+    private fun leaving(id: String) {
+        open(id)
+        ui.mainClock.autoAdvance = false
+        back()
+        ui.mainClock.advanceTimeBy(250)
+        assertTrue("还在收", shown("chat"))
+    }
+
+    /** 按在列表的 [from]（dp）上，每一帧拖 [by]，松手时还带着速度 */
+    private fun swipeList(from: Float, by: Float, times: Int, each: () -> Unit = {}) {
+        val list = ui.onNodeWithTag("list")
+        list.performTouchInput { down(Offset(center.x, dp(from))) }
+        repeat(times) {
+            list.performTouchInput { moveBy(Offset(0f, dp(by))) }
+            ui.mainClock.advanceTimeByFrame()
+            each()
+        }
+        list.performTouchInput { up() }
+    }
+
+    /** 换屏走到几成：名字从行里的 80dp 走到标题栏的 102dp */
+    private fun progress() = (ui.onNodeWithTag("name", useUnmergedTree = true).fetchSemanticsNode().positionInRoot.x / dp(1f) - 80f) / 22f
+
+    /** 那一行此刻在哪。换屏时整个列表缩小了一点，还原成没有缩小时的 */
+    private fun place(id: String, p: Float = progress()): Float {
+        val middle = ui.onRoot().fetchSemanticsNode().size.height / 2f
+        return middle + (top("row:$id") - middle) / (1f - .06f * p)
+    }
+
+    /** 窗里的头像离该在的地方多远。它在那一行和标题栏之间，走到几成就在几成的地方 */
+    private fun astray(id: String): Float {
+        val p = progress()
+        val status = ui.activity.window.decorView.rootWindowInsets.getInsets(WindowInsets.Type.statusBars()).top
+        val row = place(id, p) + dp(11f)
+        return top("face") - (row + (status + dp(10f) - row) * p)
     }
 
     /** 点一行，头像的起点就在那一行里 */

@@ -24,6 +24,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -36,8 +37,12 @@ import androidx.compose.ui.unit.dp
 import dev.luoli.app.list.RowContent
 import dev.luoli.app.list.RowRest
 import dev.luoli.app.list.RowStyle
+import dev.luoli.app.list.dockShade
+import dev.luoli.app.list.headerShade
+import dev.luoli.app.morph.Clearing
 import dev.luoli.app.morph.Geometry
 import dev.luoli.app.morph.Morph
+import dev.luoli.app.morph.RowBox
 import dev.luoli.app.morph.Window
 import dev.luoli.app.morph.morphGestures
 import dev.luoli.app.ui.Avatar
@@ -76,13 +81,19 @@ fun ChatWindow(
     height: Dp,
     statusBar: Dp,
     bottomGap: Dp,
+    clearing: Clearing,
+    /** 那一行比换屏开始时挪开了多少（dp），画的时候才读 */
+    drift: (RowBox) -> Float,
     keyboard: () -> Float,
     onPicture: () -> Unit,
     onOpen: (Opened) -> Unit,
     /** 开发版停在半路截图：不往前走 */
     holding: Boolean = false,
 ) {
-    val g = remember(width, height, statusBar, morph.row) { Geometry(width.value, height.value, statusBar.value, morph.row) }
+    val g = remember(width, height, statusBar, morph.row, clearing, drift) {
+        val row = morph.row
+        Geometry(width.value, height.value, statusBar.value, row, clearing) { if (row.loose) 0f else drift(row) }
+    }
     LaunchedEffect(chat) { if (!holding) morph.start() }
     var footer by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
@@ -91,6 +102,12 @@ fun ChatWindow(
     fun kept(value: Float) = value * density.density
     Box(
         Modifier.fillMaxSize().testTag("chat")
+            .graphicsLayer {
+                val p = morph.p
+                clip = p < 1f
+                // 裁掉的地方也不接手指：标题栏、分类、搜索框露出来就点得到。
+                if (clip) shape = Window(0f, kept(g.seenTop(p)), size.width, kept(g.seenBottom(p)) - keyboard() * Geometry.nearing(p), 0f)
+            }
             .graphicsLayer {
                 val p = morph.p
                 alpha = g.windowAlpha(p)
@@ -123,6 +140,16 @@ fun ChatWindow(
             }.padding(horizontal = style.inset),
         )
         Edge(g, morph)
+        // 收到底时和那一行一样，在标题栏和搜索框的渐变下面。
+        if (!morph.row.loose) Box(
+            Modifier.fillMaxSize().graphicsLayer {
+                alpha = Geometry.nearing(morph.p)
+                compositingStrategy = CompositingStrategy.ModulateAlpha
+            },
+        ) {
+            Box(Modifier.headerShade(statusBar))
+            Box(Modifier.align(Alignment.BottomCenter).dockShade(bottomGap, keyboard))
+        }
     }
 }
 

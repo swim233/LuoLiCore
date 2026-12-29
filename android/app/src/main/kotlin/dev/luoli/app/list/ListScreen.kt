@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -23,13 +24,17 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.testTag
@@ -53,6 +59,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.luoli.app.login.Flight
 import dev.luoli.app.login.landing
+import dev.luoli.app.morph.Clearing
 import dev.luoli.app.ui.Glyph
 import dev.luoli.app.ui.HER
 import dev.luoli.app.ui.HerMark
@@ -74,6 +81,37 @@ class ListState {
     var kind by mutableStateOf<Kind?>(null)
     val query = TextFieldState()
     val scroll = LazyListState()
+    val away = Away()
+}
+
+/** 正长成对话的那一行此刻画在哪。换屏的途中列表照样能滚、行照样会挪，窗画的时候从这里读，一直跟着它 */
+@Stable
+class Away {
+    private var id: String? = null
+
+    /** 离列表上边多远（px），正挪着的算挪到一半的地方。滚出屏幕、没有排出来时是 NaN */
+    private var y by mutableFloatStateOf(0f)
+
+    /** 排第几。列表里没有它了就还是原来的 */
+    var index by mutableIntStateOf(0)
+
+    fun watch(id: String, index: Int, y: Float) {
+        this.id = id
+        this.index = index
+        this.y = y
+    }
+
+    fun moved(id: String, y: Float) {
+        if (id == this.id) this.y = y
+    }
+
+    fun gone(id: String) {
+        if (id == this.id) y = Float.NaN
+    }
+
+    /** 滚得再远也只算到刚好看不见的地方：上边到 [above]，下边到 [below] */
+    fun top(scroll: LazyListState, above: Float, below: Float) =
+        if (y.isNaN()) if (index < scroll.firstVisibleItemIndex) above else below else y.coerceIn(above, below)
 }
 
 /** 标题后面那一句：此刻在做什么 */
@@ -82,6 +120,21 @@ data class Mood(val text: String, val busy: Boolean = false, val alert: Boolean 
 /** 列表上边、下边被标题栏和搜索框盖住的 */
 val LIST_TOP = 104.dp
 
+private const val HEADER_SOLID = .86f
+private val DOCK_HEIGHT = 88.dp
+private val DOCK_TOP = 32.dp
+
+/** 标题栏、搜索框的底，两头的行从它们后面慢慢看不见 */
+fun Modifier.headerShade(statusBar: Dp) =
+    fillMaxWidth().height(statusBar + 118.dp).background(Brush.verticalGradient(0f to Ink.top, HEADER_SOLID to Ink.top, 1f to Color.Transparent))
+
+fun Modifier.dockShade(bottomGap: Dp, keyboard: () -> Float) =
+    fillMaxWidth().graphicsLayer { translationY = -keyboard() }.height(bottomGap + DOCK_HEIGHT)
+        .background(Brush.verticalGradient(0f to Color.Transparent, .72f to Ink.bottom, 1f to Ink.bottom))
+
+fun clearingOf(height: Float, statusBar: Float, bottomGap: Float) =
+    Clearing((statusBar + 118f) * HEADER_SOLID, height - bottomGap - DOCK_HEIGHT.value + DOCK_TOP.value)
+
 @Composable
 fun ListScreen(
     state: ListState,
@@ -89,8 +142,9 @@ fun ListScreen(
     rows: List<RowContent>?,
     mood: Mood,
     style: RowStyle,
-    /** 正长成对话的那一行，在这里不画 */
+    /** 正长成对话的那一行，和它在这里还有多实：窗替它画着，快收到底时才还给它。画的时候才读 */
     away: String?,
+    awayAlpha: () -> Float,
     statusBar: Dp,
     bottomGap: Dp,
     /** 键盘露出来多少，画的时候才读 */
@@ -103,7 +157,7 @@ fun ListScreen(
     modifier: Modifier = Modifier,
 ) {
     Box(modifier.fillMaxSize().background(Ink.page)) {
-        Rows(state, rows, style, away, statusBar, bottomGap, onOpen)
+        Rows(state, rows, style, away, awayAlpha, statusBar, bottomGap, onOpen)
         if (rows != null && rows.isEmpty()) {
             val searching = state.kind != null || state.query.text.isNotBlank()
             Line(if (searching) "未找到会话" else "尚无会话", Type.second, Ink.third, Modifier.align(Alignment.TopCenter).padding(top = statusBar + LIST_TOP + 80.dp))
@@ -115,7 +169,7 @@ fun ListScreen(
 
 @Composable
 private fun Rows(
-    state: ListState, rows: List<RowContent>?, style: RowStyle, away: String?,
+    state: ListState, rows: List<RowContent>?, style: RowStyle, away: String?, awayAlpha: () -> Float,
     statusBar: Dp, bottomGap: Dp, onOpen: (String) -> Unit,
 ) {
     if (rows == null) return Skeleton(style, statusBar)
@@ -133,21 +187,28 @@ private fun Rows(
         known.keys.retainAll(ids)
         ids.forEach { known[it] = Unit }
     }
+    val now by rememberUpdatedState(ids)
+    // 拖过头时整个列表拉长一点。换屏的途中不拉：拉长了多少读不到，窗跟不上。
+    val stretch = rememberOverscrollEffect()
     LazyColumn(
         Modifier.fillMaxSize().testTag("list"), state.scroll,
         contentPadding = PaddingValues(top = statusBar + LIST_TOP, bottom = bottomGap + 84.dp),
         verticalArrangement = Arrangement.spacedBy(style.gap),
+        overscrollEffect = if (away == null) stretch else null,
     ) {
         items(rows, key = { it.conversation.id }) { row ->
             val id = row.conversation.id
             val rise = remember { Animatable(if (id in known) 0f else 14f) }
             LaunchedEffect(Unit) { rise.animateTo(0f, Springs.soft(.5f)) }
+            // 被删掉、换分类挑没了的不算滚出去，窗停在它最后的地方收完。
+            if (id == away) DisposableEffect(Unit) { onDispose { if (id in now) state.away.gone(id) } }
             ConversationRow(
                 row, style, onClick = { onOpen(id) },
                 Modifier.animateItem(fadeInSpec = Springs.soft(), placementSpec = Springs.slide, fadeOutSpec = tween(140))
+                    .then(if (id == away) Modifier.onGloballyPositioned { state.away.moved(id, it.positionInParent().y) } else Modifier)
                     .graphicsLayer {
                         translationY = rise.value.dp.toPx()
-                        alpha = if (id == away) 0f else 1f
+                        alpha = if (id == away) awayAlpha() else 1f
                     }.testTag("row:$id"),
             )
         }
@@ -175,7 +236,7 @@ private fun Skeleton(style: RowStyle, statusBar: Dp) {
 
 @Composable
 private fun Header(state: ListState, mood: Mood, statusBar: Dp, onSettings: () -> Unit, flight: Flight) {
-    Box(Modifier.fillMaxWidth().height(statusBar + 118.dp).background(Brush.verticalGradient(0f to Ink.top, .86f to Ink.top, 1f to Color.Transparent))) {
+    Box(Modifier.headerShade(statusBar)) {
         Row(
             Modifier.padding(start = 20.dp, top = statusBar, end = 10.dp).fillMaxWidth().height(56.dp),
             Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
@@ -236,9 +297,7 @@ private fun Modifier.layoutWidth(at: () -> Offset) = layout { measurable, constr
 @Composable
 private fun Dock(state: ListState, bottomGap: Dp, keyboard: () -> Float, onNew: () -> Unit, modifier: Modifier) {
     Row(
-        modifier.fillMaxWidth().graphicsLayer { translationY = -keyboard() }.height(bottomGap + 88.dp)
-            .background(Brush.verticalGradient(0f to Color.Transparent, .72f to Ink.bottom, 1f to Ink.bottom))
-            .padding(start = 16.dp, top = 32.dp, end = 16.dp),
+        modifier.dockShade(bottomGap, keyboard).padding(start = 16.dp, top = DOCK_TOP, end = 16.dp),
         Arrangement.spacedBy(10.dp),
     ) {
         BasicTextField(
