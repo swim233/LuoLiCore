@@ -18,10 +18,12 @@ import {
   type CredentialSecrets,
   type CredentialSource,
 } from './credentials.js';
+import { embeddingConfigOf } from './history/embedding.js';
 import {
   createHistoryTools,
   historyGroupId,
   historyToolNames,
+  withLiteralSearch,
   type HistoryToolDeps,
 } from './history/tools.js';
 import { createLocationTools, locationToolNames, type LocationToolDeps } from './location/tool.js';
@@ -84,7 +86,8 @@ import { createRunWorkerTool, createStopWorkerTool, type WorkerTools } from './w
 // 记忆的三个工具、检索和读取历史消息、发送文件的两个工具（ADR-0024）、查看原图、分派 worker、位置的三个工具。工具的开关（LUOLI_TOOL_*）
 // 关着的不发给模型（经核心的 disabledTools）；「测试监听」关着时，任务工具里监听的部分一并去掉。能分派 worker 时，
 // 她自己的那一份另由 arrange 换过（见 worker/arrange.ts），worker 用的是没换过的；用合并后的那份记忆的会话（ADR-0042），
-// 记忆的三个工具也在 arrange 里换成另一套说明
+// 记忆的三个工具也在 arrange 里换成另一套说明。检索历史消息的说明随设置里配没配语义检索换，她和 worker 看到的要一样，
+// 所以换在 tools 里，不在 arrange 里
 
 /** 任务工具、试跑监听、查动态要的任务服务 */
 type Tasks = Pick<
@@ -415,8 +418,8 @@ function groupsOf(
 export type ToolBox = {
   /**
    * 这次回复、摘要用的工具（经设置来源交给核心）：tools 是此刻装上的工具，「测试监听」的开关关着时是任务工具
-   * 不带监听部分、没有试跑监听的那一份；disabled 是开关关着的工具（照 catalog 的次序），连同只在某几种 Telegram 会话里
-   * 给、这个会话不是的（照此刻设置里的 owner），核心把它们去掉。
+   * 不带监听部分、没有试跑监听的那一份，设置里没有配语义检索时检索历史消息换一份说明；disabled 是开关关着的工具
+   * （照 catalog 的次序），连同只在某几种 Telegram 会话里给、这个会话不是的（照此刻设置里的 owner），核心把它们去掉。
    * 插件的工具挂着设置项此刻的值和每天的计数（给了 extras 时）。arrange 把它换成她自己的那一份（核心的 arrangeTools）：
    * 用合并后的那份记忆的会话换记忆的三个工具，能分派 worker 时换几个（见 worker/arrange.ts）；worker 用 tools。
    * conversation 是会话在哪里；不知道时（worker）不给，照哪里都不是处理
@@ -725,6 +728,16 @@ export function createToolBox({
     return definition ? { ...tool, definition } : tool;
   };
 
+  // 没有配语义检索时的清单，每份只换一次：核心和 extras 的 attach 按清单是不是同一份决定要不要重算
+  const literal = new WeakMap<readonly InstalledTool[], readonly InstalledTool[]>();
+  /** 照此刻的设置：没有配语义检索时，检索历史消息换一份说明 */
+  function withSearch(tools: readonly InstalledTool[]): readonly InstalledTool[] {
+    if (embeddingConfigOf(settings.values())) return tools;
+    let swapped = literal.get(tools);
+    if (!swapped) literal.set(tools, (swapped = withLiteralSearch(tools)));
+    return swapped;
+  }
+
   function check(next: SettingsNext, touched: readonly string[]): UpdateProblem[] {
     const valueOf = (name: string): PluginValue =>
       next.plugin.find((item) => item.name === name)?.value;
@@ -790,7 +803,7 @@ export function createToolBox({
           return !scope || inTelegramScope(conversation, scope, owner);
         };
         const unmonitored = !toolEnabled(tryMonitorName) && plain;
-        const tools = unmonitored || current;
+        const tools = withSearch(unmonitored || current);
         return {
           // 插件的工具挂上设置项此刻的值：这次回复从头到尾用这一份
           tools: extras ? extras.attach(tools) : tools,

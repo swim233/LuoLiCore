@@ -919,6 +919,67 @@ describe('工具的开关', () => {
     });
   });
 
+  it('检索历史消息的说明：没配语义检索时换一份，改设置后下一次回复就换；她、worker、面板看到的是同一份', async () => {
+    const { patch, chat, model, get } = await setup({
+      history: true,
+      env: { LUOLI_WORKER: 'on' },
+    });
+    /** 派一个 worker：依次是她、worker、她的请求。返回三次请求、面板里共同的那一份说明 */
+    const search = async (id?: string) => {
+      const from = model.doStreamCalls.length;
+      const conversation = await chat('调用 run_worker {"instructions":"查甲"}', id);
+      const sent = [from, from + 1, from + 2].map(
+        (index) => definitionsOf(model, index, ['search_history'])[0],
+      );
+      expect(model.doStreamCalls).toHaveLength(from + 3);
+      expect(namesOf(model, from + 1)).not.toContain('run_worker');
+      const { description, inputSchema } = sent[0] as {
+        description: string;
+        inputSchema: { properties: Record<string, { description: string }> };
+      };
+      expect(sent).toEqual([sent[0], sent[0], sent[0]]);
+      const row = (await get()).body.tools.find(({ name }) => name === 'search_history')!;
+      expect(row).toMatchObject({ description });
+      expect(row).not.toHaveProperty('workerDescription');
+      const [first, query, result, ...rest] = description.split('\n');
+      return {
+        conversation,
+        changed: [
+          query,
+          result,
+          inputSchema.properties.query!.description,
+          inputSchema.properties.limit!.description,
+        ],
+        same: [first, ...rest, { ...inputSchema.properties, query: undefined, limit: undefined }],
+      };
+    };
+
+    const literal = await search();
+    expect(literal.changed).toEqual([
+      '- query 填写几个关键的词，以空格分开；不要填写整句话。',
+      '- 结果为原文中出现这些词的消息。每处附前后的消息，行首方括号内是消息的序号。',
+      '检索内容，如「爬山 香山」',
+      '结果的数量，1 到 10，默认为 10',
+    ]);
+
+    await patch({
+      LUOLI_EMBEDDING_BASE_URL: 'https://embedding.example.com/v1',
+      LUOLI_EMBEDDING_MODEL: 'some-embedding',
+    });
+    const semantic = await search(literal.conversation);
+    expect(semantic.changed).toEqual([
+      '- query 填写几个关键的词，以空格分开；也可填写一句话，描述要找的内容。',
+      '- 结果分为两类：「字面」是原文中出现这些词的消息，「语义」是意思相近的片段。每处附前后的消息，行首方括号内是消息的序号。',
+      '检索内容，如「爬山 香山」「谁推荐过吃辣的餐馆」',
+      '每类结果的数量，1 到 10，默认为 10',
+    ]);
+    expect(semantic.same).toEqual(literal.same);
+
+    // 地址、模型缺一项就是没配
+    await patch({ LUOLI_EMBEDDING_MODEL: null });
+    expect(await search(literal.conversation)).toEqual(literal);
+  });
+
   it('「之前的对话」的附注：两个工具这一次都给时带上；关掉任一个、search.db 打不开时不带；拨回来以后下一次回复又有', async () => {
     const summaryNote = '假的摘要说明，需要时用 search_history、read_history 检索。';
     const plainSummary = '假的摘要说明。';

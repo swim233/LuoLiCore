@@ -7,7 +7,7 @@ import { problemList, triggerOf, type MonitorPurpose } from './describe.js';
 import { defaultFeedItems, maxFeedItems, type FeedLimits } from './feed.js';
 import { itemText, titleOf } from './format.js';
 import { fieldPaths } from './items.js';
-import { monitorFields, requiredText, type MonitorField } from './rules.js';
+import { monitorFields, monitorOps, requiredText, type MonitorField } from './rules.js';
 import { fetchFailureText, runTrial, type TrialResult } from './trial.js';
 
 // 监听的工具（ADR-0014）：试跑 try_monitor、查动态 read_feed。由洛璃服务提供，装上了服务时才有
@@ -40,13 +40,17 @@ const fieldTypes = {
 /** 随触发规则定要不要填的字段（key、where、rearm_minutes）：说明后面带上表里「必填」那一列 */
 const byTrigger: ReadonlySet<string> = new Set(['newOnly', 'matchRequired', 'matchOptional']);
 
+/** where 的写法：看不了元文档的那一份参数说明里用 */
+const whereSyntax = `。整体替换原有的条件，须填写完整；原有的条件见 list_tasks。单个条件写作 { "field": 字段的路径, "op": 比较方式, "value": 值 }，op 为 ${monitorOps.map(({ op }) => op).join('、')} 之一，in 的 value 为数组；多个条件写作 { "all": [条件, …] }（全部满足）或 { "any": [条件, …] }（满足任意一个）`;
+
 /**
  * 工具参数里的 monitor：字段的说明取自 rules.ts 的字段表（只用短说明 text，范围的要求 range 只在
  * 元文档和报错里）。试跑时必填的是表里的「必填」，
  * 「建任务时必填」的可以不写；建任务时两样都必填；随触发规则定的（key、where、rearm_minutes）在结构上
  * 都不必填，由代码校验，说明后面带上什么时候要填。改任务（update）时都可以不写，只写要改的，
  * 不是「必填」「建任务时必填」的字段（params、trigger、key、where、rearm_minutes）写 null 是去掉。
- * serviceTools 为 false 时（只用于改任务：能分派 worker 时她自己的那一份）说明里不提读文档、调服务，她没有这两个工具
+ * serviceTools 为 false 时（只用于改任务：能分派 worker 时她自己的那一份）说明里不提读文档、调服务，她没有这两个工具；
+ * where 的写法直接写在说明里
  */
 export function monitorInput(
   purpose: MonitorPurpose | 'update',
@@ -58,9 +62,16 @@ export function monitorInput(
       const type: z.ZodType = fieldTypes[name];
       const rule = byTrigger.has(required) ? `（${requiredText[required]}）` : '';
       if (purpose === 'update') {
+        const syntax = name === 'where' && !serviceTools ? whereSyntax : '';
         return required === 'yes' || required === 'task'
           ? [name, type.optional().describe(text)]
-          : [name, type.nullable().optional().describe(`${text}${rule}。填 null 表示去掉此字段`)];
+          : [
+              name,
+              type
+                .nullable()
+                .optional()
+                .describe(`${text}${rule}${syntax}。填 null 表示去掉此字段`),
+            ];
       }
       const needed = required === 'yes' || (required === 'task' && purpose === 'task');
       const note = required === 'task' && purpose === 'try' ? '（创建任务时必填，测试时可选）' : '';

@@ -57,7 +57,7 @@ type Monitors = { services: readonly ServiceInfo[] };
 
 /**
  * 建任务、改任务里讲监听的部分：none 没有；full 能建、改监听任务；dispatched 是能分派 worker 时她自己的那一份，
- * 创建监听任务、改请求的接口和参数都交给 worker（字是用户审过的，.grill/worker/brief-r4.md 的 Q7）
+ * 创建监听任务、改请求的接口和参数、条件要用到新的字段，都交给 worker（字是用户审过的）
  */
 type MonitorPart = 'none' | 'full' | 'dispatched';
 
@@ -411,7 +411,7 @@ const updateMonitorLine =
 
 /** 能分派 worker 时换成这一行 */
 const updateDispatchedLine =
-  '- 监听任务：monitor 里仅填写要修改的字段，如间隔、条件、处理方式；修改请求的接口或参数时，使用 run_worker 交给 worker。';
+  '- 监听任务：monitor 里仅填写要修改的字段，如间隔、条件、处理方式；修改请求的接口或参数，或条件需要用到原条件以外的字段时，使用 run_worker 交给 worker。';
 
 const updateFields = {
   task: z.string().describe('要修改的任务的编号，如 #a3f9c2'),

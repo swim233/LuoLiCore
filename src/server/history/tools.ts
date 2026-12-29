@@ -63,14 +63,23 @@ export function historyNotesFor(
   return historyToolNames.every(offered) ? historyPriorNotes : undefined;
 }
 
-const searchDescription = [
-  '此工具用于检索此会话中已不在上下文中的消息，返回原文。有人提到以前的事而上下文和摘要中没有，或需要原话、具体的数字、网址时使用。',
-  '- query 填写几个关键的词，以空格分开；也可填写一句话，描述要找的内容。',
-  '- 结果分为两类：「字面」是原文中出现这些词的消息，「语义」是意思相近的片段。每处附前后的消息，行首方括号内是消息的序号。',
-  '- 需要更多上下文时，用 read_history 从序号处继续读取。',
-  '- 未找到不代表没有说过：换用其他词，或放宽时间范围后再检索。',
-  '- 对话中不提及序号。',
-].join('\n');
+/** search_history 的说明：semantic 是设置里配了语义检索时的，没有配时不讲语义、不让填整句话 */
+const searchDescription = (semantic: boolean) =>
+  [
+    '此工具用于检索此会话中已不在上下文中的消息，返回原文。有人提到以前的事而上下文和摘要中没有，或需要原话、具体的数字、网址时使用。',
+    ...(semantic
+      ? [
+          '- query 填写几个关键的词，以空格分开；也可填写一句话，描述要找的内容。',
+          '- 结果分为两类：「字面」是原文中出现这些词的消息，「语义」是意思相近的片段。每处附前后的消息，行首方括号内是消息的序号。',
+        ]
+      : [
+          '- query 填写几个关键的词，以空格分开；不要填写整句话。',
+          '- 结果为原文中出现这些词的消息。每处附前后的消息，行首方括号内是消息的序号。',
+        ]),
+    '- 需要更多上下文时，用 read_history 从序号处继续读取。',
+    '- 未找到不代表没有说过：换用其他词，或放宽时间范围后再检索。',
+    '- 对话中不提及序号。',
+  ].join('\n');
 
 const readDescription = [
   '此工具用于按位置读取此会话中已不在上下文中的消息原文，由早到晚。有人要求回顾某段时间的对话，或需要 search_history 结果前后的更多消息时使用。',
@@ -101,7 +110,7 @@ const texts = {
     `可检索的范围：${minuteOf(earliest)} 至 ${minuteOf(latest)}，${rest}。`,
   noSemantic: '语义检索当前不可用，以下仅包含按字面匹配检索词找到的结果。',
   /** 语义用不了、字面又是 0 处时，接在「未找到…」前面（strings.md） */
-  noSemanticNothing: '语义检索当前不可用。',
+  noSemanticNothing: '语义检索当前不可用，此次仅按字面检索，query 请填写以空格分开的词。',
   literal: (groups: number) => `字面 ${groups} 处`,
   semantic: (groups: number) => `语义 ${groups} 处`,
   notFound: '未找到相关的历史消息。可换用其他词，或放宽时间范围后再检索。',
@@ -600,32 +609,47 @@ export function readSummary(
   return `${range} · ${rows} 条`;
 }
 
-/** 两个工具；给的是取值函数：工具在服务启动时就要装配，执行时才取 */
+const resultLimit = z.number().int().min(1).max(10).optional();
+
+const searchInput = z.object({
+  query: z.string().describe('检索内容，如「爬山 香山」「谁推荐过吃辣的餐馆」'),
+  from: z
+    .string()
+    .optional()
+    .describe('仅检索此时间之后的消息，如 2026-12-03 或 2026-12-03 21:00；可选'),
+  to: z.string().optional().describe('仅检索此时间之前的消息，格式同 from；可选'),
+  author: z
+    .string()
+    .optional()
+    .describe('仅检索此人的消息，填写名字或 uid，填「你」表示你的回复；可选'),
+  limit: resultLimit.describe('每类结果的数量，1 到 10，默认为 10'),
+});
+
+/** 没有配语义检索时换上的说明和参数 */
+const literalOnly = {
+  description: searchDescription(false),
+  input: searchInput.extend({
+    query: z.string().describe('检索内容，如「爬山 香山」'),
+    limit: resultLimit.describe('结果的数量，1 到 10，默认为 10'),
+  }),
+};
+
+/** 设置里没有配语义检索时用的清单：search_history 换说明和参数，执行照旧；别的工具原样 */
+export const withLiteralSearch = (tools: readonly InstalledTool[]): readonly InstalledTool[] =>
+  tools.map((tool) =>
+    tool.definition.name === searchHistoryName
+      ? { ...tool, definition: { ...tool.definition, ...literalOnly } }
+      : tool,
+  );
+
+/** 两个工具；给的是取值函数：工具在服务启动时就要装配，执行时才取。没有配语义检索时另换一份，见 withLiteralSearch */
 export function createHistoryTools(deps: () => HistoryToolDeps): ToolDefinition[] {
   return [
     defineTool({
       name: searchHistoryName,
       title: '检索历史消息',
-      description: searchDescription,
-      input: z.object({
-        query: z.string().describe('检索内容，如「爬山 香山」「谁推荐过吃辣的餐馆」'),
-        from: z
-          .string()
-          .optional()
-          .describe('仅检索此时间之后的消息，如 2026-12-03 或 2026-12-03 21:00；可选'),
-        to: z.string().optional().describe('仅检索此时间之前的消息，格式同 from；可选'),
-        author: z
-          .string()
-          .optional()
-          .describe('仅检索此人的消息，填写名字或 uid，填「你」表示你的回复；可选'),
-        limit: z
-          .number()
-          .int()
-          .min(1)
-          .max(10)
-          .optional()
-          .describe('每类结果的数量，1 到 10，默认为 10'),
-      }),
+      description: searchDescription(true),
+      input: searchInput,
       history: 'omit',
       summary: ({ input, output }) => searchSummary(input.query, output),
       execute: (input, ctx) => search(deps(), input, ctx),

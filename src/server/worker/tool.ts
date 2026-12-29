@@ -49,7 +49,10 @@ function describe(services: readonly ServiceInfo[], delivering: boolean): string
   return [
     '此工具用于把一项工作交给 worker 执行。worker 在单独的上下文中调用工具完成工作，仅交回结论，过程不占用此会话的上下文。以下情况必须使用此工具，不要自行逐步查询：',
     ...(serving
-      ? ['- 查询外部服务的数据；', '- 创建监听任务，或修改监听任务请求的接口和参数；']
+      ? [
+          '- 查询外部服务的数据；',
+          '- 创建监听任务，或修改监听任务请求的接口、参数和条件所用的字段；',
+        ]
       : []),
     '- 需要多次搜索、读取多个网页才能回答的问题；',
     '- 步骤多、耗时长的整理工作。',
@@ -78,7 +81,7 @@ export function createRunWorkerTool(
       instructions: z
         .string()
         .describe(
-          `工作说明：能单独看懂的完整说明，最多 ${maxInstructionChars} 字。写明要做什么、相关的时间和地点、对结果的要求；日期写明具体的日期，不写「明天」。涉及图片、记忆、任务时写明编号。`,
+          `工作说明：能单独看懂的完整说明，最多 ${maxInstructionChars} 字。写明要做什么、相关的时间和地点、对结果的要求；日期写明具体的日期，不写「明天」。涉及图片、记忆、任务时写明编号；需要创建任务时，写明提出要求的用户的名字和 uid。`,
         ),
       requested_by: z
         .string()

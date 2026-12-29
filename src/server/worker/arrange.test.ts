@@ -87,6 +87,19 @@ describe('服务的工具归 worker', () => {
       (toolOf(options, 'create_task').inputSchema.properties!.kind as { enum: string[] }).enum;
     expect(kinds(worker)).toEqual([...kinds(main), 'monitor']);
     expect(fieldsOf(main, 'update_task')).toEqual(fieldsOf(worker, 'update_task'));
+    // 她读不了监听的文档，条件的写法直接写在参数的说明里
+    const where = (options: CallOptions | undefined) =>
+      (
+        toolOf(options, 'update_task').inputSchema.properties!.monitor as {
+          properties: Record<string, { description: string }>;
+        }
+      ).properties.where!.description;
+    expect(where(main)).toBe(
+      '监听范围：一个条件（trigger 为 new 时可选，为 match 时必填）。整体替换原有的条件，须填写完整；原有的条件见 list_tasks。单个条件写作 { "field": 字段的路径, "op": 比较方式, "value": 值 }，op 为 eq、ne、in、gt、gte、lt、lte、contains 之一，in 的 value 为数组；多个条件写作 { "all": [条件, …] }（全部满足）或 { "any": [条件, …] }（满足任意一个）。填 null 表示去掉此字段',
+    );
+    expect(where(worker)).toBe(
+      '监听范围：一个条件（trigger 为 new 时可选，为 match 时必填）。填 null 表示去掉此字段',
+    );
     for (const name of ['create_task', 'update_task']) {
       expect(toolOf(main, name).description).toContain('run_worker');
       expect(toolOf(worker, name).description).not.toContain('run_worker');

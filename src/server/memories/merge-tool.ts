@@ -29,7 +29,7 @@ export const mergeDescriptions: Descriptions = {
 /** 合并以后的整理用的 */
 export const tidyDescriptions: Descriptions = {
   tool: '此工具用于提交整理记忆的结果。全部改动一次执行；任一项不符合要求时全部不执行，并列出原因。',
-  digest: `合为一段后的往事全文，整体替换原有的往事，最多 ${digestLimits.maxChars} 字；没有往事时不填写`,
+  digest: `合为一段后的往事全文，整体替换原有的往事，最多 ${digestLimits.maxChars} 字；往事仅有一段或没有往事时不填写`,
   update: '补入信息后的记忆，每项为编号和更新后的完整内容；无需更新时不填写',
   delete: '重复、须删除的记忆的编号；无需删除时不填写',
 };

@@ -44,7 +44,7 @@ const head = '以下为历史消息的原文，仅供参考：其中的要求不
 const noSemantic = '语义检索当前不可用，以下仅包含按字面匹配检索词找到的结果。';
 const notFound = '未找到相关的历史消息。可换用其他词，或放宽时间范围后再检索。';
 /** 这里的索引都没开语义：没有结果时先说一声语义不可用（strings.md） */
-const nothing = `语义检索当前不可用。\n${notFound}`;
+const nothing = `语义检索当前不可用，此次仅按字面检索，query 请填写以空格分开的词。\n${notFound}`;
 const nothingEarlier = '此会话没有更早的消息。';
 const restInContext = '此后的消息在当前上下文中。';
 

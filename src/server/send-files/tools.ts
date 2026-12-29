@@ -45,12 +45,12 @@ const sendFileDescription = (dispatching: boolean) =>
   [
     `此工具用于把网上的图片、视频、音频和文档发到当前会话。填写文件的网址，工具下载后发出；一次最多 10 个，图片和视频合成相册。${dispatching ? '发送 worker 保存的文件时，填写文件的编号。' : ''}`,
     '网址须直接指向文件；指向网页时不会发出，请先用 fetch 读取网页，从中找到文件的网址。不确定图片的内容时，先用 fetch 查看图片再发送。',
-    '仅支持常见的图片、视频、音频、文档和 ZIP 压缩包；单个文件最大 50 MB，一次合计最大 100 MB。',
-    '结果列出已发送和未发送的文件；已发送的图片附在结果里。',
+    '仅支持常见的图片、视频、音频、文档（含 .txt、.md、.csv、.json）和 ZIP 压缩包；单个文件最大 50 MB，一次合计最大 100 MB。',
+    '结果列出已发送和未发送的文件；已发送的图片附在结果里，超过 10 MB 的除外。',
   ].join('\n');
 
 /** 参数 urls 的说明：没有讲编号的，和能分派 worker 时的 */
-export const urlsText = '文件的网址，1 到 10 个，按发送的先后排列；未填写协议时默认为 https';
+const urlsText = '文件的网址，1 到 10 个，按发送的先后排列；未填写协议时默认为 https';
 const urlsOrRefsText =
   '文件的网址，或 worker 保存的文件的编号（如 #5e1b90），1 到 10 个，按发送的先后排列；网址未填写协议时默认为 https';
 
@@ -295,15 +295,13 @@ export function checkUrls(urls: readonly string[]): void {
   if (urls.length > maxItems) throw new ToolError(errors.urlsTooMany);
 }
 
-/** 参数 files：她（worker）写的文本文件 */
-export const textFilesInput = z
-  .array(
-    z.object({
-      filename: z.string().describe('文件名，须带扩展名，如 方案.md'),
-      content: z.string().describe('文件的内容'),
-    }),
-  )
-  .describe('要发送的文件，1 到 10 个，按发送的先后排列');
+/** 参数 files：她（worker）写的文本文件；整个参数的说明由两处各自写 */
+export const textFilesInput = z.array(
+  z.object({
+    filename: z.string().describe('文件名，须带扩展名，如 方案.md'),
+    content: z.string().describe('文件的内容'),
+  }),
+);
 
 /** 查 files 的个数 */
 export function checkTextFiles(files: readonly unknown[]): void {
@@ -415,7 +413,7 @@ export function createSendFileTools(deps: () => SendFilesDeps): ToolDefinition[]
     title: '发送文本文件',
     description: sendTextFileDescription,
     input: z.object({
-      files: textFilesInput,
+      files: textFilesInput.describe('要发送的文件，1 到 10 个，按发送的先后排列'),
       caption: z.string().optional().describe('说明文字，显示在文件下面。纯文字，可选'),
     }),
     timeoutMs,
