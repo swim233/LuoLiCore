@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   createConversation,
   createModel,
@@ -27,6 +27,7 @@ import {
   thinksAndCalls,
   timeouts,
   unreachable,
+  useClock,
   works,
   type Case,
   type Options,
@@ -51,7 +52,7 @@ function open(started: readonly Started[], options: Options = {}) {
       model,
       sources,
       maxRetries: options.maxRetries ?? 2,
-      timeouts: options.timeouts ?? timeouts,
+      timeouts,
       ...(options.maxSteps === undefined ? {} : { maxSteps: options.maxSteps }),
       curateTools: ['ring'],
     }),
@@ -62,14 +63,15 @@ function open(started: readonly Started[], options: Options = {}) {
     tools,
   });
   const notices: FailureNotice[] = [];
-  /** 说一句，读完回复 */
-  const ask = async (text: string, abortSignal?: AbortSignal) => {
+  /** 说一句，读完回复。heard 是到此刻读到的 */
+  const ask = async (text: string, abortSignal?: AbortSignal, heard: MessageChunk[] = []) => {
     await conversation.append({ author: alice, text });
     const stream = conversation.reply({
       ...(abortSignal ? { abortSignal } : {}),
       onFailure: (notice) => notices.push(notice),
     });
-    return readAll(stream);
+    for await (const chunk of stream) heard.push(chunk);
+    return heard;
   };
   return { conversation, sources, store, entries, reported, rings, notices, ask };
 }
@@ -77,10 +79,10 @@ function open(started: readonly Started[], options: Options = {}) {
 /** 用这几家回一次 */
 async function reply(
   started: readonly Started[],
-  { abortSignal, ...options }: Options & { abortSignal?: AbortSignal } = {},
+  options: Options & { abortSignal?: AbortSignal; heard?: MessageChunk[] } = {},
 ) {
   const { conversation, store, ask, ...rest } = open(started, options);
-  const chunks = await ask('摇一下铃', abortSignal);
+  const chunks = await ask('摇一下铃', options.abortSignal, options.heard);
   await conversation.close();
   const history = await conversation.messages();
   return {
@@ -145,20 +147,7 @@ function failing({ requests, reason, began }: Case, name: string, next: string):
 
 const maxRetriesOf = (name: string) => (name === '连不上' ? unreachable.maxRetries : 2);
 
-describe.concurrent.each<[name: string, steps: number[]]>([
-  ['400', [2]],
-  ['401', [1, 2]],
-  ['503', [2]],
-  ['内容过滤', [2]],
-  ['连不上', [2]],
-  ['等不到响应头', [2]],
-  ['说到一半停住', [2]],
-  ['说到一半断开', [1, 2]],
-  ['说到一半报错', [2]],
-  ['说到一半报 401，又断开', [2]],
-  ['说到一半以内容过滤结束', [2]],
-  ['调了工具以后断开', [2]],
-])('换来源：%s', (name, steps) => {
+const switching = (name: string, steps: number[]) => {
   const one = cases[name]!;
 
   it.each(steps)('两家，第 %i 步换', async (step) => {
@@ -185,7 +174,19 @@ describe.concurrent.each<[name: string, steps: number[]]>([
       { outcome: 'completed', model: 'model-b', attempts: one.requests + 2 },
     ]);
   });
-});
+};
+describe.concurrent.each<[name: string, steps: number[]]>([
+  ['400', [2]],
+  ['401', [1, 2]],
+  ['503', [2]],
+  ['内容过滤', [2]],
+  ['连不上', [2]],
+  ['说到一半断开', [1, 2]],
+  ['说到一半报错', [2]],
+  ['说到一半报 401，又断开', [2]],
+  ['说到一半以内容过滤结束', [2]],
+  ['调了工具以后断开', [2]],
+])('换来源：%s', switching);
 
 describe.concurrent.each(['503', '说到一半断开'])('换来源：%s', (name) => {
   it('三家，前两家都失败：每一家各数各的次数', async () => {
@@ -216,14 +217,7 @@ describe.concurrent.each(['503', '说到一半断开'])('换来源：%s', (name)
   });
 });
 
-describe.concurrent.each([
-  '503',
-  '内容过滤',
-  '连不上',
-  '等不到响应头',
-  '说到一半断开',
-  '说到一半报错',
-])('几家都失败：%s', (name) => {
+const allFailing = (name: string) => {
   it('最后一家照现在的规矩，写出每一家的原因', async () => {
     const { failure, kind } = cases[name]!;
     const { requests, detail, reason } = lastOnes[name]!;
@@ -257,6 +251,20 @@ describe.concurrent.each([
     expect(result.saved).toBe('');
     expect(result.calls).toMatchObject([{ outcome: 'failed', error: alone.calls[0]!.error }]);
   });
+};
+describe.concurrent.each(['503', '内容过滤', '连不上', '说到一半断开', '说到一半报错'])(
+  '几家都失败：%s',
+  allFailing,
+);
+
+// 考时限的，用假时钟，不并发。放在并发的几组后面，不把它们隔开：隔开就要多等一遍「连不上」的 2 秒
+describe.each(['等不到响应头', '说到一半停住'])('换来源：%s', (name) => {
+  beforeEach(useClock);
+  switching(name, [2]);
+});
+describe('几家都失败：等不到响应头', () => {
+  beforeEach(useClock);
+  allFailing('等不到响应头');
 });
 
 it('最后一家到了不许调用工具的那一步仍要调：算它失败，写出每一家的原因；只有一家时照写原来的那句', async () => {
@@ -387,16 +395,12 @@ describe('换的途中中止', () => {
   /** 主网关第 2 步失败；等到 ready 再中止，看多久停下 */
   async function abortWhen(
     started: readonly Started[],
-    ready: () => boolean,
-    options: Options = {},
+    ready: (heard: readonly MessageChunk[]) => boolean,
   ) {
     const controller = new AbortController();
-    const result = reply(started, {
-      timeouts: { firstChunkMs: 60_000, chunkMs: 60_000 },
-      ...options,
-      abortSignal: controller.signal,
-    });
-    await until(ready);
+    const heard: MessageChunk[] = [];
+    const result = reply(started, { abortSignal: controller.signal, heard });
+    await until(() => ready(heard), 10_000);
     await new Promise((resolve) => setTimeout(resolve, 50));
     const at = performance.now();
     controller.abort();
@@ -418,13 +422,10 @@ describe('换的途中中止', () => {
   });
 
   it('第一家还没有回应：断开发给它的请求', async () => {
-    let closed = false;
-    const main = await startSource('主网关', () => (response) => {
-      response.on('close', () => (closed = true));
-    });
+    const main = await startSource('主网关', () => () => {});
     const backup = await startSource('备用', works('不该请求'));
     await abortWhen([main, backup], () => main.received.length === 1);
-    await until(() => closed);
+    await until(() => main.cut() === 1);
     expect(backup.received).toHaveLength(0);
   });
 
@@ -442,7 +443,9 @@ describe('换的途中中止', () => {
       send(delta({ content: '备用说的' }));
     });
     const third = await startSource('第三家', works('不该请求'));
-    const { saved } = await abortWhen([main, backup, third], () => backup.received.length === 1);
+    const { saved } = await abortWhen([main, backup, third], (heard) =>
+      outline(heard).includes('「备用说的」'),
+    );
     expect(saved).toBe('备用说的');
     expect(third.received).toHaveLength(0);
   });

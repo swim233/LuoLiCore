@@ -1,4 +1,6 @@
 import type { IncomingHttpHeaders, ServerResponse } from 'node:http';
+import { setTimeout as realSleep } from 'node:timers/promises';
+import { onTestFinished, vi } from 'vitest';
 import { z } from 'zod';
 import {
   createMemoryFileStore,
@@ -13,7 +15,25 @@ import { serve } from '../net/test-server.js';
 
 // 换来源的测试用的假来源：真的本地 HTTP 服务，和各种失败的回法
 
-export const timeouts = { firstChunkMs: 400, chunkMs: 250 };
+/** 比用例自己的 15 秒长：机器再慢，正常的回应也不会算成超时。考时限的用例换上假时钟（useClock） */
+export const timeouts = { firstChunkMs: 60_000, chunkMs: 40_000 };
+
+/**
+ * 这条用例考时限：换上假时钟，结束时换回来。它照真的时间走，来源停住时由来源拨过时限（pass）。假时钟是全局的，不能用在并发的
+ * 组里；核心等着重试用的定时器（node:timers/promises）它管不到，仍真的等
+ */
+export function useClock(): void {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+  onTestFinished(() => void vi.useRealTimers());
+}
+
+/** 把假时钟往前拨 ms 毫秒。一秒一秒地拨，每一下都真的让出来，让对方先读到已经说出去的 */
+export async function pass(ms: number): Promise<void> {
+  for (let left = ms; left > 0; left -= 1000) {
+    await realSleep(1);
+    await vi.advanceTimersByTimeAsync(1000);
+  }
+}
 
 export type Message = {
   role: string;
@@ -211,7 +231,6 @@ export type Started = Awaited<ReturnType<typeof startSource>>;
 export type Options = {
   maxRetries?: number;
   maxSteps?: number;
-  timeouts?: { firstChunkMs: number; chunkMs: number };
   /** 每一家另有的几样（会话请求头、Files API） */
   extras?: (name: string) => Partial<ModelSource>;
 };
@@ -256,6 +275,7 @@ export const filter = { message: 'refused (HTTP 400, content_filter)' };
 export const retried = 3;
 /** 连不上时 SDK 和我们都从等 2 秒起，少试一次 */
 export const unreachable = { maxRetries: 1, requests: 2 };
+/** 其中停住的两种（kind 是 timeout）只能在换了假时钟的用例里用 */
 export const cases: Record<string, Case> = {
   内容过滤: {
     failure: refuses(400, filter),
@@ -295,13 +315,16 @@ export const cases: Record<string, Case> = {
     kind: 'unreachable',
   },
   等不到响应头: {
-    failure: () => {},
+    failure: () => pass(timeouts.firstChunkMs),
     requests: 1,
     reason: '「主网关」响应超时',
     kind: 'timeout',
   },
   说到一半停住: {
-    failure: half(() => {}),
+    // 对方读到半截才开始计时，所以拨到它断开为止；最多 200 秒，时限坏了时不会一直拨下去
+    failure: half(async (response) => {
+      for (let second = 0; second < 200 && !response.destroyed; second++) await pass(1000);
+    }),
     requests: 1,
     reason: '「主网关」响应超时',
     kind: 'timeout',
@@ -387,7 +410,10 @@ export const lastOnes: Record<string, { requests: number; reason: string; detail
   400: { requests: 1, reason: '请求失败（400）', detail: '说明 400' },
   503: { requests: 3, reason: '模型服务出错（503）', detail: '说明 503' },
   连不上: { requests: 2, reason: '无法连接模型服务', detail: 'other side closed' },
-  等不到响应头: { requests: 1, reason: '等待模型输出超时：0.4 秒内没有收到第一段输出' },
+  等不到响应头: {
+    requests: 1,
+    reason: `等待模型输出超时：${timeouts.firstChunkMs / 1000} 秒内没有收到第一段输出`,
+  },
   // 读流时断开，SDK 不重试
   说到一半断开: { requests: 1, reason: '模型输出中断', detail: 'other side closed' },
   说到一半报错: { requests: 3, reason: '模型输出中断', detail: 'upstream closed' },

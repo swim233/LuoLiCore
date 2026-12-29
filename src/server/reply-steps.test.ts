@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
   createConversation,
@@ -22,11 +22,13 @@ import {
   goesOn,
   inTurn,
   parts,
+  pass,
   reports,
   says,
   startSource,
   timeouts,
   unreadableOnce,
+  useClock,
   type Received,
   type Respond,
   type Started,
@@ -50,6 +52,11 @@ const speaksAndCalls: Respond = (response, send) => {
 const silent: Respond = (response) => {
   response.writeHead(200, { 'content-type': 'text/event-stream' });
   response.write(': keep-alive\n\n');
+};
+/** 同上，拨过等第一段的时限 */
+const silentTooLong: Respond = (response, send) => {
+  silent(response, send);
+  return pass(timeouts.firstChunkMs);
 };
 /** 起 answers.length 家来源，各自依次照给的回；ended 以后都回「在」 */
 async function start(answers: readonly (readonly Respond[])[]) {
@@ -113,21 +120,24 @@ const sent = ({ messages }: Received) =>
     ...(message.role === 'tool' ? [`工具：${message.content}`] : []),
   ]);
 
-describe.concurrent.each<[failure: string, count: number, endings: string[]]>([
+describe.each<[failure: string, count: number, endings: string[]]>([
   // 只有一家时，等不到第一段输出不重来，直接失败
   ['流里报错', 1, ['被中止', '也等不到输出']],
   ['流里报错', 2, ['被中止']],
   ['一直不出字', 2, ['被中止', '也等不到输出']],
 ])('做完的步留着：第 2 步一个字没有就%s，共 %i 家', (failure, count, endings) => {
+  beforeEach(useClock);
+
   it.each(endings)('重来的那次%s', async (ending) => {
-    const first = [speaksAndCalls, failure === '一直不出字' ? silent : reports(overloaded)];
-    const { started, end } = await start(count === 1 ? [[...first, silent]] : [first, [silent]]);
+    const first = [speaksAndCalls, failure === '一直不出字' ? silentTooLong : reports(overloaded)];
+    const last = ending === '被中止' ? silent : silentTooLong;
+    const { started, end } = await start(count === 1 ? [[...first, last]] : [first, [last]]);
     const { conversation, ask, rings } = open(started);
     const controller = new AbortController();
     const reply = ask('摇一下铃', controller.signal);
     if (ending === '被中止') {
       const { received } = started.at(-1)!;
-      await until(() => received.length === (count === 1 ? 3 : 1));
+      await until(() => received.length === (count === 1 ? 3 : 1), 10_000);
       await new Promise((resolve) => setTimeout(resolve, 50));
       controller.abort();
     }

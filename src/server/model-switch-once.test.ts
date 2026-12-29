@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
   createCaptioner,
@@ -23,12 +23,14 @@ import {
   inTurn,
   letters,
   parts,
+  pass,
   refuses,
   retried,
   says,
   startSource,
   timeouts,
   unreachable,
+  useClock,
   type Options,
   type Received,
   type Respond,
@@ -61,7 +63,7 @@ async function describeImage(
   started: readonly Started[],
   {
     maxRetries = 2,
-    timeoutMs = 10_000,
+    timeoutMs = timeouts.firstChunkMs,
     abortSignal,
     times = 1,
     then,
@@ -85,7 +87,8 @@ async function describeImage(
   const url = await fileStore.save({ data: png, mediaType: 'image/png' });
   const request = async () => {
     captioner.request([{ url, kind: 'image' }], { conversationId, store });
-    await captioner.wait([url]);
+    // 比几家的时限加起来还久
+    await captioner.wait([url], { timeoutMs: 10 * timeoutMs });
   };
   for (let time = 0; time < times; time++) await request();
   if (then) {
@@ -156,7 +159,7 @@ async function mergeOnce(
       model,
       sources,
       maxRetries,
-      timeouts: { ...(options.timeouts ?? timeouts), toolMs: 1000 },
+      timeouts: { ...timeouts, toolMs: 1000 },
     },
     prompts: testPrompts('不该出现的人设'),
     digest: undefined,
@@ -196,23 +199,17 @@ const thinking = ({ received }: Started) =>
 /** 拒收：描述图片、概括先去掉关思考的参数再发一次 */
 const isRejection = (name: string) => name === '400';
 
-describe.concurrent.each([
-  [
-    '描述图片',
-    describeImage,
-    'caption',
-    ['400', '401', '503', '连不上', '等不到响应头', '说到一半断开', '说到一半只写过载'],
-    ['400', '503', '内容过滤'],
-  ],
-  ['概括', giveTitle, 'title', ['400', '503'], ['400']],
-] as const)('%s', (_label, run, purpose, switching, allFailing) => {
+const failingOnce = (
+  _label: string,
+  run: typeof describeImage | typeof giveTitle,
+  purpose: string,
+  switching: readonly string[],
+  allFailing: readonly string[],
+) => {
   it.each(switching)('换来源：%s', async (name) => {
     const one = cases[name]!;
     const requests = isRejection(name) ? 2 : one.requests;
-    const options = {
-      maxRetries: name === '连不上' ? unreachable.maxRetries : 2,
-      ...(name === '等不到响应头' ? { timeoutMs: 400 } : {}),
-    };
+    const options = { maxRetries: name === '连不上' ? unreachable.maxRetries : 2 };
     for (const failing of [1, 2]) {
       const started = await Promise.all(
         ['主网关', '备用', '第三家']
@@ -283,35 +280,67 @@ describe.concurrent.each([
       { outcome: 'failed', error: call!.error, attempts: call!.attempts + 1, model: 'model-b' },
     ]);
   });
-});
+};
+describe.concurrent.each([
+  [
+    '描述图片',
+    describeImage,
+    'caption',
+    ['400', '401', '503', '连不上', '说到一半断开', '说到一半只写过载'],
+    ['400', '503', '内容过滤'],
+  ],
+  ['概括', giveTitle, 'title', ['400', '503'], ['400']],
+] as const)('%s', failingOnce);
 
-describe.concurrent('描述图片', () => {
+// 考时限的，用假时钟，不并发
+describe('描述图片', () => {
+  beforeEach(useClock);
+  failingOnce('描述图片', describeImage, 'caption', ['等不到响应头'], []);
+
   it('时限每家一份；等着重试时到了也换', async () => {
+    const timeoutMs = 30_000;
     const slow: Respond = async (response, send) => {
-      await new Promise((resolve) => setTimeout(resolve, 600));
+      await pass(20_000);
       says('铃铛')(response, send);
     };
-    const busy = refuses(429, { message: 'busy' }, { 'retry-after-ms': '30000' });
-    for (const failure of [() => {}, busy]) {
+    const busy: Respond = (response, send) => {
+      refuses(429, { message: 'busy' }, { 'retry-after-ms': '30000' })(response, send);
+      return pass(timeoutMs);
+    };
+    for (const failure of [() => pass(timeoutMs), busy]) {
       const started = [
         await startSource('主网关', () => failure),
         await startSource('备用', () => slow),
       ];
-      const once = await describeImage(started, { timeoutMs: 1000 });
+      const once = await describeImage(started, { timeoutMs });
       expect(once.result).toBe('铃铛');
       expect(started.map(({ received }) => received.length)).toEqual([1, 1]);
       expect(switches(once)).toEqual([['model-a', 'model-b', 'timeout', 'caption']]);
     }
   });
+});
 
+// 看的是真的过了多久，不和别的并发
+describe('描述图片', () => {
   it('流里报的错马上重来；对方报了错不关连接，照样换', async () => {
-    const stuck = half((_response, send) => send({ error: { message: 'upstream closed' } }));
-    const main = await startSource('主网关', () => stuck);
-    const backup = await startSource('备用', () => says('铃铛'));
-    const at = performance.now();
+    // 主网关每次报错、两家每次收到请求的时刻。要等的话，一次至少 1 秒
+    const failedAt: number[] = [];
+    const askedAt: number[] = [];
+    const stuck = half((_response, send) => {
+      send({ error: { message: 'upstream closed' } });
+      failedAt.push(performance.now());
+    });
+    const noted = (answer: Respond) => () => {
+      askedAt.push(performance.now());
+      return answer;
+    };
+    const main = await startSource('主网关', noted(stuck));
+    const backup = await startSource('备用', noted(says('铃铛')));
     expect((await describeImage([main, backup])).result).toBe('铃铛');
-    expect(performance.now() - at).toBeLessThan(1800);
     expect(main.received).toHaveLength(retried);
+    for (const [i, at] of askedAt.slice(1).entries()) {
+      expect(at - failedAt[i]!).toBeLessThan(900);
+    }
   });
 });
 
@@ -405,8 +434,8 @@ describe('描述图片的名单', () => {
   });
 });
 
-describe.concurrent('合并往事', () => {
-  it.each(['401', '503', '等不到响应头', '说到一半断开'])('换来源：%s，第 2 步', async (name) => {
+const switchingMerge = (names: string[]) => {
+  it.each(names)('换来源：%s，第 2 步', async (name) => {
     const one = cases[name]!;
     const main = await startSource('主网关', failsAt(2, one.failure));
     const second = await startSource('备用', () => one.failure);
@@ -427,6 +456,9 @@ describe.concurrent('合并往事', () => {
       { purpose: 'merge', outcome: 'completed', model: 'model-c', steps: 2, toolCalls: 2 },
     ]);
   });
+};
+describe.concurrent('合并往事', () => {
+  switchingMerge(['401', '503', '说到一半断开']);
 
   it('几家都失败，和只有最后一家时失败的结果一样：503', async () => {
     const main = await startSource('主网关', () => refuses(402));
@@ -445,24 +477,28 @@ describe.concurrent('合并往事', () => {
       { outcome: 'failed', error: call!.error, attempts: call!.attempts + 1, model: 'model-b' },
     ]);
   });
+});
+// 考时限的，用假时钟，不并发
+describe('合并往事', () => {
+  beforeEach(useClock);
+  switchingMerge(['等不到响应头']);
 
   it('整次的时限每家一份', async () => {
+    // 比等第一段、两段之间的短。来源只拨过它：到时没有断开正在发的请求，就一直等下去
+    const options = { timeoutMs: 30_000 };
+    const stops = () => pass(options.timeoutMs);
     const slow: Respond = async (response, send) => {
-      await new Promise((resolve) => setTimeout(resolve, 600));
+      await pass(20_000);
       callsTool(response, send);
     };
-    const main = await startSource(
-      '主网关',
-      failsAt(2, () => {}),
-    );
+    const main = await startSource('主网关', failsAt(2, stops));
     const backup = await startSource('备用', () => slow);
-    const options = { timeoutMs: 1000, timeouts: { firstChunkMs: 60_000, chunkMs: 60_000 } };
     const once = await mergeOnce([main, backup], options);
     expect(once.result).toBe('submitted');
     expect(switches(once)).toEqual([['model-a', 'model-b', 'timeout', 'merge']]);
 
     // 最后一家到了时限同样报，只报一次；说到一半卡住的也算
-    for (const stuck of [() => {}, half(() => {})]) {
+    for (const stuck of [stops, half(stops)]) {
       const last = await startSource('备用', () => stuck);
       const { result, reported } = await mergeOnce([main, last], options);
       expect(result).toBe('failed');
@@ -471,11 +507,11 @@ describe.concurrent('合并往事', () => {
         '备用 timeout',
       ]);
     }
-    const stuck = await startSource('备用', () => () => {});
+    const stuck = await startSource('备用', () => stops);
     const failed = await mergeOnce([main, stuck], options);
     expect(logsOf(failed.entries, 'memory_merge.failed')[0]!.fields).toMatchObject({
       failure: 'timeout',
-      error: { message: '合并往事超过 1 秒的时限' },
+      error: { message: '合并往事超过 30 秒的时限' },
     });
   });
 });
@@ -508,11 +544,8 @@ describe.each([
     const third = await startSource('第三家', () => says('不该请求'));
     const started = [main, backup, third];
     const controller = new AbortController();
-    const pending = run(started, {
-      timeouts: { firstChunkMs: 60_000, chunkMs: 60_000 },
-      abortSignal: controller.signal,
-    });
-    await until(() => (waiting ? main : backup).received.length === 1);
+    const pending = run(started, { abortSignal: controller.signal });
+    await until(() => (waiting ? main : backup).received.length === 1, 10_000);
     await new Promise((resolve) => setTimeout(resolve, 50));
     const at = performance.now();
     controller.abort();
