@@ -8,11 +8,11 @@
 CREATE TABLE conversations (
   id                       TEXT PRIMARY KEY,
   platform                 TEXT NOT NULL,              -- 'cli' | 'telegram'
-  platform_conversation_id TEXT,                       -- 平台里的会话 id（Telegram 的 chat id）；CLI 为空
-  title                    TEXT,                       -- 群名；私聊为对方名字
+  platform_conversation_id TEXT,                       -- 平台侧会话 ID（Telegram 的 chat id）；CLI 为空
+  title                    TEXT,                       -- 群聊名称；私聊为对方显示名
   next_seq                 INTEGER NOT NULL DEFAULT 1, -- 下一条消息的序号；回复开始时预留
   created_at               TEXT NOT NULL,
-  shared_memory            INTEGER NOT NULL DEFAULT 0 -- 表结构版本 13 加入（ADR-0042）：1 是用合并后的那份记忆，0 是用自己的
+  shared_memory            INTEGER NOT NULL DEFAULT 0 -- 表结构版本 13 加入（ADR-0042）：1 表示使用合并后的共享记忆副本，0 表示使用会话独立记忆
 );
 CREATE UNIQUE INDEX conversations_platform
   ON conversations(platform, platform_conversation_id) WHERE platform_conversation_id IS NOT NULL;
@@ -23,9 +23,9 @@ CREATE TABLE messages (
   seq                 INTEGER NOT NULL,   -- 会话内的顺序
   role                TEXT NOT NULL,      -- 'user' | 'assistant'；事件也是 'user'
   author_id           TEXT,               -- 发言人 id；助手的消息、事件为空
-  platform_message_id TEXT,               -- 平台里的消息 id；编辑时靠它找到这条消息
+  platform_message_id TEXT,               -- 平台侧消息 ID；消息编辑时用于定位原记录
   created_at          TEXT NOT NULL,      -- 消息本身的时间（用户消息取平台上的发送时间）
-  ui_message          TEXT NOT NULL       -- 整条消息的 JSON；上面几列是它的副本，用于查询
+  ui_message          TEXT NOT NULL       -- 完整 UIMessage 的 JSON 序列化；上述标量列为其冗余副本，供索引查询使用
 );
 CREATE UNIQUE INDEX messages_order    ON messages(conversation_id, seq);
 CREATE UNIQUE INDEX messages_platform ON messages(conversation_id, platform_message_id)
@@ -34,14 +34,14 @@ CREATE UNIQUE INDEX messages_platform ON messages(conversation_id, platform_mess
 CREATE TABLE segments (
   id                 TEXT PRIMARY KEY,
   conversation_id    TEXT NOT NULL REFERENCES conversations(id),
-  start_seq          INTEGER NOT NULL,   -- 本段从这个序号的消息开始
+  start_seq          INTEGER NOT NULL,   -- 本段起始消息序号
   start_reason       TEXT NOT NULL,      -- 'first' | 'idle' | 'compress' | 'manual'（手动压缩）| 'clear'（清空）
   conversation_title TEXT,               -- 段开始时会话标题的快照；一段内不变
-  prior_summary      TEXT,               -- 本段开始之前全部内容的滚动摘要；第一段、清空的段为空
+  prior_summary      TEXT,               -- 本段之前的滚动摘要；首段及清空后的段为空
   created_at         TEXT NOT NULL,
-  started_by         TEXT,               -- 表结构版本 6 加入：手动压缩、清空的执行人的显示名；其他原因的段、之前的行为空
-  started_by_id      TEXT,               -- 表结构版本 6 加入：执行人的 id；平台不提供时为空
-  session_id         TEXT                -- 表结构版本 10 加入：session id，UUID v4，写入这一段时生成；升到版本 10 时给已有的段各生成一个；每行都有，由程序保证
+  started_by         TEXT,               -- 表结构版本 6 加入：手动压缩或清空操作的执行人显示名；其他原因及历史记录为空
+  started_by_id      TEXT,               -- 表结构版本 6 加入：执行人 ID；平台未提供时为空
+  session_id         TEXT                -- 表结构版本 10 加入：session id（UUID v4），写入该段时生成；迁移至版本 10 时为存量段补齐；由程序保证非空
 );
 CREATE UNIQUE INDEX segments_order ON segments(conversation_id, start_seq);
 
@@ -49,43 +49,43 @@ CREATE UNIQUE INDEX segments_order ON segments(conversation_id, start_seq);
 CREATE TABLE model_calls (
   id                INTEGER PRIMARY KEY,
   conversation_id   TEXT NOT NULL REFERENCES conversations(id),
-  purpose           TEXT NOT NULL,     -- 'reply' | 'summary' | 'curate'（切段时的整理记忆，ADR-0026）| 'caption'（写图片的描述）
-  summary_reason    TEXT,              -- 摘要、整理记忆：'idle' | 'compress' | 'manual'（手动压缩）；回复为空
-  reply_id          TEXT,              -- 回复 id：与写入历史的助手消息 id、日志里的 replyId 相同；整理记忆是这次整理的 id；摘要、描述图片为空
+  purpose           TEXT NOT NULL,     -- 'reply' | 'summary' | 'curate'（切段整理记忆，ADR-0026）| 'caption'（图片描述生成）
+  summary_reason    TEXT,              -- 摘要与整理记忆原因：'idle' | 'compress' | 'manual'（手动压缩）；回复为空
+  reply_id          TEXT,              -- 回复 ID：与写入历史的助手消息 ID 及日志 replyId 一致；整理记忆为该次整理 ID；摘要与图片描述为空
   model             TEXT NOT NULL,     -- 模型 id
   started_at        TEXT NOT NULL,     -- 开始时间（ISO，UTC，与其他表一致）
-  duration_ms       INTEGER NOT NULL,  -- 从开始到结束
-  first_output_ms   INTEGER,           -- 从开始到第一段输出（文字、推理或工具调用）；没有输出时为空
+  duration_ms       INTEGER NOT NULL,  -- 调用总耗时（毫秒）
+  first_output_ms   INTEGER,           -- 首段输出耗时（文本、推理或工具调用，毫秒）；无输出时为空
   attempts          INTEGER NOT NULL,  -- HTTP 请求次数：各步的请求，含重试与拒收图片后的恢复
   outcome           TEXT NOT NULL,     -- 'completed' | 'empty' | 'aborted' | 'cancelled' | 'failed'
   finish_reason     TEXT,              -- 最后一步的 'stop'、'length' 等；没有正常结束时为空
-  input_tokens      INTEGER,           -- token 四列都是各步之和
-  cache_read_tokens INTEGER,           -- 服务端报了才有
-  output_tokens     INTEGER,           -- 含推理
-  reasoning_tokens  INTEGER,           -- 服务端报了才有
+  input_tokens      INTEGER,           -- 以下四项 token 列均为各步累计值
+  cache_read_tokens INTEGER,           -- 仅当服务端返回时记录
+  output_tokens     INTEGER,           -- 输出 token（含推理 token）
+  reasoning_tokens  INTEGER,           -- 仅当服务端返回时记录
   error             TEXT,              -- 失败时的错误类型与状态码，如 'APICallError 429'；不含正文
-  steps             INTEGER,           -- 表结构版本 3 加入：步数；之前的行为空
-  tool_calls        INTEGER            -- 表结构版本 3 加入：工具调用次数；之前的行为空
+  steps             INTEGER,           -- 表结构版本 3 加入：执行步数；历史记录为空
+  tool_calls        INTEGER            -- 表结构版本 3 加入：工具调用总次数；历史记录为空
 );
 CREATE INDEX model_calls_time         ON model_calls(started_at);
 CREATE INDEX model_calls_conversation ON model_calls(conversation_id, started_at);
 
--- 表结构版本 15 加入：一次模型调用请求过的各家来源，照先后；没有换过的也有一行。之前的调用没有
+-- 表结构版本 15 加入：单次模型调用按尝试顺序记录的来源明细（未发生切换者亦记一行）；历史调用无此记录
 CREATE TABLE model_call_sources (
   call_id           INTEGER NOT NULL REFERENCES model_calls(id),
-  position          INTEGER NOT NULL,  -- 从 1 数
-  source_id         TEXT NOT NULL,     -- 来源的 id，不是名称
+  position          INTEGER NOT NULL,  -- 尝试序号，自 1 起始
+  source_id         TEXT NOT NULL,     -- 模型来源 ID（非显示名称）
   model             TEXT NOT NULL,
-  attempts          INTEGER NOT NULL,  -- 在这一家请求了几次，各行加起来等于 model_calls 的 attempts
-  failure           TEXT,              -- 算这一家失败的，是哪一种，如 'rate-limit'；正常完成、被中止的为空
-  input_tokens      INTEGER,           -- token 四列同 model_calls，各行加起来等于那一行的
+  attempts          INTEGER NOT NULL,  -- 该来源上的 HTTP 请求次数；同一 call_id 之和等于 model_calls.attempts
+  failure           TEXT,              -- 导致该来源判定的失败类别（如 'rate-limit'）；正常完成或中止为空
+  input_tokens      INTEGER,           -- 四项 token 列含义同 model_calls；同一 call_id 之和等于对应主记录
   cache_read_tokens INTEGER,
   output_tokens     INTEGER,
   reasoning_tokens  INTEGER,
   PRIMARY KEY (call_id, position)
 ) WITHOUT ROWID;
 
--- 表结构版本 15 加入：来源的名称，统计时用；删掉的来源留着最后的名称
+-- 表结构版本 15 加入：模型来源名称存档（供统计展示）；已删除来源保留最后一次名称
 CREATE TABLE model_sources (
   id   TEXT PRIMARY KEY,
   name TEXT NOT NULL
@@ -96,57 +96,57 @@ CREATE TABLE tool_calls (
   id              INTEGER PRIMARY KEY,
   conversation_id TEXT NOT NULL REFERENCES conversations(id),
   reply_id        TEXT NOT NULL,     -- 所在回复的 id，与 model_calls.reply_id 相同
-  tool            TEXT NOT NULL,     -- 工具名（模型调了不存在的工具时，是模型给的名字）
-  step            INTEGER NOT NULL,  -- 第几步，从 1 开始
+  tool            TEXT NOT NULL,     -- 工具名（若模型调用不存在的工具，则记录模型传入的名称）
+  step            INTEGER NOT NULL,  -- 所属步骤序号，自 1 起始
   started_at      TEXT NOT NULL,     -- 开始时间（ISO，UTC）
-  duration_ms     INTEGER NOT NULL,  -- 超时时算到超时为止
+  duration_ms     INTEGER NOT NULL,  -- 执行耗时（毫秒）；超时场景计至超时时刻
   outcome         TEXT NOT NULL,     -- 'completed' | 'failed' | 'timeout' | 'aborted'
   error           TEXT,              -- 失败时的错误类型，如 'InvalidToolInputError'；不含正文
-  output_chars    INTEGER,           -- 结果转成文字后的长度（带图片时只算文字部分）；没有结果时为空
-  tool_call_id    TEXT               -- 表结构版本 4 加入：模型给的调用 id，与助手消息里工具调用的 id 相同；之前的行为空
+  output_chars    INTEGER,           -- 工具结果序列化为文本后的字符数（含图片时仅计文本）；无结果时为空
+  tool_call_id    TEXT               -- 表结构版本 4 加入：模型生成的调用 ID，与助手消息内工具调用 ID 一致；历史记录为空
 );
 CREATE INDEX tool_calls_time ON tool_calls(started_at);
 CREATE INDEX tool_calls_tool ON tool_calls(tool, started_at);
 
 -- 表结构版本 5 加入
 CREATE TABLE tasks (
-  id                         INTEGER PRIMARY KEY AUTOINCREMENT, -- 不重用；库里内部用（日志、面板的接口、feeds.db）。给模型看的是下面的 ref
-  conversation_id            TEXT NOT NULL REFERENCES conversations(id), -- 任务所在的会话，到点时在这里开口
-  action                     TEXT NOT NULL,     -- 做什么：洛璃建任务时写的一句话
-  schedule                   TEXT NOT NULL,     -- 什么时候到点，整条 JSON，见下文
-  source_author_id           TEXT,              -- 谁让建的：发言人 id；平台不提供时为空
-  source_author_name         TEXT NOT NULL,     -- 谁让建的：发言人当时的显示名
-  source_message_id          TEXT NOT NULL,     -- 来源消息：让建任务的那条消息在 messages 里的 id
-  source_platform_message_id TEXT,              -- 来源消息在平台上的 id；到点的回复引用它；没有时为空
+  id                         INTEGER PRIMARY KEY AUTOINCREMENT, -- 自增主键（不复用），仅用于内部关联（日志、面板接口、feeds.db）；面向模型暴露下方 ref
+  conversation_id            TEXT NOT NULL REFERENCES conversations(id), -- 任务所属会话；到点时在此会话写入事件
+  action                     TEXT NOT NULL,     -- 任务内容：创建任务时填写的描述
+  schedule                   TEXT NOT NULL,     -- 触发计划（JSON 序列化），格式见下文
+  source_author_id           TEXT,              -- 请求发起人 ID；平台未提供时为空
+  source_author_name         TEXT NOT NULL,     -- 请求发起人当时的显示名
+  source_message_id          TEXT NOT NULL,     -- 来源消息 ID（对应 messages.id）
+  source_platform_message_id TEXT,              -- 来源消息的平台侧 ID（供到点回复引用）；无则为空
   status                     TEXT NOT NULL,     -- 'active' | 'done' | 'cancelled'
-  next_due_at                TEXT,              -- 下次到点（ISO，UTC）；进行中的任务才有
-  last_due_at                TEXT,              -- 上次到点（ISO，UTC）；还没到过点时为空
-  due_count                  INTEGER NOT NULL DEFAULT 0, -- 到点了几次
+  next_due_at                TEXT,              -- 下次触发时间（ISO，UTC）；仅进行中任务非空
+  last_due_at                TEXT,              -- 上次触发时间（ISO，UTC）；尚未触发时为空
+  due_count                  INTEGER NOT NULL DEFAULT 0, -- 累计触发次数
   created_at                 TEXT NOT NULL,     -- 建立时间（ISO，UTC）
-  ended_at                   TEXT,              -- 完成或取消的时间（ISO，UTC）；进行中为空
-  ref                        TEXT,              -- 表结构版本 7 加入：编号，6 位小写十六进制，全库不重复；每行都有，由程序保证
-  old_ref                    TEXT,              -- 表结构版本 7 加入：升到版本 7 时已有的任务原来的编号（'t' 加 id）；之后新建的为空
-  source_plugin              TEXT               -- 表结构版本 9 加入（ADR-0030）：插件建的任务是插件名；别的为空
+  ended_at                   TEXT,              -- 完成或取消时间（ISO，UTC）；进行中为空
+  ref                        TEXT,              -- 表结构版本 7 加入：对外编号（6 位小写十六进制，全局唯一）；由程序保证非空
+  old_ref                    TEXT,              -- 表结构版本 7 加入：迁移至版本 7 前既有任务的旧编号（'t' + id）；新建任务为空
+  source_plugin              TEXT               -- 表结构版本 9 加入（ADR-0030）：插件创建的任务记录插件名；其余为空
 );
-CREATE INDEX tasks_due          ON tasks(status, next_due_at); -- 要到点的、最近的到点
+CREATE INDEX tasks_due          ON tasks(status, next_due_at); -- 检索待触发及最近到期任务
 CREATE INDEX tasks_conversation ON tasks(conversation_id, status);
 CREATE UNIQUE INDEX tasks_ref   ON tasks(ref);                 -- 表结构版本 7 加入
 
 -- 表结构版本 7 加入
 CREATE TABLE memories (
-  id              INTEGER PRIMARY KEY,  -- 只用来排「同一时刻按写入的先后」，不出现在接口里
-  conversation_id TEXT NOT NULL REFERENCES conversations(id), -- 记忆所属的会话；合并后的那份里的，是在哪个会话里新增的
-  ref             TEXT NOT NULL,        -- 编号，6 位小写十六进制，会话之内不重复
+  id              INTEGER PRIMARY KEY,  -- 仅用于同时间戳场景下的写入排序，不对外暴露
+  conversation_id TEXT NOT NULL REFERENCES conversations(id), -- 记忆所属会话；若为共享记忆副本，则记录创建时的来源会话
+  ref             TEXT NOT NULL,        -- 对外编号（6 位小写十六进制，作用域内唯一）
   content         TEXT NOT NULL,        -- 内容
   created_at      TEXT NOT NULL,        -- 新增的时间（ISO，UTC）
-  updated_at      TEXT NOT NULL,        -- 最后改动的时间（ISO，UTC）
-  created_by      TEXT NOT NULL,        -- 是谁写的：'assistant'（洛璃）| 'panel'（面板）| 'curate'（切段时的整理，ADR-0026）| 'plugin:插件名'（ADR-0030）
-  updated_by      TEXT NOT NULL,        -- 谁最后改的，取值同上
-  digest          INTEGER NOT NULL DEFAULT 0, -- 表结构版本 12 加入（ADR-0035）：1 是往事，0 是普通的记忆
-  shared          INTEGER NOT NULL DEFAULT 0, -- 表结构版本 13 加入（ADR-0042）：1 是合并后的那份里的，0 是会话自己的
-  own_version     TEXT                  -- 表结构版本 13 加入：合并后的那份里、在新增它的会话以外动过时，别处动它之前的那一版，JSON（内容、改动的时间、谁改的）；别的为空
+  updated_at      TEXT NOT NULL,        -- 最后修改时间（ISO，UTC）
+  created_by      TEXT NOT NULL,        -- 创建来源：'assistant'（助手）| 'panel'（面板）| 'curate'（切段整理，ADR-0026）| 'plugin:插件名'（ADR-0030）
+  updated_by      TEXT NOT NULL,        -- 最后修改来源，取值同 created_by
+  digest          INTEGER NOT NULL DEFAULT 0, -- 表结构版本 12 加入（ADR-0035）：1 表示往事，0 表示常规记忆
+  shared          INTEGER NOT NULL DEFAULT 0, -- 表结构版本 13 加入（ADR-0042）：1 表示归属共享记忆副本，0 表示归属会话独立记忆
+  own_version     TEXT                  -- 表结构版本 13 加入：共享记忆条目在创建会话以外被修改时，保存外部修改前的快照 JSON（内容、修改时间、修改来源）；其余为空
 );
--- 会话自己的，和合并后的那份，各管各的：编号不重复，往事至多一条。版本 13 起分成两个；之前 memories_ref 管全部
+-- 会话独立记忆与共享记忆副本各自独立约束（编号唯一、往事至多一条）；版本 13 起拆分为以下索引（此前由 memories_ref 统一约束）
 CREATE UNIQUE INDEX memories_ref           ON memories(conversation_id, ref) WHERE shared = 0;
 CREATE UNIQUE INDEX memories_digest        ON memories(conversation_id) WHERE digest = 1 AND shared = 0;
 CREATE UNIQUE INDEX memories_shared_ref    ON memories(ref) WHERE shared = 1;
@@ -154,53 +154,53 @@ CREATE UNIQUE INDEX memories_shared_digest ON memories(digest) WHERE digest = 1 
 
 -- 表结构版本 7 加入
 CREATE TABLE memory_backups (
-  id              INTEGER PRIMARY KEY AUTOINCREMENT, -- 不重用；面板按它恢复
+  id              INTEGER PRIMARY KEY AUTOINCREMENT, -- 自增主键（不复用），面板据此定位并恢复
   conversation_id TEXT NOT NULL REFERENCES conversations(id),
-  kind            TEXT NOT NULL,        -- 'delete'（被删之前的样子）| 'update'（被更新之前的样子）
-  ref             TEXT NOT NULL,        -- 那条记忆的编号
-  content         TEXT NOT NULL,        -- 以下五项是动之前的样子，恢复时照它放回
+  kind            TEXT NOT NULL,        -- 'delete'（删除前快照）| 'update'（更新前快照）
+  ref             TEXT NOT NULL,        -- 对应记忆的对外编号
+  content         TEXT NOT NULL,        -- 以下五列为变更前快照，恢复时按此回写
   created_at      TEXT NOT NULL,
   updated_at      TEXT NOT NULL,
   created_by      TEXT NOT NULL,
   updated_by      TEXT NOT NULL,
-  changed_at      TEXT NOT NULL,        -- 动的时间（ISO，UTC）；按它清掉满 30 天的
-  changed_by      TEXT NOT NULL DEFAULT 'assistant', -- 表结构版本 8 加入（ADR-0026）：是谁动的，'assistant' | 'curate'；以前的行都是 'assistant'
-  digest          INTEGER NOT NULL DEFAULT 0, -- 表结构版本 12 加入：1 是往事的
-  join_id         INTEGER,              -- 表结构版本 13 加入（ADR-0042）：合并后的那份的留底，是哪一次合并带进来的，或者记下它时最近的一次；会话自己的为空
-  own_version     TEXT                  -- 表结构版本 13 加入：同 memories 的
+  changed_at      TEXT NOT NULL,        -- 变更时间（ISO，UTC）；据此清理超过 30 天的记录
+  changed_by      TEXT NOT NULL DEFAULT 'assistant', -- 表结构版本 8 加入（ADR-0026）：操作来源，'assistant' | 'curate'；历史记录均为 'assistant'
+  digest          INTEGER NOT NULL DEFAULT 0, -- 表结构版本 12 加入：1 表示往事的留底记录
+  join_id         INTEGER,              -- 表结构版本 13 加入（ADR-0042）：共享记忆留底关联的合并批次 ID（引入或记录时最近一次合并）；会话独立留底为空
+  own_version     TEXT                  -- 表结构版本 13 加入：含义同 memories.own_version
 );
 CREATE INDEX memory_backups_conversation ON memory_backups(conversation_id, changed_at);
 CREATE INDEX memory_backups_time         ON memory_backups(changed_at);
 
--- 表结构版本 12 加入：只有一行
+-- 表结构版本 12 加入：单行状态表
 CREATE TABLE memory_merge_schedule (
   id          INTEGER PRIMARY KEY CHECK (id = 1),
-  last_run_at TEXT NOT NULL             -- 上一次定时合并往事开始的时间（ISO，UTC）
+  last_run_at TEXT NOT NULL             -- 最近一次定时合并往事的开始时间（ISO，UTC）
 );
 
--- 表结构版本 13 加入（ADR-0042）：几个会话的记忆合并成一份，一次一行，撤销了也留着
+-- 表结构版本 13 加入（ADR-0042）：跨会话记忆合并批次记录（撤销后仍保留记录）
 CREATE TABLE memory_joins (
-  id             INTEGER PRIMARY KEY AUTOINCREMENT, -- 不重用；最近的一次最大
-  joined_at      TEXT NOT NULL,         -- 合并的时间（ISO，UTC）
-  joined_by      TEXT NOT NULL,         -- 'auto'（核心服务自动）| 'panel'（面板上点的）
-  owner          TEXT,                  -- 当时的 owner（用户 id）；没有填写时为空
-  existing       INTEGER NOT NULL,      -- 合并后的那份里原来已有几条；这三个数都是合并那一刻的，只数普通的记忆
-  duplicates     INTEGER NOT NULL,      -- 内容相同、去掉了几条
-  total          INTEGER NOT NULL,      -- 合并以后共几条
-  has_originals  INTEGER NOT NULL DEFAULT 1, -- 原样还在不在；清掉以后是 0，不能再撤销
-  tidied_at      TEXT,                  -- 合并以后整理重复的做完的时间
-  tidy_attempts  INTEGER NOT NULL DEFAULT 0, -- 整理试过几次
-  undone_at      TEXT                   -- 撤销的时间；没有撤销过时为空
+  id             INTEGER PRIMARY KEY AUTOINCREMENT, -- 自增主键（不复用），最大值为最近一次合并
+  joined_at      TEXT NOT NULL,         -- 合并执行时间（ISO，UTC）
+  joined_by      TEXT NOT NULL,         -- 'auto'（核心服务自动触发）| 'panel'（面板手动触发）
+  owner          TEXT,                  -- 合并时的 owner 用户 ID；未配置时为空
+  existing       INTEGER NOT NULL,      -- 合并前共享副本中的既有条数（以下三项均统计合并时刻的常规记忆）
+  duplicates     INTEGER NOT NULL,      -- 因内容完全相同而去重的条数
+  total          INTEGER NOT NULL,      -- 合并后的总条数
+  has_originals  INTEGER NOT NULL DEFAULT 1, -- 合并前快照是否保留；清理后置 0，此后不可撤销
+  tidied_at      TEXT,                  -- 合并后去重整理完成时间
+  tidy_attempts  INTEGER NOT NULL DEFAULT 0, -- 去重整理累计尝试次数
+  undone_at      TEXT                   -- 撤销时间；未撤销时为空
 );
--- 每次合并时在用合并后的那份的会话
+-- 记录每次合并时绑定共享记忆副本的会话
 CREATE TABLE memory_join_conversations (
   join_id         INTEGER NOT NULL REFERENCES memory_joins(id),
   conversation_id TEXT NOT NULL REFERENCES conversations(id),
-  joined          INTEGER NOT NULL,     -- 1 是这一次加进来的，0 是之前就在用的
-  memories        INTEGER NOT NULL,     -- 这一次加进来的，那一刻有几条普通的记忆
+  joined          INTEGER NOT NULL,     -- 1 表示本批次新加入，0 表示此前已在使用
+  memories        INTEGER NOT NULL,     -- 本批次新加入会话在合并时刻的常规记忆条数
   PRIMARY KEY (join_id, conversation_id)
 );
--- 每次合并之前另存的原样：加进来的会话的、合并后的那份的，一条一行，各列同 memories。撤销照它恢复
+-- 合并前保存的原始记忆快照（含新加入会话与共享副本，各列同 memories），撤销时据此恢复
 CREATE TABLE memory_join_originals (
   id              INTEGER PRIMARY KEY,
   join_id         INTEGER NOT NULL REFERENCES memory_joins(id),
@@ -220,19 +220,19 @@ CREATE INDEX memory_join_originals_ref  ON memory_join_originals(ref);
 
 -- 表结构版本 11 加入
 CREATE TABLE image_captions (
-  hash       TEXT PRIMARY KEY,  -- 图的内容的 SHA-256（64 位小写十六进制），即文件存储里的文件名去掉扩展名
-  kind       TEXT NOT NULL,     -- 'image'（照片和图片）| 'sticker'（贴纸）：第一次写时的，之后不改
-  status     TEXT NOT NULL,     -- 'done'（写好了）| 'pending'（失败过，还不到 3 次）| 'failed'（写不出）| 'unreadable'（读不了）
-  text       TEXT,              -- 描述，去掉了首尾空白；写好了的才有
-  failures   INTEGER NOT NULL,  -- 连着失败了几次（拒收不算）；写好时清零
-  model      TEXT,              -- 最后一次写用的模型 id
-  updated_at TEXT NOT NULL      -- 最后一次写完的时间（ISO，UTC）
+  hash       TEXT PRIMARY KEY,  -- 图片内容 SHA-256（64 位小写十六进制，同文件存储去扩展名后的文件名）
+  kind       TEXT NOT NULL,     -- 'image'（图片/照片）| 'sticker'（贴纸），首次写入后不再变更
+  status     TEXT NOT NULL,     -- 'done'（已完成）| 'pending'（失败未满 3 次）| 'failed'（生成失败）| 'unreadable'（无法读取）
+  text       TEXT,              -- 图片描述正文（已去除首尾空白）；仅已完成状态非空
+  failures   INTEGER NOT NULL,  -- 连续失败次数（拒收不计入）；成功后归零
+  model      TEXT,              -- 最近一次生成所使用的模型 ID
+  updated_at TEXT NOT NULL      -- 最近一次写入完成时间（ISO，UTC）
 );
 CREATE TABLE file_uploads (
-  account    TEXT NOT NULL,     -- 账号：接口地址加 API key 的 SHA-256（不存 key）
-  hash       TEXT NOT NULL,     -- 图的内容的 SHA-256，同 image_captions
-  file_id    TEXT NOT NULL,     -- 模型服务的 Files API 给的文件 id
-  expires_at TEXT NOT NULL,     -- 过期的时间（ISO，UTC）：开始上传时加上保留时间
+  account    TEXT NOT NULL,     -- 账号哈希：接口地址与 API key 的 SHA-256（不存储明文 key）
+  hash       TEXT NOT NULL,     -- 图片内容 SHA-256，含义同 image_captions
+  file_id    TEXT NOT NULL,     -- 模型服务 Files API 返回的文件 ID
+  expires_at TEXT NOT NULL,     -- 过期时间（ISO，UTC）：上传开始时间叠加保留时长
   PRIMARY KEY (account, hash)
 );
 ```

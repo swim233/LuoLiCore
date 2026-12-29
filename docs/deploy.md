@@ -1,10 +1,10 @@
-# 部署到云服务器
+# 云服务器部署指南
 
 本指南说明如何将洛璃完整部署至单台云服务器（ADR-0034）：核心服务仅监听本机回环地址，通过 Caddy 对外提供 HTTPS（自动申请与续期证书），由 systemd 托管运行。部署完成后，本地开发机仅用于开发与测试。样例配置文件均位于 `deploy/` 目录，各文件头部已注明安装路径与配置依据。
 
-以下命令均以 Debian 13 为基准，操作时需将 `luoli.example.com` 替换为实际子域名。以 `sudo` 开头的命令在服务器上使用管理账号执行；标注「这台电脑上」或「开发机」的命令在本地开发机执行。
+以下命令均以 Debian 13 为基准，操作时需将 `luoli.example.com` 替换为实际子域名。以 `sudo` 开头的命令在服务器上使用管理账号执行；标注「开发机」的命令在本地开发机执行。
 
-## 装好以后的样子
+## 部署架构与目录结构
 
 | 路径                          | 属主与权限 | 用途                                                                                                                                                                                |
 | ----------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -25,7 +25,7 @@
 
 各版本目录中的 `data`、`logs`、`.env` 均为指向上表对应位置的符号链接，因此核心服务沿用开发环境的默认相对路径，无需额外指定。部署时先在新版本目录中完成依赖安装与网页构建，确认成功后再切换符号链接并重启服务；若中途失败，线上正在运行的版本不受影响。
 
-## 1. 选服务器
+## 1. 服务器选型与初始化
 
 推荐规格：**非中国大陆地区**、**Debian 13**、**2 核 4 GB 内存、40 GB 磁盘**。
 
@@ -50,14 +50,14 @@
 
 - **基础安全加固**：服务器就绪后，应立即禁用 SSH 密码登录（仅允许密钥登录），安装 `unattended-upgrades` 自动应用安全补丁，并在云服务商防火墙（安全组）中仅放行 22、80、443 端口。
 
-## 2. 装东西
+## 2. 安装运行环境与依赖
 
-### 系统里的包
+### 系统依赖包
 
 ```sh
 sudo apt update
 sudo apt install -y git curl xz-utils gnupg ca-certificates bubblewrap slirp4netns
-sysctl kernel.unprivileged_userns_clone   # 应当是 1（Debian 默认）
+sysctl kernel.unprivileged_userns_clone   # 预期输出为 1（Debian 默认开启）
 ```
 
 无需安装 `sqlite3`：备份脚本直接使用 Node 内置的 SQLite 模块。
@@ -67,11 +67,11 @@ sysctl kernel.unprivileged_userns_clone   # 应当是 1（Debian 默认）
 使用官方预编译二进制包（apt 源版本过旧）。最低版本要求为 22.19（见 `package.json` 的 `engines` 字段），建议与开发机保持同一主版本（当前为 26）。从 <https://nodejs.org/dist/> 确认该主版本的最新小版本后执行安装：
 
 ```sh
-NODE=v26.15.0   # 换成最新的
+NODE=v26.15.0   # 替换为目标最新版本
 cd /tmp
 curl -fsSLO https://nodejs.org/dist/$NODE/node-$NODE-linux-x64.tar.xz
 curl -fsSLO https://nodejs.org/dist/$NODE/SHASUMS256.txt
-sha256sum -c --ignore-missing SHASUMS256.txt     # 应当输出「node-…-linux-x64.tar.xz: OK」
+sha256sum -c --ignore-missing SHASUMS256.txt     # 预期输出：node-…-linux-x64.tar.xz: OK
 sudo tar -xJf node-$NODE-linux-x64.tar.xz -C /usr/local --strip-components=1 --no-same-owner \
   --exclude=CHANGELOG.md --exclude=LICENSE --exclude=README.md
 node --version
@@ -94,12 +94,12 @@ pnpm --version
 从 GitHub Releases 下载，版本与开发机保持一致（在开发机执行 `obscura --version` 查看）：
 
 ```sh
-V=v0.2.9   # 换成要的版本
+V=v0.2.9   # 替换为目标版本
 cd /tmp
 curl -fsSLO https://github.com/h4ckf0r0day/obscura/releases/download/$V/obscura-x86_64-linux.tar.gz
 curl -fsSLO https://github.com/h4ckf0r0day/obscura/releases/download/$V/SHA256SUMS
-sha256sum -c --ignore-missing SHA256SUMS         # 应当输出「obscura-x86_64-linux.tar.gz: OK」
-tar -xzf obscura-x86_64-linux.tar.gz             # 解出 obscura、obscura-worker 两个文件
+sha256sum -c --ignore-missing SHA256SUMS         # 预期输出：obscura-x86_64-linux.tar.gz: OK
+tar -xzf obscura-x86_64-linux.tar.gz             # 解压出 obscura 与 obscura-worker 两个可执行文件
 sudo install -m 755 obscura obscura-worker /usr/local/bin/
 obscura --version
 ```
@@ -124,9 +124,9 @@ sudo apt install -y caddy
 
 安装完成后，Caddy 自动作为系统服务运行（属主 `caddy`），配置文件位于 `/etc/caddy/Caddyfile`，于第 5 步修改。
 
-## 3. 建用户、目录，第一次部署
+## 3. 创建用户、目录与部署配置
 
-### 用户和目录
+### 创建用户与目录
 
 ```sh
 sudo useradd --system --home-dir /srv/luoli --no-create-home --shell /usr/sbin/nologin luoli
@@ -141,7 +141,7 @@ sudo ln -s releases/current /srv/luoli/app
 
 `/srv/luoli` 本身归 `root` 所有，`deploy` 仅对 `repo.git` 与 `releases/` 具备写权限。
 
-### 推送用的密钥
+### 配置部署 SSH 密钥
 
 开发机执行，将公钥上传至服务器（若无密钥对，先运行 `ssh-keygen -t ed25519`）：
 
@@ -156,7 +156,7 @@ sudo install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
 sudo install -m 600 -o deploy -g deploy /tmp/deploy.pub /home/deploy/.ssh/authorized_keys
 ```
 
-### 装上样例文件
+### 安装部署配置文件
 
 开发机执行，将 `deploy/` 目录上传至服务器：
 
@@ -172,7 +172,7 @@ sudo -u deploy git init --bare /srv/luoli/repo.git
 sudo install -m 755 -o deploy -g deploy post-receive /srv/luoli/repo.git/hooks/post-receive
 sudo install -m 644 luoli.service luoli-backup.service luoli-backup.timer /etc/systemd/system/
 sudo install -m 755 luoli /usr/local/bin/luoli
-sudo visudo -f /etc/sudoers.d/luoli-deploy      # 内容照 deploy/sudoers 的最后一行
+sudo visudo -f /etc/sudoers.d/luoli-deploy      # 内容参考 deploy/sudoers 末尾一行
 sudo systemctl daemon-reload
 sudo systemctl enable luoli.service
 sudo systemctl enable --now luoli-backup.timer
@@ -188,7 +188,7 @@ sudo systemctl enable --now luoli-backup.timer
 
 > 请勿在此时推送代码。需先完成第 4、5 步的数据与 `.env` 迁移，否则推送钩子会直接启动核心服务。
 
-## 4. 搬数据
+## 4. 迁移本地数据
 
 1. **停止开发机服务**：在开发机运行核心服务的终端按 `Ctrl+C`，等待输出「正在退出……」后进程自行结束，确保各 SQLite 数据库的 `-wal` 文件均已合并回主文件。
 2. **打包数据与外部凭据**：打包数据目录（默认为仓库下的 `data/`；若设置了 `LUOLI_DB`，则为其所在目录），并一并纳入两类位于数据目录之外的文件：
@@ -200,11 +200,11 @@ sudo systemctl enable --now luoli-backup.timer
    归档文件含全部历史对话，`.env` 含 API key 与 Bot token：须在 `umask 077` 下打包并传输至双方用户家目录（避免放入全局可读的 `/tmp`），操作完毕后立即删除临时文件。
 
    ```sh
-   # 这台电脑上，在仓库目录里
+   # 在开发机的仓库根目录执行
    (
      umask 077
      cp 人设文件的路径 data/persona.md
-     cp 私钥文件的路径 data/qweather-key.pem   # 每个 *_FILE 指向的文件都这样拷进 data/；没有就不要这一行
+     cp 私钥文件的路径 data/qweather-key.pem   # 将各 *_FILE 环境变量指向的文件一并复制至 data/；无此类文件时可省略此行
      tar -C data -czf ~/luoli-data.tar.gz --exclude=cli-token .
      cp .env ~/luoli.env
    )
@@ -220,7 +220,7 @@ sudo systemctl enable --now luoli-backup.timer
    sudo chmod -R go-rwx /srv/luoli/data
    sudo install -m 600 -o luoli -g luoli ~/luoli.env /srv/luoli/.env
    rm ~/luoli-data.tar.gz ~/luoli.env
-   sudo ls -la /srv/luoli/data /srv/luoli/.env   # 都应当是 luoli 的，别人没有任何权限
+   sudo ls -la /srv/luoli/data /srv/luoli/.env   # 预期属主均为 luoli，其余用户无任何权限
    ```
 
 4. **调整服务器环境变量**：执行 `sudoedit /srv/luoli/.env`（保存时保留原有属主与权限），逐项核对以下启动项：
@@ -232,14 +232,14 @@ sudo systemctl enable --now luoli-backup.timer
 5. **设置时区**：云服务器系统时区通常为 UTC，核心服务依据设置中的时区计算任务触发、数据统计与发给助手的时间。首次启动前先确认 `settings.json` 中是否已含 `LUOLI_TIMEZONE`（`sudo grep TIMEZONE /srv/luoli/data/settings.json`）；若无，在 `.env` 中补充实际时区，例如 `LUOLI_TIMEZONE=Asia/Singapore`（启动后亦可在面板「通用」→「时区」中修改）。
 6. **移除开发机 Bot token**：删除开发机 `.env` 中的 `LUOLI_TELEGRAM_TOKEN`（原因见第 6 步）。
 
-## 5. 域名、Caddy、启动、设密码
+## 5. 配置域名、HTTPS 与首次启动
 
 1. **配置 DNS**：在域名解析中添加指向服务器 IP 的 `A` 记录（如有 IPv6 补充 `AAAA` 记录）。**仅启用 DNS 解析，切勿开启 Cloudflare 代理**（原因见第 8 步）。
 2. **配置 Caddy**：执行 `sudoedit /etc/caddy/Caddyfile`，参照 `deploy/Caddyfile` 填入内容，将域名替换为实际值（与 `LUOLI_PUBLIC_URL` 保持一致），然后重载配置：
 
    ```sh
    sudo systemctl reload caddy
-   sudo journalctl -u caddy -n 30     # reload 时就申请证书（DNS 要先生效），看到 certificate obtained successfully 就好了
+   sudo journalctl -u caddy -n 30     # reload 时触发证书申请（须 DNS 先生效），日志出现 certificate obtained successfully 即表示成功
    ```
 
 3. **首次部署**：在开发机执行：
@@ -256,17 +256,17 @@ sudo systemctl enable --now luoli-backup.timer
 6. **查看日志**：
 
    ```sh
-   sudo journalctl -u luoli -f                 # 启动时的提示、出错
-   sudo tail -f /srv/luoli/logs/luoli.log      # 详细的日志（JSON，一行一条）
+   sudo journalctl -u luoli -f                 # 查看启动日志与错误信息
+   sudo tail -f /srv/luoli/logs/luoli.log      # 实时查看结构化日志（JSON Lines）
    ```
 
-## 6. 同一个 bot token 只能一处收消息
+## 6. Bot Token 单点消费约束
 
 Telegram 不允许同一 Bot token 在多处同时拉取消息，并发连接会相互挤占。服务器上线后，本地开发时须禁用 bot 连接：移除开发机 `.env` 中的 `LUOLI_TELEGRAM_TOKEN`（启动时会提示「没有设置 LUOLI_TELEGRAM_TOKEN，不启动 Telegram」），仅通过网页面板与 CLI 进行调试。
 
-## 7. 日常
+## 7. 日常运维
 
-### 更新
+### 版本更新
 
 在开发机执行：
 
@@ -284,11 +284,11 @@ git push luoli refactor
   sudo -u deploy -H sh -c 'git rev-parse refactor | sed "s|.*|0 & refs/heads/refactor|" | hooks/post-receive'
   ```
 
-### 退回旧版本
+### 版本回滚
 
 ```sh
-ls /srv/luoli/releases/*/.luoli-deployed            # 正常跑过的版本，按时间排
-readlink /srv/luoli/releases/current                # 正在用的
+ls /srv/luoli/releases/*/.luoli-deployed            # 列出已验证运行成功的版本（按时间排序）
+readlink /srv/luoli/releases/current                # 查看当前生效的版本
 sudo -u deploy ln -sfn /srv/luoli/releases/旧的目录 /srv/luoli/releases/current.new
 sudo -u deploy mv -T /srv/luoli/releases/current.new /srv/luoli/releases/current
 sudo systemctl restart luoli
@@ -298,7 +298,7 @@ sudo systemctl restart luoli
 
 - **未纳入备份的数据库**：`requests.db` 与 `telegram.db` 不在备份范围内。若日志提示「请求记录的数据库版本比程序新」或「telegram.db 的版本比程序新」，停止核心服务后将该文件及其同名的 `-wal`、`-shm` 文件移走再重新启动；核心服务会自动新建空库，原有请求记录保留在移走的文件中。
 
-### 备份
+### 定期备份
 
 - **备份周期与保留**：每日 4:30 至 5:00 之间执行一次（以 `luoli-backup.timer` 指定的时区为准，见第 3 步「装上样例文件」），且每次更新前自动执行一次。备份输出至 `/srv/luoli/backups/<UTC 时间>/`，保留 7 天。
 - **纳入范围**：`luoli.db`、`web.db`、`feeds.db`、`workers.db`、`location.db`、`settings.json`、`prompts/`（面板修改过的提示词）、`plugins/`（数据目录的插件）以及人设文件（`LUOLI_PROMPT` 所指文件，以原文件名保存）。尚未生成的文件或目录（如未修改提示词时的 `prompts/`）自动跳过。
@@ -309,17 +309,17 @@ sudo systemctl restart luoli
 - **手动触发与检查**：执行 `sudo systemctl start luoli-backup.service` 可手动备份（禁止以 root 直接执行备份脚本，以免在数据目录残留 root 属主文件导致核心服务无法打开数据库）。查看计划时间：`systemctl list-timers luoli-backup.timer`；查看执行结果：`sudo journalctl -u luoli-backup -n 20`。
 - **异地容灾**：备份与服务位于同一台服务器，不提供异地复制；整机故障时备份将一并丢失。
 
-### 从备份恢复
+### 备份恢复
 
 ```sh
 sudo systemctl stop luoli
-B=/srv/luoli/backups/20261218-043000    # 要恢复的那一份
+B=/srv/luoli/backups/20261218-043000    # 指定待恢复的备份目录
 D=/srv/luoli/data
-# 先删掉要换的库旁边的 -wal、-shm：留着的话会被当成新库的一部分，把库弄坏
+# 先删除待替换库对应的 -wal、-shm 文件，避免残留 WAL 并入新库导致损坏
 sudo -u luoli rm -f $D/luoli.db-wal $D/luoli.db-shm $D/web.db-wal $D/web.db-shm $D/feeds.db-wal $D/feeds.db-shm $D/workers.db-wal $D/workers.db-shm $D/location.db-wal $D/location.db-shm
 sudo -u luoli cp $B/luoli.db $B/web.db $B/feeds.db $B/workers.db $B/location.db $B/settings.json $D/
-# 那时还没有 workers.db、location.db 的旧备份：cp 会说找不到它，别的照样拷；数据目录里的那一份另用 rm 删掉，启动时新建
-# 提示词、插件、人设也要退回时（备份里有才有）：整个目录换掉，人设照 LUOLI_PROMPT 放回原处
+# 若旧备份不含 workers.db 或 location.db，cp 会提示缺失但其余文件照常复制；请另行删除数据目录中的对应旧库，重启时将自动重建
+# 如需一并回退提示词、插件与人设（仅当备份中包含时）：整目录替换，人设按 LUOLI_PROMPT 路径放回
 sudo -u luoli sh -c "rm -rf $D/prompts && cp -a $B/prompts $D/"
 sudo -u luoli sh -c "rm -rf $D/plugins && cp -a $B/plugins $D/"
 sudo -u luoli cp $B/persona.md $D/persona.md
@@ -337,10 +337,10 @@ sudo systemctl start luoli
 字面检索开箱即用，无需额外依赖。如需支持语义检索（如按意图查询「谁推荐过吃辣的馆子」），可另行部署 OpenAI 兼容的向量服务。以下以 Ollama 为例，仅需 CPU 即可运行：
 
 ```sh
-# 装：Arch 是 pacman -S ollama，别的系统见 https://ollama.com/download/linux；装好以后开机自启
+# 安装：Arch Linux 可执行 pacman -S ollama，其他发行版见 https://ollama.com/download/linux；安装后设为开机自启
 sudo systemctl enable --now ollama
 ollama pull embeddinggemma-2:270m
-# 试一下：回一串数就是通了
+# 验证连通性：返回向量数组即表示正常
 curl -s http://127.0.0.1:11434/v1/embeddings -H 'Content-Type: application/json' \
   -d '{"model":"embeddinggemma-2:270m","input":"你好"}' | head -c 200
 ```
@@ -351,7 +351,7 @@ curl -s http://127.0.0.1:11434/v1/embeddings -H 'Content-Type: application/json'
 - **冷启动与超时**：Ollama 空闲数分钟会自动卸载模型，此后首次检索将多耗时 1～2 秒；超过 5 秒时本次检索仅返回字面结果。
 - **变更与降级**：更换接口地址、模型或文档前缀会触发全量重算。Ollama 停止期间不影响正常使用（仅缺失语义检索一路），服务恢复后自动补算。
 
-### 忘了密码
+### 重置登录密码
 
 在服务器执行 `luoli passwd` 设置新密码；操作会强制所有已登录设备退出，且不发送登录通知。
 
@@ -359,14 +359,14 @@ curl -s http://127.0.0.1:11434/v1/embeddings -H 'Content-Type: application/json'
 
 仅限在服务器上使用：运行 `luoli cli`（自动以 `luoli` 身份执行并读取令牌文件）。导出请求记录使用 `luoli requests`。
 
-### 看状态
+### 查看运行状态
 
 ```sh
 systemctl status luoli
 sudo journalctl -u luoli -n 50
 ```
 
-## 8. 不要再套 Cloudflare 的代理
+## 8. 禁用 Cloudflare 代理
 
 若域名托管于 Cloudflare，DNS 记录应仅开启解析（灰色云图标），切勿开启代理（橙色云图标）：
 

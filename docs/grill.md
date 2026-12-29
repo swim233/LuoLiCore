@@ -1,4 +1,4 @@
-# 需求阶段（grill 拷问）的做法
+# 需求澄清阶段（Grill）工作规范
 
 流程参考 `~/code/ProjectMilkRepo/workflow.md`「需求阶段」，实现参考 `~/code/ProjectMilkRepo/_domain/board/`。
 

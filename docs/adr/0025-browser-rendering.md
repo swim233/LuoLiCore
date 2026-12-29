@@ -4,7 +4,7 @@
 
 obscura 为 Apache-2.0 协议的 Rust 无头浏览器，内置 V8 执行脚本并自研 DOM（非 Chromium）。宿主机已安装 0.2.8（AUR 包 `obscura-browser-bin`）。实测纯前端渲染页面 hn.algolia.com 时，直接请求仅返回「This page will only work with JavaScript enabled」，obscura 等待网络空闲约 10 秒后可获取完整结果。该项目始于 2026-04，约每两周发布一版，存量开放 issue 超百个，且页面内 WebSocket 为空壳实现，仍存在无法渲染的站点。调研见 `.grill/obscura/obscura-facts.md`，三轮评审结论见 `.grill/obscura/final.md`。
 
-## 怎么做
+## 方案设计
 
 - **三级抓取链路**：顺序为「直接请求 → 浏览器渲染 → r.jina.ai」。渲染产出的 HTML（含跳转后 URL 与标题）交由现有本地转换管线处理，兼容正文模式与整页模式；结果头部「方法」标明「浏览器渲染（正文）」或「浏览器渲染（整页）」。仅对 HTML 启用渲染，PDF、图片、JSON 等保持原有逻辑。
 - **触发条件**：
@@ -45,7 +45,7 @@ obscura 为 Apache-2.0 协议的 Rust 无头浏览器，内置 V8 执行脚本�
 - **缓存失效**：工具说明与参数变更导致各会话前缀缓存失效一次。
 - **历史非目标作废**：推翻 ADR-0007 阶段确定的「不做无头浏览器渲染」非目标。
 
-## 实现时补的几处
+## 实现阶段补充调整
 
 实现阶段补充确定、前文未覆盖的细节：
 
