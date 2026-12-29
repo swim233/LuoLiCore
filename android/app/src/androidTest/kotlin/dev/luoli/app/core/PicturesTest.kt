@@ -166,9 +166,12 @@ class PicturesTest {
         // 画面后面垫到 18 MB：照样是一张能读的 JPEG，结尾的标记以后才是垫的
         val padded = photo.readBytes().let { it.copyOf(it.size - 2) } + ByteArray(18 * 1024 * 1024) + byteArrayOf(-1, 0xD9.toByte())
         photo.writeBytes(padded)
-        val before = Debug.getRuntimeStat("art.gc.bytes-allocated").toLong()
-        val made = pictureOf(photo, File(cache, "to"), Size(300, 200)) as Picked.Ready
-        val used = Debug.getRuntimeStat("art.gc.bytes-allocated").toLong() - before
+        // 只量得到整个进程的，而且以前分配的（上面那几个大数组）要到回收内存时才一起记上，正好碰上就多出几十 MB。做三遍，看最少的那次
+        fun allocated() = Debug.getRuntimeStat("art.gc.bytes-allocated").toLong()
+        val (made, used) = List(3) {
+            val before = allocated()
+            pictureOf(photo, File(cache, "to"), Size(300, 200)) as Picked.Ready to allocated() - before
+        }.minBy { it.second }
         assertEquals(padded.size.toLong(), made.image.file.length())
         assertTrue("用了 $used", used < 4 * 1024 * 1024)
         assertEquals("盖得住 300×200", 300 to 225, made.small.width to made.small.height)

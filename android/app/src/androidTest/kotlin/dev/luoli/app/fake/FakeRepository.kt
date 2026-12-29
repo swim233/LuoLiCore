@@ -24,6 +24,7 @@ import java.io.OutputStream
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -278,8 +279,8 @@ class FakeRepository(
             val title = text.ifEmpty { "图片" }.let { if (it.length > 16) it.take(16) + "…" else it }
             boxes.update { it + (new to Box(Conversation(new, Kind.WEB, title, null, clock.now(), null, 0, 0), emptyList(), PAGE)) }
         }
-        val stored = images.mapIndexed { i, image ->
-            val file = File(cache, "sent-$id-${clock.now().toEpochMilliseconds()}-$i")
+        val stored = images.map { image ->
+            val file = File(cache, "sent-${UUID.randomUUID()}") // 以前跑剩下的还在，不能重名
             image.file.copyTo(file)
             RemoteImage("file://${file.path}", null, null)
         }

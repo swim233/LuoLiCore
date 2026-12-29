@@ -187,13 +187,17 @@ class BackstageTest {
     /** 图到了一半时退出、清完了，剩下的一半才到 */
     @Test fun 正在取时退出_取完了也不留下() = runBlocking {
         open()
+        app.deps.pictures.forget() // 前面的用例取过的还在硬盘上，那样不用去取，也就没有「取到一半」
         app.deps.images.execute(fetch("pic_sea.webp"))
+        var halfway = false
         repo.midway = {
+            halfway = true
             repo.link.value = Link.SignedOut()
             until("清掉以前的") { memory == 0L }
             delay(300)
         }
         app.deps.images.execute(fetch("pic_cat.webp"))
+        assertTrue("取到过一半", halfway)
         assertEquals("内存里", 0L, memory)
         assertEquals("硬盘上", emptyList<String>(), cached)
     }
