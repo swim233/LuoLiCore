@@ -1,37 +1,38 @@
 # 部署到云服务器
 
-把洛璃整套搬到一台云服务器上（ADR-0034）：核心服务只监听本机，经 Caddy 对外（https、自动证书），用 systemd 跑。这台电脑以后只做开发、测试。样例文件都在 `deploy/`，每个文件开头写了装在哪、为什么这样配。
+本指南说明如何将洛璃完整部署至单台云服务器（ADR-0034）：核心服务仅监听本机回环地址，通过 Caddy 对外提供 HTTPS（自动申请与续期证书），由 systemd 托管运行。部署完成后，本地开发机仅用于开发与测试。样例配置文件均位于 `deploy/` 目录，各文件头部已注明安装路径与配置依据。
 
-下面的命令都按 Debian 13 写，`luoli.example.com` 换成自己的子域名。以 `sudo` 开头的在服务器上用自己的管理账号执行；写着「这台电脑上」的在开发机上执行。
+以下命令均以 Debian 13 为基准，操作时需将 `luoli.example.com` 替换为实际子域名。以 `sudo` 开头的命令在服务器上使用管理账号执行；标注「这台电脑上」或「开发机」的命令在本地开发机执行。
 
 ## 装好以后的样子
 
-| 路径                          | 谁的       | 是什么                                                                                                                                                                             |
-| ----------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/srv/luoli/repo.git`         | deploy     | 裸仓库，这台电脑 `git push` 到这里，钩子负责更新                                                                                                                                   |
-| `/srv/luoli/releases/`        | deploy     | 每次更新导出的版本目录（代码、依赖、构建好的网页），留最近 3 个正常跑过的                                                                                                          |
-| `/srv/luoli/releases/current` | deploy     | 指向正在用的版本目录（钩子换它）                                                                                                                                                   |
-| `/srv/luoli/app`              | root       | 指向 `releases/current`，服务、命令都在这里运行                                                                                                                                    |
-| `/srv/luoli/data/`            | luoli，700 | 数据目录：`luoli.db`、`web.db`、`feeds.db`、`workers.db`、`location.db`、`telegram.db`、`settings.json`、`prompts/`、`plugins/`、`files/`、`worker-files/`、人设、插件凭据的文件…… |
-| `/srv/luoli/logs/`            | luoli，700 | `luoli.log`                                                                                                                                                                        |
-| `/srv/luoli/backups/`         | luoli，700 | 每天的备份，留 7 天                                                                                                                                                                |
-| `/srv/luoli/.env`             | luoli，600 | 环境变量（API key、Bot token……）                                                                                                                                                   |
+| 路径                          | 属主与权限 | 用途                                                                                                                                                                                |
+| ----------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/srv/luoli/repo.git`         | deploy     | Git 裸仓库；开发机执行 `git push` 后由钩子触发部署                                                                                                                                  |
+| `/srv/luoli/releases/`        | deploy     | 每次部署导出的版本目录（包含代码、依赖及网页构建产物），保留最近 3 个正常运行的版本                                                                                                 |
+| `/srv/luoli/releases/current` | deploy     | 符号链接，指向当前生效的版本目录（由部署钩子切换）                                                                                                                                  |
+| `/srv/luoli/app`              | root       | 符号链接，指向 `releases/current`；服务与命令行工具均在此目录下运行                                                                                                                 |
+| `/srv/luoli/data/`            | luoli，700 | 数据目录，含 `luoli.db`、`web.db`、`feeds.db`、`workers.db`、`location.db`、`telegram.db`、`settings.json`、`prompts/`、`plugins/`、`files/`、`worker-files/`、人设及插件凭据文件等 |
+| `/srv/luoli/logs/`            | luoli，700 | 日志目录，存放 `luoli.log`                                                                                                                                                          |
+| `/srv/luoli/backups/`         | luoli，700 | 每日备份目录，保留 7 天                                                                                                                                                             |
+| `/srv/luoli/.env`             | luoli，600 | 环境变量文件（API key、Bot token 等）                                                                                                                                               |
 
-两个用户：
+系统创建两个专用用户：
 
-- `luoli`：跑核心服务和备份，不能登录。数据、日志、`.env` 只有它读得到。
-- `deploy`：只用来推送更新，登录 shell 是 `git-shell`（只能 git push），文件权限上读不了数据。要 root 的两件事（更新前备份、重启核心服务）由 sudo 只放开这两条命令。但推上去的代码由 `luoli` 运行，能推送就能让它做任何事（读数据和 `.env`），所以 deploy 等同于服务本身：它的 SSH 密钥（就是这台电脑上推送用的那把）要和管理账号的一样保管。
+- **`luoli`**：运行核心服务与备份任务，禁止交互登录。数据目录、日志与 `.env` 仅对该用户可读。
+- **`deploy`**：仅用于推送更新，登录 shell 设为 `git-shell`（仅允许 `git push`），在文件系统权限上无法读取数据目录。涉及 root 权限的两项操作（更新前备份、重启核心服务）通过 sudoers 精确放行对应命令。
+  - _安全边界_：推送的代码最终由 `luoli` 用户执行，具备推送权限即可访问全部数据与 `.env`，因此 `deploy` 等同于服务本身，其 SSH 密钥（即开发机推送所用密钥）须按管理账号同等标准保管。
 
-版本目录里的 `data`、`logs`、`.env` 是指向上面那几个的链接，所以核心服务照开发时的写法找文件，不用另配路径。更新时先在新的版本目录里装好、构建好，成了才换链接、重启；失败时正在跑的那个版本一点没动。
+各版本目录中的 `data`、`logs`、`.env` 均为指向上表对应位置的符号链接，因此核心服务沿用开发环境的默认相对路径，无需额外指定。部署时先在新版本目录中完成依赖安装与网页构建，确认成功后再切换符号链接并重启服务；若中途失败，线上正在运行的版本不受影响。
 
 ## 1. 选服务器
 
-推荐：**不在中国大陆**，**Debian 13**，**2 核 4 GB 内存，40 GB 盘**。
+推荐规格：**非中国大陆地区**、**Debian 13**、**2 核 4 GB 内存、40 GB 磁盘**。
 
-- 不在大陆：Telegram、模型服务、r.jina.ai、GitHub 都要直连；大陆的机器连不上 Telegram，网站还要备案。
-- 4 GB：核心服务本身几百 MB，浏览器渲染每开一页再要几百 MB，更新时构建网页也吃内存。
-- Debian 13：普通用户能建用户命名空间（浏览器渲染的沙箱 bwrap 要这个），默认就开着，不用配。
-- **Ubuntu 24.04 起**默认限制普通用户建用户命名空间（AppArmor），bwrap 起不来，浏览器渲染不可用（抓取网页照旧，只是不渲染）。非用 Ubuntu 不可的话，给 bwrap 单独放开（没在 Ubuntu 上试过）：
+- **非中国大陆地区**：Telegram、模型服务、r.jina.ai 与 GitHub 均需直连；中国大陆服务器无法访问 Telegram，且域名需备案。
+- **4 GB 内存**：核心服务常驻内存约数百 MB，浏览器渲染每打开一页需额外占用数百 MB，部署时构建网页亦有较高内存开销。
+- **Debian 13**：默认允许普通用户创建用户命名空间（浏览器渲染沙箱 `bwrap` 依赖此特性），无需额外配置。
+- **Ubuntu 24.04 及更高版本**：默认通过 AppArmor 限制普通用户创建用户命名空间，会导致 `bwrap` 无法启动、浏览器渲染不可用（网页抓取仍正常，仅跳过渲染）。若必须使用 Ubuntu，可单独为 `bwrap` 放行（未在 Ubuntu 上实测）：
 
   ```sh
   sudo tee /etc/apparmor.d/luoli-bwrap <<'EOF'
@@ -45,9 +46,9 @@
   sudo apparmor_parser -r /etc/apparmor.d/luoli-bwrap
   ```
 
-  装好以后看面板「工具与服务」里「浏览器渲染」下面的状态：是 obscura 的版本号就行了。整台机器关掉这个限制（`sysctl kernel.apparmor_restrict_unprivileged_userns=0`）也行，但不推荐。
+  部署完成后，在面板「工具与服务」→「浏览器渲染」下方确认状态显示为 obscura 版本号即可。也可全局关闭限制（`sysctl kernel.apparmor_restrict_unprivileged_userns=0`），但不推荐。
 
-服务器到手以后先做的：只许用密钥登录 SSH（关掉密码登录），装上 `unattended-upgrades` 自动打安全补丁。云服务商的防火墙（安全组）只开 22、80、443。
+- **基础安全加固**：服务器就绪后，应立即禁用 SSH 密码登录（仅允许密钥登录），安装 `unattended-upgrades` 自动应用安全补丁，并在云服务商防火墙（安全组）中仅放行 22、80、443 端口。
 
 ## 2. 装东西
 
@@ -59,11 +60,11 @@ sudo apt install -y git curl xz-utils gnupg ca-certificates bubblewrap slirp4net
 sysctl kernel.unprivileged_userns_clone   # 应当是 1（Debian 默认）
 ```
 
-`sqlite3` 不用装：备份用 Node 自带的 SQLite。
+无需安装 `sqlite3`：备份脚本直接使用 Node 内置的 SQLite 模块。
 
 ### Node
 
-用官方的二进制，不用 apt 里的（版本太旧）。最低 22.19（`package.json` 的 `engines`），推荐和开发机用同一个大版本（现在是 26）。在 <https://nodejs.org/dist/> 里找这个大版本最新的一版：
+使用官方预编译二进制包（apt 源版本过旧）。最低版本要求为 22.19（见 `package.json` 的 `engines` 字段），建议与开发机保持同一主版本（当前为 26）。从 <https://nodejs.org/dist/> 确认该主版本的最新小版本后执行安装：
 
 ```sh
 NODE=v26.15.0   # 换成最新的
@@ -76,11 +77,12 @@ sudo tar -xJf node-$NODE-linux-x64.tar.xz -C /usr/local --strip-components=1 --n
 node --version
 ```
 
-`--no-same-owner` 不能省：root 解包时默认照包里记的属主（uid 1000）设，`/usr/local/bin` 这几个目录连同 Node 都会归到服务器上 uid 1000 的那个用户，它就能往 root 的命令目录里放东西。解完 `ls -ld /usr/local/bin` 应当是 root。服务文件里写的是 `/usr/local/bin/node`，装在别处要跟着改。以后升级 Node 同样这样装一遍，再 `sudo systemctl restart luoli`。
+- **权限说明**：`--no-same-owner` 不可省略。root 解包时默认保留归档记录的属主（uid 1000），会导致 `/usr/local/bin` 等目录及 Node 可执行文件归属该用户，存在向 root 命令目录写入的风险。解包后应通过 `ls -ld /usr/local/bin` 确认属主为 `root`。
+- **路径与升级**：systemd 服务单元中硬编码了 `/usr/local/bin/node`，若安装至其他路径需同步修改。后续升级 Node 时重复上述安装步骤，并执行 `sudo systemctl restart luoli`。
 
 ### pnpm
 
-版本照 `package.json` 的 `packageManager`（现在是 12.15.0）：
+版本号需与 `package.json` 的 `packageManager` 字段一致（当前为 12.15.0）：
 
 ```sh
 sudo npm install -g pnpm@12.15.0
@@ -89,7 +91,7 @@ pnpm --version
 
 ### obscura（浏览器渲染）
 
-从 GitHub 的发布页下载，版本和开发机一样（这台电脑上 `obscura --version` 看）：
+从 GitHub Releases 下载，版本与开发机保持一致（在开发机执行 `obscura --version` 查看）：
 
 ```sh
 V=v0.2.9   # 换成要的版本
@@ -102,11 +104,12 @@ sudo install -m 755 obscura obscura-worker /usr/local/bin/
 obscura --version
 ```
 
-要放在 `/usr` 下面（`/usr/local/bin` 就是）：沙箱把整个 `/usr` 只读地挂进去，放在别处时只挂 `obscura` 这一个文件，`obscura-worker` 就找不到了。ARM 的服务器换成 `obscura-aarch64-linux.tar.gz`。
+- **安装路径**：须置于 `/usr` 目录下（如 `/usr/local/bin`）。沙箱仅以只读方式挂载整个 `/usr`；若置于其他位置，沙箱只会挂载 `obscura` 单个文件，导致无法找到 `obscura-worker`。
+- **架构适配**：ARM 架构服务器需改用 `obscura-aarch64-linux.tar.gz`。
 
 ### Caddy
 
-用 Caddy 官方的 apt 源（Debian 自带的版本旧）：
+使用 Caddy 官方 apt 源（Debian 自带版本较旧）：
 
 ```sh
 curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' \
@@ -119,7 +122,7 @@ sudo apt update
 sudo apt install -y caddy
 ```
 
-装好以后 Caddy 已经作为系统服务跑着（用户 `caddy`），配置在 `/etc/caddy/Caddyfile`，第 5 步再改。
+安装完成后，Caddy 自动作为系统服务运行（属主 `caddy`），配置文件位于 `/etc/caddy/Caddyfile`，于第 5 步修改。
 
 ## 3. 建用户、目录，第一次部署
 
@@ -136,17 +139,17 @@ sudo chown deploy:deploy /srv/luoli/releases /srv/luoli/repo.git
 sudo ln -s releases/current /srv/luoli/app
 ```
 
-`/srv/luoli` 本身留给 root：deploy 只能动 `repo.git` 和 `releases/`。
+`/srv/luoli` 本身归 `root` 所有，`deploy` 仅对 `repo.git` 与 `releases/` 具备写权限。
 
 ### 推送用的密钥
 
-这台电脑上，把公钥拷过去（没有就先 `ssh-keygen -t ed25519`）：
+开发机执行，将公钥上传至服务器（若无密钥对，先运行 `ssh-keygen -t ed25519`）：
 
 ```sh
 scp ~/.ssh/id_ed25519.pub 管理账号@luoli.example.com:/tmp/deploy.pub
 ```
 
-服务器上：
+服务器执行：
 
 ```sh
 sudo install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
@@ -155,13 +158,13 @@ sudo install -m 600 -o deploy -g deploy /tmp/deploy.pub /home/deploy/.ssh/author
 
 ### 装上样例文件
 
-这台电脑上，把 `deploy/` 拷到服务器：
+开发机执行，将 `deploy/` 目录上传至服务器：
 
 ```sh
 scp -r deploy 管理账号@luoli.example.com:/tmp/luoli-deploy
 ```
 
-服务器上：
+服务器执行：
 
 ```sh
 cd /tmp/luoli-deploy
@@ -175,24 +178,26 @@ sudo systemctl enable luoli.service
 sudo systemctl enable --now luoli-backup.timer
 ```
 
-- 钩子只部署 `refactor` 这个分支（改别的就改 `post-receive` 开头的 `branch=`）。
-- `luoli.service` 不许核心服务连链路本地地址（`IPAddressDeny=169.254.0.0/16 fe80::/10`）：云服务器的元数据服务在 `169.254.169.254`，那里有实例的凭据，浏览器渲染的沙箱被攻破时不能让它连过去。
-  - 装之前看一眼 `/etc/resolv.conf`：`nameserver` 是 `169.254.` 开头的，这一行会把 DNS 也挡掉，先改用 systemd-resolved（`resolv.conf` 指向 `127.0.0.53`）。
-  - 元数据在别处的云要另加：阿里云 `100.100.100.200/32`，AWS 的 IPv6 元数据 `fd00:ec2::254/128`。
-  - 别的内网网段默认不挡，要挡就加在这一行后面（如 `10.0.0.0/8 172.16.0.0/12 192.168.0.0/16`）。模型的接口、代理在内网里时别挡它们；`127.0.0.0/8` 不能挡，Caddy 从本机连进来。
-- 备份的时刻写明了时区：`luoli-backup.timer` 里是 `OnCalendar=*-*-* 04:30 Asia/Singapore`，不跟服务器系统的时区（多半是 UTC）。照自己所在的时区改这一行，改了以后 `sudo systemctl daemon-reload`。
-- `luoli` 这个命令是在服务器上以 luoli 的身份跑 `passwd`、`cli`、`requests` 用的（见第 7 步）。
+- **部署分支**：钩子默认仅部署 `refactor` 分支；如需更改，修改 `post-receive` 顶部的 `branch=` 变量。
+- **链路本地地址访问限制**：`luoli.service` 通过 `IPAddressDeny=169.254.0.0/16 fe80::/10` 禁止核心服务访问链路本地地址，防止浏览器渲染沙箱被攻破后读取云元数据服务（`169.254.169.254`）中的实例凭据。
+  - _DNS 检查_：启用前检查 `/etc/resolv.conf`；若 `nameserver` 以 `169.254.` 开头，该规则会一并拦截 DNS 请求，需先切换为 `systemd-resolved`（使 `resolv.conf` 指向 `127.0.0.53`）。
+  - _其他云元数据地址_：若云服务商使用非链路本地地址，需额外追加至该行，例如阿里云 `100.100.100.200/32`、AWS IPv6 元数据 `fd00:ec2::254/128`。
+  - _内网网段_：其他内网网段默认不拦截。如需封禁，可追加 `10.0.0.0/8 172.16.0.0/12 192.168.0.0/16`，但须确保不拦截位于内网的模型接口或代理；`127.0.0.0/8` 禁止拦截（Caddy 经本机转发请求）。
+- **备份时区**：`luoli-backup.timer` 显式指定了 `OnCalendar=*-*-* 04:30 Asia/Singapore`，不随系统时区（通常为 UTC）变化。按实际时区修改后，执行 `sudo systemctl daemon-reload` 生效。
+- **运维命令入口**：`/usr/local/bin/luoli` 用于在服务器上以 `luoli` 身份执行 `passwd`、`cli`、`requests` 子命令（详见第 7 步）。
 
-先别推送：第 4、5 步把数据和 `.env` 放好再推，推送时钩子会直接启动核心服务。
+> 请勿在此时推送代码。需先完成第 4、5 步的数据与 `.env` 迁移，否则推送钩子会直接启动核心服务。
 
 ## 4. 搬数据
 
-1. 停掉这台电脑上的核心服务（在它的终端里按 Ctrl+C，等它打出「正在退出……」后自己退出）。停干净以后库的 `-wal` 都并回主文件了。
-2. 打包数据目录（默认是仓库里的 `data/`，`LUOLI_DB` 改过就是它所在的目录），连同两类数据目录外面的文件：
-   - 人设文件：`.env` 里 `LUOLI_PROMPT` 指向的；
-   - 插件凭据的文件：`.env` 里以 `_FILE` 结尾的那几项指向的，如和风天气的私钥（`QWEATHER_PRIVATE_KEY_FILE`）。漏了的话服务器上这个服务装不上，起来时只说那个文件读不了（`ENOENT`），看不出是搬家漏的。
+1. **停止开发机服务**：在开发机运行核心服务的终端按 `Ctrl+C`，等待输出「正在退出……」后进程自行结束，确保各 SQLite 数据库的 `-wal` 文件均已合并回主文件。
+2. **打包数据与外部凭据**：打包数据目录（默认为仓库下的 `data/`；若设置了 `LUOLI_DB`，则为其所在目录），并一并纳入两类位于数据目录之外的文件：
+   - **人设文件**：`.env` 中 `LUOLI_PROMPT` 指向的文件。
+   - **插件凭据文件**：`.env` 中以 `_FILE` 结尾的各项所指向的文件（例如和风天气私钥 `QWEATHER_PRIVATE_KEY_FILE`）。若遗漏，服务启动时对应插件将无法安装，且仅报文件不可读（`ENOENT`），不易定位为迁移缺失。
 
-   数据目录里要带上的：`luoli.db`、`web.db`、`feeds.db`、`workers.db`、`location.db`、`telegram.db`、`requests.db`、`search.db`、`settings.json`、`prompts/`、`plugins/`、`files/`、`worker-files/`；有 `*.db-wal` 的也一起带上。`cli-token` 不用（服务每次启动重写）。包里是全部对话，`.env` 里是 API key 和 Bot token：在 `umask 077` 下打包、拷贝（只有自己能读），放在两边自己的家目录里，不放谁都能读的 `/tmp`，用完删掉。
+   数据目录应包含：`luoli.db`、`web.db`、`feeds.db`、`workers.db`、`location.db`、`telegram.db`、`requests.db`、`search.db`、`settings.json`、`prompts/`、`plugins/`、`files/`、`worker-files/`，以及尚存在的 `*.db-wal` 文件。无需包含 `cli-token`（核心服务每次启动都会重写该文件）。
+
+   归档文件含全部历史对话，`.env` 含 API key 与 Bot token：须在 `umask 077` 下打包并传输至双方用户家目录（避免放入全局可读的 `/tmp`），操作完毕后立即删除临时文件。
 
    ```sh
    # 这台电脑上，在仓库目录里
@@ -207,7 +212,7 @@ sudo systemctl enable --now luoli-backup.timer
    rm ~/luoli-data.tar.gz ~/luoli.env
    ```
 
-3. 服务器上放进去，删掉拷过来的，核对权限：
+3. **服务器解包与权限校验**：导入数据，清理临时包并核对属主与权限：
 
    ```sh
    sudo tar -C /srv/luoli/data -xzf ~/luoli-data.tar.gz
@@ -218,37 +223,37 @@ sudo systemctl enable --now luoli-backup.timer
    sudo ls -la /srv/luoli/data /srv/luoli/.env   # 都应当是 luoli 的，别人没有任何权限
    ```
 
-4. 改服务器上的 `.env`（`sudoedit /srv/luoli/.env`，存回去时属主、权限不变）：
-   - `LUOLI_PROMPT=data/persona.md`（相对于工作目录）；
-   - 以 `_FILE` 结尾的那几项改成数据目录里的路径，如 `QWEATHER_PRIVATE_KEY_FILE=data/qweather-key.pem`（相对于工作目录；写绝对路径就是 `/srv/luoli/data/qweather-key.pem`）。这些文件和 `.env` 一样是密钥，不在每天的备份里，自己另外留一份；
-   - `LUOLI_PUBLIC_URL=https://luoli.example.com`（第 5 步）；
-   - 删掉指向这台电脑路径的 `LUOLI_DB`、`LUOLI_FILES_DIR` 之类（不设就是 `data/` 下面）；
-   - `LUOLI_WEB_PORT` 不设（Caddy 转到 7310）；`LUOLI_WEB` 不能是 `off`。
-5. **时区**：服务器的系统时区多半是 UTC，核心服务按设置里的时区算任务、数据统计和发给她的时间。第一次启动前看一眼 `settings.json` 里有没有 `LUOLI_TIMEZONE`（`sudo grep TIMEZONE /srv/luoli/data/settings.json`）；没有就在 `.env` 里加一行自己所在的时区，如 `LUOLI_TIMEZONE=Asia/Singapore`（启动以后也能在面板「通用」「时区」里改）。
-6. 这台电脑上的 `.env` 里删掉 `LUOLI_TELEGRAM_TOKEN`（见第 6 步）。
+4. **调整服务器环境变量**：执行 `sudoedit /srv/luoli/.env`（保存时保留原有属主与权限），逐项核对以下启动项：
+   - `LUOLI_PROMPT=data/persona.md`（相对工作目录路径）。
+   - 所有 `_FILE` 结尾的启动项改为数据目录内路径，例如 `QWEATHER_PRIVATE_KEY_FILE=data/qweather-key.pem`（相对工作目录；绝对路径为 `/srv/luoli/data/qweather-key.pem`）。此类文件与 `.env` 同属密钥，不纳入每日备份，需自行另存副本。
+   - `LUOLI_PUBLIC_URL=https://luoli.example.com`（与第 5 步域名一致）。
+   - 移除指向开发机路径的 `LUOLI_DB`、`LUOLI_FILES_DIR` 等启动项（未设置时默认使用 `data/` 下路径）。
+   - 保持 `LUOLI_WEB_PORT` 未设置（Caddy 默认反向代理至 7310），且 `LUOLI_WEB` 不得设为 `off`。
+5. **设置时区**：云服务器系统时区通常为 UTC，核心服务依据设置中的时区计算任务触发、数据统计与发给助手的时间。首次启动前先确认 `settings.json` 中是否已含 `LUOLI_TIMEZONE`（`sudo grep TIMEZONE /srv/luoli/data/settings.json`）；若无，在 `.env` 中补充实际时区，例如 `LUOLI_TIMEZONE=Asia/Singapore`（启动后亦可在面板「通用」→「时区」中修改）。
+6. **移除开发机 Bot token**：删除开发机 `.env` 中的 `LUOLI_TELEGRAM_TOKEN`（原因见第 6 步）。
 
 ## 5. 域名、Caddy、启动、设密码
 
-1. 在域名的 DNS 里加一条 A 记录（有 IPv6 再加 AAAA），子域名指向服务器的 IP。**只做 DNS 解析，不要开 Cloudflare 的代理**（见第 8 步）。
-2. Caddy：`sudoedit /etc/caddy/Caddyfile`，内容照 `deploy/Caddyfile`，域名换成自己的（和 `LUOLI_PUBLIC_URL` 一致），然后：
+1. **配置 DNS**：在域名解析中添加指向服务器 IP 的 `A` 记录（如有 IPv6 补充 `AAAA` 记录）。**仅启用 DNS 解析，切勿开启 Cloudflare 代理**（原因见第 8 步）。
+2. **配置 Caddy**：执行 `sudoedit /etc/caddy/Caddyfile`，参照 `deploy/Caddyfile` 填入内容，将域名替换为实际值（与 `LUOLI_PUBLIC_URL` 保持一致），然后重载配置：
 
    ```sh
    sudo systemctl reload caddy
    sudo journalctl -u caddy -n 30     # reload 时就申请证书（DNS 要先生效），看到 certificate obtained successfully 就好了
    ```
 
-3. 第一次部署：这台电脑上
+3. **首次部署**：在开发机执行：
 
    ```sh
    git remote add luoli deploy@luoli.example.com:/srv/luoli/repo.git
    git push luoli refactor
    ```
 
-   屏幕上能看到钩子的每一步（导出、安装依赖、构建网页、切换到新版本、重启核心服务），最后一行是「洛璃：更新完成，核心服务运行中」。
+   终端将依次输出钩子的各阶段进度（导出代码、安装依赖、构建网页、切换版本、重启核心服务），末尾显示「洛璃：更新完成，核心服务运行中」即表示成功。
 
-4. 设面板的密码：服务器上 `luoli passwd`（输两遍，至少 12 个字符）。
-5. 打开 `https://luoli.example.com`，用密码登录；在「账号」里添加通行密钥、填「登录通知」。
-6. 看日志：
+4. **设置面板密码**：在服务器执行 `luoli passwd`，连续输入两次密码（至少 12 个字符）。
+5. **登录与初始化**：访问 `https://luoli.example.com`，使用密码登录后，在「账号」中绑定通行密钥并填写「登录通知」。
+6. **查看日志**：
 
    ```sh
    sudo journalctl -u luoli -f                 # 启动时的提示、出错
@@ -257,22 +262,22 @@ sudo systemctl enable --now luoli-backup.timer
 
 ## 6. 同一个 bot token 只能一处收消息
 
-Telegram 同一个 bot 只许一个地方取消息，两处同时连着时会互相顶掉。服务器上跑着以后，这台电脑上开发时不连 bot：`.env` 里不设 `LUOLI_TELEGRAM_TOKEN`（启动时会打出「没有设置 LUOLI_TELEGRAM_TOKEN，不启动 Telegram」），只用面板和 CLI 测。
+Telegram 不允许同一 Bot token 在多处同时拉取消息，并发连接会相互挤占。服务器上线后，本地开发时须禁用 bot 连接：移除开发机 `.env` 中的 `LUOLI_TELEGRAM_TOKEN`（启动时会提示「没有设置 LUOLI_TELEGRAM_TOKEN，不启动 Telegram」），仅通过网页面板与 CLI 进行调试。
 
 ## 7. 日常
 
 ### 更新
 
-这台电脑上：
+在开发机执行：
 
 ```sh
 git push luoli refactor
 ```
 
-- 安装依赖、构建网页、备份任何一步失败，都不换版本、不重启，正在跑的照常；屏幕上有原因，改好再推。
-- 切换到新版本以后等 15 秒看核心服务在不在运行。不在时屏幕上是「新版本未正常运行（…）」，按下面「退回旧版本」处理。
-- 两次推送挨得很近时，后来的那次等前一次做完再做（最多等 10 分钟，过了就报「另一次更新正在进行，本次未更新」）；等的时候分支又被推过的，只部署最后推的那个提交。
-- 同一个提交再部署一次（比如服务器上装依赖失败、修好了网络）：推送不会再触发钩子，在服务器上手动跑一遍：
+- **失败回护**：安装依赖、构建网页或更新前备份任意一步失败时，钩子不会切换版本或重启服务，线上实例保持原状；根据终端报错修复后重新推送即可。
+- **启动探活**：切换版本并重启后，钩子等待 15 秒检查核心服务状态。若未正常运行，将输出「新版本未正常运行（…）」，可按下方「退回旧版本」回滚。
+- **并发推送串行化**：短时间内连续推送时，后一次部署会等待前一次完成（最长等待 10 分钟，超时输出「另一次更新正在进行，本次未更新」）；等待期间若分支又有新提交，最终仅部署最新提交。
+- **重跑同一提交**：若需重新部署同一提交（如修复服务器网络后重试依赖安装），直接推送不会触发钩子，可在服务器手动执行：
 
   ```sh
   cd /srv/luoli/repo.git
@@ -289,16 +294,20 @@ sudo -u deploy mv -T /srv/luoli/releases/current.new /srv/luoli/releases/current
 sudo systemctl restart luoli
 ```
 
-新版本已经给库升了级时，旧版本起不来（日志里说库的版本比程序新），这时还要把库恢复成更新前那一份备份（`backups/` 里最新的那个，钩子在换版本之前备份的），见下面「从备份恢复」。`requests.db`、`telegram.db` 不在备份里：说版本比程序新的是它们时（「请求记录的数据库版本比程序新」「telegram.db 的版本比程序新」），停掉核心服务，把那一个连同旁边的 `-wal`、`-shm` 挪开再启动，核心服务新建一份，以前的请求记录留在挪开的文件里。
+若新版本已执行数据库结构迁移，旧版本启动时会因版本不兼容而退出（日志提示库版本高于程序版本）。此时需按下方「从备份恢复」将数据库回退至更新前自动生成的那份备份（即 `backups/` 下最新目录）。
+
+- **未纳入备份的数据库**：`requests.db` 与 `telegram.db` 不在备份范围内。若日志提示「请求记录的数据库版本比程序新」或「telegram.db 的版本比程序新」，停止核心服务后将该文件及其同名的 `-wal`、`-shm` 文件移走再重新启动；核心服务会自动新建空库，原有请求记录保留在移走的文件中。
 
 ### 备份
 
-- 每天 4:30 到 5:00 之间一次（按 `luoli-backup.timer` 里写的时区，见第 3 步「装上样例文件」），每次更新前也一次，放在 `/srv/luoli/backups/<UTC 时间>/`，留 7 天。备份 `luoli.db`、`web.db`、`feeds.db`、`workers.db`、`location.db`、`settings.json`、`prompts/`（面板里改过的提示词）、`plugins/`（数据目录的插件）和人设文件（`LUOLI_PROMPT` 指向的，备份里用它原来的文件名）；`requests.db`（最大，只是记录）、`search.db`（能从 `luoli.db` 重建）、`telegram.db`（丢了只是几张没下载到的图不补、贴纸重新下载一次）、`files/`（图片、文件）、`worker-files/`（worker 存的文件，最多留 30 天）、`.env` 不备份。还没有的（比如没改过提示词就没有 `prompts/`）跳过。
-- `workers.db` 里有 worker 每一步的过程，留 30 天，也跟着备份：走十来步、每步读两个网页的一个约 100 KB，每天派十个时，每份备份大约多 30 MB。里面有群里的话和网页的内容，和 `luoli.db` 一样当隐私看。
-- `location.db` 里有手机上报的位置（留 30 天）、由它们整理出的历史位置（一直留着）和标记的地点，也跟着备份。清空位置会把上报的位置和历史位置一起清掉，但以前的备份里两样都还有，要等它们满 7 天删掉。
-- 手动备份一次：`sudo systemctl start luoli-backup.service`（备份脚本以 root 运行时报错退出：那样会在数据目录里留下 root 的文件，核心服务打不开库）。
-- 看上次、下次什么时候：`systemctl list-timers luoli-backup.timer`；结果：`sudo journalctl -u luoli-backup -n 20`。
-- 备份就在同一台服务器上：服务器整个坏了，备份也一起没了（拷到别处不做）。
+- **备份周期与保留**：每日 4:30 至 5:00 之间执行一次（以 `luoli-backup.timer` 指定的时区为准，见第 3 步「装上样例文件」），且每次更新前自动执行一次。备份输出至 `/srv/luoli/backups/<UTC 时间>/`，保留 7 天。
+- **纳入范围**：`luoli.db`、`web.db`、`feeds.db`、`workers.db`、`location.db`、`settings.json`、`prompts/`（面板修改过的提示词）、`plugins/`（数据目录的插件）以及人设文件（`LUOLI_PROMPT` 所指文件，以原文件名保存）。尚未生成的文件或目录（如未修改提示词时的 `prompts/`）自动跳过。
+- **排除范围**：`requests.db`（体积最大，仅为请求记录）、`search.db`（可由 `luoli.db` 重建）、`telegram.db`（丢失仅影响未下载图片的补全及贴纸重下）、`files/`（图片与文件）、`worker-files/`（worker 存放的文件，最多保留 30 天）、`.env`。
+- **体量与隐私说明**：
+  - `workers.db` 保存 worker 每一步的过程（保留 30 天），随备份一并导出。单个约十余步、每步读取两个网页的 worker 约占 100 KB；若每日分派 10 个，每份备份增量约 30 MB。其中包含群聊发言与网页正文，隐私级别与 `luoli.db` 相同。
+  - `location.db` 保存手机上报的位置（保留 30 天）、由此计算的历史停留记录（长期保留）与标记的地点，随备份一并导出。清空位置虽会同时清除上报点与历史停留，但历史备份中仍保留副本，需待满 7 天自动清理。
+- **手动触发与检查**：执行 `sudo systemctl start luoli-backup.service` 可手动备份（禁止以 root 直接执行备份脚本，以免在数据目录残留 root 属主文件导致核心服务无法打开数据库）。查看计划时间：`systemctl list-timers luoli-backup.timer`；查看执行结果：`sudo journalctl -u luoli-backup -n 20`。
+- **异地容灾**：备份与服务位于同一台服务器，不提供异地复制；整机故障时备份将一并丢失。
 
 ### 从备份恢复
 
@@ -317,11 +326,15 @@ sudo -u luoli cp $B/persona.md $D/persona.md
 sudo systemctl start luoli
 ```
 
-检索历史消息的索引（`search.db`）启动时自己和 `luoli.db` 对账，不用管。`telegram.db` 也不用管：等着补的图指着的消息在恢复的库里已经没有时，自己删掉那一条。`worker-files/` 也不用管：文件已经不在的编号，助手再发时会说不存在或已过期；没有记录的旧文件启动时自己清掉。
+恢复后无需手动处理以下三项：
+
+- **`search.db`**：核心服务启动时自动与 `luoli.db` 对账重建历史消息索引。
+- **`telegram.db`**：若待补全图片关联的消息在恢复后的数据库中已不存在，对应记录自动清除。
+- **`worker-files/`**：缺失文件的编号在助手再次发送时将提示不存在或已过期；无记录的残留文件在启动时自动清理。
 
 ### 语义检索（可选）
 
-她检索历史消息时，字面这一路不用装东西。要能按意思找（「谁推荐过吃辣的馆子」），另起一个 OpenAI 兼容的 embedding 服务，下面用 Ollama；只用 CPU 就够。
+字面检索开箱即用，无需额外依赖。如需支持语义检索（如按意图查询「谁推荐过吃辣的馆子」），可另行部署 OpenAI 兼容的向量服务。以下以 Ollama 为例，仅需 CPU 即可运行：
 
 ```sh
 # 装：Arch 是 pacman -S ollama，别的系统见 https://ollama.com/download/linux；装好以后开机自启
@@ -332,19 +345,19 @@ curl -s http://127.0.0.1:11434/v1/embeddings -H 'Content-Type: application/json'
   -d '{"model":"embeddinggemma-2:270m","input":"你好"}' | head -c 200
 ```
 
-然后在面板「设置 → 工具与服务 → 历史消息」里填接口地址 `http://127.0.0.1:11434/v1`、模型 `embeddinggemma-2:270m`，点「测试连接」，通了点「应用」。两个前缀默认就是这个模型的写法，不用改；换成别的模型时照它的模型卡改，没有前缀的清空。
+在面板「设置 → 工具与服务 → 历史消息」中填写接口地址 `http://127.0.0.1:11434/v1`、模型 `embeddinggemma-2:270m`，点击「测试连接」，通过后点击「应用」。两个前缀默认适配该模型，无需改动；更换其他模型时按对应模型卡修改（无前缀则清空）。
 
-- 应用以后在后台给已有的消息算向量，状态一行写着进度；一万条消息在 CPU 上一两分钟。
-- Ollama 空闲几分钟会卸掉模型，之后第一次检索多等一两秒；超过 5 秒这一次就只有字面的结果。
-- 换了地址、模型或文档前缀，全部重算。Ollama 停着时照常能用，只是没有语义这一路，恢复以后自己补算。
+- **后台建索引**：应用后后台自动为历史消息计算向量，状态行显示实时进度；1 万条消息在 CPU 上约需 1～2 分钟。
+- **冷启动与超时**：Ollama 空闲数分钟会自动卸载模型，此后首次检索将多耗时 1～2 秒；超过 5 秒时本次检索仅返回字面结果。
+- **变更与降级**：更换接口地址、模型或文档前缀会触发全量重算。Ollama 停止期间不影响正常使用（仅缺失语义检索一路），服务恢复后自动补算。
 
 ### 忘了密码
 
-服务器上 `luoli passwd`：设新密码，所有设备退出登录（不发登录通知）。
+在服务器执行 `luoli passwd` 设置新密码；操作会强制所有已登录设备退出，且不发送登录通知。
 
 ### CLI
 
-只能在服务器上用：`luoli cli`（以 luoli 的身份运行，读得到它的令牌文件）。导出请求记录：`luoli requests`。
+仅限在服务器上使用：运行 `luoli cli`（自动以 `luoli` 身份执行并读取令牌文件）。导出请求记录使用 `luoli requests`。
 
 ### 看状态
 
@@ -355,10 +368,10 @@ sudo journalctl -u luoli -n 50
 
 ## 8. 不要再套 Cloudflare 的代理
 
-域名在 Cloudflare 上时，DNS 记录只做解析（灰色的云），不要开代理（橙色的云）：
+若域名托管于 Cloudflare，DNS 记录应仅开启解析（灰色云图标），切勿开启代理（橙色云图标）：
 
-- Cloudflare 的代理等后端回应最多 100 秒，长一点的请求会被它掐断；
-- 它会把实时事件攒着不发，面板上看不到逐字的回复；
-- 来源 IP 会变成 Cloudflare 的地址，限速和登录通知里的 IP 都不对了。
+- **超时限制**：Cloudflare 代理等待源站响应最长 100 秒，耗时较长的请求会被中断。
+- **流式缓冲**：代理会缓冲实时事件，导致面板无法逐字展示输出。
+- **真实 IP 丢失**：来源 IP 会被替换为 Cloudflare 节点地址，影响限速判定及登录通知中的 IP 记录。
 
-Caddy 自己就有证书和 https，不需要再加一层。
+Caddy 已内置 HTTPS 与证书自动管理，无需额外叠加代理层。
