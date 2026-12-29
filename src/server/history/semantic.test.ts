@@ -19,7 +19,7 @@ import { createHistoryIndex } from './indexer.js';
 import { openSearchDb } from './search-db.js';
 import { createHistoryCalls, createHistoryTools } from './tools.js';
 
-// search_history 的语义这一路（docs/behavior/history.md「语义这一路」）：真核心存储、真 search.db，本地的假向量服务
+// search_history 的语义这一路（docs/behavior/history.md「语义检索通道」）：真核心存储、真 search.db，本地的假向量服务
 // 按文字里出现的几类词给出确定的向量（所以哪段更像是算得出来的），后台算好片段以后直接执行工具。结果的字照用户审过
 // 的原文，时间按本机时区（这里设成上海）
 

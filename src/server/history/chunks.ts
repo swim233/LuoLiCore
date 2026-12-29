@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { HistoryRow } from './rows.js';
 
-// 语义检索按一小段对话算向量（docs/behavior/history.md「切片段」）：一段（会话的段）里进了检索表的消息，按先后连成几串，
+// 语义检索按一小段对话算向量（docs/behavior/history.md「片段切分」）：一段（会话的段）里进了检索表的消息，按先后连成几串，
 // 每串开窗切成几块；她的回复单独成块。块的文字随时能从检索表算出来，search.db 里只存块的位置和文字的指纹
 
 /** 切片段的几个数 */

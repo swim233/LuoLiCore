@@ -1,8 +1,8 @@
 import { weekdayNames } from '../../core/index.js';
 import type { HistoryRow } from './rows.js';
 
-// 检索、读取历史消息的结果里一行一条消息的写法（docs/behavior/history.md「行的写法」）。字照用户审过的，
-// 原文以外的两处（插件事件「事件（插件 …）」、同名不同人的「（uid …）」）见 history.md「两个工具」。时间按进程
+// 检索、读取历史消息的结果里一行一条消息的写法（docs/behavior/history.md「结果行格式」）。字照用户审过的，
+// 原文以外的两处（插件事件「事件（插件 …）」、同名不同人的「（uid …）」）见 history.md「历史检索与读取工具」。时间按进程
 // 所在的时区（同核心写 <message> 的 time）
 
 /** 结果的头一行（没有结果、报错时没有） */

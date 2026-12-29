@@ -9,7 +9,7 @@ import {
 } from './embedding.js';
 import type { AuthorFilter, SearchDb } from './search-db.js';
 
-// 检索历史消息的语义这一路（docs/behavior/history.md「语义这一路」）：把 query 加上查询前缀算一次向量，和这个会话里
+// 检索历史消息的语义这一路（docs/behavior/history.md「语义检索通道」）：把 query 加上查询前缀算一次向量，和这个会话里
 // 此刻的配置算的、在当前段之前的全部片段的向量逐条比（都归一化了，点积就是余弦），照分数从高到低排。不设分数线，
 // 不和字面那一路合成一个排名（调研里分数挤在一起，合并名次反而变差）。
 //

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 洛璃的更新钩子（ADR-0034）：放在服务器上裸仓库的 hooks/post-receive（可执行），以推送的用户 deploy 运行。
-# 装法见 docs/deploy.md「3. 建用户、目录，第一次部署」。
+# 装法见 docs/deploy.md「3. 创建用户、目录与部署配置」。
 #
 # 推送 $branch 时，按顺序：
 #   1. 把推上来的那一版导出成一个新的版本目录 releases/<时间>-<提交>，接上 data、logs、.env 三个链接；
@@ -110,7 +110,7 @@ state=$($systemctl show -p ActiveState --value luoli.service)
 restarts=$($systemctl show -p NRestarts --value luoli.service)
 if [ "$state" != active ] || [ "$restarts" != 0 ]; then
   say "新版本未正常运行（$state，已自动重启 $restarts 次）"
-  say '查看原因：sudo journalctl -u luoli -n 50；回退方法见 docs/deploy.md「退回旧版本」'
+  say '查看原因：sudo journalctl -u luoli -n 50；回退方法见 docs/deploy.md「版本回滚」'
   exit 1
 fi
 touch "$release/.luoli-deployed"
