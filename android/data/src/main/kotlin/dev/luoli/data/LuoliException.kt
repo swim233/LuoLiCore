@@ -1,7 +1,13 @@
 package dev.luoli.data
 
 /** Result 里的失败都是它。message 是能直接给人看的一句，不含地址、cookie、密码 */
-class LuoliException(val reason: Reason, message: String, internal val status: Int = 0) : Exception(message) {
+class LuoliException(
+    val reason: Reason,
+    message: String,
+    internal val status: Int = 0,
+    /** 没够着核心服务：没连上，或者回话的不是它（反向代理的 502）。别的都是它自己回了错 */
+    val unreached: Boolean = reason == Reason.OFFLINE,
+) : Exception(message) {
     enum class Reason {
         /** 没连上，或者连接在半路断了 */
         OFFLINE,

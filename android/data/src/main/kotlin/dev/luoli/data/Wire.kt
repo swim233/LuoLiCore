@@ -96,6 +96,12 @@ internal class PageDto(val messages: List<MessageDto>, val hasMore: Boolean)
 @Serializable
 internal data class AvatarDto(val platform: String, val id: String, val src: String? = null)
 
+@Serializable
+internal data class LocationDto(val interval: IntervalDto)
+
+@Serializable
+internal data class IntervalDto(val minutes: Int, val until: String? = null)
+
 /** 现场里的一个回复。parts 逐个读：不认识的也占一个位置，后面的下标才对得上 */
 @Serializable
 internal data class LiveReplyDto(

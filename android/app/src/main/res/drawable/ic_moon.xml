@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 面板徽记的月牙，空闲时的那个形状。 -->
+<!-- 桌面图标的前景。四周留得多：系统会把它裁成圆的、方的。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
@@ -10,6 +10,6 @@
         android:translateY="90">
         <path
             android:fillColor="#CFD5FF"
-            android:pathData="M26.42 22.64A35.84 35.84 0 1 1 -14.11 -30.04A33.60 33.60 0 0 0 26.42 22.64Z" />
+            android:pathData="@string/icon" />
     </group>
 </vector>

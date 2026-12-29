@@ -49,6 +49,16 @@ interface ConnectedRepository : LuoliRepository {
     fun reconnect()
 }
 
+/** 位置上报：设置里的开关和清空。什么时候报、怎么报不用界面管 */
+interface Reports {
+    /** 开关。没有登录、没有权限时也留着原来的 */
+    val on: StateFlow<Boolean>
+    suspend fun turn(on: Boolean)
+
+    /** 清空位置记录。先丢掉手机上待发的和正在取的，再告诉核心服务。没告诉成，手机上的也已经丢了。失败的是 [LuoliException] */
+    suspend fun clear(): Result<Unit>
+}
+
 sealed interface Link {
     /** 还没读出存着的登录，不知道该画登录页还是会话列表 */
     data object Starting : Link

@@ -34,8 +34,8 @@ android {
         applicationId = "dev.luoli.app"
         minSdk = 36
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
         testInstrumentationRunner = "dev.luoli.app.fake.FakeRunner"
     }
 
@@ -72,6 +72,7 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.coroutines.android)
     implementation(libs.coil.compose)
+    implementation(libs.play.services.location)
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)

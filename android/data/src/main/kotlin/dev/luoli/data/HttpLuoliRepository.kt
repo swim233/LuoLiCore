@@ -49,6 +49,8 @@ internal class Timing(
     val shown: Duration = 2.seconds,
     /** 没收到 202、历史里也没有时，隔多久再看一次 */
     val recheck: Duration = 1500.milliseconds,
+    /** 取一次位置最多等多久 */
+    val fix: Duration = 45.seconds,
     /** 重试之前等 */
     val pause: suspend (Duration) -> Unit = { delay(it) },
 )
@@ -76,13 +78,17 @@ class HttpLuoliRepository internal constructor(
     cookies: CookieStore,
     private val scope: CoroutineScope,
     private val timing: Timing,
+    phone: Phone? = null,
     tune: OkHttpClient.Builder.() -> Unit = {},
 ) : ConnectedRepository {
     /** [baseUrl] 须和核心服务的 LUOLI_PUBLIC_URL 相同，否则一律 403。给了 [rootCertificate] 就只信它签的，见 [trustOnly] */
-    constructor(baseUrl: String, cookies: CookieStore, scope: CoroutineScope, rootCertificate: ByteArray?) :
-        this(baseUrl, cookies, scope, Timing(), { rootCertificate?.let { trustOnly(it) } })
+    constructor(baseUrl: String, cookies: CookieStore, scope: CoroutineScope, rootCertificate: ByteArray?, phone: Phone? = null) :
+        this(baseUrl, cookies, scope, Timing(), phone, { rootCertificate?.let { trustOnly(it) } })
 
     private val server = Server(baseUrl, cookies, timing.silence, tune, ::signedOut)
+
+    /** 位置上报。和界面用同一个 [server]：登录的 cookie 每次回应都可能换新，另建一个会互相顶掉 */
+    val reporter: Reporter? = phone?.let { Reporter(server, it, scope, timing, { ready.join() }, ::checkLocates) }
 
     private val _link = MutableStateFlow<Link>(Link.Starting)
     private val _conversations = MutableStateFlow<List<Conversation>?>(null)
@@ -132,7 +138,7 @@ class HttpLuoliRepository internal constructor(
     /** 有一次没送到 */
     private val readLost = Channel<Unit>(Channel.CONFLATED)
 
-    private val ready = scope.launch {
+    private val ready: Job = scope.launch {
         server.loadCookie()
         synchronized(lock) {
             _link.value = if (server.cookie == null) Link.SignedOut() else Link.Connecting
@@ -200,6 +206,7 @@ class HttpLuoliRepository internal constructor(
             lostAt = null
             if (wanted) start()
         }
+        reporter?.let { scope.launch { it.look(Wake.LOGIN) } }
         return LoginResult.Ok
     }
 
@@ -232,6 +239,7 @@ class HttpLuoliRepository internal constructor(
             connection = null
         }
         unsentReads.clear()
+        reporter?.signedOut()
     }
 
     // ---- 实时事件的连接 ----
@@ -260,6 +268,11 @@ class HttpLuoliRepository internal constructor(
         if (!wanted) return
         disconnect()
         connect()
+    }
+
+    /** 取不取得到位置变了：连着的那条说的还是原来的，重新连 */
+    private fun checkLocates(): Unit = synchronized(lock) {
+        if (current?.let { it.locates != reporter?.able } == true) reconnect()
     }
 
     private fun start() {
@@ -296,9 +309,9 @@ class HttpLuoliRepository internal constructor(
 
     /** 连一次，一直到断开才返回。连上过、列表也取到了，返回 true */
     private suspend fun follow(cookie: String): Boolean {
-        val listener = Listener(cookie)
+        val listener = Listener(cookie, reporter?.able == true)
         synchronized(lock) { current = listener }
-        val source = server.openEvents(cookie, listener)
+        val source = server.openEvents(cookie, listener.locates, listener)
         try {
             val greeted = withTimeoutOrNull(timing.hello) {
                 select {
@@ -349,7 +362,7 @@ class HttpLuoliRepository internal constructor(
     }
 
     /** 一条连接上的事件。都在 OkHttp 读流的线程上依次处理，只改内存里的东西、不等网络，所以不会积压 */
-    private inner class Listener(val sentWith: String) : EventSourceListener() {
+    private inner class Listener(val sentWith: String, val locates: Boolean) : EventSourceListener() {
         val hello = CompletableDeferred<Unit>()
         val closed = CompletableDeferred<Unit>()
 
@@ -374,6 +387,8 @@ class HttpLuoliRepository internal constructor(
                     "message" -> onMessage(body)
                     "conversation" -> body.read<RowDto>()?.let(::putRow)
                     "avatar" -> body.read<AvatarDto>()?.let(::onAvatar)
+                    "location" -> reporter?.intervalChanged()
+                    "location-request" -> reporter?.asked()
                     // 别的事件（任务、设置……）和以后新加的，app 用不上
                 }
             }

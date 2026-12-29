@@ -21,6 +21,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.encodeToJsonElement
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.ConnectionPool
@@ -195,6 +196,23 @@ internal class Server(
         checked(send(Request.Builder().url(target), lines.images, pictures, into))
     }
 
+    suspend fun report(points: List<Point>) {
+        checked(send(jsonRequest(url("api/location/points"), JsonObject(mapOf("points" to json.encodeToJsonElement(points))))))
+    }
+
+    /** 现在多少分钟报一次，这个间隔还管多少毫秒（没有说就为空）。照核心服务自己的钟算，手机的钟不准也不要紧 */
+    suspend fun interval(): Pair<Int, Long?> {
+        val reply = checked(send(Request.Builder().url(url("api/location"))))
+        val interval = reply.json().read<LocationDto>()?.interval ?: throw LuoliException(Reason.FAILED, badReply)
+        val now = reply.headers.getInstant("Date")?.toEpochMilli() ?: System.currentTimeMillis()
+        return interval.minutes to time(interval.until)?.let { it.toEpochMilliseconds() - now }
+    }
+
+    /** 清空上报过的点和全部历史 */
+    suspend fun clearPoints() {
+        checked(send(Request.Builder().url(url("api/location/points")).delete(Once("{}".toByteArray(), jsonType))))
+    }
+
     /** 登录：密码错、被锁都不算出错，看回应的状态码 */
     suspend fun login(password: String): Answer {
         val body = JsonObject(mapOf("password" to JsonPrimitive(password)))
@@ -218,19 +236,24 @@ internal class Server(
         if (sendable(fresh)) replaceCookie(sentWith, fresh)
     }
 
-    fun openEvents(sentWith: String, listener: EventSourceListener): EventSource =
-        lines.events.newEventSource(Request.Builder().url(url("api/events")).signed(sentWith).build(), listener)
+    /** [locates]：这部手机此刻取得到位置，她要的时候可以来问 */
+    fun openEvents(sentWith: String, locates: Boolean, listener: EventSourceListener): EventSource {
+        val query = if (locates) listOf("location" to 1) else emptyList()
+        return lines.events.newEventSource(Request.Builder().url(url("api/events", query = query)).signed(sentWith).build(), listener)
+    }
 
     /**
      * 之后的请求都走新的连接。换了网络、睡了一觉以后，旧的多半没反应了，自己却不知道；上面还有别的请求时关不掉，
      * 新的请求又会接着走它，一直等到超时。所以整套换掉，旧的上面还没完的由它自己完；只有「发消息」不等：
-     * 它有没有送到，查一下历史就知道，等到超时要半分钟，后面的几句都得排着
+     * 它有没有送到，查一下历史就知道，等到超时要半分钟，后面的几句都得排着。
+     *
+     * [gently]：一个也不断。在后台上报时用，前台的实时事件、没发完的话都还在旧的上面
      */
     @Synchronized
-    fun renewConnections() {
+    fun renewConnections(gently: Boolean = false) {
         val old = lines
         lines = Lines()
-        old.close(stale = chats.toList())
+        old.close(stale = if (gently) emptyList() else chats.toList())
     }
 
     // ---- 收发 ----
@@ -299,7 +322,7 @@ internal class Server(
         fun refusal(reply: Answer): LuoliException {
             val said = (parse(reply.bytes.decodeToString()) as? JsonObject)?.text("error")
             return when {
-                said == null -> LuoliException(Reason.FAILED, unreachable, reply.status)
+                said == null -> LuoliException(Reason.FAILED, unreachable, reply.status, unreached = true)
                 reply.status == 500 -> LuoliException(Reason.FAILED, said, reply.status)
                 else -> LuoliException(Reason.REFUSED, said, reply.status)
             }

@@ -16,6 +16,8 @@ import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.Lifecycle
 import dev.luoli.app.core.Pictures
 import dev.luoli.app.fake.FakeClock
+import dev.luoli.app.fake.FakePermits
+import dev.luoli.app.fake.FakeReports
 import dev.luoli.app.fake.FakeRepository
 import dev.luoli.data.LuoliRepository
 import dev.luoli.data.Phase
@@ -35,6 +37,8 @@ abstract class OnFakes {
     lateinit var repo: FakeRepository
     private val clock = FakeClock()
     lateinit var pictures: Pictures
+    val reports = FakeReports()
+    val permits = FakePermits()
     /** 开机到现在过了多久 */
     var up = 1.hours
 
@@ -54,7 +58,7 @@ abstract class OnFakes {
 
     @After fun stop() = scope.cancel()
 
-    fun deps(from: LuoliRepository? = repo) = AppDeps(from, Pictures(ui.activity, from).also { pictures = it }, "core.example", setOf("pocket"), clock) { up }
+    fun deps(from: LuoliRepository? = repo) = AppDeps(from, Pictures(ui.activity, from).also { pictures = it }, "core.example", reports, permits, setOf("pocket"), clock) { up }
     fun show(from: LuoliRepository? = repo) {
         ui.setContent { LuoliApp(deps(from)) }
         ui.waitForIdle()

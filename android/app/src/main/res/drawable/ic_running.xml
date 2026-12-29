@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 常驻通知的图标，和桌面图标同一个图形的白色剪影。图形占 24 里的 20，和旁边系统的图标差不多大，按它的外框居中。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="86"
+    android:viewportHeight="86">
+    <group
+        android:translateX="50"
+        android:translateY="38">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="@string/icon" />
+    </group>
+</vector>

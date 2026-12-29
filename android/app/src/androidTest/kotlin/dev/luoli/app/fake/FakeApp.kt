@@ -23,7 +23,7 @@ class FakeApp : App() {
     override val deps by lazy {
         val clock = FakeClock()
         val repo = FakeRepository(CoroutineScope(SupervisorJob() + Dispatchers.Main), clock, cacheDir, quiet = true)
-        AppDeps(repo, Pictures(this, repo), "core.example", setOf(POCKET), clock) { SystemClock.elapsedRealtime().milliseconds + skipped }
+        AppDeps(repo, Pictures(this, repo), "core.example", FakeReports(), FakePermits(), setOf(POCKET), clock) { SystemClock.elapsedRealtime().milliseconds + skipped }
     }
 
     /** 当作又过了这么久 */

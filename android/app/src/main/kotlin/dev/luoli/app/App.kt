@@ -1,6 +1,7 @@
 package dev.luoli.app
 
 import android.os.SystemClock
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -35,6 +36,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.ImageLoader
 import dev.luoli.app.chat.ChatHead
@@ -44,6 +46,7 @@ import dev.luoli.app.chat.Chats
 import dev.luoli.app.chat.Opened
 import dev.luoli.app.chat.Viewer
 import dev.luoli.app.core.LocalImages
+import dev.luoli.app.core.Permits
 import dev.luoli.app.core.Pictures
 import dev.luoli.app.core.MAX_PICTURES
 import dev.luoli.app.list.LIST_TOP
@@ -59,6 +62,7 @@ import dev.luoli.app.morph.Geometry
 import dev.luoli.app.morph.Morph
 import dev.luoli.app.morph.MorphBack
 import dev.luoli.app.morph.RowBox
+import dev.luoli.app.settings.ReportState
 import dev.luoli.app.settings.SettingsScreen
 import dev.luoli.app.ui.Ink
 import dev.luoli.app.ui.LocalClock
@@ -71,6 +75,7 @@ import dev.luoli.data.Link
 import dev.luoli.data.LiveReply
 import dev.luoli.data.LuoliRepository
 import dev.luoli.data.Phase
+import dev.luoli.data.Reports
 import java.time.ZoneId
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -85,6 +90,9 @@ class AppDeps(
     val pictures: Pictures,
     /** 连的是哪个地址，只用来显示 */
     val address: String,
+    /** 位置上报。没有配置地址时为空 */
+    val reports: Reports?,
+    val permits: Permits,
     /** 置顶的会话：只在这台手机上记着，核心服务不知道。app 里还没有地方改 */
     val pinned: Set<String> = emptySet(),
     val clock: Clock = Clock.System,
@@ -250,7 +258,13 @@ private fun Screens(deps: AppDeps, repo: LuoliRepository, link: Link, stage: Sta
     MorphBack(morph, enabled = chat != null && morph.opening && picture == null)
     picture?.let { opened -> Viewer(opened, with(density) { width.dp.toPx() }, with(density) { height.dp.toPx() }) { cover { picture = null } } }
 
-    if (settings) SettingsScreen(deps.address, BuildConfig.VERSION_NAME, statusBar, slide, onLogout = { scope.launch { repo.logout() } })
+    val activity = LocalActivity.current
+    val report = remember { deps.reports?.let { reports -> ReportState(reports, scope, deps.permits::has) { activity?.let { from -> deps.permits.ask(from, it) } } } }
+    LifecycleResumeEffect(report) {
+        report?.resumed()
+        onPauseOrDispose {}
+    }
+    if (settings) SettingsScreen(deps.address, BuildConfig.VERSION_NAME, report, statusBar, slide, onLogout = { scope.launch { repo.logout() } })
     MorphBack(slide, enabled = settings && slide.opening)
 }
 

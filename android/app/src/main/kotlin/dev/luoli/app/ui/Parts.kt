@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.StartOffset
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -16,10 +17,14 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -47,6 +52,7 @@ import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
@@ -123,6 +129,8 @@ fun Modifier.tap(
     inset: Dp = 0.dp,
     /** 浮在列表上面、又不到 48dp 的，见 [reach] */
     floating: Boolean = false,
+    /** 给了就是开关，开着还是关着：读屏软件照这个念 */
+    on: Boolean? = null,
     onClick: () -> Unit,
 ) = composed {
     val touches = remember { MutableInteractionSource() }
@@ -135,8 +143,9 @@ fun Modifier.tap(
             CornerRadius(radius.toPx().coerceAtMost(size.minDimension / 2)), alpha = glow.value,
         )
     }
-    val touch = Modifier.clickable(touches, indication = null, enabled = enabled, onClickLabel = null, role = Role.Button, onClick = onClick)
-        .then(if (label == null) Modifier else Modifier.semantics { contentDescription = label })
+    val press = if (on == null) Modifier.clickable(touches, indication = null, enabled = enabled, onClickLabel = null, role = Role.Button, onClick = onClick)
+    else Modifier.toggleable(on, touches, indication = null, enabled = enabled, role = Role.Switch) { onClick() }
+    val touch = press.then(if (label == null) Modifier else Modifier.semantics { contentDescription = label })
     if (floating) reach(touch).then(glowing) else glowing.then(touch)
 }
 
@@ -153,6 +162,31 @@ fun Glyph(icon: ImageVector, size: Dp, tint: Color, modifier: Modifier = Modifie
 @Composable
 fun Line(text: String, style: TextStyle, color: Color, modifier: Modifier = Modifier, align: TextAlign? = null) =
     Text(text, modifier, color = color, style = style, textAlign = align, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+
+/**
+ * 一行一个开关，整行都能点。[onChange] 只是点了，开没开以 [on] 为准：开、关之前可能还要问。
+ * [note] 写在开关左边，说哪里不对，点它是 [onNote]，不动开关
+ */
+@Composable
+fun SwitchRow(name: String, on: Boolean, note: String? = null, onNote: () -> Unit = {}, onChange: () -> Unit) =
+    Row(
+        Modifier.fillMaxWidth().height(56.dp).tap(pressed = Ink.selected, on = on, onClick = onChange).padding(horizontal = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Line(name, Type.body, Ink.text, Modifier.weight(1f))
+        if (note != null) Box(Modifier.fillMaxHeight().tap(pressed = Ink.selected, onClick = onNote).padding(horizontal = 12.dp), Alignment.Center) {
+            Line(note, Type.second, Ink.warn)
+        }
+        val turn by animateFloatAsState(if (on) 1f else 0f, Springs.soft(.01f))
+        Canvas(Modifier.size(44.dp, 26.dp)) {
+            val k = turn.coerceIn(0f, 1f)
+            val line = 1.dp.toPx()
+            val r = size.height / 2
+            drawRoundRect(lerp(Ink.control, Ink.accent, k), cornerRadius = CornerRadius(r))
+            drawRoundRect(Ink.lit, Offset(line / 2, line / 2), Size(size.width - line, size.height - line), CornerRadius(r - line / 2), Stroke(line))
+            drawCircle(lerp(Ink.third, Color.White, k), 9.dp.toPx(), Offset(r + (size.width - 2 * r) * turn, r))
+        }
+    }
 
 @Composable
 fun KindTag(kind: Kind, modifier: Modifier = Modifier) {

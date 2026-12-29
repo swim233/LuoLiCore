@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      app 的图形，桌面图标（ic_moon）和常驻通知（ic_running）都引它，换图标时只改这里。现在是面板徽记的弯月。
+      正中是 0,0。换了大小不同的图形，那两处的留边也要跟着调。
+    -->
+    <string name="icon" translatable="false">M26.42 22.64A35.84 35.84 0 1 1 -14.11 -30.04A33.60 33.60 0 0 0 26.42 22.64Z</string>
+</resources>

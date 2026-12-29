@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- 从外面拨开关用，见 dev/DevSwitches.kt。只有调试版有 -->
+        <receiver
+            android:name=".dev.ReportSwitch"
+            android:exported="true" />
+    </application>
+</manifest>

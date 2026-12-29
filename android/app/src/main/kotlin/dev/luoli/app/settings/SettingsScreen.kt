@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,10 +25,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -41,14 +45,15 @@ import dev.luoli.app.ui.Icons
 import dev.luoli.app.ui.Ink
 import dev.luoli.app.ui.Line
 import dev.luoli.app.ui.Springs
+import dev.luoli.app.ui.SwitchRow
 import dev.luoli.app.ui.control
 import dev.luoli.app.ui.Type
 import dev.luoli.app.ui.face
 import dev.luoli.app.ui.tap
 
-/** 设置。现在只有连的是哪里、版本号、退出登录 */
+/** 设置：位置上报、连的是哪里、版本号、退出登录 */
 @Composable
-fun SettingsScreen(address: String, version: String, statusBar: Dp, slide: Morph, onLogout: () -> Unit) {
+fun SettingsScreen(address: String, version: String, report: ReportState?, statusBar: Dp, slide: Morph, onLogout: () -> Unit) {
     LaunchedEffect(slide) { slide.start() }
     var asking by remember { mutableStateOf(false) }
     // 从右边滑进来，往右拖、返回手势照样管着它走
@@ -59,6 +64,12 @@ fun SettingsScreen(address: String, version: String, statusBar: Dp, slide: Morph
             Line("设置", Type.page, Ink.text, Modifier.semantics { heading() })
         }
         Column(Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp), Arrangement.spacedBy(12.dp)) {
+            if (report != null) Column(Modifier.fillMaxWidth().face(Ink.raised, 22.dp)) {
+                val on by report.on.collectAsState()
+                SwitchRow("位置上报", on, "未授予位置权限".takeIf { on && !report.has.location }, report::permit, report::toggle)
+                Rule()
+                ClearRow(report.clearing, report::clear)
+            }
             Column(Modifier.fillMaxWidth().face(Ink.raised, 22.dp)) {
                 Fact("核心服务", address)
                 Rule()
@@ -74,11 +85,44 @@ fun SettingsScreen(address: String, version: String, statusBar: Dp, slide: Morph
         asking = false
         onLogout()
     }
+    val no = { report?.answer(false) ?: Unit }
+    val yes = { report?.answer(true) ?: Unit }
+    when (report?.question) {
+        Question.PERMIT -> Ask(
+            "须始终允许访问位置信息", "请在系统设置中将位置权限设为「始终允许」，并开启「使用精确位置」，否则无法在后台上报。", "前往设置", no, Ink.text, yes,
+        )
+        Question.CLOSE -> Ask("关闭位置上报？", "关闭后不再上报新的位置，已上报的位置保留不变。", "关闭", no, onYes = yes)
+        Question.CLEAR -> Ask(
+            "清空位置记录？",
+            "将删除手机上报的全部位置和全部历史位置，删除后无法恢复。标记的地点和上报间隔保留不变。聊天记录中已出现的位置，以及已有的备份，不会随之删除。",
+            "清空", no, onYes = yes,
+        )
+        null -> {}
+    }
 }
 
-/** 问一句再做。点外面、按返回都算取消 */
+/** 清空位置记录。清得怎么样写在右边，读屏软件跟着念 */
 @Composable
-private fun Ask(title: String, text: String, yes: String, onNo: () -> Unit, onYes: () -> Unit) {
+private fun ClearRow(state: Clearing, onClick: () -> Unit) =
+    Row(
+        Modifier.fillMaxWidth().height(56.dp).tap(enabled = state != Clearing.BUSY, pressed = Ink.selected, onClick = onClick)
+            .semantics { liveRegion = LiveRegionMode.Polite }.padding(horizontal = 18.dp),
+        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+    ) {
+        Line("清空位置记录", Type.body, Ink.text)
+        val (said, color) = when (state) {
+            Clearing.IDLE -> return@Row
+            Clearing.BUSY -> "清空中…" to Ink.second
+            Clearing.DONE -> "已清空" to Ink.second
+            Clearing.UNREACHED -> "清空失败：无法连接核心服务" to Ink.warn
+            Clearing.FAILED -> "清空失败" to Ink.warn
+        }
+        Line(said, Type.second, color, Modifier.weight(1f), TextAlign.End)
+    }
+
+/** 问一句再做。点外面、按返回都算取消。[tint] 是右边那个钮的颜色，默认是提醒的：点了收不回来 */
+@Composable
+private fun Ask(title: String, text: String, yes: String, onNo: () -> Unit, tint: Color = Ink.warn, onYes: () -> Unit) {
     val density = LocalDensity.current // 另开的一个窗口里，字号的上限要重新给
     Dialog(onNo) {
         CompositionLocalProvider(LocalDensity provides density) {
@@ -94,7 +138,7 @@ private fun Ask(title: String, text: String, yes: String, onNo: () -> Unit, onYe
                 Text(title, Modifier.semantics { heading() }, color = Ink.text, style = Type.title)
                 Text(text, Modifier.padding(top = 8.dp, bottom = 20.dp), color = Ink.second, style = Type.second)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    for ((name, color, act) in listOf(Triple("取消", Ink.text, onNo), Triple(yes, Ink.warn, onYes))) Box(
+                    for ((name, color, act) in listOf(Triple("取消", Ink.text, onNo), Triple(yes, tint, onYes))) Box(
                         Modifier.weight(1f).height(46.dp).control(23.dp).tap(pressed = Ink.selected, radius = 23.dp, onClick = act), Alignment.Center,
                     ) { Line(name, Type.body, color) }
                 }

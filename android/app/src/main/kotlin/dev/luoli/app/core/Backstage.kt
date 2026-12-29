@@ -51,7 +51,7 @@ class Backstage(private val repo: ConnectedRepository, pictures: Pictures, manag
 }
 
 /** 换了网络、断了网又有了，都叫一声 [onMoved]：旧的连接还像活着，要等心跳超时才知道不通；断着的也不必等到下一次重试 */
-private class NetworkWatch(private val manager: ConnectivityManager, private val onMoved: () -> Unit) : ConnectivityManager.NetworkCallback() {
+internal class NetworkWatch(private val manager: ConnectivityManager, private val onMoved: () -> Unit) : ConnectivityManager.NetworkCallback() {
     private var watching = false
     /** 此刻走的是哪个网络。刚开始看、系统还没报时为空 */
     private var now: Any? = null

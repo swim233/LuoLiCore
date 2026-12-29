@@ -86,6 +86,9 @@ class FakeCore : Dispatcher(), AutoCloseable {
     private val streams = CopyOnWriteArrayList<Stream>()
     /** 现场：会话 id → 这个回复 */
     val scene = LinkedHashMap<String, JsonObject>()
+    /** 收下的位置，照收到的先后；id 见过的不再记。清空时一起没 */
+    val points = CopyOnWriteArrayList<JsonObject>()
+    @Volatile var interval = obj("minutes" to 60)
     private var liveSeq = 100
     private var ids = 0
 
@@ -223,6 +226,9 @@ class FakeCore : Dispatcher(), AutoCloseable {
     private fun route(call: String, path: List<String>, request: RecordedRequest): MockResponse = when {
         call == "GET /api/events" -> openStream(chunked = request.version == "HTTP/1.1")
         call == "GET /api/conversations" -> answer(obj("conversations" to rows.values.toList()))
+        call == "GET /api/location" -> answer(obj("interval" to interval, "places" to emptyList<Any>(), "last" to null))
+        call == "POST /api/location/points" -> takePoints(request)
+        call == "DELETE /api/location/points" -> MockResponse.Builder().code(204).build().also { points.clear() }
         call == "GET /api/avatars" -> answer(obj("avatars" to obj("telegram" to obj("7" to "/api/files/face.jpg"))))
         call == "POST /api/auth/logout" -> MockResponse.Builder().code(204).addHeader("Set-Cookie", "__Host-luoli_login=; Max-Age=0; Path=/").build()
         call == "POST /api/files" -> answer(obj("url" to "luoli-file:${request.body!!.utf8()}.jpg", "src" to "/api/files/x.jpg"))
@@ -243,6 +249,12 @@ class FakeCore : Dispatcher(), AutoCloseable {
             rows[path[2]]?.let { answer(obj("conversation" to it, "segments" to segments[path[2]].orEmpty())) }
                 ?: answer(obj("error" to "没有这个会话"), 404)
         else -> answer(obj("error" to "没有这个接口"), 404)
+    }
+
+    fun takePoints(request: RecordedRequest): MockResponse {
+        val batch = (request.json()["points"] as JsonArray).map { it as JsonObject }
+        batch.filterTo(points) { point -> points.none { it.text("id") == point.text("id") } }
+        return answer(obj("received" to batch.size))
     }
 
     /** 收下一句：写进历史，回 202。不会自己开始回复 */
@@ -293,15 +305,20 @@ class Stage(signedIn: Boolean = true) {
     /** 重试前真的等多久 */
     var pause: suspend (Duration) -> Unit = { delay(20) }
     var silence = 60.seconds
+    /** 能报位置的手机，要在用 [repo] 之前给 */
+    var phone: FakePhone? = null
+    /** 取一次位置最多等多久 */
+    var fix = 5.seconds
     /** 换掉 OkHttp 的零件 */
     var tune: OkHttpClient.Builder.() -> Unit = {}
     val repo by lazy {
         HttpLuoliRepository(
             core.url, cookies, scope,
-            Timing(silence, hello = 2.seconds, message = .3.seconds, next = .2.seconds, shown = .5.seconds, recheck = .05.seconds) {
+            Timing(silence, hello = 2.seconds, message = .3.seconds, next = .2.seconds, shown = .5.seconds, recheck = .05.seconds, fix = fix) {
                 pauses += it
                 pause(it)
             },
+            phone,
             { tune() },
         )
     }

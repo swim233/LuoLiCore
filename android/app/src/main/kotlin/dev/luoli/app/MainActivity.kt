@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.luoli.app.core.App
 import dev.luoli.app.dev.stageOf
+import dev.luoli.data.Wake
 
 class MainActivity : ComponentActivity() {
     private var stage by mutableStateOf(Stage())
@@ -28,6 +29,12 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         app.front(true)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 不只是从后台回来：系统问权限的框盖在上面时没有到后台
+        app.woken(Wake.OPEN)
     }
 
     override fun onStop() {
