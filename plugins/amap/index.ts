@@ -19,7 +19,7 @@ import { maxPlans, noRoute, pathResult, routeInput, transitResult } from './rout
 import { createReplyCalls, type ReplyCalls } from './reply-calls.js';
 import * as texts from './texts.js';
 
-// 高德地图：找地方、查路线两个工具，另给核心服务查坐标在什么地方。规矩和原因见 docs/behavior/amap.md，给模型和面板的字
+// 高德地图：找地方、查路线两个工具，另给核心服务查坐标在什么地方。规矩和原因见 docs/behavior/plugins.md，给模型和面板的字
 // 都在 texts.ts
 
 const keyName = 'AMAP_KEY';

@@ -17,7 +17,7 @@ export type Address = {
   cityCode?: string;
 };
 
-/** 查坐标（WGS-84）所在的地方（逆地理编码）。查不成抛 AmapError。结果不许存，见 docs/behavior/amap.md */
+/** 查坐标（WGS-84）所在的地方（逆地理编码）。查不成抛 AmapError。结果不许存，见 docs/behavior/plugins.md */
 export async function addressAt(
   client: AmapClient,
   point: Point,
