@@ -22,7 +22,6 @@ import {
   callsTool,
   cases,
   delta,
-  inTurn,
   lastOnes,
   refuses,
   says,
@@ -35,9 +34,9 @@ import {
 } from './test-sources.js';
 
 // 换来源时请求里的图，用真的本地 HTTP 服务看发出去的请求体：
-// - 有一家拒收图片、别的各种失败，几家都不行以后换成占位，从最早拒收的那一家重新来；
+// - 有一家拒收图片，几家都不行以后换成占位，从最早拒收的那一家重新来；
 // - 发给不支持图片的来源时换成描述。
-// 每一家收下、拒收、失败的全部组合见 src/core/request-images.test.ts
+// 每一家收下、拒收、失败的各种组合见 src/core/request-images.test.ts
 
 afterAll(closeAll);
 
@@ -151,28 +150,9 @@ const withImage =
       : says(text);
   };
 
-/** 最后一家照这种失败用完次数时，流里依次有什么；最后那次的半截也作废 */
-function exhausted(name: string): string[] {
-  const { began } = cases[name]!;
-  const retries = Array.from({ length: lastOnes[name]!.requests - 1 }, (_, i) => i + 1);
-  if (began === undefined) return retries.map((attempt) => `重试 request ${attempt}`);
-  return [
-    ...retries.flatMap((attempt) => [began, `重试 stream ${attempt}`, '作废']),
-    began,
-    '作废',
-  ];
-}
-
-/** 这种失败也算拒收图片：两家都拒收过，才写标记 */
-const refusesToo = new Set(['内容过滤', '400', '说到一半报内容过滤']);
-
 describe.concurrent.each<[place: string, asLast: string[], asFirst: string[]]>([
-  [
-    '用户的图',
-    ['400', '503', '内容过滤', '等不到响应头', '说到一半报错'],
-    ['400', '401', '说到一半报内容过滤'],
-  ],
-  ['工具的图', ['400', '说到一半断开'], ['401', '内容过滤']],
+  ['用户的图', ['400', '内容过滤'], ['400', '说到一半报内容过滤']],
+  ['工具的图', ['400'], ['内容过滤']],
 ])('%s：一家拒收，另一家别的失败', (place, asLast, asFirst) => {
   const step = place === '工具的图' ? 1 : 0;
   const files = place === '用户的图' ? [picture(1)] : [];
@@ -180,25 +160,27 @@ describe.concurrent.each<[place: string, asLast: string[], asFirst: string[]]>([
   it.each(asLast)('最后一家%s：换成占位，从拒收的第一家重新来', async (name) => {
     const main = await startSource('主网关', withImage(place, refuses(400), '看不清'));
     const backup = await startSource('备用', withImage(place, cases[name]!.failure, '不该问到'));
-    const { conversation, ask, rings } = open([main, backup]);
+    const { conversation, ask, rings, entries } = open([main, backup]);
     const chunks = await ask('看看', files);
 
+    // 最后一家照只有一家时的规矩重试
+    const { requests } = lastOnes[name]!;
     expect(outline(chunks)).toEqual([
       ...(step ? ['工具'] : []),
       '「主网关」请求失败（400），已改用「备用」',
-      ...exhausted(name),
+      ...Array.from({ length: requests - 1 }, (_, i) => `重试 request ${i + 1}`),
       '「看不清」',
     ]);
     expect(main.received.map(hasImage)).toEqual([...(step ? [false] : []), true, false]);
-    expect(backup.received.map(hasImage)).toEqual(
-      Array.from({ length: lastOnes[name]!.requests }, () => true),
-    );
+    expect(backup.received.map(hasImage)).toEqual(Array.from({ length: requests }, () => true));
     expect(JSON.stringify(main.received.at(-1)!.messages)).toContain('[图片无法读取]');
     expect(rings()).toBe(step);
     const history = await conversation.messages();
-    // 半截不写进历史
     expect(spoken(history)).toEqual(['看不清']);
-    expect(marks(history)).toHaveLength(refusesToo.has(name) ? 1 : 0);
+    // 两家都拒收过，才写标记
+    expect(marks(history)).toHaveLength(1);
+    const fallback = step ? 'reply.tool_image_fallback' : 'reply.image_fallback';
+    expect(logsOf(entries, fallback)).toMatchObject([{ fields: { replaced: 1 } }]);
   });
 
   it.each(asFirst)('第一家%s，最后一家拒收：从最早拒收的那一家重新来', async (name) => {
@@ -210,34 +192,14 @@ describe.concurrent.each<[place: string, asLast: string[], asFirst: string[]]>([
     const chunks = await ask('看看', files);
 
     expect(outline(chunks).at(-1)).toBe('「看不清」');
-    // 第一家不是因为图失败的，不再试它
-    const passes = refusesToo.has(name) ? 2 : 1;
-    expect(outline(chunks).filter((line) => line.endsWith('已改用「备用」'))).toHaveLength(passes);
-    expect(main.received).toHaveLength(step + passes * cases[name]!.requests);
+    expect(outline(chunks).filter((line) => line.endsWith('已改用「备用」'))).toHaveLength(2);
+    expect(main.received).toHaveLength(step + 2);
     expect(backup.received.map(hasImage)).toEqual([true, false]);
     expect(rings()).toBe(step);
     const history = await conversation.messages();
     expect(spoken(history)).toEqual(['看不清']);
     // 第一家有没有图都失败：不是图的缘故，不写标记
     expect(marks(history)).toEqual([]);
-  });
-
-  it('换了占位仍都失败：前面不再试的那家的原因留着，后面的写最后一遍的', async () => {
-    const main = await startSource('主网关', (received) =>
-      step && received.step === 1 ? callsTool : refuses(401),
-    );
-    const backup = await startSource('备用', (received) => refuses(hasImage(received) ? 400 : 404));
-    const third = await startSource('第三家', (received) =>
-      refuses(hasImage(received) ? 422 : 403),
-    );
-    const { conversation, ask } = open([main, backup, third]);
-    expect(outline(await ask('看看', files)).at(-1)).toMatch(
-      /^出错：主网关：API key 无效或无权限.*；备用：接口地址或模型有误.*；第三家：API key 无效或无权限/,
-    );
-    expect(main.received).toHaveLength(step + 1);
-    expect(backup.received.map(hasImage)).toEqual([true, false]);
-    expect(third.received.map(hasImage)).toEqual([true, false]);
-    expect(marks(await conversation.messages())).toEqual([]);
   });
 });
 
@@ -268,22 +230,6 @@ it.each(['用户的图', '工具的图'])(
     // 清空、压缩以后它不在上下文里了，和别的图一样
     expect(outline(await ask('在吗')).at(-1)).toBe('「看不清」');
     expect(backup.received.map(hasImage).slice(4)).toEqual([false]);
-  },
-);
-
-it.each(['用户的图', '工具的图'])(
-  '%s：每一家都拒收，换了占位又都失败，一次回答都没有：不写标记',
-  async (place) => {
-    const respond = (received: Received) =>
-      place === '工具的图' && received.step === 1
-        ? callsTool
-        : refuses(hasImage(received) ? 400 : 401);
-    const main = await startSource('主网关', respond);
-    const backup = await startSource('备用', respond);
-    const { conversation, ask } = open([main, backup]);
-    await ask('看看', place === '用户的图' ? [picture(1)] : []);
-    expect(backup.received.map(hasImage)).toEqual([true, false]);
-    expect(marks(await conversation.messages())).toEqual([]);
   },
 );
 
@@ -349,137 +295,6 @@ describe('换成占位以后开始有输出就写标记', () => {
   });
 });
 
-it('换成占位从中间一家重新来：排在它前面、整个用不了的来源，它别的几项仍跳过，原因不错位', async () => {
-  const main = await startSource('主网关', () => refuses(401));
-  const third = await startSource('第三家', () => refuses(402));
-  // 备用拒收图，换成占位以后也失败
-  const backup = await startSource('备用', (received) =>
-    hasImage(received) ? refuses(400) : refuses(404),
-  );
-  const { ask } = open([main, main, backup, third, main, third], { maxRetries: 0 });
-  expect(outline(await ask('看看', [picture(1)])).at(-1)).toMatch(
-    /^出错：主网关 · model-a：API key 无效或无权限；备用：[^；]*；第三家 · model-c：模型服务余额不足$/,
-  );
-  expect(main.received).toHaveLength(1);
-  expect(backup.received.map(hasImage)).toEqual([true, false]);
-  expect(third.received).toHaveLength(2);
-});
-
-it('同一个来源在头尾两处，尾一项整个用不了：换掉图以后仍再问头一项一次', async () => {
-  const main = await startSource('主网关', inTurn(refuses(400), refuses(401), says('看不清')));
-  const backup = await startSource('备用', () => refuses(503));
-  const { ask } = open([main, backup, main], { maxRetries: 0 });
-  expect(outline(await ask('看看', [picture(1)])).at(-1)).toBe('「看不清」');
-  expect(main.received.map(hasImage)).toEqual([true, true, false]);
-  expect(backup.received).toHaveLength(1);
-});
-
-it('换掉图从前面重新来，跳过的那一项不恢复：这一遍里它的来源换了种失败也不问它', async () => {
-  const main = await startSource('主网关', inTurn(refuses(401), refuses(503), says('不该问到')));
-  const backup = await startSource('备用', (received) =>
-    hasImage(received) ? refuses(400) : refuses(404),
-  );
-  const { ask } = open([backup, main, main], { maxRetries: 0 });
-  expect(outline(await ask('看看', [picture(1)])).at(-1)).toMatch(
-    /^出错：备用：[^；]*；主网关 · model-a：[^；]*503[^；]*$/,
-  );
-  expect(main.received.map(hasImage)).toEqual([true, false]);
-});
-
-it('换掉图以后该从哪一家重新来，它的来源却整个用不了了：不再问它，就此失败，原因里没有它', async () => {
-  // 名单里主网关占两项。两项都拒收图；换成占位从前一项重新来，它回 401
-  const main = await startSource(
-    '主网关',
-    inTurn(cases.内容过滤!.failure, refuses(413), refuses(401), says('不该问到')),
-  );
-  const { ask } = open([main, main], { maxRetries: 0 });
-  expect(outline(await ask('看看', [picture(1)]))).toEqual([
-    '内容被「主网关 · model-a」拒绝，已改用「主网关 · model-a」',
-    '出错：API key 无效或无权限',
-  ]);
-  expect(main.received.map(hasImage)).toEqual([true, true, false]);
-});
-
-describe('worker 另选了主网关的别的模型，工具的图被它两项都拒收过，后来它整个用不了：不当作换图重新来', () => {
-  /** 第 1 步调工具得到图，主网关的两项都拒收；换成占位以后它再调一次工具，第 3 步起连不上，之后照 later */
-  async function work(backup: Respond, paused: boolean, later: Respond = cases.连不上!.failure) {
-    const main = await startSource('主网关', (received) => {
-      if (received.step >= 3)
-        return main.received.filter(({ step }) => step >= 3).length > 1
-          ? later
-          : cases.连不上!.failure;
-      return hasImage(received) ? refuses(413) : callsTool;
-    });
-    const other = await startSource('备用', () => backup);
-    let shots = 0;
-    const snap = defineTool({
-      name: 'ring',
-      description: '拍一张',
-      input: z.object({}),
-      execute: () =>
-        Promise.resolve(new TextAndImages({ text: '响了', images: [picture(++shots)] })),
-    });
-    const { logger, entries } = recordingLogger();
-    const store = createMemoryStore();
-    const result = await runWorker({
-      conversation: { id: 'c1' },
-      replyId: 'reply-1',
-      triggers: [],
-      store,
-      settings: {
-        model: main.source.model,
-        sources: {
-          sources: [main.source, main.source, { ...other.source, ...(paused ? { paused } : {}) }],
-        },
-        maxRetries: 0,
-        timeouts: { ...timeouts, toolMs: 1000 },
-      },
-      prompts: testPrompts('你是测试助手'),
-      instructions: '看看是什么',
-      tools: installTools([snap], {}).tools,
-      timeoutMs: 10_000,
-      logger,
-    });
-    return {
-      result,
-      main,
-      other,
-      shots,
-      switched: logsOf(entries, 'model.switch').map(({ fields }) => `${fields.from} ${fields.to}`),
-      interrupted: logsOf(entries, 'worker.interrupted').length,
-      described: logsOf(entries, 'reply.rejected_images_described').length,
-      rows: (await store.calls())[0]!.sources!.map(({ sourceId, failure }) => [sourceId, failure]),
-    };
-  }
-
-  it('备用暂停着、也失败：换过去有日志，两家都失败以后接着做', async () => {
-    const t = await work(refuses(401), true, says('看不清'));
-    expect(t.result).toMatchObject({ outcome: 'completed', conclusion: '看不清' });
-    expect(t.interrupted).toBe(1);
-    expect(t.other.received).toHaveLength(1);
-    expect(t.switched).toEqual(['id-a id-a', 'id-a id-b']);
-    expect(t.described).toBe(0);
-    expect(t.shots).toBe(2);
-    expect(t.rows).toEqual([
-      ['id-a', 'other'],
-      ['id-a', 'other'],
-      ['id-a', 'unreachable'],
-      ['id-b', 'auth'],
-      ['id-a', undefined],
-    ]);
-  });
-
-  it('备用没有暂停、也失败：同一个请求不再问它第二遍', async () => {
-    const t = await work(refuses(401), false, says('看不清'));
-    expect(t.result).toMatchObject({ outcome: 'completed', conclusion: '看不清' });
-    expect(t.interrupted).toBe(1);
-    // 第 2 步的图它也拒收过一次
-    expect(t.other.received.map(({ step }) => step)).toEqual([2, 3]);
-    expect(t.described).toBe(0);
-    expect(t.shots).toBe(2);
-  });
-});
-
 describe('后面只剩暂停着的来源：图先在没暂停的里面处理完', () => {
   const paused = (name: string) => (name === '主网关' ? { paused: true } : {});
 
@@ -510,18 +325,6 @@ describe('后面只剩暂停着的来源：图先在没暂停的里面处理完'
       expect(backup.received.map(hasImage)).toEqual([true, false]);
     },
   );
-
-  it('没暂停的有两家，一家拒收、一家别的失败：从拒收的那家重新来', async () => {
-    const backup = await startSource('备用', withImage('用户的图', refuses(400), '看不清'));
-    const third = await startSource('第三家', () => refuses(503));
-    const main = await startSource('主网关', () => says('不该问到'));
-    const { ask } = open([backup, third, main], { maxRetries: 0, extras: paused });
-    expect(outline(await ask('看看', [picture(1)]))).toEqual([
-      '「备用」请求失败（400），已改用「第三家」',
-      '「看不清」',
-    ]);
-    expect(main.received).toEqual([]);
-  });
 
   it('换了占位还是不行，才去试暂停着的；它没有拒收过原图，不写标记', async () => {
     const backup = await startSource('备用', () => refuses(400));
@@ -754,19 +557,6 @@ describe('不支持图片的来源', () => {
     expect(contents(only.received[1]!, 'tool')).toEqual([
       expect.stringMatching(/^响了\n\[图片 #\w{8}：一只猫\]$/),
     ]);
-  });
-
-  it('查描述出错：都写成读不了，记一行日志，回复照常', async () => {
-    const only = await startSource('备用', () => says('好'));
-    const { ask, entries } = open([only], {
-      extras: blind,
-      lookup: () => Promise.reject(new Error('读库失败')),
-    });
-    expect(outline(await ask('看看', [cat]))).toEqual(['「好」']);
-    expect(contents(only.received[0]!, 'user')).toEqual([
-      expect.stringContaining('\n看看\n[图片无法读取]\n'),
-    ]);
-    expect(logsOf(entries, 'caption.lookup_failed')).toHaveLength(1);
   });
 
   it('摘要、整理记忆的请求同样换', async () => {

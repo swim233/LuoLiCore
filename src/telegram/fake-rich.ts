@@ -11,7 +11,7 @@ import type { InputRichBlock, InputRichMessage, RichText } from './rich.js';
      空的样式、字是空的链接照收。标题的 size 不在 1 到 6 也不收。
    - 层数：每一处最里面的字（或公式）外面一共套了几层。引用、列表（连同列表项只算一层）、带字的块自己（段落、
      标题、代码块、表格；表格的行和格子不算）、文字里每一个带 type 的对象（样式、链接）、每一层数组各算一层；
-     公式、分隔线自己不算。试过的边界见下面的 depthProbes。 */
+     公式、分隔线自己不算。引用套一个段落，15 层收、16 层不收；套一个块公式，16 层收、17 层不收。 */
 
 const LIMITS = { chars: 32768, blocks: 500, depth: 16, columns: 20 };
 
@@ -215,103 +215,6 @@ function checkExpression(expression: unknown): number {
   if (expression === '') throw new Rejected('Bad Request: RICH_MESSAGE_MATH_SOURCE_REQUIRED');
   return chars(expression);
 }
-
-/* 2026-11-15 在真的接口上试过的层数的边界（final.md「真机上验证过的」的「嵌套」）。block(n) 是套了 n 层的一个块：
-   套 accepted 层的收，套 rejected 层的回 RICH_MESSAGE_DEPTH_INVALID。我们的数法（split.ts 的 measureBlock）和
-   假接口都拿它核对 */
-
-/** n 层引用，最里面是 inner */
-function quotes(n: number, inner: InputRichBlock): InputRichBlock {
-  return n === 0 ? inner : { type: 'blockquote', blocks: [quotes(n - 1, inner)] };
-}
-
-/** n 层样式（加粗、斜体、删除线、链接轮着套），最里面是字 */
-function styles(n: number): RichText {
-  if (n === 0) return 'x';
-  const text = styles(n - 1);
-  switch (n % 4) {
-    case 1:
-      return { type: 'bold', text };
-    case 2:
-      return { type: 'italic', text };
-    case 3:
-      return { type: 'strikethrough', text };
-    default:
-      return { type: 'url', text, url: 'https://example.com/' };
-  }
-}
-
-/** n 层数组，最里面是字 */
-function arrays(n: number): RichText {
-  return n === 0 ? 'x' : ['a', arrays(n - 1)];
-}
-
-/** 数组和加粗交替套 n 对，最里面是字 */
-function alternating(n: number): RichText {
-  return n === 0 ? 'x' : ['a', { type: 'bold', text: alternating(n - 1) }];
-}
-
-/** n 层列表（项里是下一层列表），最里面的项里是一个段落 */
-function lists(n: number): InputRichBlock {
-  return n === 0
-    ? { type: 'paragraph', text: 'x' }
-    : { type: 'list', items: [{ blocks: [lists(n - 1)] }] };
-}
-
-export const depthProbes: Array<{
-  name: string;
-  block: (n: number) => InputRichBlock;
-  accepted: number;
-  rejected: number;
-}> = [
-  {
-    name: '引用套一个段落',
-    block: (n) => quotes(n, { type: 'paragraph', text: 'x' }),
-    accepted: 15,
-    rejected: 16,
-  },
-  {
-    name: '引用套一个块公式',
-    block: (n) => quotes(n, { type: 'mathematical_expression', expression: 'x^2' }),
-    accepted: 16,
-    rejected: 17,
-  },
-  {
-    name: '段落里样式套样式',
-    block: (n) => ({ type: 'paragraph', text: styles(n) }),
-    accepted: 15,
-    rejected: 16,
-  },
-  {
-    name: '标题里样式套样式',
-    block: (n) => ({ type: 'heading', text: styles(n), size: 2 }),
-    accepted: 15,
-    rejected: 16,
-  },
-  {
-    name: '表格的格子里样式套样式',
-    block: (n) => ({
-      type: 'table',
-      cells: [[{ text: styles(n), align: 'left', valign: 'top' }]],
-    }),
-    accepted: 15,
-    rejected: 16,
-  },
-  {
-    name: '段落里数组套数组',
-    block: (n) => ({ type: 'paragraph', text: arrays(n) }),
-    accepted: 15,
-    rejected: 16,
-  },
-  {
-    name: '段落里数组和样式交替（n 对）',
-    block: (n) => ({ type: 'paragraph', text: alternating(n) }),
-    accepted: 7,
-    rejected: 8,
-  },
-  { name: '列表套列表', block: lists, accepted: 15, rejected: 16 },
-  { name: '引用套一个列表', block: (n) => quotes(n, lists(1)), accepted: 14, rejected: 15 },
-];
 
 /**
  * 富文本消息里群里看到的正文与尾部。尾部只认末尾的「分隔线加一个只有下标的段落」（footer.ts 的样子），

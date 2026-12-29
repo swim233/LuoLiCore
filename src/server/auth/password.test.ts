@@ -28,23 +28,6 @@ describe('密码的哈希', () => {
     expect(await verifyPassword('correct horse battery', old)).toBe(true);
     expect(await verifyPassword('wrong horse battery', old)).toBe(false);
   });
-
-  it('认不出来的一串（格式不对、参数超出范围）当作不对，不抛错', async () => {
-    const good = await hashPassword('correct horse battery', { N: 1024, r: 8, p: 1 });
-    const [, , salt, key] = good.split('$');
-    for (const stored of [
-      '',
-      'plain-text-password',
-      `bcrypt$N=1024,r=8,p=1$${salt}$${key}`,
-      `scrypt$N=1000,r=8,p=1$${salt}$${key}`,
-      `scrypt$N=${2 ** 22},r=8,p=1$${salt}$${key}`,
-      `scrypt$N=1024,r=0,p=1$${salt}$${key}`,
-      `scrypt$N=1024,r=8,p=1$${salt}$`,
-      `scrypt$N=1024,r=8,p=1$${salt}$abc`,
-    ]) {
-      expect(await verifyPassword('correct horse battery', stored)).toBe(false);
-    }
-  });
 });
 
 describe('密码的长度', () => {

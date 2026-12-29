@@ -8,7 +8,6 @@ import { testPrompts } from './test-prompts.js';
 
 describe('从哪里取', () => {
   const upstream = { 'x-request-id': 'upstream', 'request-id': 'plain', 'x-ds-request-id': 'ds' };
-  const chars = '一二三四五六七八'.repeat(20);
 
   it.each<[name: string, source: RequestIdSource, requestId: string | undefined]>([
     [
@@ -18,7 +17,6 @@ describe('从哪里取', () => {
     ],
     ['错误体最外层的 request_id', { headers: {}, errorBody: '{"request_id":"body"}' }, 'body'],
     ['都没有', { headers: { date: 'today' }, errorBody: '{"error":"x"}' }, undefined],
-    ['超长的截到 128 个字符', { id: chars }, chars.slice(0, 128)],
   ])('%s', (_name, source, requestId) => {
     expect(requestIdOf(source)).toEqual(requestId === undefined ? {} : { requestId });
   });

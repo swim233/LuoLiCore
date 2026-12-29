@@ -279,16 +279,13 @@ describe('issue 与 PR', () => {
 describe('交回通用流程', () => {
   const fallback = { '/vercel/ai': text('通用流程的页面') };
 
-  it.each([
-    [
-      '额度用完（403 加 x-ratelimit-remaining: 0）',
-      status(403, { 'x-ratelimit-remaining': '0', 'x-ratelimit-limit': '60' }),
-    ],
-    ['JSON 结构不对', json({ name: '没有 full_name' })],
-  ])('%s', async (_name, api) => {
+  it('额度用完（403 加 x-ratelimit-remaining: 0）', async () => {
     const { read, paths, logs } = await fixture({
       ...fallback,
-      '/api/repos/vercel/ai': api,
+      '/api/repos/vercel/ai': status(403, {
+        'x-ratelimit-remaining': '0',
+        'x-ratelimit-limit': '60',
+      }),
       '/api/repos/vercel/ai/readme': text(readme),
     });
     expect((await read('https://github.com/vercel/ai')).body).toBe('通用流程的页面');

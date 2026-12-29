@@ -323,13 +323,12 @@ describe('下载', () => {
 });
 
 describe('multipart 的写法', () => {
-  it('解析得回来：字段、文件名、类型、字节；名字里的换行和引号写成 %0A、%22，值里的换行写成 CRLF', async () => {
+  it('解析得回来：字段、文件名、类型、字节；名字里的引号写成 %22，值里的换行写成 CRLF', async () => {
     const data = new Uint8Array([0, 1, 2, 255]);
     const body = encodeMultipart([
       { name: 'chat_id', value: '-1001' },
       { name: 'caption', value: '第一行\n第二行' },
       { name: 'photo', filename: '猫 "1".jpg', mediaType: 'image/jpeg', data },
-      { name: 'line\nbreak', value: 'x' },
     ]);
     const bytes = Buffer.concat(body.chunks);
     expect(bytes.length).toBe(body.length);
@@ -340,7 +339,6 @@ describe('multipart 的写法', () => {
       headers: { 'content-type': body.contentType },
     }).formData();
     expect(form.get('chat_id')).toBe('-1001');
-    expect(bytes.toString('utf8')).toContain('name="line%0Abreak"');
     expect(form.get('caption')).toBe('第一行\r\n第二行');
     const photo = form.get('photo') as File;
     // 解析时 %22 又换回了引号

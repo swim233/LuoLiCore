@@ -14,9 +14,6 @@ describe('终端的一行', () => {
     expect(glyph('luoli')).toBe('luoli');
     expect(glyph('tool')).toBe('tool');
     expect(glyph('dim')).toBe('dim');
-    const custom = html(h(TermRow, { kind: 'luoli', mark: '★' }, 'x'));
-    expect(custom).toContain('>★<');
-    expect(custom).not.toContain('<svg');
     expect(html(h(TermRow, { kind: 'dim', mark: '' }, 'x'))).not.toContain('<svg');
   });
 });

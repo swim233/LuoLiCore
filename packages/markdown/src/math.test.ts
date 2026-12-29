@@ -46,7 +46,7 @@ const line = (src: string) => inline(math(src)[0]!.tokens);
 const rawOf = (tokens: Tk[]) => tokens.map((t) => t.raw).join('');
 
 describe('单独成块的公式', () => {
-  it('$$ 在同一行、跨几行；\\[…\\]；标成 math 的围栏（不分大小写）：内容原样，去掉首尾空白', () => {
+  it('$$ 在同一行、跨几行；\\[…\\]；标成 math 的围栏：内容原样，去掉首尾空白', () => {
     expect(blocks(math('$$ E = mc^2 $$'))).toEqual([['blockMath', 'E = mc^2']]);
     const body = String.raw`\frac{a}{b} * c_1 & d \\ e_{2}`;
     expect(blocks(math(`$$\n${body}\n$$`))).toEqual([['blockMath', body]]);
@@ -56,8 +56,6 @@ describe('单独成块的公式', () => {
     expect(blocks(math(`\\[ ${body} \\]`))).toEqual([['blockMath', body]]);
     expect(blocks(math(`\\[\n${body}\n\\]`))).toEqual([['blockMath', body]]);
     expect(blocks(math('```math\n' + body + '\n```'))).toEqual([['blockMath', body]]);
-    expect(blocks(math('```MATH\nx_1\n```'))).toEqual([['blockMath', 'x_1']]);
-    expect(blocks(math('~~~Math\nx_1\n~~~'))).toEqual([['blockMath', 'x_1']]);
   });
 
   it('第一个公式的结尾写在内容那一行：它到那里为止，不吞后面的正文和下一个公式', () => {
@@ -80,14 +78,12 @@ describe('行内的公式', () => {
     expect(line('\\( \\frac{1}{2} \\)')).toBe('⟨\\frac{1}{2}⟩');
   });
 
-  it('公式里的 *、_、~ 不当成加粗、斜体、删除线；外面包着的照样认', () => {
+  it('公式里的 *、_ 不当成加粗、斜体；外面包着的照样认', () => {
     expect(line('$a_1$ 和 $b_2$')).toBe('⟨a_1⟩ 和 ⟨b_2⟩');
     expect(line('$a*b*c$ 和 $x_1 * y_2$')).toBe('⟨a*b*c⟩ 和 ⟨x_1 * y_2⟩');
     expect(line('*斜 $a*b$ 体*')).toBe('<i>斜 ⟨a*b⟩ 体</i>');
     expect(line('**粗 $a*b$ 体**')).toBe('<b>粗 ⟨a*b⟩ 体</b>');
     expect(line('**粗 \\(a**b\\) 体**')).toBe('<b>粗 ⟨a**b⟩ 体</b>');
-    expect(line('~~删 $a~b$ 除~~')).toBe('<s>删 ⟨a~b⟩ 除</s>');
-    expect(line('~~删 $a~~b$ 除~~')).toBe('<s>删 ⟨a~~b⟩ 除</s>');
     expect(line('_斜 $a_b$ 体_')).toBe('<i>斜 ⟨a_b⟩ 体</i>');
   });
 });

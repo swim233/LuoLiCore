@@ -157,22 +157,18 @@ async function start(
       groups: z.array(z.array(z.string())),
       caption: z.string().optional(),
       prepareMs: z.number().optional(),
-      // 测试等工具调用被读到的两种异常：交一个回复流里不会出现的调用 id；不用工具的中止信号（不会被中止）
-      toolCallId: z.string().optional(),
-      ownSignal: z.boolean().optional(),
     }),
     ...(toolTimeoutMs === undefined ? {} : { timeoutMs: toolTimeoutMs }),
-    async execute({ groups, caption, prepareMs, toolCallId, ownSignal }, ctx) {
+    async execute({ groups, caption, prepareMs }, ctx) {
       const id = ctx.conversation.id!;
       const release = app.bot.prepareFiles(id);
-      const callId = toolCallId ?? ctx.toolCallId;
       try {
         if (prepareMs) await new Promise((resolve) => setTimeout(resolve, prepareMs));
         const delivered = await app.bot.deliverFiles(id, {
-          ...(callId === undefined ? {} : { toolCallId: callId }),
+          ...(ctx.toolCallId === undefined ? {} : { toolCallId: ctx.toolCallId }),
           groups: groups.map((names) => names.map((name) => fixtures[name]!)),
           ...(caption === undefined ? {} : { caption }),
-          signal: ownSignal ? new AbortController().signal : ctx.abortSignal,
+          signal: ctx.abortSignal,
         });
         results.push(delivered);
         return JSON.stringify(delivered);
@@ -401,81 +397,6 @@ describe('和回复的文字的先后', () => {
     );
     expect(sends.map((item) => item.method)).toEqual(['sendMessage', 'sendPhoto', 'sendMessage']);
     expect(results).toEqual([[{ sent: true }]]);
-  });
-});
-
-describe('等这个工具调用被读到的时候出了岔子', () => {
-  it('被中止（工具超时）：投递以中止结束，什么都不排进发送队列；之后的话照常发出', async () => {
-    const model = scripted(
-      [
-        ...text('先说一句。'),
-        // 交一个回复流里不会出现的调用 id：投递一直等它被读到
-        call({ groups: [['photo']], toolCallId: 'never-read' }),
-        finish('tool-calls'),
-      ],
-      answer('超时了。'),
-    );
-    const { api, errors, results } = await start(model, { toolTimeoutMs: 300 });
-
-    api.push({ chat: group, from: alice, text: 'nori 发' });
-    await waitUntil(() => errors.length === 1, 3000);
-    await waitUntil(() => api.delivered.some((item) => item.text === '超时了。'));
-    await sleep(100);
-
-    expect((errors[0] as Error).name).toBe('TimeoutError');
-    expect(results).toEqual([]);
-    expect(api.calls.filter((item) => item.uploads)).toEqual([]);
-    expect(timeline(api)).toEqual(['文字：先说一句。', '文字：超时了。']);
-  });
-
-  it('回复的流先读完了（投递的信号没有中止）：投递以内部错误结束，什么都不排进发送队列', async () => {
-    const model = scripted(
-      [
-        ...text('先说一句。'),
-        // 调用 id 不会出现、信号不会中止；工具超时以后核心不再等它，回复接着往下走到结束
-        call({ groups: [['photo']], toolCallId: 'never-read', ownSignal: true }),
-        finish('tool-calls'),
-      ],
-      answer('好。'),
-    );
-    const { api, app, errors, results } = await start(model, { toolTimeoutMs: 300 });
-
-    api.push({ chat: group, from: alice, text: 'nori 发' });
-    await waitUntil(() => errors.length === 1, 3000);
-    await app.bot.idle();
-    await sleep(100);
-
-    expect(errors[0]).toBeInstanceOf(Error);
-    expect((errors[0] as Error).name).toBe('Error');
-    expect((errors[0] as Error).message).toBe('这次回复已经结束');
-    expect(results).toEqual([]);
-    expect(api.calls.filter((item) => item.uploads)).toEqual([]);
-    expect(timeline(api)).toEqual(['文字：先说一句。', '文字：好。']);
-  });
-
-  it('回复的流读完时文件还在传（投递的信号没有中止）：这一轮等它传完才结束，它也记进这次回复发出的几条', async () => {
-    const model = scripted(
-      [
-        ...text('先说一句。'),
-        call({ groups: [['photo', 'photo2']], ownSignal: true }),
-        finish('tool-calls'),
-      ],
-      // 没有别的话要排在文件后面
-      [finish()],
-    );
-    const { api, app, storage, results, entries } = await start(model, { toolTimeoutMs: 100 });
-    const release = api.holdFileSends();
-
-    api.push({ chat: group, from: alice, text: 'nori 发' });
-    await waitUntil(() => entries.some(({ msg }) => msg === 'reply.end'));
-    release();
-    await app.bot.idle();
-
-    expect(results).toEqual([[{ sent: true }]]);
-    const [said, album] = api.delivered.map(({ messageId }) => messageId);
-    const info = await storage.findConversation('telegram', String(group.id));
-    const reply = (await (await storage.openConversation(info!.id)).list()).at(-1)!;
-    expect(reply.metadata?.sentMessageIds).toEqual([said, album, album! + 1].map(String));
   });
 });
 

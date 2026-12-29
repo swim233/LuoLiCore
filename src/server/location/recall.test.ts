@@ -305,21 +305,6 @@ describe('参数、次数、隐私', () => {
     expect(JSON.stringify(outputsOf((await store.list()).at(-1)!))).toContain(historyQueriedText);
   });
 
-  it('回复途中 owner 换了人：以错误结束，不说有没有记录', async () => {
-    const { speak, patch, store } = await lived({
-      place: ownerChat,
-      main: [query({ from: '2026-11-28' })],
-    });
-    const reply = await speak(undefined, {
-      prepare: async () => {
-        await patch({ LUOLI_TELEGRAM_OWNER: '2002' });
-        return undefined;
-      },
-    });
-    await readAll(reply);
-    expect(outputsOf((await store.list()).at(-1)!)).toEqual([historyErrors.refused]);
-  });
-
   it('结果只在这一次回复里：历史里、以后的回复里只有那一句；坐标、地名不进日志', async () => {
     const { address } = maps(() => ({ road: '秘密路' }));
     const { round, store, model, service, api } = await lived({

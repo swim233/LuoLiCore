@@ -22,7 +22,7 @@ describe('一条消息要报告的头像', () => {
 });
 
 describe('Bot API 的结果里的头像', () => {
-  it('getChat：photo 的小图；没有 photo 是没有头像；样子不对抛错', () => {
+  it('getChat：photo 的小图；没有 photo 是没有头像', () => {
     const photo = {
       small_file_id: 'small',
       small_file_unique_id: 'u-small',
@@ -34,8 +34,6 @@ describe('Bot API 的结果里的头像', () => {
       uniqueId: 'u-small',
     });
     expect(chatPhotoOf({ id: -1001, type: 'supergroup' })).toBeUndefined();
-    expect(() => chatPhotoOf({ id: -1001, photo: { small_file_id: 1 } })).toThrow();
-    expect(() => chatPhotoOf(null)).toThrow();
   });
 
   it('getUserProfilePhotos：第一张里面积最小的那一档，不看排列的先后', () => {

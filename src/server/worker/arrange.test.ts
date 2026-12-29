@@ -21,7 +21,7 @@ import {
 import { deliverText } from './tool.js';
 
 // 能分派 worker 时她自己的工具：服务的工具归 worker，建任务、改任务换一种写法，自己搜索、读网页有次数。这一次没有
-// run_worker 时（开关、钩子）全和现在一样
+// run_worker 时（开关关着）全和现在一样
 
 afterEach(cleanUp);
 
@@ -199,7 +199,6 @@ describe('这一次没有 run_worker 时和现在一样', () => {
   const cases: Array<[string, Omit<Parameters<typeof setup>[0], 'model'>]> = [
     ['总开关关着', { env: off }],
     ['它自己的开关关着', { env: { LUOLI_TOOL_RUN_WORKER: 'off' } }],
-    ['回复前的钩子去掉了它', { removeTools: ['run_worker'] }],
   ];
   it.each(cases)('%s：服务的工具、原来的说明都在，搜索的次数不限', async (_name, options) => {
     const { main: before } = await first({ env: off });
@@ -216,21 +215,6 @@ describe('这一次没有 run_worker 时和现在一样', () => {
     expect(requests().main[0]!.tools).toEqual(before.tools);
     expect(ran).toHaveLength(many.length);
     expect(outputsOf(reply)).toEqual(many.map(() => '搜到了'));
-  });
-
-  it('钩子看得到只归 worker 的工具，去掉的 worker 也没有；她的照旧', async () => {
-    let seen: readonly string[] = [];
-    const { main, worker } = await first({
-      hook: async ({ tools }) => {
-        seen = tools;
-        return { removeTools: ['call_service'] };
-      },
-    });
-
-    expect(seen).toEqual(expect.arrayContaining([...workerOnly, 'run_worker']));
-    expect(namesOf(main)).not.toContain('read_docs');
-    expect(namesOf(worker)).toContain('read_docs');
-    expect(namesOf(worker)).not.toContain('call_service');
   });
 });
 

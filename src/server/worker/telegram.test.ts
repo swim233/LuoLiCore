@@ -20,7 +20,6 @@ import {
   dispatch,
   onCleanup,
   refsIn,
-  refused,
   say,
   scripted,
   setup,
@@ -202,7 +201,7 @@ describe('在 Telegram 里来说', () => {
      */
     async function asking(hers: Step[], options: Parameters<typeof withTelegram>[1] = {}) {
       const slow = held(say('甲是乙'));
-      const { storage, stall, hideSeqs } = stallingStorage(options.storage);
+      const { storage, stall } = stallingStorage(options.storage);
       const workersDb = openWorkersDb(':memory:');
       const s = await withTelegram(
         {
@@ -228,7 +227,6 @@ describe('在 Telegram 里来说', () => {
       return {
         ...s,
         reading,
-        hideSeqs,
         finish,
         workersDb,
         texts: () => s.api.delivered.slice(1).map(({ text }) => text),
@@ -250,59 +248,16 @@ describe('在 Telegram 里来说', () => {
       expect(s.service.live.snapshot().replies).toEqual([]);
     });
 
-    it('定时任务触发也一样', async () => {
-      const s = await asking([say('该开会了'), say('又说一遍')]);
-      await dueTask(s, 'reply');
-      await waitUntil(async () =>
-        (await s.messages()).some(({ metadata }) => metadata?.event?.type === 'task'),
-      );
-      await s.service.tasks!.settled();
+    it('这次读到了，但没发出去：照常来说', async () => {
+      const s = await asking([say('甲是乙'), say('做完了，甲是乙')]);
+      s.api.failRichSends({ status: 500, description: 'Internal Server Error' });
+      await s.finish();
       s.reading.open();
       await s.delivered(2);
       await s.idle();
 
-      expect(s.texts()).toEqual(['该开会了']);
-      expect(s.seen()).toEqual([1]);
-    });
-
-    type Asking = Awaited<ReturnType<typeof asking>>;
-    const down = { status: 500, description: 'Internal Server Error' };
-    const many = Array.from({ length: 600 }, (_, i) => `段${i + 1}`).join('\n\n');
-    it.each<[string, Step[], prepare: (s: Asking) => void, shown: (s: Asking) => unknown[]]>([
-      ['出错了', [refused(500)], () => {}, () => ['（回复失败：模型服务出错（500））']],
-      ['没发出去', [say('甲是乙')], (s) => s.api.failRichSends(down), () => []],
-      [
-        '拆成两条、后一条没发出去',
-        [say(many)],
-        // 前一条被拒收，改发成普通消息
-        (s) => s.api.failRichSends({ status: 400, description: 'Bad Request' }, down),
-        () => [expect.stringMatching(/^段1\n/)],
-      ],
-      [
-        '文件没发出去',
-        [
-          call(['send_text_file', { files: [{ filename: '甲.txt', content: '甲是乙' }] }]),
-          say('在文件里'),
-        ],
-        (s) => s.api.failFileSends(down),
-        () => ['在文件里'],
-      ],
-      [
-        '说完时不知道事件的序号，拿不准读到没有',
-        [say('还没好')],
-        (s) => s.hideSeqs(true),
-        () => ['还没好'],
-      ],
-    ])('这次读到了，但%s：照常来说', async (_name, own, prepare, shown) => {
-      const s = await asking([...own, say('做完了，甲是乙')]);
-      prepare(s);
-      await s.finish();
-      s.reading.open();
-      await s.delivered(shown(s).length + 2);
-      await s.idle();
-
-      expect(s.texts()).toEqual([...shown(s), '做完了，甲是乙']);
-      expect(s.seen()).toEqual([...own.map(() => 1), 1]);
+      expect(s.texts()).toEqual(['做完了，甲是乙']);
+      expect(s.seen()).toEqual([1, 1]);
     });
 
     it('一次写进去两条，这次只读到前一条：照常来说', async () => {

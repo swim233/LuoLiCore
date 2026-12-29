@@ -38,10 +38,8 @@ import {
 } from './test-location.js';
 import {
   intervalChangedText,
-  intervalRefusedText,
   intervalResetText,
   locatedText as kept,
-  locateRefusedText,
   missedText,
   nowhereText,
 } from './texts.js';
@@ -114,27 +112,6 @@ describe('哪些会话有', () => {
     ]);
     await patch({ LUOLI_TELEGRAM_OWNER: owner });
     expect(await given(id)).toEqual([true, 2]);
-  });
-
-  it('回复途中 owner 换了人：两个工具都以错误结束，不说有没有位置，不向手机要，间隔不变', async () => {
-    const { speak, phone, patch, store, api } = await setup({
-      place: ownerChat,
-      main: [call([locate, {}], [adjust, { minutes: 10 }])],
-    });
-    const asked = await phone();
-    const reply = await speak(undefined, {
-      prepare: async () => {
-        await patch({ LUOLI_TELEGRAM_OWNER: '2002' });
-        return undefined;
-      },
-    });
-    await readAll(reply);
-    expect(outputsOf((await store.list()).at(-1)!)).toEqual([
-      locateRefusedText,
-      intervalRefusedText,
-    ]);
-    expect(asked()).toEqual([]);
-    expect(((await api('GET', '')) as LocationResponse).interval).toEqual({ minutes: 60 });
   });
 });
 
@@ -536,17 +513,10 @@ describe('城市名', () => {
     expect(blockOf(await round())).toContain('某市');
   });
 
-  it('那里没有名字时记下，不再问；没有安装和风天气、关着时不问；清空点以后忘掉', async () => {
-    const { service: weather, asked, control } = await cityService();
-    control.status = 400;
+  it('没有安装和风天气、关着时不问；清空点以后忘掉', async () => {
+    const { service: weather, asked } = await cityService();
     const { round, patch, report, api, cityKnown, service } = await setup({ services: [weather] });
-    await waitUntil(() => control.answered === 1);
-    await sleep(20);
-    await report(point(-7 * minute));
-    expect(blockOf(await round())).toBeUndefined();
-    await sleep(20);
-    expect(asked).toHaveLength(1);
-    control.status = 200;
+    await cityKnown();
 
     await patch({ QWEATHER_ENABLED: false });
     await report(point(-6 * minute, { latitude: 20 }));

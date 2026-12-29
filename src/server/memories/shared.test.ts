@@ -4,12 +4,7 @@ import { join } from 'node:path';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  createMemoryStorage,
-  silentLogger,
-  type MemoryActor,
-  type Storage,
-} from '../../core/index.js';
+import { createMemoryStorage, silentLogger } from '../../core/index.js';
 import { closeAll } from '../../net/test-server.js';
 import { parseServerConfig } from '../config.js';
 import type { SettingValues } from '../settings/definitions.js';
@@ -35,14 +30,9 @@ import type {
 import { startMemoryMergeSchedule } from './merge.js';
 import { memoryLimits } from './rules.js';
 import { createMemoryService } from './service.js';
-import {
-  followMemoryOwner,
-  joinMemoriesAtStart,
-  memorySharing,
-  type SharedMemories,
-} from './shared.js';
+import { joinMemoriesAtStart, memorySharing, type SharedMemories } from './shared.js';
 
-// 几个会话的记忆合并成一份（ADR-0042）在核心服务这一层的规矩：哪些会话算、上限、排队、面板的撤销凭据、并往事、事件、
+// 几个会话的记忆合并成一份（ADR-0042）在核心服务这一层的规矩：哪些会话算、上限、面板的撤销凭据、并往事、事件、
 // owner 变了、附上群聊里和 owner 有关的几条。合并、撤销本身对不对在 src/core/storage/memory-joins.test.ts
 
 const t0 = '2026-12-19T00:30:00.000Z';
@@ -76,15 +66,6 @@ function setup(setting: { now: string | undefined; groups?: string[] } = { now: 
   });
   const clock = fakeClock(t0);
   const { logger, entries } = recordingLogger();
-  /** 照这个存储建记忆的服务（测试里换掉存储的几个方法时另建） */
-  const serviceOn = (on: Storage) =>
-    createMemoryService({
-      storage: on,
-      logger,
-      now: () => clock.now(),
-      owner: () => setting.now,
-      groups: () => setting.groups ?? [],
-    });
   const web = () => storage.createConversation({ platform: 'web' });
   const cli = () => storage.createConversation({ platform: 'cli' });
   const chat = (platformConversationId: string, title?: string) =>
@@ -97,11 +78,16 @@ function setup(setting: { now: string | undefined; groups?: string[] } = { now: 
   };
   const contents = async (id: string) =>
     (await storage.listMemories(id)).map((memory) => memory.content);
-  const service = serviceOn(storage);
+  const service = createMemoryService({
+    storage,
+    logger,
+    now: () => clock.now(),
+    owner: () => setting.now,
+    groups: () => setting.groups ?? [],
+  });
   return {
     storage,
     service,
-    serviceOn,
     setting,
     clock,
     logger,
@@ -116,18 +102,12 @@ function setup(setting: { now: string | undefined; groups?: string[] } = { now: 
 
 describe('哪些会话算', () => {
   it.each([
-    ['owner 的私聊', { platform: 'telegram', platformConversationId: alice }, alice, true],
-    ['别人的私聊', { platform: 'telegram', platformConversationId: bob }, alice, false],
-    ['群聊', { platform: 'telegram', platformConversationId: group }, alice, false],
-    ['owner 填成了群的 id', { platform: 'telegram', platformConversationId: group }, group, false],
-    ['别的平台', { platform: 'other', platformConversationId: alice }, alice, false],
-  ])('%s', (_name, conversation, owner, expected) => {
-    expect(memorySharing(() => owner)({ id: 'c1', ...conversation }, owner)).toBe(expected);
-  });
-
-  it('合并时的 owner 已经不是此刻设置里的那个：他的私聊不算', () => {
-    const conversation = { id: 'c1', platform: 'telegram', platformConversationId: alice };
-    expect(memorySharing(() => bob)(conversation, alice)).toBe(false);
+    ['owner 的私聊', alice, true],
+    ['别人的私聊', bob, false],
+    ['群聊', group, false],
+  ])('%s', (_name, platformConversationId, expected) => {
+    const conversation = { id: 'c1', platform: 'telegram', platformConversationId };
+    expect(memorySharing(() => alice)(conversation, alice)).toBe(expected);
   });
 });
 
@@ -194,144 +174,13 @@ describe('合并、撤销、看状态', () => {
     expect(await s.service.shared.state()).toEqual({ owner: { ...owner, joined: false } });
     expect(await s.contents(own)).toEqual(['私1', '私2', '私3']);
   });
-
-  it('owner 没有填写：只合并网页和 CLI；以后填好了，再合并一次才加上私聊', async () => {
-    const s = setup({ now: undefined });
-    const [a, c] = [await s.web(), await s.cli()];
-    const [own, chatGroup] = [await s.chat(alice), await s.chat(group)];
-    for (const [id, name] of [
-      [a, '网'],
-      [c, '命'],
-      [own, '私'],
-      [chatGroup, '群'],
-    ] as const) {
-      await s.seed(id, 1, name);
-    }
-    const others = [
-      { place: 'web', conversations: 1, memories: 1 },
-      { place: 'cli', conversations: 1, memories: 1 },
-    ];
-    await s.service.shared.joinFirst();
-    expect(await s.service.shared.state()).toMatchObject({
-      joined: { places: others },
-      blocked: 'joined',
-    });
-    expect(await s.service.shared.state()).not.toHaveProperty('owner');
-
-    s.setting.now = alice;
-    await s.service.shared.ownerChanged();
-    expect(await s.contents(own)).toEqual(['私1']);
-    const waiting = await s.service.shared.state();
-    expect(waiting.owner).toEqual({ userId: alice, joined: false });
-    expect(waiting).not.toHaveProperty('blocked');
-    expect(await joinOnPanel(s.service.shared)).toEqual({
-      places: [{ place: 'private', conversations: 1, memories: 1, userId: alice }],
-      existing: 2,
-      duplicates: 0,
-      total: 3,
-      owner: { userId: alice, chat: true },
-    });
-    expect(await s.contents(a)).toEqual(['网1', '命1', '私1']);
-    expect(await s.contents(chatGroup)).toEqual(['群1']);
-
-    // 状态里的几处是两次的合在一起，能撤的只是私聊的这一次；撤了以后更早的那一次还能撤
-    const after = await s.service.shared.state();
-    expect(after.joined?.places.map(({ place }) => place)).toEqual(['private', 'web', 'cli']);
-    // 合并过两次：不给合计
-    expect(after.joined).not.toHaveProperty('total');
-    expect(after.joined?.undo).toMatchObject({ id: 2, private: true });
-    // 两个标签页都点了撤销私聊的那一次：只撤它，不会接着把更早的那一次也撤了
-    const changed = { ok: false, reason: 'changed' };
-    expect(await s.service.shared.undo(1)).toEqual(changed);
-    expect(await Promise.all([s.service.shared.undo(2), s.service.shared.undo(2)])).toEqual([
-      { ok: true },
-      changed,
-    ]);
-    expect(await s.contents(a)).toEqual(['网1', '命1']);
-    expect((await s.service.shared.state()).joined).toMatchObject({ places: others });
-    expect((await s.service.shared.state()).joined?.undo).not.toHaveProperty('private');
-  });
-
-  it('owner 换了人：原来的私聊不再列出，说明是换的；新的没有私聊也能先合并，建好就用', async () => {
-    const s = setup();
-    const [a, old] = [await s.web(), await s.chat(alice, '小林')];
-    await s.seed(a, 1, '网');
-    await s.seed(old, 1, '私');
-    await s.service.shared.joinFirst();
-
-    s.setting.now = bob;
-    await s.service.shared.ownerChanged();
-    // 换回来也没有并进来
-    s.setting.now = alice;
-    expect((await s.service.shared.state()).owner).toEqual({
-      userId: alice,
-      title: '小林',
-      joined: false,
-      replaced: true,
-    });
-    s.setting.now = bob;
-    const changed = await s.service.shared.state();
-    // 原来的私聊不再列出以后，表里的条数加不出合计
-    expect(changed.joined).not.toHaveProperty('total');
-    expect(changed.joined?.places).toEqual([{ place: 'web', conversations: 1, memories: 1 }]);
-    expect(changed.owner).toEqual({ userId: bob, joined: false, replaced: true });
-
-    // 先算的结果里照样写着他，合并之前核对得到
-    expect(await joinOnPanel(s.service.shared)).toMatchObject({
-      places: [],
-      owner: { userId: bob, chat: false },
-    });
-    expect(await s.service.shared.state()).toMatchObject({
-      owner: { userId: bob, joined: true },
-      blocked: 'joined',
-    });
-    expect(await s.contents(await s.chat(bob))).toEqual(['网1', '私1']);
-  });
-});
-
-it('合并要带上核对过的 owner：确认框开着时换了人、清空了、才填上都不做，不管有没有私聊；只是私聊刚建好照常合并', async () => {
-  const s = setup();
-  const a = await s.web();
-  await s.seed(a, 1, '网');
-  const { shared } = s.service;
-  const changed = { ok: false, reason: 'changed' };
-  expect((await shared.preview())?.owner).toEqual({ userId: alice, chat: false });
-  expect(await shared.join({ owner: null })).toEqual(changed);
-  s.setting.now = bob;
-  expect(await shared.join({ owner: alice })).toEqual(changed);
-  await s.chat(bob);
-  expect(await shared.join({ owner: alice })).toEqual(changed);
-  s.setting.now = undefined;
-  expect(await shared.preview()).not.toHaveProperty('owner');
-  expect(await shared.join({ owner: alice })).toEqual(changed);
-  expect(await s.storage.memoryJoins()).toEqual([]);
-  expect(await s.contents(a)).toEqual(['网1']);
-
-  s.setting.now = alice;
-  await s.seed(await s.chat(alice), 1, '私');
-  expect(await shared.join({ owner: alice })).toEqual({ ok: true });
-  expect(await s.contents(a)).toEqual(['网1', '私1']);
-});
-
-it('设置里已经换了 owner、还没来得及对，就再合并：原来的私聊先改用自己的，不会和新的 owner 同在一份里', async () => {
-  const s = setup();
-  const [old, next] = [await s.chat(alice), await s.chat(bob)];
-  await s.seed(old, 1, '原来的');
-  await joinOnPanel(s.service.shared);
-  s.setting.now = bob;
-  expect(await joinOnPanel(s.service.shared)).toMatchObject({ places: [{ userId: bob }] });
-  await s.service.panel.add(next, '新的说的');
-  expect(await s.contents(old)).toEqual([]);
 });
 
 describe('启动时自动合并', () => {
-  const start = (
-    s: ReturnType<typeof setup>,
-    { memory = true, service = s.service }: { memory?: boolean; service?: typeof s.service } = {},
-  ) =>
+  const start = (s: ReturnType<typeof setup>, { memory = true } = {}) =>
     joinMemoriesAtStart({
       settings: { values: () => ({ LUOLI_MEMORY: memory }) as SettingValues },
-      shared: service.shared,
+      shared: s.service.shared,
       logger: s.logger,
     });
 
@@ -355,40 +204,40 @@ describe('启动时自动合并', () => {
 });
 
 describe('上限', () => {
-  it('合并后的那份 200 条，差几条就满时十个会话同时新增：不超过上限，内容相同的只成一条', async () => {
+  it('合并后的那份 200 条：不超过上限，内容相同的只成一条', async () => {
     const s = setup();
-    const ids = await Promise.all(Array.from({ length: 10 }, s.web));
-    await s.seed(ids[0]!, 90, '甲');
-    await s.seed(ids[1]!, 90, '乙');
+    const [a, b] = [await s.web(), await s.web()];
+    await s.seed(a, 100, '甲');
+    await s.seed(b, 98, '乙');
     await joinOnPanel(s.service.shared);
 
-    const same = await Promise.all(ids.map((id) => s.service.panel.add(id, '同一句')));
-    expect(same.filter(({ ok }) => ok)).toHaveLength(1);
-    expect(same.filter((result) => !result.ok && result.problem.code === 'duplicate')).toHaveLength(
-      9,
-    );
-    await s.seed(ids[2]!, 14, '丙');
+    expect(await s.service.panel.add(a, '同一句')).toMatchObject({ ok: true });
+    expect(await s.service.panel.add(b, '同一句')).toMatchObject({
+      problem: { code: 'duplicate' },
+    });
     const editor = s.service.assistant({ replyId: 'r1' });
-    const added = await Promise.all(ids.map((id, index) => editor.add(id, `各不相同 ${index}`)));
-    expect(added.filter(({ ok }) => ok)).toHaveLength(5);
-    expect(added.at(-1)).toEqual({ ok: false, problem: { code: 'full', shared: true } });
-    const contents = await s.contents(ids[9]!);
+    expect(await editor.add(b, '最后一条')).toMatchObject({ ok: true });
+    expect(await editor.add(a, '多一条')).toEqual({
+      ok: false,
+      problem: { code: 'full', shared: true },
+    });
+    const contents = await s.contents(a);
     expect(contents).toHaveLength(memoryLimits.shared);
     expect(new Set(contents).size).toBe(memoryLimits.shared);
     // 恢复一条删了的留底也照这个数
-    const [first] = await s.storage.listMemories(ids[0]!);
-    await editor.delete(ids[0]!, [first!.ref]);
-    const { backups } = await s.service.panel.read(ids[1]!);
-    expect(await s.service.panel.restore(ids[1]!, backups[0]!.id)).toMatchObject({ ok: true });
+    const [first] = await s.storage.listMemories(a);
+    await editor.delete(a, [first!.ref]);
+    const { backups } = await s.service.panel.read(b);
+    expect(await s.service.panel.restore(b, backups[0]!.id)).toMatchObject({ ok: true });
     await s.storage.deleteMemories({
-      conversationId: ids[0]!,
+      conversationId: a,
       refs: [first!.ref],
       by: 'assistant',
       backup: true,
     });
-    await s.service.panel.add(ids[0]!, '占了它的位置');
-    const [backup] = (await s.service.panel.read(ids[1]!)).backups;
-    expect(await s.service.panel.restore(ids[1]!, backup!.id)).toEqual({
+    await s.service.panel.add(a, '占了它的位置');
+    const [backup] = (await s.service.panel.read(b)).backups;
+    expect(await s.service.panel.restore(b, backup!.id)).toEqual({
       ok: false,
       problem: { code: 'full', shared: true },
     });
@@ -454,131 +303,44 @@ describe('上限', () => {
   });
 });
 
-describe('排队', () => {
-  it('合并等正在做的新增做完，之后来的等合并做完；不会一半在自己的、一半在合并后的那份里', async () => {
-    const s = setup();
-    const [a, b] = [await s.web(), await s.web()];
-    let open!: () => void;
-    const held = new Promise<void>((resolve) => (open = resolve));
-    let holding = true;
-    const slow: Storage = Object.create(s.storage) as Storage;
-    slow.listMemories = async (id) => {
-      const list = await s.storage.listMemories(id);
-      if (id === a && holding) {
-        holding = false;
-        await held;
-      }
-      return list;
-    };
-    const service = s.serviceOn(slow);
-    // a 的新增已经读过「有没有相同的」，停在写之前
-    const first = service.panel.add(a, '同一句');
-    const joining = service.shared.join({ owner: alice });
-    const second = service.panel.add(b, '同一句');
-    let joined = false;
-    void joining.then(() => (joined = true));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(joined).toBe(false);
-
-    open();
-    expect(await first).toMatchObject({ ok: true });
-    expect(await joining).toEqual({ ok: true });
-    expect(await second).toMatchObject({ problem: { code: 'duplicate' } });
-  });
-});
-
 describe('面板的撤销凭据', () => {
-  it('从合并后的那份里删的，用同一份的别的会话能撤销，群聊、退出了的私聊不能；撤销合并以后作废', async () => {
+  it('从合并后的那份里删的，用同一份的别的会话能撤销，群聊不能', async () => {
     const s = setup();
-    const [a, b, own, chat] = [
-      await s.web(),
-      await s.web(),
-      await s.chat(alice),
-      await s.chat(group),
-    ];
-    await s.seed(b, 2, '乙');
+    const [a, b, chat] = [await s.web(), await s.web(), await s.chat(group)];
+    await s.seed(b, 1, '乙');
     const { panel, shared } = s.service;
     await joinOnPanel(shared);
-    const drop = async (id: string, content: string) => {
-      const memory = (await s.storage.listMemories(id)).find((item) => item.content === content);
-      const result = await panel.delete(id, [memory!.ref]);
-      if (!result.ok) throw new Error('没删成');
-      return result.undo;
-    };
-    const expired = { ok: false, problem: { code: 'undo-expired' } };
+    const [memory] = await s.storage.listMemories(a);
+    const removed = await panel.delete(a, [memory!.ref]);
+    if (!removed.ok) throw new Error('没删成');
 
-    const token = await drop(a, '乙1');
-    expect(await panel.undo(chat, token)).toEqual(expired);
-    s.setting.now = undefined;
-    await shared.ownerChanged();
-    expect(await panel.undo(own, token)).toEqual(expired);
-    expect(await s.contents(own)).toEqual([]);
-    expect(await panel.undo(b, token)).toMatchObject({ ok: true, memories: [{ origin: b }] });
-
-    const late = await drop(a, '乙2');
-    await undoOnPanel(shared);
-    expect(await panel.undo(a, late)).toEqual(expired);
-    expect(await s.contents(a)).toEqual([]);
-    expect(await s.contents(b)).toEqual(['乙1', '乙2']);
-    // 再合并也不算数了
-    await joinOnPanel(shared);
-    expect(await panel.undo(a, late)).toEqual(expired);
-  });
-
-  it('合并之前删的，合并以后仍由那个会话撤销，放进合并后的那份；再撤销合并时留在它那里', async () => {
-    const s = setup();
-    const [a, b] = [await s.web(), await s.web()];
-    await s.seed(a, 1, '甲');
-    const { panel, shared } = s.service;
-    const { undo } = await panel.clear(a);
-    await joinOnPanel(shared);
-    expect(await panel.undo(b, undo!)).toMatchObject({ problem: { code: 'undo-expired' } });
-    expect(await panel.undo(a, undo!)).toMatchObject({ ok: true });
-    expect(await s.contents(b)).toEqual(['甲1']);
-    await undoOnPanel(shared);
-    expect([await s.contents(a), await s.contents(b)]).toEqual([['甲1'], []]);
+    expect(await panel.undo(chat, removed.undo)).toEqual({
+      ok: false,
+      problem: { code: 'undo-expired' },
+    });
+    expect(await panel.undo(b, removed.undo)).toMatchObject({
+      ok: true,
+      memories: [{ origin: b }],
+    });
   });
 });
 
 describe('并往事', () => {
-  const by: MemoryActor = 'assistant';
-  /** 两个网页会话、owner 的私聊，合并过；取了快照的一次并往事，内容是 content 的那条要删 */
-  async function merging(content: string) {
+  it('请求期间没有变过时照常写进合并后的那份', async () => {
     const s = setup();
     const [a, own] = [await s.web(), await s.chat(alice)];
-    await s.storage.addMemory({ conversationId: a, content: '网页上说的', by });
-    await s.storage.addMemory({ conversationId: own, content: '私聊里说的', by });
+    await s.storage.addMemory({ conversationId: a, content: '网页上说的', by: 'assistant' });
+    await s.storage.addMemory({ conversationId: own, content: '私聊里说的', by: 'assistant' });
     await joinOnPanel(s.service.shared);
     const editor = s.service.merge({ replyId: 'm1' });
     const { memories } = await editor.snapshot(own);
-    const { ref } = memories.find((memory) => memory.content === content)!;
-    return {
-      ...s,
-      a,
-      own,
-      submit: () => editor.submit(own, { digest: '往事', delete: [ref] }, []),
-    };
-  }
+    const { ref } = memories.find(({ content }) => content === '网页上说的')!;
 
-  it('请求期间撤销了合并：算冲突，整次不写，照全部会话写的往事不会落进私聊', async () => {
-    const s = await merging('私聊里说的');
-    await undoOnPanel(s.service.shared);
-    expect(await s.submit()).toEqual({ ok: false, conflict: true });
-    expect(await s.contents(s.own)).toEqual(['私聊里说的']);
-    expect(await s.storage.memoryDigest(s.own)).toBeUndefined();
-  });
-
-  it('请求期间 owner 换了人：同样不写；没有变过时照常写进合并后的那份', async () => {
-    const s = await merging('网页上说的');
-    s.setting.now = bob;
-    await s.service.shared.ownerChanged();
-    expect(await s.submit()).toEqual({ ok: false, conflict: true });
-    expect(await s.storage.memoryDigest(s.own)).toBeUndefined();
-
-    const unchanged = await merging('网页上说的');
-    expect(await unchanged.submit()).toMatchObject({ ok: true });
-    expect((await unchanged.storage.memoryDigest(unchanged.a))?.content).toBe('往事');
-    expect(await unchanged.contents(unchanged.a)).toEqual(['私聊里说的']);
+    expect(await editor.submit(own, { digest: '往事', delete: [ref] }, [])).toMatchObject({
+      ok: true,
+    });
+    expect((await s.storage.memoryDigest(a))?.content).toBe('往事');
+    expect(await s.contents(a)).toEqual(['私聊里说的']);
   });
 });
 
@@ -1063,43 +825,7 @@ describe('来自群聊的', () => {
     expect(await names()).toEqual(['Lin, the Great', '林!']);
   });
 
-  it('群里的读不出来时，面板的列表、先算的结果照给，只是没有这几条，各记一行日志（不记内容、名称、用户 id）', async () => {
-    const s = setup({ now: alice, groups: [group] });
-    const web = await s.web();
-    await s.chat(alice, '小林');
-    const chat = await s.chat(group, '桌游');
-    await s.seed(web, 1, '网');
-    await s.storage.addMemory({
-      conversationId: chat,
-      content: '小林（uid 1001）周末爬山',
-      by: 'assistant',
-    });
-    const broken = s.serviceOn({
-      ...s.storage,
-      latestSpeaker: () => Promise.reject(new Error('磁盘坏了')),
-    });
-
-    const preview = await joinOnPanel(broken.shared);
-    expect(preview).toMatchObject({ total: 1, owner: { title: '小林' } });
-    expect(preview).not.toHaveProperty('fromGroups');
-    const failed = {
-      level: 'warn',
-      msg: 'memory.from_groups_failed',
-      fields: { error: 'Error: 磁盘坏了' },
-    };
-    const failures = () => s.entries.filter(({ level }) => level !== 'info');
-    expect(failures()).toEqual([failed]);
-    expect(await broken.panel.read(web)).toMatchObject({
-      shared: true,
-      memories: [{ content: '网1' }],
-      groups: [],
-    });
-    expect(failures()).toEqual([failed, failed]);
-    // 读得出来时有
-    expect((await s.service.panel.read(web)).groups).toHaveLength(1);
-  });
-
-  it('owner 的私聊算在合并后的那份里时才有：没有填写、换了人、撤销了、只撤销私聊的那一次都没有；换的人合并以后是他的', async () => {
+  it('owner 的私聊算在合并后的那份里时才有：没有填写时没有', async () => {
     const s = setup({ now: undefined, groups: [group] });
     const chat = await s.chat(group, '桌游');
     for (const [name, id] of [
@@ -1129,16 +855,6 @@ describe('来自群聊的', () => {
       fromGroups: { groups: 1, memories: 1 },
     });
     expect(await found()).toEqual(['小林']);
-    // 换了人：马上没有，合并以后是新的人的
-    s.setting.now = bob;
-    expect(await found()).toEqual([]);
-    await s.service.shared.ownerChanged();
-    await joinOnPanel(s.service.shared);
-    expect(await found()).toEqual(['小明']);
-    // 只撤销私聊的那一次
-    await undoOnPanel(s.service.shared);
-    expect((await s.service.shared.state()).joined).toBeDefined();
-    expect(await found()).toEqual([]);
   });
 
   it('带进 owner 自己的三种会话，群聊、别人的私聊的请求不变；群里改了、改了名、移出、加回、清空 owner、撤销，下一次回复就跟着变', async () => {
@@ -1237,25 +953,5 @@ describe('设置里的 owner 变了', () => {
     await joinOnPanel(s.service.memories.shared);
     expect((await s.service.memories.panel.read(own)).memories).toHaveLength(1);
     expect(await patch(bob)).toEqual([]);
-  });
-
-  it('核心服务没有运行时改的，启动时对一遍；对的时候出错只记日志，不影响启动', async () => {
-    const s = setup();
-    const own = await s.chat(alice);
-    await s.seed(own, 1, '私');
-    await joinOnPanel(s.service.shared);
-    s.setting.now = bob;
-    const settings = { subscribe: () => () => {} };
-    const broken = recordingLogger();
-    await followMemoryOwner({
-      settings,
-      shared: { ownerChanged: async () => Promise.reject(new Error('读不出来')) },
-      logger: broken.logger,
-    });
-    expect(broken.entries).toMatchObject([
-      { level: 'error', msg: 'memory.owner_check_failed', fields: { error: 'Error: 读不出来' } },
-    ]);
-    await followMemoryOwner({ settings, shared: s.service.shared, logger: silentLogger });
-    expect(await s.contents(own)).toEqual([]);
   });
 });

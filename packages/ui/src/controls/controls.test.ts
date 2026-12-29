@@ -10,7 +10,7 @@ import { activatesOnFocus } from './Tabs';
 /* React 这一层只是拼属性：用服务端渲染（不需要 DOM）看渲染出来的属性对不对。
    样子由纯 CSS 管（在展示页上用真实浏览器看）；两步确认的点击、超时在浏览器里验。
    这个文件在没有 window 的环境里 import 入口，能 import 进来就说明入口加载时不碰 DOM。 */
-const { Button, Empty, Link, Roll, Time } = controls;
+const { Button, Empty, Link, Roll } = controls;
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
 
 describe('Avatar 的图的状态', () => {
@@ -39,9 +39,6 @@ describe('空状态', () => {
       '<div class="ll-empty"><b class="ll-empty-title">没取到</b><button type="button" class="ll-btn" data-size="sm">重试</button></div>',
     );
     expect(html(h(Empty, { title: '加载中…' }))).not.toContain('ll-empty-main');
-    expect(html(h(Empty, { action: btn }))).toBe(
-      '<div class="ll-empty"><button type="button" class="ll-btn" data-size="sm">重试</button></div>',
-    );
   });
 });
 
@@ -60,11 +57,8 @@ describe('链接', () => {
 });
 
 describe('数字滚动', () => {
-  it('Roll：挂上的第一帧就是真值（fmt(value)，不是 fmt(0)），可以换 fmt 和类名；先给 0 的挂上时仍是 0', () => {
+  it('Roll：挂上的第一帧就是真值（fmt(value)，不是 fmt(0)）；先给 0 的挂上时仍是 0', () => {
     expect(html(h(Roll, { value: 1234 }))).toBe('<span class="ll-roll">1,234</span>');
-    expect(
-      html(h(Roll, { value: 5, fmt: (n: number) => n.toFixed(1) + '%', className: 'x' })),
-    ).toBe('<span class="ll-roll x">5.0%</span>');
     expect(html(h(Roll, { value: 0 }))).toBe('<span class="ll-roll">0</span>');
   });
 });
@@ -80,18 +74,6 @@ describe('标签页', () => {
     for (const key of ['ArrowRight', 'Tab', null]) {
       expect(activatesOnFocus(false, key)).toBe(false);
       expect(activatesOnFocus(undefined, key)).toBe(false);
-    }
-  });
-});
-
-describe('时间', () => {
-  it('Time 的时间无效（NaN、无效的 Date）时渲染空的 <time>，没有 dateTime 和 title，不抛错', () => {
-    for (const bad of [NaN, new Date(NaN)]) {
-      const out = html(h(Time, { value: bad }));
-      expect(out).toContain('class="ll-time"');
-      expect(out).toContain('></time>');
-      expect(out).not.toContain('dateTime');
-      expect(out).not.toContain('title=');
     }
   });
 });

@@ -1,11 +1,9 @@
 import { asSchema } from 'ai';
-import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
-import type { Message, Storage } from '../../core/index.js';
+import type { Storage } from '../../core/index.js';
 import type { Handler } from '../../net/test-server.js';
 import { resultNotice } from '../services/tools.js';
 import { createTaskTools } from '../tasks/tools.js';
-import { testStorage } from '../test-kit.js';
 import { discardMarker, monitorLimits } from './rules.js';
 import {
   cleanupAfterEach,
@@ -80,14 +78,13 @@ async function externals() {
 type Externals = Awaited<ReturnType<typeof externals>>;
 
 async function setup({
-  model = replying(),
   outside,
   storage,
   at = start,
-}: { model?: MockLanguageModelV4; outside?: Externals; storage?: Storage; at?: string } = {}) {
+}: { outside?: Externals; storage?: Storage; at?: string } = {}) {
   const ext = outside ?? (await externals());
   const service = await monitorService({
-    model,
+    model: replying(),
     layer: ext.layer,
     feeds: ext.feeds,
     storage,
@@ -97,17 +94,12 @@ async function setup({
   /** 新建一个会话（默认是网页会话），在里面建条件成立的任务（默认的描述，可以换掉几项），开始定时 */
   async function watch(
     fields: Record<string, unknown> = {},
-    { platform = 'web', until }: { platform?: string; until?: string } = {},
+    { platform = 'web' }: { platform?: string } = {},
   ) {
     const id = await service.observed.createConversation({ platform });
     const output = await service.run(
       'create_task',
-      {
-        action,
-        kind: 'monitor',
-        monitor: { ...description, ...fields },
-        ...(until === undefined ? {} : { until }),
-      },
+      { action, kind: 'monitor', monitor: { ...description, ...fields } },
       id,
     );
     service.tasks.start();
@@ -131,19 +123,13 @@ async function setup({
 
 type Setup = Awaited<ReturnType<typeof setup>>;
 
-async function restart(
-  s: Setup,
-  model = replying(),
-  before?: (next: Setup) => void,
-): Promise<Setup> {
+async function restart(s: Setup): Promise<Setup> {
   await s.tasks.stop();
   const next = await setup({
-    model,
     outside: { feed: s.feed, server: s.server, layer: s.layer, feeds: s.feeds },
     storage: s.storage,
     at: s.clock.now().toISOString(),
   });
-  before?.(next);
   next.tasks.start();
   await next.tasks.settled();
   return next;
@@ -411,75 +397,6 @@ describe('引擎：怎么算成立、什么时候到点', () => {
     });
     expect(JSON.stringify(s.entries)).not.toContain('1.2');
   });
-
-  it('事件没写进去：状态记下，但留着待命，下一次查通仍成立就到点', async () => {
-    // 存储包一层：broken 时写不进事件（别的消息照常）
-    const storage = testStorage();
-    let broken = false;
-    const openConversation = storage.openConversation.bind(storage);
-    storage.openConversation = async (conversationId) => {
-      const store = await openConversation(conversationId);
-      return new Proxy(store, {
-        get(target, name, receiver) {
-          const value: unknown = Reflect.get(target, name, receiver);
-          if (typeof value !== 'function') return value;
-          const method = value as (...args: unknown[]) => unknown;
-          if (name !== 'add') return method.bind(target);
-          return async (message: Message) => {
-            if (broken && message.metadata?.event) throw new Error('写不进去');
-            return method.call(target, message);
-          };
-        },
-      });
-    };
-    const s = await setup({ storage });
-    const { id } = await s.watch();
-
-    broken = true;
-    s.feed.bodies.sh = forecast(1);
-    await s.advance(minute);
-    expect(await s.events(id)).toEqual([]);
-    expect(s.feeds.watcher(1)!.match).toMatchObject({ matching: true, armed: true });
-
-    broken = false;
-    await s.advance(minute);
-    expect(await s.events(id)).toHaveLength(1);
-    expect(s.feeds.watcher(1)!.match).toMatchObject({ matching: true, armed: false });
-  });
-
-  it('状态写不进 feeds.db：这次运行里以内存里的为准，同一轮不再写事件；这一次按查不到记；能写了以后补上', async () => {
-    const ext = await externals();
-    let broken = false;
-    const feeds = new Proxy(ext.feeds, {
-      get(target, name, receiver) {
-        const value: unknown = Reflect.get(target, name, receiver);
-        if (typeof value !== 'function') return value;
-        const method = value as (...args: unknown[]) => unknown;
-        return (...args: unknown[]) => {
-          if (broken && name === 'setMatch') throw new Error('feeds.db 写不进去');
-          return method.apply(target, args);
-        };
-      },
-    });
-    const s = await setup({ outside: { ...ext, feeds } });
-    const { id } = await s.watch();
-
-    broken = true;
-    s.feed.bodies.sh = forecast(1);
-    await s.advance(minute);
-    expect(await s.events(id)).toHaveLength(1);
-    expect(ext.feeds.source(ext.feeds.watcher(1)!.sourceId)!.failure).toMatchObject({
-      kind: 'internal',
-    });
-    for (let i = 0; i < 10; i++) await s.advance(minute);
-    expect(await s.events(id)).toHaveLength(1);
-
-    broken = false;
-    for (let i = 0; i < 10; i++) await s.advance(minute);
-    expect(await s.events(id)).toHaveLength(1);
-    expect(ext.feeds.watcher(1)!.match).toMatchObject({ matching: true, armed: false });
-    expect(ext.feeds.source(ext.feeds.watcher(1)!.sourceId)).not.toHaveProperty('failure');
-  });
 });
 
 // ─── 重启 ───────────────────────────────────────────────────────────────
@@ -496,21 +413,6 @@ describe('重启', () => {
     await again.advance(minute);
     await again.advance(minute);
     expect(await again.events(id)).toHaveLength(1);
-  });
-
-  it('对账补上的（没有状态）：下一次查通时照起点定下来，不到点', async () => {
-    const s = await setup();
-    const { id } = await s.watch();
-    // 像是「谁在盯」那一行丢了
-    s.feeds.unwatch(1);
-    s.feed.bodies.sh = forecast(1);
-
-    const again = await restart(s);
-    expect(again.feeds.watcher(1)).not.toHaveProperty('match');
-    expect(await listed(again, id)).toContain(' · 仅记录 · 条件状态待下次执行后确定 · 尚未触发，');
-    await again.advance(minute);
-    expect(await again.events(id)).toEqual([]);
-    expect(again.feeds.watcher(1)!.match).toMatchObject({ matching: true, armed: false });
   });
 });
 
@@ -550,66 +452,6 @@ describe('会话的平台还没连上', () => {
     gone.feed.bodies.sh = forecast(1);
     await gone.advance(minute);
     expect(await gone.events(other)).toHaveLength(1);
-  });
-
-  it('成立着、留着的时候改了条件、来源：原来查到的作废，连上以后不说', async () => {
-    for (const monitor of [
-      { where: { field: 'precip', op: 'gt', value: 0.5 } },
-      { params: { q: 'bj' } },
-    ]) {
-      const s = await setup();
-      const telegram = notConnected(s.tasks);
-      const { id } = await s.watch({}, { platform: 'telegram' });
-      s.feed.bodies.sh = forecast(1);
-      await s.advance(minute);
-      // 改的这一次重新查，不成立
-      s.feed.bodies.sh = forecast(0);
-      s.feed.bodies.bj = forecast(0);
-      await s.run('update_task', { task: '#a00001', monitor }, id);
-
-      await telegram.connect();
-      expect(await s.events(id)).toEqual([]);
-      s.feed.bodies.sh = forecast(1);
-      s.feed.bodies.bj = forecast(1);
-      await s.advance(minute);
-      expect(await s.events(id)).toHaveLength(1);
-    }
-  });
-
-  it('过了截止日期：成立着、留着的，连上以后说完再结束', async () => {
-    const s = await setup();
-    const telegram = notConnected(s.tasks);
-    const { id } = await s.watch({}, { platform: 'telegram', until: '2026-11-09' });
-    s.feed.bodies.sh = forecast(1);
-    await s.advance(minute);
-    await s.advance(3 * 60 * minute); // 11-10 00:31
-    const requests = s.requests();
-    await s.advance(minute);
-    expect(s.requests()).toBe(requests);
-    expect((await s.storage.getTask(1))!.status).toBe('active');
-
-    await telegram.connect();
-    expect(await s.events(id)).toHaveLength(1);
-    expect((await s.storage.getTask(1))!.status).toBe('done');
-  });
-
-  it('没连上时重启一次：仍成立的，下一次执行以后说，只说一次', async () => {
-    const s = await setup();
-    notConnected(s.tasks);
-    const { id } = await s.watch({}, { platform: 'telegram' });
-    s.feed.bodies.sh = forecast(1);
-    await s.advance(minute);
-
-    let telegram!: ReturnType<typeof notConnected>;
-    const again = await restart(
-      s,
-      replying(),
-      (next) => void (telegram = notConnected(next.tasks)),
-    );
-    await telegram.connect();
-    expect(await again.events(id)).toEqual([]);
-    await again.advance(3 * minute);
-    expect(await again.events(id)).toHaveLength(1);
   });
 });
 

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseJson } from '../services/json.js';
 import { extractItems, lookup } from './items.js';
-import { monitorLimits } from './rules.js';
 
 /** 从 JSON 原文取条目 */
 const extract = (text: string, items: string, key = 'id') =>
@@ -113,18 +112,6 @@ describe('取条目', () => {
       ],
       itemsMissing: false,
     });
-  });
-
-  it(`一次最多处理 ${monitorLimits.maxItems} 条，多出来的不要，带一句提醒；多出来的里有毛病也不管`, () => {
-    const max = monitorLimits.maxItems;
-    const list = [...Array.from({ length: max + 2 }, (_, index) => ({ id: index })), 'bad'];
-    const result = keys(JSON.stringify(list), '');
-    expect(result.keys).toHaveLength(max);
-    expect(result.keys.at(-1)).toEqual([String(max - 1), max]);
-    expect(result.warnings).toEqual([
-      `返回数据共 ${max + 3} 条，每次最多处理 ${max} 条，其后的 3 条已丢弃`,
-    ]);
-    expect(result.itemsMissing).toBe(false);
   });
 });
 

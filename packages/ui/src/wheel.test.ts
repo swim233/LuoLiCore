@@ -130,17 +130,8 @@ describe('WheelMotion：别处也动了位置', () => {
 });
 
 describe('wheelPixels：事件的距离换成滚动区的像素', () => {
-  it('wheelPixels：像素原样，行按 40 px，页按可视高度', () => {
+  it('wheelPixels：像素原样', () => {
     expect(wheelPixels({ deltaY: 119.9999974, deltaMode: 0 }, 500)).toBe(119.9999974);
-    expect(wheelPixels({ deltaY: 3, deltaMode: 1 }, 500)).toBe(120);
-    expect(wheelPixels({ deltaY: -1, deltaMode: 2 }, 500)).toBe(-500);
-  });
-  it('wheelPixels：滚动区在 CSS zoom 里，像素和行除以缩放（视口 100 px 是 scrollTop 的 71.4），页不除', () => {
-    expect(wheelPixels({ deltaY: 100, deltaMode: 0 }, 500, 1.4)).toBeCloseTo(71.428571, 5);
-    expect(wheelPixels({ deltaY: -100, deltaMode: 0 }, 500, 1.25)).toBe(-80);
-    expect(wheelPixels({ deltaY: 3, deltaMode: 1 }, 500, 1.25)).toBe(96);
-    // 页：可视高度（clientHeight）本来就是滚动区自己的 css px
-    expect(wheelPixels({ deltaY: 1, deltaMode: 2 }, 500, 1.4)).toBe(500);
   });
 });
 

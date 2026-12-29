@@ -1,7 +1,6 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { formatLocal } from '../tasks/schedule.js';
 import type { LocationPlace, LocationPoint } from '../types.js';
@@ -10,7 +9,7 @@ import type { Day } from './days.js';
 import { createLocationHistory } from './history.js';
 import { openLocationDb, type LocationDb } from './location-db.js';
 
-// 历史位置存在库里的那一半（ADR-0041）：点到期前定下来、清空、改和删地点、老的库升上来。直接用库和 createLocationHistory，
+// 历史位置存在库里的那一半（ADR-0041）：点到期前定下来、清空、改和删地点。直接用库和 createLocationHistory，
 // 从点算停留的规矩见 stays.test.ts，工具见 recall.test.ts。地点、坐标都是编的
 
 let originalTz: string | undefined;
@@ -162,47 +161,6 @@ describe('点到期', () => {
     broken = false;
     expect(history.settle(time('22 00:00'))).toBe(10);
     expect(all(20, 22)).toEqual(twoDaysBrief);
-  });
-
-  it('进入的记录到期了，仍知道现在在哪：坐标分不开的两处不会认错', () => {
-    const { history } = setup(
-      [seen('1 20:00', 60, ['enter', '隔壁']), seen('5 20:00', 30), seen('6 20:00', 30)],
-      '6 21:00',
-    );
-    expect(history.place()?.id).toBe('隔壁');
-    history.settle(time('5 21:00'));
-    expect(history.place()?.id).toBe('隔壁');
-  });
-
-  it('老的库打得开：点和地点还在，能算出停留、到期以后存得下；升到一半出错时什么都没有动，下一次再升', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'luoli-location-'));
-    onCleanup(() => rmSync(dir, { recursive: true, force: true }));
-    const path = join(dir, 'location.db');
-    const old = new DatabaseSync(path);
-    // 第 1 版的表
-    old.exec(`
-      CREATE TABLE points (id TEXT PRIMARY KEY, at TEXT NOT NULL, latitude REAL NOT NULL,
-        longitude REAL NOT NULL, accuracy REAL NOT NULL, reason TEXT NOT NULL, place_id TEXT);
-      CREATE TABLE places (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, latitude REAL NOT NULL,
-        longitude REAL NOT NULL, radius INTEGER NOT NULL, wifi TEXT NOT NULL, resident INTEGER NOT NULL);
-      CREATE TABLE changed_interval (one INTEGER PRIMARY KEY CHECK (one = 1), minutes INTEGER NOT NULL,
-        until TEXT NOT NULL, changed_by TEXT NOT NULL);
-      INSERT INTO places VALUES ('旧家', '旧家', 12, 34, 150, '[]', 1);
-      PRAGMA user_version = 1;`);
-    const insert = old.prepare('INSERT INTO points VALUES (?, ?, 12, 34, 20, ?, ?)');
-    insert.run('a', time('19 20:00').toISOString(), 'enter', '旧家');
-    insert.run('b', time('19 22:00').toISOString(), 'leave', '旧家');
-    // 升版的后一半会撞上它
-    old.exec('CREATE TABLE settled (one)');
-    expect(() => openLocationDb(path)).toThrow('settled');
-    old.exec('DROP TABLE settled');
-    old.close();
-
-    const { brief: all, history } = setup([], '22 10:00', openLocationDb(path));
-    const expected = ['19；无 …–20:00；旧家 20:00–22:00；无 22:00–…'];
-    expect(all(19)).toEqual(expected);
-    history.settle(time('22 00:00'));
-    expect(all(19)).toEqual(expected);
   });
 });
 

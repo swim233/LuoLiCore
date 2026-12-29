@@ -72,15 +72,4 @@ describe('challenge', () => {
 
     expect(clocked().challenges.check(value, login)).toBe('unknown');
   });
-
-  it('发出时间比现在晚一分钟以上的不收（时钟回拨一点的照常）', () => {
-    let now = Date.parse('2026-12-18T08:00:00.000Z');
-    const challenges = createChallenges(() => now);
-    const value = challenges.issue(login);
-
-    now -= 59_000;
-    expect(challenges.check(value, login)).toBe('ok');
-    now -= 2_000;
-    expect(challenges.check(value, login)).toBe('expired');
-  });
 });

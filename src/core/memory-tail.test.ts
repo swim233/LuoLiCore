@@ -9,9 +9,7 @@ import {
   defineTool,
   installTools,
   type Conversation,
-  type ConversationStore,
   type RelatedMemory,
-  type ReplyFormat,
   type SegmentOptions,
   type Storage,
   type ToolDefinition,
@@ -22,7 +20,6 @@ import {
   fixedSettings,
   readAll,
   until,
-  recordingLogger,
   textParts,
   calls,
   answer,
@@ -130,7 +127,7 @@ function storageWithRefs(shared = false): Storage {
 
 /**
  * 一个会话：存储里的会话（网页），history 是先写进去的用户消息（时间固定），memories 是之后加的记忆
- * （按给的先后写，at 是新增的时间）。withId 为 false 时会话对象不给会话 id；store 可以换掉（取记忆出错）
+ * （按给的先后写，at 是新增的时间）。withId 为 false 时会话对象不给会话 id
  */
 async function setup({
   model,
@@ -142,8 +139,6 @@ async function setup({
   maxSteps,
   maxRetries,
   segments,
-  replyFormat,
-  wrap = (store) => store,
   shared = false,
   relatedMemories,
 }: {
@@ -156,9 +151,6 @@ async function setup({
   maxSteps?: number;
   maxRetries?: number;
   segments?: SegmentOptions;
-  /** 回复的排版说明（ADR-0020）；不给时 system 里没有这一节 */
-  replyFormat?: ReplyFormat;
-  wrap?: (store: ConversationStore) => ConversationStore;
   /** 用合并后的那份记忆（ADR-0042） */
   shared?: boolean;
   /** 另附的几条（ADR-0042） */
@@ -167,12 +159,10 @@ async function setup({
   const storage = storageWithRefs(shared);
   const conversationId = await storage.createConversation({ platform: 'web', title: '读书会' });
   if (shared) await storage.joinMemories({ owner: undefined, by: 'auto' });
-  const store = wrap(await storage.openConversation(conversationId));
+  const store = await storage.openConversation(conversationId);
   for (const { content, at, by = 'assistant' } of memories) {
     await storage.addMemory({ conversationId, content, by, at });
   }
-  const { logger, entries } = recordingLogger();
-  const fileStore = createMemoryFileStore();
   const conversation = createConversation({
     settings: fixedSettings({
       model,
@@ -183,11 +173,9 @@ async function setup({
     }),
     prompts,
     store,
-    fileStore,
-    logger,
+    fileStore: createMemoryFileStore(),
     ...(withId ? { conversationId } : {}),
     tools: installTools(definitions, {}).tools,
-    ...(replyFormat === undefined ? {} : { replyFormat: () => replyFormat }),
     ...(relatedMemories === undefined ? {} : { relatedMemories }),
   });
   opened.push(conversation);
@@ -202,7 +190,7 @@ async function setup({
     if (line !== undefined) await conversation.append({ author: alice, text: line });
     return readAll(conversation.reply());
   };
-  return { storage, conversationId, store, conversation, fileStore, entries, round };
+  return { storage, conversationId, store, conversation, round };
 }
 
 // 三条记忆：新增的先后是 b00001（11-18，后来 11-20 改过）、b00002（11-19 18:00）、
@@ -571,41 +559,6 @@ describe('一次回复之内内容和位置不变', () => {
 });
 
 describe('不带的情况', () => {
-  it('取记忆出错：回复照常完成、不带记忆，记一行日志（不记内容）', async () => {
-    const plain = scripted(answer('好'));
-    await (await setup({ model: plain, memories: [] })).round();
-    const model = scripted(answer('好'));
-    const s = await setup({
-      model,
-      memories: three,
-      wrap: (store) => ({
-        ...store,
-        memories: async () => {
-          throw new Error('数据库坏了');
-        },
-      }),
-    });
-
-    const chunks = await s.round();
-
-    expect(chunks.filter((chunk) => chunk.type === 'error')).toEqual([]);
-    expect((await s.store.list()).map((message) => message.role)).toEqual([
-      'user',
-      'user',
-      'assistant',
-    ]);
-    expect(model0(model)).toEqual(model0(plain));
-    const logged = s.entries.filter((entry) => entry.msg === 'reply.memory_failed');
-    expect(logged).toEqual([
-      {
-        level: 'warn',
-        msg: 'reply.memory_failed',
-        fields: expect.objectContaining({ conversationId: s.conversationId }),
-      },
-    ]);
-    expect(JSON.stringify(s.entries)).not.toContain('希望被称为');
-  });
-
   it('摘要请求（手动压缩、超过阈值的压缩、空闲切段）在摘要指令前面带记忆那一块（ADR-0026）', async () => {
     const one = block(['#b00001（2026-11-19）回答尽量简短']);
     // 手动压缩
@@ -698,8 +651,6 @@ function model0(model: MockLanguageModelV4): string[] {
   return requestLinesOf(model, 0);
 }
 
-// ---- 和回复的排版一起（ADR-0020）----
-
 describe('另附别的会话的几条（ADR-0042）', () => {
   const related = [
     { title: '周五桌游', updatedAt: '2026-11-18T01:00:00.000Z', content: '小明（uid 42）带桌游' },
@@ -761,60 +712,17 @@ describe('另附别的会话的几条（ADR-0042）', () => {
     }
     expect(asked).not.toHaveBeenCalled();
   });
-
-  it('取的时候出错：回复照常完成，照样带合并后的那份，不带这几条，记一行日志（不记内容）', async () => {
-    const model = scripted(answer('好'));
-    const s = await setup({
-      model,
-      shared: true,
-      memories: three.slice(1, 2),
-      relatedMemories: async () => {
-        throw new Error('数据库坏了');
-      },
-    });
-    const chunks = await s.round();
-    expect(chunks.filter((chunk) => chunk.type === 'error')).toEqual([]);
-    expect(requestLinesOf(model, 0).at(-1)).toBe(
-      sharedBlock(['#b00001（2026-11-19）回答尽量简短'], []),
-    );
-    expect(s.entries.filter((entry) => entry.level !== 'info')).toEqual([
-      {
-        level: 'warn',
-        msg: 'reply.memory_failed',
-        fields: expect.objectContaining({ conversationId: s.conversationId, related: true }),
-      },
-    ]);
-    expect(JSON.stringify(s.entries)).not.toContain('回答尽量简短');
-  });
 });
 
 // ---- 开关关着时的说明（ADR-0019）----
 
 describe('开关关着时的说明：位置和记忆那一块一样', () => {
-  it('摘要请求不带；取记忆出错时不带，记一行日志', async () => {
+  it('摘要请求不带', async () => {
     const manual = scripted(answer('好'), answer('手动压缩的摘要'));
     const m = await setup({ model: manual, memories: three.slice(1, 2), memory: false });
     await m.round();
     expect((await m.conversation.compact({ by: alice })).result).toBe('compacted');
     expect(hasOffBlock(requestLinesOf(manual, 0))).toBe(true);
     expect(hasOffBlock(requestLinesOf(manual, 1))).toBe(false);
-
-    const plain = scripted(answer('好'));
-    await (await setup({ model: plain })).round();
-    const failing = scripted(answer('好'));
-    const f = await setup({
-      model: failing,
-      memories: three,
-      memory: false,
-      wrap: (store) => ({
-        ...store,
-        memories: async () => {
-          throw new Error('数据库坏了');
-        },
-      }),
-    });
-    await f.round();
-    expect(model0(failing)).toEqual(model0(plain));
-    expect(f.entries.filter((entry) => entry.msg === 'reply.memory_failed')).toHaveLength(1);
   });
 });

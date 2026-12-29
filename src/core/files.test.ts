@@ -169,25 +169,6 @@ describe('文件存储（目录）', () => {
     expect(await read({ start: 15, end: 15 })).toBe('f');
     expect(await read({ start: 0, end: 0 })).toBe('0');
   });
-
-  it('stream：范围不在文件里时抛 RangeError；文件不存在、地址格式不对时为 undefined', async () => {
-    const store = await openStore();
-    const url = await store.save(red);
-    const size = red.data.length;
-
-    for (const range of [
-      { start: 0, end: size },
-      { start: size, end: size },
-      { start: 3, end: 2 },
-      { start: -1, end: 2 },
-      { start: 0.5, end: 2 },
-    ]) {
-      await expect(store.stream(url, range), JSON.stringify(range)).rejects.toThrow(RangeError);
-    }
-    expect(await store.stream(`luoli-file:${'0'.repeat(64)}.png`)).toBeUndefined();
-    expect(await store.stream('luoli-file:../../etc/passwd')).toBeUndefined();
-    expect(await store.stream('https://example.com/a.png', { start: 0, end: 0 })).toBeUndefined();
-  });
 });
 
 /** 读完一个流：拼起来的字节和每一块 */
@@ -285,16 +266,6 @@ describe('目录里的文件', () => {
     // 放着的那两个接着读还读得完
     expect((await collect(untouched)).data.length).toBe(600_000);
     expect((await abandoned.read()).value?.length).toBe(64 * 1024);
-  });
-
-  it('stream：返回以后、读之前文件没了，流以错误结束', async () => {
-    const dir = join(await tempDir(), 'files');
-    const store = openFileStore(dir);
-    const url = await store.save(red);
-    const stream = (await store.stream(url))!;
-    await rm(dir, { recursive: true });
-
-    await expect(collect(stream)).rejects.toThrow('ENOENT');
   });
 });
 

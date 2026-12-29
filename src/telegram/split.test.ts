@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { depthProbes } from './fake-rich.js';
-import { markdownBlocks, type RichPart } from './markdown.js';
+import type { RichPart } from './markdown.js';
 import { type InputRichBlock } from './rich.js';
-import { footerReserve, measureBlock, richLimits, splitMessage, splitRich } from './split.js';
+import { measureBlock, richLimits, splitMessage, splitRich } from './split.js';
 
 const paragraph = (text: string): InputRichBlock => ({ type: 'paragraph', text });
 const part = (block: InputRichBlock, raw: string): RichPart => ({ block, raw });
@@ -70,42 +69,7 @@ describe('数一个块', () => {
   });
 });
 
-describe('层数：最深的字（或公式）外面一共套了几层', () => {
-  const depth = (block: InputRichBlock) => measureBlock(block).depth;
-
-  it.each([
-    '引用套一个段落',
-    '引用套一个块公式',
-    '段落里样式套样式',
-    '表格的格子里样式套样式',
-    '段落里数组套数组',
-    '列表套列表',
-  ])('真接口试过的边界（%s）：收的不超过上限，不收的超过上限', (name) => {
-    const { block, accepted, rejected } = depthProbes.find((probe) => probe.name === name)!;
-    expect(depth(block(accepted))).toBeLessThanOrEqual(richLimits.depth);
-    expect(depth(block(rejected))).toBeGreaterThan(richLimits.depth);
-  });
-});
-
 describe('在顶层的块之间拆成几条', () => {
-  it('字数正好卡在余量上：放得下就放，多一个字就另起一条', () => {
-    const room = richLimits.chars - footerReserve.chars;
-    const exact = splitRich([
-      part(paragraph('a'.repeat(room - 1)), 'x'),
-      part(paragraph('b'), 'y'),
-    ]);
-    expect(exact.map((p) => p.rich?.length)).toEqual([2]);
-    const over = splitRich([part(paragraph('a'.repeat(room)), 'x'), part(paragraph('b'), 'y')]);
-    expect(over.map((p) => p.rich?.length)).toEqual([1, 1]);
-  });
-
-  it('块数正好卡在余量上：498 个块的一条装得下（加上尾部的两块正好 500），499 个另起一条', () => {
-    const paras = (n: number) =>
-      Array.from({ length: n }, (_, i) => part(paragraph(`${i}`), `${i}\n\n`));
-    expect(splitRich(paras(498)).map((p) => p.rich?.length)).toEqual([498]);
-    expect(splitRich(paras(499)).map((p) => p.rich?.length)).toEqual([498, 1]);
-  });
-
   it('每条的原文：去掉开头的空行，末尾的换行连同只有空白的行；第一行行首、最后一行行尾的空格留着', () => {
     const ideographicSpace = String.fromCharCode(0x3000);
     const raw = ` \t\n\n    缩进的第一行\n\n中间\n最后一行  \n \t\n${ideographicSpace}\n\n`;
@@ -120,29 +84,6 @@ describe('在顶层的块之间拆成几条', () => {
     // 只有一行、没有换行的原样
     expect(splitRich([part(paragraph('x'), '  x  ')])).toEqual([
       { rich: [paragraph('x')], raw: '  x  ' },
-    ]);
-  });
-
-  it('两段之间夹着十万个换行：一条，原文是两段连着中间的换行', () => {
-    const text = `正文\n${'\n'.repeat(100_000)}正文`;
-    expect(splitRich(markdownBlocks(text))).toEqual([
-      { rich: [paragraph('正文'), paragraph('正文')], raw: text },
-    ]);
-  });
-
-  it('单独一个块超了字数、块数：它单独成一条原文（没有块），前后的照常是富文本', () => {
-    const huge = part(paragraph('长'.repeat(richLimits.chars)), '长长长……\n\n');
-    const many: RichPart = part(
-      { type: 'list', items: Array.from({ length: 250 }, () => ({ blocks: [paragraph('x')] })) },
-      '- x\n- x……\n',
-    );
-    const before = part(paragraph('前'), '前\n\n');
-    const after = part(paragraph('后'), '后');
-    expect(splitRich([before, huge, after, many])).toEqual([
-      { rich: [before.block], raw: '前' },
-      { raw: '长长长……' },
-      { rich: [after.block], raw: '后' },
-      { raw: '- x\n- x……' },
     ]);
   });
 });

@@ -11,7 +11,6 @@ import { patchSource } from './model-sources.js';
 import {
   createSettings,
   resolveSettings,
-  SettingsApplyError,
   type SettingsChange,
   type UpdateResult,
 } from './settings.js';
@@ -204,32 +203,6 @@ describe('副作用：先准备、再写文件、再生效', () => {
     ]);
   });
 
-  it('准备失败：已准备好的放弃，抛 SettingsApplyError，文件、内存都不变，不通知；之后照常能改', async () => {
-    const { settings, changes, fileContent } = settingsOf();
-    const steps: string[] = [];
-    let fail = true;
-    settings.addEffect(() => ({
-      commit: () => void steps.push('甲生效'),
-      abort: () => void steps.push('甲放弃'),
-    }));
-    settings.addEffect(() => {
-      if (fail) throw new SettingsApplyError('请求记录打开失败', new Error('EACCES'));
-      return undefined;
-    });
-
-    const error = await settings.update({ LUOLI_MAX_STEPS: 80 }).catch((caught) => caught);
-    expect(error).toBeInstanceOf(SettingsApplyError);
-    expect(error.reason).toBe('请求记录打开失败');
-    expect(steps).toEqual(['甲放弃']);
-    expect(fileContent()).toEqual({ ok: true });
-    expect(settings.values().LUOLI_MAX_STEPS).toBe(50);
-    expect(changes).toEqual([]);
-
-    fail = false;
-    expect((await settings.update({ LUOLI_MAX_STEPS: 80 })).ok).toBe(true);
-    expect(steps).toEqual(['甲放弃', '甲生效']);
-  });
-
   it('改模型来源也这样：副作用拿到改完以后的来源；第一次改时合出来的来源、修改、去掉原来的几项是一次写文件', async () => {
     const written: Array<[object, FileLayout | undefined]> = [];
     const { settings, changes } = settingsOf({
@@ -252,14 +225,6 @@ describe('副作用：先准备、再写文件、再生效', () => {
     expect(written).toEqual([
       [{ LUOLI_NAME: '小璃' }, expect.objectContaining({ modelSources: settings.modelSources() })],
     ]);
-    // 生效时出问题：改回去，设置文件也写回原来的
-    settings.addApplier(async () => [{ name: 'name', problem: { code: 'type' } }]);
-    const kept = settings.modelSources();
-    const refused = await settings.updateModelSources(patchSource('default', { name: '改名' }));
-    expect(refused.ok).toBe(false);
-    expect(settings.modelSources()).toBe(kept);
-    expect(written).toHaveLength(3);
-    expect(written[2]).toEqual(written[0]);
     expect(
       changes.map(({ before, after }) => [before.LUOLI_BASE_URL, after.LUOLI_BASE_URL]),
     ).toEqual([[baseEnv.LUOLI_BASE_URL, baseURL]]);

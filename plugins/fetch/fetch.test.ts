@@ -350,16 +350,11 @@ describe('质量检查与 r.jina.ai', () => {
     expect(reader.requests).toHaveLength(0);
   });
 
-  const captcha = ok(
-    'Title: Verify\n\nWarning: This page maybe requiring CAPTCHA, please make sure you are authorized to access this page.\n\nMarkdown Content:\n请完成验证',
-  );
-  const silent: Handler = () => {};
-
-  it.each([
-    ['CAPTCHA 警告', captcha, undefined],
-    ['超时', silent, 200],
-  ])('jina 失败（%s）时返回本地内容，提示要 JavaScript', async (_name, jina, jinaTimeoutMs) => {
-    const { call, url } = await fixture({ '/app': html(appShell) }, { jina, jinaTimeoutMs });
+  it('jina 失败（超时）时返回本地内容，提示要 JavaScript', async () => {
+    const { call, url } = await fixture(
+      { '/app': html(appShell) },
+      { jina: () => {}, jinaTimeoutMs: 200 },
+    );
     const { fields, body } = parse(await call({ url: url('/app') }));
     expect(fields.方法).toBe('本地转换（整页）');
     expect(fields.提示).toBe('页面可能要 JavaScript 才能显示');

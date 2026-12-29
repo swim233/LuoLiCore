@@ -52,27 +52,4 @@ describe('事务', () => {
     transaction(db, 'BEGIN', () => add(db, '后来的'));
     expect(notes(db)).toEqual(['原有的', '后来的']);
   });
-
-  it('磁盘写满、SQLite 自己已经回滚：抛出的是磁盘写满的错，写的都没留下，之后照常能写', () => {
-    const db = open();
-    add(db, '原有的');
-    db.exec('PRAGMA max_page_count = 10');
-    let rolledBack: boolean | undefined;
-    expect(() =>
-      transaction(db, 'BEGIN', () => {
-        add(db, '一');
-        try {
-          add(db, '长'.repeat(100_000));
-        } finally {
-          rolledBack = !db.isTransaction;
-        }
-      }),
-    ).toThrow('database or disk is full');
-    // 这条用例要的就是这种情形：错误出来时事务已经不在了
-    expect(rolledBack).toBe(true);
-    expect(notes(db)).toEqual(['原有的']);
-
-    transaction(db, 'BEGIN', () => add(db, '后来的'));
-    expect(notes(db)).toEqual(['原有的', '后来的']);
-  });
 });

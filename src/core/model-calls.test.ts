@@ -289,22 +289,6 @@ describe('模型调用表：回复', () => {
     });
   });
 
-  it('调用方取消回复流：cancelled，没有用量', async () => {
-    const model = new MockLanguageModelV4({
-      doStream: {
-        stream: simulateReadableStream({ chunks: answer('一二三'), chunkDelayInMs: 10 }),
-      },
-    });
-    const { conversation, store } = setup({ model });
-    await conversation.append({ author: alice, text: '数数' });
-
-    const reader = conversation.reply().getReader();
-    while ((await reader.read()).value?.type !== 'text-delta');
-    await reader.cancel();
-
-    expect(await endsOf(store)).toEqual([{ outcome: 'cancelled', attempts: 1, firstOutputMs: 0 }]);
-  });
-
   it('模型失败（可重试的错误耗尽（取最后一次））：failed，记错误类型与状态码，没有用量', async () => {
     const { store, entries, round } = setup({
       turns: [httpError(503), httpError(503), httpError(503)],

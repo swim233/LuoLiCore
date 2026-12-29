@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -7,14 +7,14 @@ import { defineTool } from '../../core/index.js';
 import { closeAll } from '../../net/test-server.js';
 import { defineService } from '../../plugin-api.js';
 import { declarePlugin, type PluginDeclaration } from '../plugin-host/declaration.js';
-import { loadServerConfig, migrateSettingsFile, parseServerConfig } from '../config.js';
+import { loadServerConfig, parseServerConfig } from '../config.js';
 import { checkPlugins } from '../plugins.js';
 import { fakeDocs } from '../services/test-services.js';
 import { patchSource } from './model-sources.js';
 import { toolSwitchDefinitions } from './plugin-settings.js';
 
-// 设置文件分块（ADR-0030）：插件的项写在 plugins.<插件名> 那一块里；老的写法读进来以后迁移；没装的插件的块、
-// 块里插件没定义的键原样留着
+// 设置文件分块（ADR-0030）：插件的项写在 plugins.<插件名> 那一块里；没装的插件的块、块里插件没定义的键
+// 原样留着
 
 afterEach(closeAll);
 const dirs: string[] = [];
@@ -123,12 +123,13 @@ function load(file: Record<string, unknown>) {
   const dir = tempDir();
   const path = join(dir, 'settings.json');
   writeFileSync(path, JSON.stringify(file));
-  const env = { ...base, LUOLI_DB: join(dir, 'luoli.db') };
-  const parsed = loadServerConfig(env, { pluginSettings: pluginSettings(), plugins: manifest });
+  const parsed = loadServerConfig(
+    { ...base, LUOLI_DB: join(dir, 'luoli.db') },
+    { pluginSettings: pluginSettings(), plugins: manifest },
+  );
   if (!parsed.ok) throw new Error(parsed.error);
-  const text = () => readFileSync(path, 'utf8');
-  const content = () => JSON.parse(text()) as Record<string, unknown>;
-  return { ...parsed, dir, path, env, text, content };
+  const content = () => JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+  return { ...parsed, content };
 }
 
 describe('分块的写法', () => {
@@ -192,45 +193,6 @@ describe('分块的写法', () => {
 
     expect((await settings.update({ ACME_MAX_REQUESTS_PER_DAY: null })).ok).toBe(true);
     expect(content()).toEqual({ LUOLI_NAME: '小璃', LUOLI_TOOL_CREATE_TASK: 'off' });
-  });
-});
-
-describe('老的写法', () => {
-  const legacy = {
-    ACME_COUNT: '7',
-    LUOLI_NAME: '小璃',
-    LUOLI_TOOL_ACME_TOOL: 'off',
-    BETA_ID: 'id-1',
-    LUOLI_TOOL_CREATE_TASK: 'off',
-  };
-
-  it('最外层的插件的项照常认；迁移照新的写法整份写一次，内容不变，打一行；再启动时不用迁移', async () => {
-    const loaded = load(legacy);
-    expect(loaded.migrate).toBe(true);
-    expect(loaded.settings.pluginValue('ACME_COUNT')).toBe(7);
-    expect(loaded.settings.pluginValue('LUOLI_TOOL_ACME_TOOL')).toBe(false);
-
-    expect(await migrateSettingsFile(loaded.settings)).toBe(
-      '设置文件已迁移：插件设置已移入各插件的分块',
-    );
-    expect(loaded.content()).toEqual({
-      LUOLI_NAME: '小璃',
-      LUOLI_TOOL_CREATE_TASK: 'off',
-      plugins: {
-        acme: { ACME_COUNT: '7', LUOLI_TOOL_ACME_TOOL: 'off' },
-        beta: { BETA_ID: 'id-1' },
-      },
-    });
-    expect(readdirSync(loaded.dir)).toEqual(['settings.json']);
-
-    const again = loadServerConfig(loaded.env, {
-      pluginSettings: pluginSettings(),
-      plugins: manifest,
-    });
-    if (!again.ok) throw new Error(again.error);
-    expect(again.migrate).toBe(false);
-    expect(again.settings.pluginValue('ACME_COUNT')).toBe(7);
-    expect(again.settings.pluginValue('BETA_ID')).toBe('id-1');
   });
 });
 

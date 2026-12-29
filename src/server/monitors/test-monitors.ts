@@ -272,10 +272,10 @@ export function notConnected(tasks: TaskService) {
   tasks.expectEntrance('telegram');
   return {
     delivered,
-    async connect(accepts = true): Promise<void> {
+    async connect(): Promise<void> {
       tasks.setEntrance('telegram', {
         deliver: (due) => void delivered.push(due),
-        accepts: () => accepts,
+        accepts: () => true,
       });
       await tasks.settled();
     },

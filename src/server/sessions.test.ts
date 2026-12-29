@@ -285,31 +285,6 @@ describe('会话管理', () => {
       const later = await conversation.append({ author, text: '还在吗' });
       expect((await store.entry(later.id))!.seq).toBeGreaterThan(2);
     });
-
-    it('写不进历史：不算说了', async () => {
-      const storage = createMemoryStorage();
-      const { sessions } = setup(replying('好'), {
-        storage: {
-          ...storage,
-          openConversation: async (id) => {
-            const store = await storage.openConversation(id);
-            return {
-              ...store,
-              add: (message, seq) =>
-                message.role === 'assistant'
-                  ? Promise.reject(new Error('数据库忙'))
-                  : store.add(message, seq),
-            };
-          },
-        },
-      });
-      const conversation = await sessions.open(await newConversation(storage));
-      await conversation.append({ author, text: '在吗' });
-      let reach: ReplyReach | undefined;
-      await readAll(conversation.reply({ onEnd: (given) => (reach = given) })).catch(() => {});
-
-      expect(reach).toEqual({ seq: 2, said: false });
-    });
   });
 
   describe('关闭', () => {

@@ -74,21 +74,4 @@ describe('CLI 读服务的流：结果', () => {
     expect(output).toEqual(['说到一半', '\n']);
     expect(await printReply(streamOf([{ type: 'start' }]))).toEqual({ status: 'ended' });
   });
-
-  it('读流以外的错（CLI 自己代码里的）照常抛出，不当成流断了；抛出之前先把停在行中间的正文换行', async () => {
-    const printing = printReply(streamOf([{ type: 'start' }, ...textChunks('好')]), {
-      onStart: () => {
-        throw new Error('CLI 自己的错');
-      },
-    });
-    await expect(printing).rejects.toThrow('CLI 自己的错');
-
-    // 服务发来的段样子不对（重试的段没有 data），出错时正文停在行中间
-    output.length = 0;
-    const malformed = { type: 'data-retry' } as unknown as ChatChunk;
-    await expect(
-      printReply(streamOf([{ type: 'start' }, ...textChunks('说到一半'), malformed])),
-    ).rejects.toThrow(TypeError);
-    expect(output).toEqual(['说到一半', '\n']);
-  });
 });

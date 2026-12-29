@@ -1,4 +1,4 @@
-/* toast 的指令缓冲（纯逻辑，不碰 DOM、不认识 React 和 Base UI；toast.tsx 用它，测试里直接试）。
+/* toast 的指令缓冲（纯逻辑，不碰 DOM、不认识 React 和 Base UI；toast.tsx 用它）。
    为什么要缓冲：Base UI 的 toast 管理器只是一个监听器集合，<Toaster /> 还没挂上（没人订阅）时发的指令就丢了；
    而 toast() 是普通函数，页面刚启动、<Toaster /> 还没挂上时就可能被调（比如启动时读出来的偏好有问题要提示一句）。
    所以 toast() 把指令都交给总线：有人接着（attach）就直接送过去；没人接着就先存着，有人接上时按顺序补发。

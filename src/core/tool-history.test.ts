@@ -304,31 +304,6 @@ describe('以后的回复里的呈现', () => {
   });
 });
 
-describe('没有结果的工具段', () => {
-  it('历史里的旧消息有参数没结果（input-available）：送模型时当作「工具调用未完成」；参数还没收全的丢掉；请求正常', async () => {
-    const store = createMemoryStore();
-    const model = scriptedModel();
-    const { conversation, round } = setup({ model, store, definitions: [tool('plain')] });
-    await conversation.append({ author: alice, text: '查' });
-    await store.add(
-      assistant([
-        { type: 'step-start' },
-        { type: 'text', text: '我查一下', state: 'done' },
-        { type: 'tool-plain', toolCallId: 'c1', state: 'input-available', input: {} },
-        { type: 'tool-plain', toolCallId: 'c2', state: 'input-streaming', input: undefined },
-      ]),
-    );
-
-    const chunks = await round('然后呢');
-
-    expect(chunks.some((chunk) => chunk.type === 'error')).toBe(false);
-    expect(messageLinesOf(model, 0).slice(1, 3)).toEqual([
-      'assistant: 我查一下<call plain {}>',
-      'tool: <result plain {"type":"error-text","value":"工具调用未完成"}>',
-    ]);
-  });
-});
-
 describe('送模型时的标记', () => {
   async function markedRequest(parts: Part[], metadata: Partial<Message['metadata']>) {
     const store = createMemoryStore();

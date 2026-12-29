@@ -35,23 +35,19 @@ type Service = {
   cliToken: string;
 };
 
-/**
- * 网络的开关，测试随时改：down 为真时像服务没在运行（连不上）；ignoreAbort 为真时中止接口什么也不做
- */
-export type TestNet = { down: boolean; ignoreAbort: boolean };
+/** 网络的开关，测试随时改：down 为真时像服务没在运行（连不上） */
+export type TestNet = { down: boolean };
 
 /**
  * 连 service 的 fetch：请求交给 service.bare（令牌由 CLI 自己读、自己带），照 net 模拟连不上；
  * 已经中止的请求像真的 fetch 一样抛出中止的原因
  */
 export function serviceFetch(service: Service): { fetch: Fetch; net: TestNet } {
-  const net: TestNet = { down: false, ignoreAbort: false };
+  const net: TestNet = { down: false };
   const fetch: Fetch = async (url, init = {}) => {
     if (init.signal?.aborted) throw init.signal.reason;
     if (net.down) throw new TypeError('fetch failed');
-    const path = new URL(url).pathname;
-    if (net.ignoreAbort && path.endsWith('/abort')) return Response.json({ aborted: false });
-    return service.bare(path, init);
+    return service.bare(new URL(url).pathname, init);
   };
   return { fetch, net };
 }

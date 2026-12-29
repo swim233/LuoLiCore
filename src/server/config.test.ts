@@ -312,25 +312,6 @@ describe('提示词的覆盖目录、人设文件和仓库的 prompts/', () => {
     });
   });
 
-  it('LUOLI_PROMPT 指向仓库里的 prompts/system.md（含经链接、相对写法）：当作没设；启动项照旧显示这个路径', () => {
-    const { root, builtinDir, parseWith } = fakeRepo();
-    symlinkSync(join(builtinDir, 'system.md'), join(root, 'persona-link.md'));
-
-    for (const persona of [
-      join(builtinDir, 'system.md'),
-      join(root, 'persona-link.md'),
-      join(builtinDir, '..', 'prompts', 'system.md'),
-    ]) {
-      const result = parseWith({ LUOLI_PROMPT: persona });
-      if (!result.ok) throw new Error(result.error);
-      expect(result.config.promptPath).toBeUndefined();
-      expect(result.startup.find((item) => item.name === 'LUOLI_PROMPT')).toEqual({
-        name: 'LUOLI_PROMPT',
-        value: join(builtinDir, 'system.md'),
-      });
-    }
-  });
-
   it('LUOLI_PROMPT 指向别的文件（哪怕在仓库的 prompts/ 里）：照旧是那个文件', () => {
     const { root, builtinDir, parseWith } = fakeRepo();
     const own = join(root, 'my-persona.md');

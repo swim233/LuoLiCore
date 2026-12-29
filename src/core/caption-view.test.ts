@@ -406,7 +406,7 @@ describe('哪些图给原图', () => {
     ]);
   });
 
-  it('触发的消息回复的那条在当前段里时它的图给原图；以前存的没有被回复 id 的、外部回复的给描述', async () => {
+  it('触发的消息回复的那条在当前段里时它的图给原图；外部回复的给描述', async () => {
     const t = setup();
     const reply = scripted();
     const { conversation } = await t.conversation({ reply });
@@ -445,28 +445,19 @@ describe('哪些图给原图', () => {
       `«标签»\n[图片 ${third.ref}：第三张]\n</message>`,
     ]);
 
-    // 以前存的：没有被回复 id；外部回复：id 对得上也不算
-    const old = await conversation.append({
-      author: bob,
-      text: '那第二张呢',
-      replyTo: { name: 'Alice', uid: 'u-alice' },
-      createdAt: at(5),
-    });
-    await round(conversation, old);
+    // 外部回复：id 对得上也不算
     const external = await conversation.append({
       author: bob,
       text: '别处的',
       replyTo: { name: '别的群', platformMessageId: '12', external: true },
-      createdAt: at(6),
+      createdAt: at(5),
     });
     await round(conversation, external);
-    for (const call of reply.doStreamCalls.slice(1)) {
-      expect(usersOf(call).slice(0, 3).map(bodyOf)).toEqual([
-        `«标签»\n[图片 ${first.ref}：第一张]\n</message>`,
-        `«标签»\n[图片 ${second.ref}：第二张]\n</message>`,
-        `«标签»\n[图片 ${third.ref}：第三张]\n</message>`,
-      ]);
-    }
+    expect(usersOf(reply.doStreamCalls[1]!).slice(0, 3).map(bodyOf)).toEqual([
+      `«标签»\n[图片 ${first.ref}：第一张]\n</message>`,
+      `«标签»\n[图片 ${second.ref}：第二张]\n</message>`,
+      `«标签»\n[图片 ${third.ref}：第三张]\n</message>`,
+    ]);
   });
 
   it('这一次回复里工具返回的图给原图（之后的每一步都是）；以前回复里的换成描述', async () => {

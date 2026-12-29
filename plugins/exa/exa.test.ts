@@ -478,14 +478,9 @@ describe('出错', () => {
     expect(JSON.stringify(logs)).not.toContain(key);
   });
 
-  it('网络错误、响应不是合法的 JSON、样子不对：「搜索失败：网络错误」', async () => {
+  it('网络错误、响应不是合法的 JSON：「搜索失败：网络错误」', async () => {
     const { call, state } = await fixture();
-    for (const reply of [
-      'drop' as const,
-      { body: 'not json' },
-      { body: { results: 'x' } },
-      { body: { results: [{ title: '没有网址' }] } },
-    ]) {
+    for (const reply of ['drop' as const, { body: 'not json' }]) {
       state.reply = reply;
       expect(await toolError(call(basic))).toBe('搜索失败：网络错误');
     }

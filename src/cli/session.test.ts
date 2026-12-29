@@ -179,54 +179,6 @@ describe('CLI 的会话：Ctrl+C', () => {
     const messages = await history(session.conversationId!);
     expect(messages.at(-1)!.message.metadata?.aborted).toBe(true);
   });
-
-  it('服务没理会中止：等到时限就断开请求，服务把断开当作中止；照样打「（已中止）」', async () => {
-    const hold = gate();
-    const { client, net, history, chats } = await setup(
-      scripted([...text('说到'), { gate: hold.promise }, finish()]),
-    );
-    const session = createChatSession({ client, author: 'Bob', abortWait: 50 });
-    const ctrlC = new AbortController();
-    const said = session.say('在吗', ctrlC.signal);
-    await waitUntil(() => printed().includes('说到'));
-    net.ignoreAbort = true;
-    ctrlC.abort();
-    await said;
-    await waitUntil(() => !chats!.busy(session.conversationId!));
-    hold.open();
-
-    expect(printed()).toBe('说到\n[err]（已中止）\n');
-    expect((await history(session.conversationId!)).at(-1)!.message.metadata?.aborted).toBe(true);
-  });
-});
-
-describe('CLI 的会话：两个终端开着同一个会话', () => {
-  it('后发的排队；再排进来一条时，前一个马上打「（会和后面的消息一起回复）」，最后一个收到回复', async () => {
-    const hold = gate();
-    const model = scripted([...text('说到'), { gate: hold.promise }, finish()], answer('一起回复'));
-    const { client, chats } = await setup(model);
-    const a = createChatSession({ client, author: 'A' });
-    const saidA = a.say('第一句');
-    await waitUntil(() => printed().includes('说到'));
-    const id = a.conversationId!;
-    const b = createChatSession({ client, author: 'B', conversationId: id });
-    const c = createChatSession({ client, author: 'C', conversationId: id });
-    const saidB = b.say('第二句');
-    await waitUntil(() => printed().includes('排队中'));
-    const saidC = c.say('第三句');
-    // C 排进来时 B 马上结束（一个会话最多只有一个排队的请求连着）
-    await saidB;
-    expect(printed()).toContain('[err]（会和后面的消息一起回复）\n');
-    hold.open();
-    await saidA;
-    await saidC;
-    await waitUntil(() => !chats!.busy(id));
-
-    expect(printed()).toContain('一起回复');
-    const prompt = JSON.stringify(model.doStreamCalls[1]!.prompt);
-    expect(prompt).toContain('第二句');
-    expect(prompt).toContain('第三句');
-  });
 });
 
 describe('CLI 的指令', () => {

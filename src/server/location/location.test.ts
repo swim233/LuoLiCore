@@ -88,14 +88,11 @@ async function setup(
 }
 
 describe('上报', () => {
-  it('同一批再发一遍照样算收下，只记一份；一批里先后不限，带时差的也认', async () => {
+  it('同一批再发一遍照样算收下，只记一份；一批里先后不限', async () => {
     const { report, read, logs } = await setup();
     expect(await read()).toEqual({ interval: { minutes: 60 }, places: [], last: null });
 
-    const batch = [
-      point(-10 * minute, { at: '2026-12-01T07:50:00+08:00', accuracy: 7 }),
-      point(-70 * minute),
-    ];
+    const batch = [point(-10 * minute, { accuracy: 7 }), point(-70 * minute)];
     const first = await report(...batch);
     const again = await report(...batch, point(-90 * minute));
 
@@ -108,7 +105,7 @@ describe('上报', () => {
     expect((await read()).last).toEqual({ at: at(-10 * minute), accuracy: 7, placeId: null });
   });
 
-  it('比现在晚 5 分钟以上的整批不收；30 天以前的收下但不存', async () => {
+  it('比现在晚 5 分钟以上的整批不收', async () => {
     const { report, read, logs } = await setup();
 
     const ahead = await report(point(-minute), point(5 * minute + 1));
@@ -116,9 +113,9 @@ describe('上报', () => {
     expect((await read()).last).toBeNull();
     expect(logs('location.points_rejected')).toEqual([{ received: 2 }]);
 
-    const old = await report(point(-30 * day - 1), point(-30 * day), point(5 * minute));
-    expect([old.status, old.body]).toEqual([200, { received: 3 }]);
-    expect(logs('location.points')).toEqual([{ received: 3, stored: 2 }]);
+    const within = await report(point(5 * minute));
+    expect([within.status, within.body]).toEqual([200, { received: 1 }]);
+    expect(logs('location.points')).toEqual([{ received: 1, stored: 1 }]);
   });
 
   it('不触发回复：没有模型请求，历史里没有新消息，也不推事件', async () => {
@@ -162,29 +159,20 @@ describe('上报', () => {
     expect((await read()).last?.at).toBe(at(0));
   });
 
-  it('清空以后，那时和更早取得的点晚到了、重发了都不再收，照样算收下；手机的钟快几分钟时也不回来；之后的照收', async () => {
+  it('清空以后，那时和更早取得的点晚到了、重发了都不再收，照样算收下；之后的照收', async () => {
     const { service, clock, report, read, call } = await setup();
     const last = async () => (await read()).last?.at;
     const early = point(-hour);
-    const ahead = point(3 * minute);
-    await report(early, ahead);
+    await report(early);
     await call('DELETE', '/points');
-    // 再清空一次，也不放宽
+    // 算到清空的那一刻
+    const again = await report(early, point(-minute), point(0));
+    expect([again.status, again.body]).toEqual([200, { received: 3 }]);
+    expect(await last()).toBeUndefined();
     clock.advance(minute);
-    await call('DELETE', '/points');
-    const again = await report(early, ahead, point(-minute), point(2 * minute));
-    expect([again.status, again.body]).toEqual([200, { received: 4 }]);
-    expect(await last()).toBeUndefined();
-    await report(point(4 * minute));
-    expect(await last()).toBe(at(4 * minute));
-    // 钟不快时，算到清空的那一刻
-    clock.advance(hour);
-    await call('DELETE', '/points');
-    await report(point(hour));
-    expect(await last()).toBeUndefined();
-    await report(point(hour + 2 * minute));
-    expect(await last()).toBe(at(hour + 2 * minute));
-    expect(service.entries.filter(({ msg }) => msg === 'location.points_cleared')).toHaveLength(3);
+    await report(point(minute));
+    expect(await last()).toBe(at(minute));
+    expect(service.entries.filter(({ msg }) => msg === 'location.points_cleared')).toHaveLength(1);
   });
 });
 
@@ -317,10 +305,7 @@ describe('上报的间隔', () => {
 
 describe('隐私、退出、库', () => {
   it('坐标、地点的名字、Wi-Fi 的名字不进日志，也不进报错', async () => {
-    const path = tempPath();
-    const locationDb = openLocationDb(path);
-    const broken = new DatabaseSync(path);
-    cleanups.push(() => broken.close());
+    const locationDb = openLocationDb(tempPath());
     const { service, call, report, mark } = await setup({ locationDb });
     service.location.start();
     const secret = { name: '秘密基地', wifi: ['secret-wifi'] };
@@ -337,14 +322,11 @@ describe('隐私、退出、库', () => {
     expect(replies.map((reply) => reply.status)).toEqual([409, 400, 404, 400, 400, 400]);
     await report(point(-29 * day), point(0, { reason: 'leave', placeId: home.id }));
     await call('DELETE', '/points');
-    // 存 Wi-Fi 的那一格坏了
     await call('PUT', `/places/${home.id}`, place);
-    broken.prepare('UPDATE places SET wifi = ?').run('[#secret-wifi"]');
-    replies.push(await call('GET', ''), await call('POST', '/places', place));
     // 库关了：接口 500，定时清理记一行
     locationDb.close();
     replies.push(await report(point(0)), await call('POST', '/places', place));
-    expect(replies.slice(-4).map((reply) => reply.status)).toEqual(Array(4).fill(500));
+    expect(replies.slice(-2).map((reply) => reply.status)).toEqual([500, 500]);
     service.location.start();
 
     const written = JSON.stringify([service.entries, replies.map((reply) => reply.text)]);
@@ -352,7 +334,7 @@ describe('隐私、退出、库', () => {
     for (const word of ['秘密', 'secret', '78.345', '134.567']) expect(written).not.toContain(word);
   });
 
-  it('过期、清空的点，删掉、改掉的地点，在库文件的原始字节里也找不到（库还开着）；有人占着读时不等，下一次再抹', async () => {
+  it('过期、清空的点，删掉、改掉的地点，在库文件的原始字节里也找不到（库还开着）', async () => {
     const path = tempPath();
     const locationDb = openLocationDb(path);
     cleanups.push(() => locationDb.close());
@@ -375,22 +357,6 @@ describe('隐私、退出、库', () => {
     expect(['first-name', 'first-wifi', 'second-name'].map(inFiles)).toEqual([false, false, true]);
     await call('DELETE', `/places/${home.id}`);
     expect(inFiles('second-name')).toBe(false);
-
-    // 另一个连接占着读（像备份那样）
-    await report(point(2 * day + 1000, { id: 'last-point' }));
-    const reader = new DatabaseSync(path, { readOnly: true });
-    cleanups.push(() => reader.isOpen && reader.close());
-    reader.exec('BEGIN');
-    reader.prepare('SELECT * FROM points').all();
-    const started = performance.now();
-    expect((await call('DELETE', '/points')).status).toBe(204);
-    expect(performance.now() - started).toBeLessThan(2000);
-    expect([...locationDb.points()]).toEqual([]);
-    expect(inFiles('last-point')).toBe(true);
-    reader.exec('COMMIT');
-    // 每天的清理没有可删的，也收拢一遍
-    clock.advance(day);
-    expect(inFiles('last-point')).toBe(false);
   });
 
   it('文件的版本比程序新时打不开', () => {

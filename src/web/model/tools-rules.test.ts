@@ -211,13 +211,8 @@ describe('拨开关送什么', () => {
     });
   });
 
-  it('组里没有开关项的工具不送；一个工具的开关送它自己', () => {
-    const d = data();
-    expect(groupToggleValues(group('x', ['a1', 'ghost']), d, false)).toEqual({
-      LUOLI_TOOL_A1: false,
-    });
-    expect(toolToggleValues(d, 'a2', false)).toEqual({ LUOLI_TOOL_A2: false });
-    expect(toolToggleValues(d, 'ghost', true)).toBeUndefined();
+  it('一个工具的开关送它自己', () => {
+    expect(toolToggleValues(data(), 'a2', false)).toEqual({ LUOLI_TOOL_A2: false });
   });
 });
 

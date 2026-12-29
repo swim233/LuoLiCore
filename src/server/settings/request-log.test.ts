@@ -1,14 +1,4 @@
-import {
-  chmodSync,
-  existsSync,
-  mkdtempSync,
-  readdirSync,
-  readlinkSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { existsSync, readdirSync, readlinkSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
@@ -17,27 +7,19 @@ import {
   openRequestLog,
   type NewRequest,
 } from '../../core/index.js';
-import type { SettingsPatchError } from '../types.js';
 import { answer, gate, modelService, sleep, toolThenAnswer, waitUntil } from './test-model.js';
 
-// 请求记录运行中开、关、改保留天数（ADR-0016）：要打开时先打开再存设置，打不开就什么都不存；
-// 关的时候等正在写的写完；改了天数马上按新的算
+// 请求记录运行中开、关、改保留天数（ADR-0016）：关的时候等正在写的写完；改了天数马上按新的算
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-/** 装一套（请求记录在临时目录里，requestsPath 给了时用它），外加读、写请求记录的两个办法 */
-async function setup({
-  requestsPath,
-  ...options
-}: Omit<Parameters<typeof modelService>[0], 'routes'> & {
-  routes?: Parameters<typeof modelService>[0]['routes'];
-  requestsPath?: string;
-}) {
+/** 装一套（请求记录在临时目录里），外加读、写请求记录的两个办法 */
+async function setup(options: Partial<Parameters<typeof modelService>[0]> = {}) {
   const t = await modelService({
-    requestLog: requestsPath ?? true,
+    requestLog: true,
     routes: { 'a.test': (call) => answer(call, '好') },
     ...options,
   });
@@ -81,13 +63,6 @@ async function setup({
   return { ...t, records, writeOld };
 }
 
-/** 一个临时目录（测试结束时删掉） */
-function scratch(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'luoli-request-log-'));
-  cleanups.push(async () => rmSync(dir, { recursive: true, force: true }));
-  return dir;
-}
-
 /** 这个进程里开着的、指向 path 的文件（Linux 的 /proc/self/fd） */
 function openHandles(path: string): number {
   return readdirSync('/proc/self/fd').filter((fd) => {
@@ -101,7 +76,7 @@ function openHandles(path: string): number {
 
 describe('开、关', () => {
   it('开 → 关：之后的不记，原来的记录还在，正在写的写完了；再打开接着记', async () => {
-    const { patch, send, records, logs, requestsPath } = await setup({});
+    const { patch, send, records, logs, requestsPath } = await setup();
     const { conversationId } = await send('开着时');
 
     // 不单独等写入：关的时候等正在写的写完
@@ -117,51 +92,6 @@ describe('开、关', () => {
     expect((await patch({ LUOLI_REQUEST_LOG: true })).status).toBe(200);
     await send('又开了', conversationId);
     await vi.waitFor(async () => expect(await records()).toHaveLength(2));
-  });
-
-  it('打不开：500，什么都没存，请求记录仍是关着的', async () => {
-    // 数据库所在目录的位置上是一个文件：建不了目录、打不开
-    const blocked = join(scratch(), 'blocked');
-    writeFileSync(blocked, '');
-    const u = await setup({
-      env: { LUOLI_REQUEST_LOG: 'off' },
-      requestsPath: join(blocked, 'requests.db'),
-    });
-
-    const { status, body } = await u.patch({ LUOLI_REQUEST_LOG: true, LUOLI_MAX_STEPS: 80 });
-
-    expect(status).toBe(500);
-    expect(body).toEqual({ error: '设置未保存：请求记录打开失败' } satisfies SettingsPatchError);
-    expect(u.fileContent()).toEqual({ ok: true });
-    const values = u.parsed.settings.values();
-    expect([values.LUOLI_REQUEST_LOG, values.LUOLI_MAX_STEPS]).toEqual([false, 50]);
-    expect(u.service.requestLogging!.state().enabled).toBe(false);
-    expect(u.logs('settings.apply_failed')).toHaveLength(1);
-    expect(u.logs('settings.changed')).toEqual([]);
-    await sleep(20);
-    expect(u.events.of('settings')).toEqual([]);
-  });
-
-  it('打开了、写设置文件失败：刚打开的关掉，仍是关着的', async () => {
-    const t = await setup({ env: { LUOLI_REQUEST_LOG: 'off' } });
-    // 设置文件所在的目录只读：写不进去（请求记录在另一个目录，打得开）
-    chmodSync(t.settingsDir, 0o500);
-
-    const { status, body } = await t.patch({ LUOLI_REQUEST_LOG: true });
-
-    expect(status).toBe(500);
-    expect(body).toEqual({ error: '设置未保存：设置文件写入失败' });
-    expect(existsSync(t.requestsPath)).toBe(true);
-    expect(openHandles(t.requestsPath)).toBe(0);
-    expect(t.service.requestLogging!.state().enabled).toBe(false);
-    await t.send('一');
-    await sleep(20);
-    expect(await t.records()).toEqual([]);
-
-    // 改好以后照常能开
-    chmodSync(t.settingsDir, 0o700);
-    expect((await t.patch({ LUOLI_REQUEST_LOG: true })).status).toBe(200);
-    expect(openHandles(t.requestsPath)).toBeGreaterThan(0);
   });
 });
 

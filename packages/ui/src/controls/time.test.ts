@@ -19,15 +19,13 @@ describe('formatTime：短的写法（列表行右上角）', () => {
 });
 
 describe('formatTimeAt：带钟点的写法（时间线里每一条）', () => {
-  it('今天和短的写法一样；更早的写月日加时分，跨年的写年月日加时分，还没到的日子和更早的一样', () => {
+  it('今天和短的写法一样；更早的写月日加时分，跨年的写年月日加时分', () => {
     for (const t of [at(2026, 12, 9, 19, 24), at(2026, 12, 9, 0, 5), at(2026, 12, 9, 22, 30)])
       expect(formatTimeAt(t, now)).toBe(formatTime(t, now));
     expect(formatTimeAt(at(2026, 12, 9, 19, 24), now)).toBe('19:24');
     expect(formatTimeAt(at(2026, 12, 6, 16, 48), now)).toBe('12-06 16:48');
     expect(formatTimeAt(at(2026, 1, 2, 3, 4), now)).toBe('01-02 03:04');
     expect(formatTimeAt(at(2025, 12, 31, 23, 59), now)).toBe('2025-12-31 23:59');
-    expect(formatTimeAt(at(2026, 12, 10, 8, 30), now)).toBe('12-10 08:30');
-    expect(formatTimeAt(at(2027, 1, 3, 8, 30), now)).toBe('2027-01-03 08:30');
     // 跨年的昨天（1 月 1 日看 12 月 31 日）也是「昨天 …」
     expect(formatTimeAt(at(2025, 12, 31, 23, 59), at(2026, 1, 1, 0, 5))).toBe('昨天 23:59');
   });

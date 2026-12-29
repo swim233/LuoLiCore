@@ -30,7 +30,7 @@ export function splitMessage(text: string, limit = telegramMessageLimit): string
  * - 字数 32768（真的接口按字数算，32768 个英文字母收、32769 个不收；几个块的字数加在一起）；
  * - 块数 500（块里面的块、列表项都算：500 个段落收、501 个不收）；
  * - 层数 16：每一处最里面的字（或公式）外面一共套了几层，数法见 measureBlock（15 层引用套一个段落收、
- *   16 层不收；段落里样式套 15 层收、16 层不收……试过的边界见 fake-rich.ts 的 depthProbes）。
+ *   16 层不收；段落里样式套 15 层收、16 层不收）。
  */
 export const richLimits = { chars: 32768, blocks: 500, depth: 16 } as const;
 

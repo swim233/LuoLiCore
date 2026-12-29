@@ -20,7 +20,7 @@ export interface RollProps extends Omit<HTMLAttributes<HTMLSpanElement>, 'childr
    只有 fmt 换了、值没变：马上按新的格式把显示着的数重写一遍，不滚；正在滚的时候换了，显示的数马上改成新格式、接着滚。
    里面的文字由这里直接改（node.textContent），React 不管：渲染出来的子节点只用第一次渲染时 fmt(value) 写成的字，之后固定不变，
    所以 React 重渲染时不会碰这个文本节点，不会把显示着的数盖掉。
-   滚动、换格式的规矩都在 roll-anim.ts 的 createRoll 里（纯逻辑，有测试）；这里只是每次渲染把 value、fmt 交给它。样式见 controls/roll.css */
+   滚动、换格式的规矩都在 roll-anim.ts 的 createRoll 里（纯逻辑）；这里只是每次渲染把 value、fmt 交给它。样式见 controls/roll.css */
 export function Roll({ value, fmt = nf, className, ...rest }: RollProps) {
   const el = useRef<HTMLSpanElement>(null);
   const roll = useRef<RollDriver>(null);

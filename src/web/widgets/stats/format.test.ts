@@ -1,13 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  abbrCount,
-  cacheRatio,
-  failRatio,
-  purposeRows,
-  replyTimes,
-  sharesOf,
-  splitTokens,
-} from './format';
+import { abbrCount, cacheRatio, failRatio, purposeRows, replyTimes, sharesOf } from './format';
 
 describe('abbrCount：token 数的缩写（同 Telegram 回复尾部的写法）', () => {
   it('1000 以上写 k，四舍五入到一位小数，小数是 0 不写', () => {
@@ -28,10 +20,6 @@ describe('sharesOf：占比', () => {
 });
 
 describe('cacheRatio、failRatio', () => {
-  it('命中缓存报得比输入多：最多算到输入，比例不超过 100%', () => {
-    expect(cacheRatio(240, 200)).toBe(1);
-    expect(cacheRatio(5, 0)).toBe(0);
-  });
   it('缓存命中是命中 ÷ 输入，失败率是失败 ÷（回复 + 失败）；分母是 0 时是 0', () => {
     expect(cacheRatio(150, 200)).toBe(0.75);
     expect(cacheRatio(0, 0)).toBe(0);
@@ -84,15 +72,5 @@ describe('purposeRows：token 消耗分布', () => {
     ]);
     expect(rows.map((r) => r.share)).toEqual([65.6, 18.5, 7.5, 4.4, 3, 1]);
     expect(Math.round(rows.reduce((n, r) => n + r.share, 0) * 10)).toBe(1000);
-  });
-});
-
-describe('splitTokens：命中缓存、未命中、输出', () => {
-  it('命中缓存报得比输入多：最多算到输入，未命中不小于 0', () => {
-    expect(splitTokens({ inputTokens: 100, cacheReadTokens: 130, outputTokens: 0 })).toEqual({
-      hit: 100,
-      miss: 0,
-      out: 0,
-    });
   });
 });

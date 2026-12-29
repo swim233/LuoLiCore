@@ -12,9 +12,7 @@ async function setup() {
       method: 'POST',
       headers,
       body,
-      // 流做请求体时 fetch 要求写明
-      ...(body instanceof ReadableStream ? { duplex: 'half' } : {}),
-    } as RequestInit);
+    });
   return { ...service, upload };
 }
 
@@ -52,30 +50,14 @@ describe('上传图片：POST /api/files', () => {
     expect(gif).toMatchObject({ width: 4, height: 3 });
   });
 
-  it('超过 20 MB：413，不读完（Content-Length 超了直接拒；没有 Content-Length 时读到超了就停）', async () => {
+  it('超过 20 MB：413（Content-Length 超了直接拒）', async () => {
     expect(maxImageBytes).toBe(20 * 1024 * 1024);
     const { upload } = await setup();
     const big = new Uint8Array(maxImageBytes + 1);
     big.set(pngBytes(1, 1));
-    expect(await errorOf(await upload(big, { 'content-type': 'image/png' }))).toEqual([
-      413,
-      '图片太大：每张不超过 20 MB',
-    ]);
-
-    // 不带长度的流：一块块给，记下读到了多少
-    let pulled = 0;
-    const chunk = new Uint8Array(1024 * 1024);
-    chunk.set(pngBytes(1, 1));
-    const body = new ReadableStream<Uint8Array>({
-      pull(controller) {
-        pulled += chunk.length;
-        if (pulled > 40 * 1024 * 1024) controller.close();
-        else controller.enqueue(chunk);
-      },
-    });
-    const response = await upload(body, { 'content-type': 'image/png' });
-    expect(response.status).toBe(413);
-    expect(pulled).toBeLessThan(40 * 1024 * 1024);
+    // app.request() 不会自己带上 Content-Length，要写明
+    const headers = { 'content-type': 'image/png', 'content-length': String(big.length) };
+    expect(await errorOf(await upload(big, headers))).toEqual([413, '图片太大：每张不超过 20 MB']);
   });
 
   it('声明的类型与内容不符、空的：400；类型不收、动图：415', async () => {

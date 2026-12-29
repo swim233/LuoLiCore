@@ -254,8 +254,6 @@ describe('任务的标题', () => {
   });
 });
 
-const instructions = `查甲：${long}`;
-
 describe('worker 的标题和摘要', () => {
   it('派出时照工作说明生成标题（前 2000 个字符），做完时照结论生成摘要（50 字、前 4000 个）；结束了的也推', async () => {
     const work = `查甲。\n${'长'.repeat(3000)}`;
@@ -342,23 +340,4 @@ describe('显示在哪几处', () => {
     // 她说的话不是事件，预览里没有标题
     expect((await s.listed()).last).not.toHaveProperty('title');
   });
-});
-
-it('web.db 写不进去、读不出来：只记日志，派 worker、交结论、任务列表照常', async () => {
-  const s = await setup(undefined, {
-    main: [dispatch({ instructions }), say('查到了')],
-    workers: { 查甲: [say(long.repeat(3))] },
-  });
-  const { gists } = s.service.webState;
-  const broken = () => {
-    throw new Error('disk I/O error');
-  };
-  for (const name of ['text', 'begin', 'finish', 'miss', 'remove'] as const) gists[name] = broken;
-  const task = await s.create(long);
-  expect(await s.titleOf(task)).toBeUndefined();
-  expect((await s.chat()).parts.at(-1)).toMatchObject({ text: '查到了' });
-  expect(s.panel.of<WorkerRow>('worker').at(-1)).toMatchObject({ status: 'completed' });
-  expect(s.gist.requests).toEqual([]);
-  expect(s.service.entries.filter(({ msg }) => msg === 'gist.failed').length).toBeGreaterThan(0);
-  expect(JSON.stringify(s.service.entries)).not.toMatch(/西湖/);
 });

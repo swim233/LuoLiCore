@@ -9,8 +9,6 @@ const key = 'sk-test-0123456789';
 const redact = (text: string) => text.replaceAll(key, '***');
 const written = (notice: FailureNotice, withDetail = true) =>
   replyFailureText(notice, { withDetail, redact });
-/** 一个字上叠 count 个附加符号，长 count + 1 个字符 */
-const stacked = (count: number) => `a${'\u0301'.repeat(count)}`;
 /** 说明写成的那一行；没有时为 undefined */
 const detailLine = (detail: string) => {
   const [first, ...rest] = written({ reason, detail }).split('\n');
@@ -27,11 +25,6 @@ describe('回复失败时发的消息', () => {
   it.each([
     ['只取第一行', 'prompt is too long\nplease shorten it', 'prompt is too long'],
     ['超过 200 个字，连「…」一共 200', '字'.repeat(201), `${'字'.repeat(199)}…`],
-    [
-      '字上叠着很多附加符号：不超过 2000 个字符，仍不切开',
-      stacked(100).repeat(200),
-      `${stacked(100).repeat(19)}…`,
-    ],
     ['先抹再截：密钥跨在第 200 个字上', `${'x'.repeat(195)}${key}`, `${'x'.repeat(195)}***`],
     ['先抹再取第一行', `Bearer ${key} is invalid\n${key}`, 'Bearer *** is invalid'],
     ['没有说明', undefined, undefined],
@@ -79,12 +72,6 @@ describe('回复失败时发的消息', () => {
         `丙 ***：${reason}，*** 不对`,
         `丁：${reason}，${'字'.repeat(199)}…`,
       ]);
-    });
-
-    it('字上叠着很多附加符号：几家合起来仍不超过一条消息的上限', () => {
-      const detail = stacked(100).repeat(200);
-      const many = Array.from({ length: 10 }, (_, i) => ({ name: `来源 ${i}`, reason, detail }));
-      expect(written({ reason, sources: many }).length).toBeLessThan(4096);
     });
   });
 

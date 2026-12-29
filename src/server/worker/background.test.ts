@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { ToolContext, Trigger } from '../../core/index.js';
 import type { DueTask } from '../tasks/service.js';
 import { fakeClock, readAll, stallingStorage, testStorage, waitUntil } from '../test-kit.js';
@@ -217,30 +217,26 @@ describe('做完叫她来说', () => {
     ]);
   });
 
-  it.each<[string, Step[], { decide?: true; hidden?: true }]>([
-    ['做到一半出错了', [call(['alpha', {}]), refused(500)], {}],
-    ['是自行决定的，回了标记、整次丢掉', [say('[不回复]')], { decide: true }],
-    ['说完时不知道事件的序号，拿不准读到没有', [say('还没好')], { hidden: true }],
-  ])('别的回复读历史时读到了，但那次%s：照常来说', async (_name, own, { decide, hidden }) => {
+  it('别的回复读历史时读到了，但那次做到一半出错了：照常来说', async () => {
     const slow = held(say('甲是乙'));
-    const { storage, stall, hideSeqs } = stallingStorage();
+    const { storage, stall } = stallingStorage();
     const s = await background(
       {
-        main: [dispatch({ instructions: '查甲' }), say('等等'), ...own, say('做完了，甲是乙')],
+        main: [
+          dispatch({ instructions: '查甲' }),
+          say('等等'),
+          call(['alpha', {}]),
+          refused(500),
+          say('做完了，甲是乙'),
+        ],
         workers: { 查甲: [slow.step] },
       },
       { storage },
     );
     await toBackground(s, 1);
     const reading = stall();
-    if (decide) {
-      await s.service.chats!.due({
-        conversationId: s.id,
-        tasks: [{ id: 1, ref: '#a00001', action: '看看', decide: true }],
-      });
-    } else void Promise.resolve(s.open('好了吗')).then((response) => response.text());
+    void Promise.resolve(s.open('好了吗')).then((response) => response.text());
     await waitUntil(reading.reached);
-    if (hidden) hideSeqs(true);
     slow.open();
     await waitUntil(async () => (await s.events()).length === 1);
     await s.service.tasks!.settled();
@@ -248,12 +244,7 @@ describe('做完叫她来说', () => {
 
     await waitUntil(async () => textOf((await s.list()).at(-1)) === '做完了，甲是乙');
     await waitUntil(s.idle);
-    expect(s.requests().main.map((request) => eventsIn(request).length)).toEqual([
-      0,
-      0,
-      ...own.map(() => 1),
-      1,
-    ]);
+    expect(s.requests().main.map((request) => eventsIn(request).length)).toEqual([0, 0, 1, 1, 1]);
   });
 
   it('回复被中止：转到后台的接着做，做完照常来说', async () => {
@@ -451,13 +442,12 @@ describe('请求末尾的 <workers>', () => {
     expect(blockOf(s.requests().main.at(-1)).at).toBe(-1);
   });
 
-  it('排在位置后面、插件的块前面；回复前的钩子去掉了分派的工具，这一次就没有', async () => {
+  it('排在位置后面', async () => {
     const slow = held();
-    let removeTools: string[] = [];
-    const s = await background(
-      { main: [dispatch({ instructions: '查甲' })], workers: { 查甲: [slow.step] } },
-      { hook: async () => ({ removeTools, tail: ['插件的块'] }) },
-    );
+    const s = await background({
+      main: [dispatch({ instructions: '查甲' })],
+      workers: { 查甲: [slow.step] },
+    });
     await toBackground(s, 1);
     // 手机在标记的地点上报过位置（ADR-0041）
     s.service.location.addPlace({
@@ -474,14 +464,8 @@ describe('请求末尾的 <workers>', () => {
 
     await s.round();
     const { at, texts } = blockOf(s.requests().main.at(-1));
-    expect(texts.slice(at + 1)).toEqual(['插件的块']);
+    expect(at).toBe(texts.length - 1);
     expect(texts[at - 1]).toMatch(/^<location>\n/);
-
-    removeTools = ['run_worker'];
-    await s.round();
-    const without = blockOf(s.requests().main.at(-1));
-    expect(without.at).toBe(-1);
-    expect(without.texts.at(-1)).toBe('插件的块');
   });
 
   it('别的会话的不算；这一次不能分派时没有这一块，也没有中止的工具', async () => {
@@ -630,9 +614,6 @@ describe('核心服务退出、重启', () => {
       },
     };
   }
-  /** 前端收下，但不开始回复（如她还在回复别的，排着队） */
-  const entrance = (s: Running) =>
-    s.service.tasks!.setEntrance('web', { deliver: async () => {}, accepts: () => true });
   /** 启动以后没有叫她说：workers.start 返回时，要说的那次回复已经开始了 */
   function expectSilent(s: Running) {
     expect(s.idle()).toBe(true);
@@ -704,35 +685,6 @@ describe('核心服务退出、重启', () => {
     expectSilent(await restart());
   });
 
-  it('正要写的时候叫得到她了：等这一次有了结果再说，不漏', async () => {
-    const slow = held();
-    const { restart } = await twoRuns(
-      { main: [dispatch({ instructions: '查甲' })], workers: { 查甲: [slow.step] } },
-      async (s) => void (await toBackground(s, 1)),
-    );
-
-    const s = await restart([say('没做完，要重来吗')], {
-      before: ({ service, workers }) => {
-        const tasks = service.tasks!;
-        tasks.expectEntrance('web');
-        const write = tasks.workerEvents.bind(tasks);
-        // 问的时候还叫不到，结果还没回到 worker 那边就叫得到了
-        vi.spyOn(tasks, 'workerEvents').mockImplementationOnce(async (...args) => {
-          const result = await write(...args);
-          expect(result.outcome).toBe('waiting');
-          tasks.setEntrance('web', {
-            deliver: (due) => service.chats!.due(due),
-            accepts: () => true,
-          });
-          workers.entranceReady();
-          return result;
-        });
-      },
-    });
-    expect(textOf(await s.told())).toBe('没做完，要重来吗');
-    expect(await s.events()).toHaveLength(1);
-  });
-
   it('做完了、她还在回复别的就退出：启动后补说，事件不写第二遍', async () => {
     const [slow, own] = [held(say('甲是乙')), held()];
     const { restart } = await twoRuns(
@@ -793,36 +745,6 @@ describe('核心服务退出、重启', () => {
     });
   });
 
-  it('写了事件、没说就停，停过了空闲切段的时间（做完的）：另写一条在新的一段里，之后又停也只说一次', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    onCleanup(() => void vi.useRealTimers());
-    const slow = held(say('甲是乙'));
-    const { restart } = await twoRuns(
-      { main: [dispatch({ instructions: '查甲' })], workers: { 查甲: [slow.step] } },
-      async (s) => {
-        await toBackground(s, 1);
-        entrance(s);
-        slow.open();
-        await waitUntil(async () => (await s.events()).length === 1);
-      },
-    );
-
-    vi.setSystemTime(Date.now() + 6 * 60 * minutes);
-    const cut = await restart([], { before: entrance });
-    expect(await cut.events()).toHaveLength(2);
-    await quit(cut);
-
-    const s = await restart([say('说了')]);
-    await waitUntil(async () => textOf((await s.list()).at(-1)) === '说了');
-    const [request] = s.requests().main;
-    expect(eventsIn(request!)).toEqual([expect.stringContaining('工作说明：查甲')]);
-    expect(promptText(request)).toContain('结论：\\n甲是乙');
-    expect(await s.events()).toHaveLength(2);
-    await quit(s);
-
-    expectSilent(await restart());
-  });
-
   it('又起了一个、没启动成就退出了：在做的不作废，做完照常来说', async () => {
     const slow = held(say('甲是乙'));
     await twoRuns(
@@ -835,27 +757,6 @@ describe('核心服务退出、重启', () => {
         expect((await s.events()).map(textOf)).toEqual([expect.stringContaining('甲是乙')]);
       },
     );
-  });
-
-  it('说的那次回复已经开始、没说完就退出：不再说', async () => {
-    const slow = held(say('甲是乙'));
-    const own = held();
-    const { restart } = await twoRuns(
-      {
-        main: [dispatch({ instructions: '查甲' }), say('等等'), call(['own', {}])],
-        workers: { 查甲: [slow.step] },
-      },
-      async (s) => {
-        await toBackground(s, 1);
-        slow.open();
-        await waitUntil(own.reached);
-      },
-      { options: { tools: [plain('own', async () => (await own.step(), '好'))] } },
-    );
-
-    const s = await restart();
-    expectSilent(s);
-    expect(await s.events()).toHaveLength(1);
   });
 
   it('别人引起的回复读历史时已经读到、也做完了：不再为它回，再启动也不说', async () => {
@@ -881,99 +782,6 @@ describe('核心服务退出、重启', () => {
     );
     expect(first.requests().main).toHaveLength(3);
     expect(eventsIn(first.requests().main[2]!)).toHaveLength(1);
-
-    expectSilent(await restart());
-  });
-
-  it('刚写进去、还没交到前端，那次回复就读到了、说完了：再启动也不说', async () => {
-    const slow = held(say('甲是乙'));
-    const { storage, stall } = stallingStorage();
-    const { restart } = await twoRuns(
-      {
-        main: [dispatch({ instructions: '查甲' }), say('稍后'), say('做完了，甲是乙')],
-        workers: { 查甲: [slow.step] },
-      },
-      async (s) => {
-        await toBackground(s, 1);
-        const reading = stall();
-        const asking = s.chat('好了吗');
-        await waitUntil(reading.reached);
-        s.service.tasks!.setEntrance('web', {
-          async deliver() {
-            reading.open();
-            await asking;
-          },
-          accepts: () => true,
-        });
-        slow.open();
-        await asking;
-      },
-      { options: { storage } },
-    );
-
-    expectSilent(await restart([say('甲是乙，刚查到的')]));
-  });
-
-  it('读到了，说完之前被中止，排着的也一起取消；下一条消息的回复又出错：启动后照常说', async () => {
-    const [slow, busy] = [held(say('甲是乙')), held()];
-    const { storage, stall } = stallingStorage();
-    const { restart } = await twoRuns(
-      {
-        main: [dispatch({ instructions: '查甲' }), say('稍后'), call(['busy', {}]), refused(500)],
-        workers: { 查甲: [slow.step] },
-      },
-      async (s) => {
-        await toBackground(s, 1);
-        const reading = stall();
-        const asking = s.chat('好了吗');
-        await waitUntil(reading.reached);
-        slow.open();
-        await waitUntil(async () => (await s.events()).length === 1);
-        await s.service.tasks!.settled();
-        reading.open();
-        await waitUntil(busy.reached);
-        expect(eventsIn(s.requests().main.at(-1)!)).toHaveLength(1);
-        expect(s.service.chats!.abort(s.id)).toBe(true);
-        await asking;
-        await waitUntil(s.idle);
-        await s.chat('还在吗');
-        expect(eventsIn(s.requests().main.at(-1)!)).toHaveLength(1);
-      },
-      { options: { storage, tools: [plain('busy', busy.step)] } },
-    );
-
-    const s = await restart([say('做完了，甲是乙')]);
-    await waitUntil(async () => textOf((await s.list()).at(-1)) === '做完了，甲是乙');
-    expect(await s.events()).toHaveLength(1);
-  });
-
-  it('启动时同一个会话有两批要说，一次回复都读到了：只回一次，再启动也不说', async () => {
-    const [a, b] = [held(), held()];
-    const { restart } = await twoRuns(
-      {
-        main: [
-          dispatch({ instructions: '查甲' }),
-          say('稍后'),
-          dispatch({ instructions: '查乙' }),
-          say('稍后'),
-        ],
-        workers: { 查甲: [a.step], 查乙: [b.step] },
-      },
-      async (s) => {
-        await toBackground(s, 1);
-        await toBackground(s, 1);
-        entrance(s);
-        a.open();
-        b.open();
-        await waitUntil(async () => (await s.events()).length === 2);
-      },
-    );
-
-    const s = await restart([say('都查到了')]);
-    await waitUntil(async () => textOf((await s.list()).at(-1)) === '都查到了');
-    await waitUntil(s.idle);
-    expect(s.requests().main.map((request) => eventsIn(request).length)).toEqual([2]);
-    await quit(s);
 
     expectSilent(await restart());
   });

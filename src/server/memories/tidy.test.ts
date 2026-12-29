@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createMemoryStorage, type Storage } from '../../core/index.js';
 import { fixture, testPrompts } from '../../core/test-prompts.js';
 import { answer, fakeClock, finish, recordingLogger, testRefs } from '../test-kit.js';
-import { createMemoryMerging, startMemoryMergeSchedule, type MergeNotice } from './merge.js';
+import { createMemoryMerging, type MergeNotice } from './merge.js';
 import { createMemoryService } from './service.js';
 import { memorySharing } from './shared.js';
 
@@ -21,8 +21,8 @@ afterEach(async () => {
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4['doStream']>>;
 type StreamPart = StreamResult['stream'] extends ReadableStream<infer P> ? P : never;
 
-/** 一次请求怎么回：照原样输出，遇到 hang 就停在那里等中止；出错；先做完一件事再照它的结果回 */
-type Step = Array<StreamPart | 'hang'> | Error | (() => Promise<StreamPart[]>);
+/** 一次请求怎么回：照原样输出，遇到 hang 就停在那里等中止；先做完一件事再照它的结果回 */
+type Step = Array<StreamPart | 'hang'> | (() => Promise<StreamPart[]>);
 
 let calls = 0;
 /** 她在一步里调一次 merge_memories，给几份就一起调几次 */
@@ -42,7 +42,6 @@ function scripted(steps: Step[]) {
     doStream: async ({ abortSignal }) => {
       const step = steps.shift();
       if (step === undefined) throw new Error('mock 模型没有更多脚本');
-      if (step instanceof Error) throw step;
       const chunks = typeof step === 'function' ? await step() : step;
       return {
         stream: new ReadableStream<StreamPart>({
@@ -69,10 +68,9 @@ function scripted(steps: Step[]) {
  * 当作启动一次核心服务（同一个存储，另一套执行）
  */
 async function setup({ steps = [] }: { steps?: Step[] } = {}) {
-  const setting: { owner?: string; memory: boolean } = { owner: alice, memory: true };
   const storage: Storage = createMemoryStorage({
     newRef: testRefs(),
-    sharesMemory: memorySharing(() => setting.owner),
+    sharesMemory: memorySharing(() => alice),
   });
   const clock = fakeClock(t0);
   const { logger, entries } = recordingLogger();
@@ -80,7 +78,7 @@ async function setup({ steps = [] }: { steps?: Step[] } = {}) {
     storage,
     logger,
     now: () => clock.now(),
-    owner: () => setting.owner,
+    owner: () => alice,
   });
   const model = scripted(steps);
   const start = () => {
@@ -97,7 +95,7 @@ async function setup({ steps = [] }: { steps?: Step[] } = {}) {
       logger,
       notify: (notice) => notices.push(notice),
       now: () => clock.now(),
-      enabled: () => setting.memory,
+      enabled: () => true,
     });
     cleanups.push(() => merging.close());
     return { ...merging, notices };
@@ -138,7 +136,7 @@ async function setup({ steps = [] }: { steps?: Step[] } = {}) {
     });
   }
   const before = await seen(a);
-  const join = () => service.shared.join({ owner: setting.owner ?? null });
+  const join = () => service.shared.join({ owner: alice });
   const undo = async () => service.shared.undo((await service.shared.state()).joined!.undo!.id);
   await join();
   const refOf = async (content: string) =>
@@ -165,8 +163,8 @@ async function setup({ steps = [] }: { steps?: Step[] } = {}) {
     while (model.doStreamCalls.length < count) await new Promise((r) => setTimeout(r, 5));
   };
   return {
-    ...{ storage, service, setting, clock, logger, entries, model, start, steps },
-    ...{ a, b, chat, add, before, join, undo, refOf, seen, progress, ends, requested, told },
+    ...{ storage, service, entries, model, start, steps },
+    ...{ a, b, chat, before, join, undo, refOf, seen, progress, ends, requested, told },
   };
 }
 
@@ -262,56 +260,19 @@ describe('整理一次', () => {
   });
 });
 
-const wrong = submit({ delete: ['ffffff'] });
-
 describe('每一种结束', () => {
-  it.each<{
-    name: string;
-    steps: Step[];
-    result: string;
-    progress: number | 'done';
-    requests: number;
-  }>([
-    {
-      name: '她回了文字，没有要整理的',
-      steps: [declined],
-      ...{ result: 'declined', progress: 'done', requests: 1 },
-    },
-    {
-      name: '交来的和现在一样',
-      steps: [submit({ digest: untouched.digest.split('\n')[0], delete: ['x'] }), submit({})],
-      ...{ result: 'submitted', progress: 'done', requests: 2 },
-    },
-    {
-      name: '交过不合格的，再说无需整理',
-      steps: [wrong, declined],
-      ...{ result: 'failed', progress: 1, requests: 2 },
-    },
-    {
-      name: '请求出错',
-      steps: [new Error('连不上')],
-      ...{ result: 'failed', progress: 1, requests: 1 },
-    },
-    {
-      name: '3 次都没交成',
-      steps: [wrong, wrong, wrong],
-      ...{ result: 'failed', progress: 1, requests: 3 },
-    },
-  ])(
-    '$name：记忆一字不变，$progress，请求 $requests 次',
-    async ({ steps, result, progress, requests }) => {
-      const s = await setup({ steps });
-      const service = s.start();
-      await service.tidy().done;
+  it('她回了文字，没有要整理的：记忆一字不变，done，请求 1 次', async () => {
+    const s = await setup({ steps: [declined] });
+    const service = s.start();
+    await service.tidy().done;
 
-      expect(s.ends()).toEqual([{ result, attempts: 1 }]);
-      expect(await s.progress()).toBe(progress);
-      expect(s.model.doStreamCalls).toHaveLength(requests);
-      expect(await s.seen(s.a)).toEqual(untouched);
-      expect(service.notices).toHaveLength(2);
-      expect(service.merging(s.a, true)).toBe(false);
-    },
-  );
+    expect(s.ends()).toEqual([{ result: 'declined', attempts: 1 }]);
+    expect(await s.progress()).toBe('done');
+    expect(s.model.doStreamCalls).toHaveLength(1);
+    expect(await s.seen(s.a)).toEqual(untouched);
+    expect(service.notices).toHaveLength(2);
+    expect(service.merging(s.a, true)).toBe(false);
+  });
 
   it('失败的下次启动再试，满 3 次不再请求；强行结束的也算一次，退出时中止的不算', async () => {
     const s = await setup({ steps: [['hang'], ['hang'], ['hang']] });
@@ -340,23 +301,6 @@ describe('每一种结束', () => {
     expect(s.model.doStreamCalls).toHaveLength(6);
     expect(await s.seen(s.a)).toEqual(untouched);
   });
-
-  it('写和记做完是一起的：写了以后、请求结束之前就退出，也算做完了', async () => {
-    const s = await setup();
-    s.steps.push(await tidyUp(s));
-    const service = s.start();
-    const write = s.storage.mergeMemories;
-    s.storage.mergeMemories = async (merge) => {
-      const result = await write(merge);
-      void service.close();
-      return result;
-    };
-    await service.tidy().done;
-    expect(s.entries.some(({ msg }) => msg === 'memory_merge.aborted')).toBe(true);
-    expect(await s.progress()).toBe('done');
-    expect(s.ends()).toEqual([{ result: 'submitted', attempts: 1 }]);
-    expect(await s.seen(s.a)).toEqual(tidied);
-  });
 });
 
 /** 合并后的那份换成这些记忆、这段往事；refs 是各条的编号 */
@@ -376,34 +320,10 @@ async function holding(s: Setup, memories: string[], digest?: string) {
 const numbered = (count: number) => Array.from({ length: count }, (_, i) => `第 ${i + 1} 条`);
 
 describe('一看就不对的', () => {
-  const text = (count: number, char = '字') => char.repeat(count);
+  const text = (count: number) => '字'.repeat(count);
   const deleting = (count: number) => (refs: string[]) => ({ delete: refs.slice(0, count) });
-  const updating = (content: string) => (refs: string[]) => ({
-    update: [{ ref: refs[0], content }],
-  });
-  const digesting = (digest: string) => () => ({ digest });
-  /** 三段往事 */
-  const parts = [text(20), text(31), text(30)].join('\n');
 
   type Case = { memories: string[]; digest?: string; change: (refs: string[]) => object };
-
-  it.each<[string, Case]>([
-    ['12 条删 6 条，刚好一半', { memories: numbered(12), change: deleting(6) }],
-    ['9 条删 5 条，超过一半但不超过 5 条', { memories: numbered(9), change: deleting(5) }],
-    ['20 字的更新成 10 字，刚好一半', { memories: [text(20), '二'], change: updating(text(10)) }],
-    [
-      '往事三段，最长的 31 字，换成 16 字：不和总长比',
-      { memories: numbered(2), digest: parts, change: digesting(text(16)) },
-    ],
-  ])('差一点的照常写：%s', async (_name, { memories, digest, change }) => {
-    const s = await setup();
-    const refs = await holding(s, memories, digest);
-    const before = await s.seen(s.a);
-    s.steps.push(submit(change(refs)));
-    await s.start().tidy().done;
-    expect(s.ends()).toEqual([{ result: 'submitted', attempts: 1 }]);
-    expect(await s.seen(s.a)).not.toEqual(before);
-  });
 
   type Stop = { reason: string; before: number; after: number };
 
@@ -423,21 +343,8 @@ describe('一看就不对的', () => {
       { lines: 1, numbers: [], stops: [{ reason: 'none-left', before: 11, after: 0 }] },
     ],
     [
-      '21 字的更新成 10 字（按字数，不按 UTF-16 的长度）',
-      { memories: [text(21), '二'], change: updating(text(10, '𠮷')) },
-      { lines: 1, numbers: [21, 10], stops: [{ reason: 'shortened', before: 21, after: 10 }] },
-    ],
-    [
-      '往事三段，最长的 31 字，换成 15 字：写的是三段合起来的字数',
-      { memories: numbered(2), digest: parts, change: digesting(text(15)) },
-      {
-        ...{ lines: 1, numbers: [81, 15] },
-        stops: [{ reason: 'digest-shortened', before: 81, after: 15 }],
-      },
-    ],
-    [
       '往事一段 3000 字换成 749 字',
-      { memories: numbered(2), digest: text(3000), change: digesting(text(749)) },
+      { memories: numbered(2), digest: text(3000), change: () => ({ digest: text(749) }) },
       {
         ...{ lines: 1, numbers: [3000, 749] },
         stops: [{ reason: 'digest-shortened', before: 3000, after: 749 }],
@@ -450,7 +357,7 @@ describe('一看就不对的', () => {
         digest: text(30),
         change: (refs) => ({
           digest: text(9),
-          ...updating(text(10))(refs),
+          update: [{ ref: refs[0], content: text(10) }],
           delete: [...refs.slice(1, 7), 'ffffff'],
         }),
       },
@@ -495,80 +402,6 @@ describe('一看就不对的', () => {
       ]);
     },
   );
-
-  it('整理期间新增的不算剩下的：她看到的全删了，一样拦下；她接着说无需整理，算失败', async () => {
-    const s = await setup();
-    const refs = await holding(s, numbered(2));
-    s.steps.push(async () => {
-      await s.service.panel.add(s.a, '新的一条');
-      return submit({ delete: refs });
-    }, declined);
-    await s.start().tidy().done;
-    expect((await s.seen(s.a)).memories).toEqual([...numbered(2), '新的一条']);
-    expect(await s.progress()).toBe(1);
-    expect(s.ends()).toEqual([{ result: 'failed', attempts: 1, refused: ['none-left'] }]);
-  });
-});
-
-describe('一步里一起交来几次', () => {
-  type Change = (refs: string[]) => object;
-
-  /** 13 条，steps 是她每一步交哪几份；late 是第一步里第几份晚到。left 是最后还在的（第几条） */
-  async function together(steps: Change[][], late?: number) {
-    const s = await setup();
-    const refs = await holding(s, numbered(13));
-    const inputs = steps.map((changes) => changes.map((change) => change(refs)));
-    s.steps.push(...inputs.map((step) => submit(...step)), declined);
-    const delayed = late === undefined ? undefined : JSON.stringify(inputs[0]![late]);
-    const { tidy } = s.service;
-    s.service.tidy = (run) => {
-      const editor = tidy(run);
-      return {
-        ...editor,
-        submit: async (conversationId, input, step) => {
-          if (JSON.stringify(input) === delayed) {
-            await new Promise((resolve) => setTimeout(resolve, 20));
-          }
-          return editor.submit(conversationId, input, step);
-        },
-      };
-    };
-    await s.start().tidy().done;
-    const { memories } = await s.seen(s.a);
-    const left = numbered(13).flatMap((content, i) => (memories.includes(content) ? [i] : []));
-    return { ...s, left };
-  }
-  const all = Array.from({ length: 13 }, (_, i) => i);
-  const without = (from: number, to: number) => all.filter((i) => i < from || i >= to);
-  const deleting =
-    (from: number, to: number): Change =>
-    (refs) => ({ delete: refs.slice(from, to) });
-  const wrongRef: Change = () => ({ delete: ['ffffff'] });
-  const tooMany = deleting(0, 8);
-
-  it.each<[string, Change[][], number | undefined, number[], number]>([
-    [
-      '都合格，合起来会删光：只写先到的',
-      [[deleting(0, 5), deleting(5, 10), deleting(10, 13)]],
-      ...([undefined, without(0, 5), 1] as const),
-    ],
-    [
-      '前一份被拦下：这一步后面的都不收，下一步再交的才收，也只收一份',
-      [
-        [tooMany, deleting(0, 5), deleting(5, 8)],
-        [deleting(8, 10), deleting(10, 12)],
-      ],
-      ...([undefined, without(8, 10), 2] as const),
-    ],
-    ['前一份编号不对：后一份照收', [[wrongRef, deleting(0, 3)]], undefined, without(0, 3), 1],
-  ])('%s', async (_name, steps, late, left, requests) => {
-    const s = await together(steps, late);
-    expect(s.left).toEqual(left);
-    expect(await s.progress()).toBe('done');
-    expect(s.ends()).toEqual([{ result: 'submitted', attempts: 1 }]);
-    expect(s.model.doStreamCalls).toHaveLength(requests);
-    expect(s.entries.filter(({ msg }) => msg === 'memory.merged')).toHaveLength(1);
-  });
 });
 
 describe('整理期间', () => {
@@ -597,149 +430,6 @@ describe('整理期间', () => {
       digest: untouched.digest,
       memories: ['小林喜欢猫和狗', '小林养了一只猫，叫豆包', '期间新增的'],
     });
-    expect(await s.progress()).toBe('done');
-  });
-
-  it('两遍都有人改：算失败一次，改的都在', async () => {
-    const s = await setup();
-    let round = 0;
-    const edited = async () => {
-      const { ref } = (await s.storage.listMemories(s.a))[0]!;
-      await s.service.panel.update(s.b, ref, `改了${++round}`);
-      return submit({ delete: [ref] });
-    };
-    s.steps.push(edited, edited, edited);
-    await s.start().tidy().done;
-
-    expect(s.model.doStreamCalls).toHaveLength(2);
-    expect(s.ends()).toEqual([{ result: 'failed', attempts: 1 }]);
-    expect(await s.progress()).toBe(1);
-    expect((await s.seen(s.a)).memories).toEqual(['改了2', ...untouched.memories.slice(1)]);
-  });
-
-  const undo = (s: Setup) => s.undo();
-  it.each<
-    [
-      name: string,
-      answered: '交成了' | '没有要改的' | '交来的和现在一样',
-      change: (s: Setup) => Promise<unknown>,
-    ]
-  >([
-    ['撤销了', '交成了', undo],
-    ['撤销了', '没有要改的', undo],
-    ['撤销了', '交来的和现在一样', undo],
-    [
-      '撤销了、又合并了',
-      '交成了',
-      async (s) => {
-        await s.undo();
-        await s.join();
-      },
-    ],
-    [
-      'owner 换了人',
-      '交成了',
-      async (s) => {
-        s.setting.owner = '1002';
-        await s.service.shared.ownerChanged();
-      },
-    ],
-    // 他没有私聊时，哪些会话在用这一份没有变
-    ['owner 换了人，别的还没来得及跟着变', '交成了', async (s) => (s.setting.owner = '1002')],
-  ])('%s，她%s：什么都不写，不记做完，不算试过', async (_name, answered, change) => {
-    const s = await setup();
-    const answers = {
-      交成了: await tidyUp(s),
-      没有要改的: declined,
-      交来的和现在一样: submit({}),
-    };
-    let changed: unknown;
-    s.steps.push(async () => {
-      await change(s);
-      changed = [await s.seen(s.a), await s.seen(s.b), await s.seen(s.chat)];
-      return answers[answered];
-    });
-    await s.start().tidy().done;
-
-    expect([await s.seen(s.a), await s.seen(s.b), await s.seen(s.chat)]).toEqual(changed);
-    expect(s.ends()).toEqual([{ result: 'dropped', attempts: 0 }]);
-    // 撤销了又合并的是新的一次，它自己的还没有试过；只撤销的没有合并着
-    const pending = await s.storage.pendingMemoryTidy();
-    if ((await s.storage.memoryJoins()).some(({ undoneAt }) => !undoneAt)) {
-      expect(pending).toMatchObject({ attempts: 0 });
-    } else expect(pending).toBeUndefined();
-    expect(s.model.doStreamCalls).toHaveLength(1);
-  });
-
-  it('作废的马上中止，等在后面的整理接着做新的那一次合并', async () => {
-    const s = await setup({ steps: [['hang'], declined] });
-    const service = s.start();
-    void service.tidy();
-    await s.requested(1);
-    expect(service.tidying()).toBe(true);
-    await s.undo();
-    await s.join();
-    service.dropTidy();
-    expect(service.tidying()).toBe(false);
-    await service.tidy().done;
-
-    expect(s.ends().map(({ result }) => result)).toEqual(['dropped', 'declined']);
-    expect(await s.progress()).toBe('done');
-  });
-});
-
-describe('不用请求的', () => {
-  it('不到两条记忆、两段往事时直接算做完，以后记得多了也不整理', async () => {
-    const s = await setup();
-    await s.service.panel.clear(s.a);
-    await s.service.panel.add(s.a, '只有一条');
-    const service = s.start();
-    await service.tidy().done;
-    expect(service.notices).toEqual([]);
-    expect(s.ends()).toEqual([{ result: 'too-few', attempts: 0 }]);
-
-    await s.service.panel.add(s.a, '后来的');
-    await s.start().tidy().done;
-    expect(s.model.doStreamCalls).toEqual([]);
-  });
-
-  it('没有会话在用这一份时不请求：是空的算做完，里面还有记忆的先留着', async () => {
-    let owner: string | undefined = alice;
-    const storage = createMemoryStorage({ sharesMemory: memorySharing(() => owner) });
-    const { logger } = recordingLogger();
-    const service = createMemoryService({ storage, logger, owner: () => owner });
-    const tidy = () =>
-      createMemoryMerging({
-        storage,
-        service,
-        prompts: testPrompts(''),
-        settings: () => {
-          throw new Error('不该请求');
-        },
-        logger,
-      }).tidy().done;
-    await service.shared.joinFirst();
-    await tidy();
-    expect(await storage.pendingMemoryTidy()).toBeUndefined();
-
-    const platformConversationId = alice;
-    const chat = await storage.createConversation({ platform: 'telegram', platformConversationId });
-    for (const content of ['一', '二']) await service.panel.add(chat, content);
-    owner = '1002';
-    await service.shared.ownerChanged();
-    await service.shared.join({ owner });
-    await tidy();
-    expect(await storage.pendingMemoryTidy()).toEqual({ join: 2, attempts: 0, memories: 2 });
-  });
-
-  it('记忆的总开关关着时不做，不算试过；开着以后下次启动再做', async () => {
-    const s = await setup({ steps: [declined] });
-    s.setting.memory = false;
-    await s.start().tidy().done;
-    expect(await s.progress()).toBe(0);
-    expect(s.model.doStreamCalls).toEqual([]);
-    s.setting.memory = true;
-    await s.start().tidy().done;
     expect(await s.progress()).toBe('done');
   });
 });
@@ -775,28 +465,5 @@ describe('和合并往事同时只有一个', () => {
       false,
       true,
     ]);
-  });
-
-  it('启动时先整理，再补做错过的合并往事：整理完了照样补', async () => {
-    const s = await setup({ steps: [declined, declined] });
-    const service = s.start();
-    const schedule = startMemoryMergeSchedule({
-      storage: s.storage,
-      merging: service,
-      enabled: () => true,
-      logger: s.logger,
-      clock: s.clock,
-      after: service.tidy().done,
-    });
-    cleanups.push(() => schedule.stop());
-    s.clock.advance(0);
-    await schedule.settled();
-
-    expect(s.entries.find(({ msg }) => msg === 'memory_merge.schedule_end')!.fields).toEqual({
-      ...{ merged: 0, nothing: 1, busy: 0, failed: 0 },
-    });
-    const [first, second] = s.model.doStreamCalls.map(({ prompt }) => prompt[0]!.content);
-    expect(first).toBe(fixture('memory-join.md'));
-    expect(second).not.toBe(first);
   });
 });

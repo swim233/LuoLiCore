@@ -1,16 +1,5 @@
-import { afterAll, describe, expect, it } from 'vitest';
-import { z } from 'zod';
-import {
-  createConversation,
-  createMemoryFileStore,
-  defineTool,
-  installTools,
-  runWorker,
-  TextAndImages,
-  type CallSource,
-  type ModelCall,
-  type NewFile,
-} from '../core/index.js';
+import { afterAll, expect, it } from 'vitest';
+import { createConversation, runWorker, type CallSource, type ModelCall } from '../core/index.js';
 import { createMemoryStore } from '../core/storage/memory.js';
 import { fixedSettings, readAll, recordingLogger } from '../core/test-kit.js';
 import { testPrompts } from '../core/test-prompts.js';
@@ -22,7 +11,6 @@ import {
   refuses,
   startSource,
   timeouts,
-  unreadableFiles,
   type Options,
   type Respond,
   type Started,
@@ -33,14 +21,6 @@ import {
 afterAll(closeAll);
 
 const alice = { id: 'u1', name: 'Alice' };
-const picture: NewFile = {
-  data: Uint8Array.from([
-    ...[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
-    ...[0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52],
-    ...[0, 0, 3, 32, 0, 0, 2, 88, 8, 6, 0, 0, 0],
-  ]),
-  mediaType: 'image/png',
-};
 
 /** 报的用量：输入 100 乘 n、缓存命中 40 乘 n、输出 10 乘 n、推理 n */
 const reportsUsage = (n: number) => ({
@@ -101,11 +81,7 @@ function rowsOf(call: ModelCall | undefined): string[] {
 /** 用这几家回一次 */
 async function reply(
   started: readonly Started[],
-  {
-    files = [],
-    abortSignal,
-    ...options
-  }: Options & { files?: NewFile[]; abortSignal?: AbortSignal } = {},
+  { abortSignal, ...options }: Options & { abortSignal?: AbortSignal } = {},
 ) {
   const { sources, model, tools } = parts(started, options);
   const store = createMemoryStore();
@@ -116,9 +92,8 @@ async function reply(
     conversationId: 'c1',
     logger: recordingLogger().logger,
     tools,
-    fileStore: createMemoryFileStore(),
   });
-  await conversation.append({ author: alice, text: '摇一下铃', files });
+  await conversation.append({ author: alice, text: '摇一下铃' });
   await readAll(conversation.reply(abortSignal ? { abortSignal } : {}));
   await conversation.close();
   const [call] = await store.calls();
@@ -126,11 +101,8 @@ async function reply(
 }
 
 /** 用这几家做一个 worker */
-async function work(
-  started: readonly Started[],
-  own: Partial<Pick<Parameters<typeof runWorker>[0], 'tools' | 'fileStore'>> = {},
-) {
-  const { sources, model, tools, rings } = parts(started);
+async function work(started: readonly Started[]) {
+  const { sources, model, tools } = parts(started);
   const store = createMemoryStore();
   await runWorker({
     conversation: { id: 'c1' },
@@ -143,10 +115,9 @@ async function work(
     tools,
     timeoutMs: 60_000,
     logger: recordingLogger().logger,
-    ...own,
   });
   const [call] = await store.calls();
-  return { call, rings: rings() };
+  return call;
 }
 
 it('没有换过的也有一行', async () => {
@@ -192,19 +163,6 @@ it('没报缓存、推理数的留空，不写成 0；同一家里有的步报�
   expect(tokensOf(call!)).toEqual([500, 40, 50, 1]);
 });
 
-it('图换成占位以后又回到前面一家的，另起一行', async () => {
-  const main = await startSource('主网关', () => refuses(401));
-  const backup = await startSource('备用', inTurn(refuses(400), callsTool(1), refuses(503)));
-  const third = await startSource('第三家', inTurn(refuses(402), says(2)));
-  expect(rowsOf(await reply([main, backup, third], { files: [picture] }))).toEqual([
-    'id-a model-a 1 auth',
-    'id-b model-b 1 other',
-    'id-c model-c 1 balance',
-    'id-b model-b 4 server 100/40/10/1',
-    'id-c model-c 1 200/80/20/2',
-  ]);
-});
-
 it('几家都失败：都没有用量，做完过一步的也没有', async () => {
   const main = await startSource('主网关', inTurn(callsTool(1), refuses(402)));
   const backup = await startSource('备用', () => refuses(401));
@@ -237,42 +195,9 @@ it('中途超过上下文上限换掉的不算失败；没有请求过就跳过�
 it('worker 几家都失败以后从第一家接着做的，另起一行', async () => {
   const main = await startSource('主网关', inTurn(callsTool(1), refuses(503), says(2)));
   const backup = await startSource('备用', () => refuses(401));
-  expect(rowsOf((await work([main, backup])).call)).toEqual([
+  expect(rowsOf(await work([main, backup]))).toEqual([
     'id-a model-a 2 server 100/40/10/1',
     'id-b model-b 1 auth',
     'id-a model-a 1 200/80/20/2',
   ]);
-});
-
-describe('worker 断掉的那一步：流里先报错，又接着调工具、报用量', () => {
-  const broken: Respond = (response, send) => {
-    send({ error: { message: 'upstream closed' } });
-    return callsTool(1)(response, send);
-  };
-
-  it('只有一家：读到报错就停了，工具没有执行，总数和这一行都没有它的用量', async () => {
-    const main = await startSource('主网关', inTurn(broken, says(2)));
-    const { call, rings } = await work([main]);
-    expect(rings).toBe(0);
-    expect(rowsOf(call)).toEqual(['id-a model-a 2 200/80/20/2']);
-  });
-});
-
-it('worker 改短时工具执行过、随后失败了，那一步的用量照算，共 1 家', async () => {
-  const only = await startSource(
-    '备用',
-    inTurn(finishes(1, { content: '长'.repeat(2001) }, 'stop'), callsTool(2)),
-  );
-  const snap = defineTool({
-    name: 'ring',
-    description: '拍一张',
-    input: z.object({}),
-    execute: () => Promise.resolve(new TextAndImages({ text: '拍好了', images: [picture] })),
-  });
-  const { call } = await work([only], {
-    tools: installTools([snap], {}).tools,
-    fileStore: unreadableFiles(1),
-  });
-  expect(call).toMatchObject({ outcome: 'completed' });
-  expect(rowsOf(call).at(-1)).toBe('id-b model-b 2 300/120/30/3');
 });

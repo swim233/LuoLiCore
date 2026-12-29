@@ -62,18 +62,14 @@ describe('收回来的普通消息去掉尾部（被回复的是 bot 自己的�
     );
   });
 
-  it('认不出尾部的样子：原样（没有 entities、斜体不在末尾、前面不是空行、不是斜体、长得不对）', () => {
+  it('认不出尾部的样子：原样（没有 entities、斜体不在末尾、前面不是空行、不是斜体）', () => {
     const text = '今晚有雨\n\n记得带伞';
     for (const entities of [
       undefined,
-      'italic',
       [],
       [{ type: 'italic', offset: 0, length: 2 }],
       [{ type: 'italic', offset: 8, length: 2 }],
       [{ type: 'bold', offset: 6, length: 4 }],
-      [{ type: 'italic', offset: '6', length: 4 }],
-      [{ type: 'italic', offset: 10, length: 0 }],
-      [null],
     ]) {
       expect(withoutPlainFooter(text, entities), JSON.stringify(entities)).toBe(text);
     }

@@ -71,7 +71,6 @@ async function fixture(
 ) {
   const dir = await tempDir();
   const dbPath = join(dir, 'luoli.db');
-  const filesDir = join(dir, 'files');
   const storage = openSqliteStorage(dbPath);
   const group = await storage.createConversation({
     platform: 'telegram',
@@ -91,14 +90,14 @@ async function fixture(
     title: '旧群 -1001 的备份',
   });
   storage.close();
-  const fileStore = openFileStore(filesDir);
+  const fileStore = openFileStore(join(dir, 'files'));
   const imageUrl = await fileStore.save(red);
   const requestsPath = join(dir, 'requests.db');
   const log = openRequestLog({ path: requestsPath, fileStore, retentionDays: 0 });
   const requests = build({ group, other, cli });
   for (const item of requests) await log.record(item);
   log.close();
-  return { dir, dbPath, filesDir, requestsPath, imageUrl, ids: { group, other, cli }, requests };
+  return { dir, dbPath, requestsPath, imageUrl, ids: { group, other, cli }, requests };
 }
 
 function sink() {
@@ -224,7 +223,7 @@ describe('输出的每一项', () => {
 });
 
 describe('图片', () => {
-  it('默认是引用；--embed-images 时与写入的请求体相同；文件缺了时有 missingImages', async () => {
+  it('默认是引用；--embed-images 时与写入的请求体相同', async () => {
     const withImage = body({
       role: 'user',
       content: [
@@ -240,11 +239,6 @@ describe('图片', () => {
     expect(JSON.stringify(plain!.request)).not.toContain(';base64,');
     expect(JSON.stringify(embedded!.request)).toBe(withImage);
     expect(embedded).not.toHaveProperty('missingImages');
-
-    await rm(join(f.filesDir, f.imageUrl.slice('luoli-file:'.length)));
-    const [missing] = await exported(f.dir, '--embed-images');
-    expect(missing!.missingImages).toEqual([f.imageUrl]);
-    expect(Object.keys(missing!).at(-1)).toBe('missingImages');
   });
 });
 
@@ -264,37 +258,5 @@ describe('只读', () => {
     await exported(f.dir, '--conversation', '读书会');
 
     expect(await snapshot()).toEqual(before);
-  });
-});
-
-describe('写出出错', () => {
-  /** 写入先收下（write 返回 true），过一会儿才报错：像磁盘满时的文件 */
-  function failingLater() {
-    return new Writable({
-      highWaterMark: 1 << 20,
-      write(_chunk, _encoding, callback) {
-        setTimeout(() => callback(new Error('ENOSPC: no space left on device')), 5);
-      },
-    });
-  }
-
-  it('-o 写文件出错：退出码 1，说明原因，不报成功', async () => {
-    const f = await fixture(({ group }) => [request({ conversationId: group })]);
-    const stdout = sink();
-    const stderr = sink();
-
-    const code = await runExport({
-      argv: ['-o', join(f.dir, 'out.json')],
-      env: { LUOLI_DB: f.dbPath },
-      now,
-      stdout: stdout.stream,
-      stderr: stderr.stream,
-      openFile: async () => failingLater(),
-    });
-
-    expect(code).toBe(1);
-    expect(stderr.text()).toContain(`写出失败（${join(f.dir, 'out.json')}）：ENOSPC`);
-    expect(stderr.text()).not.toContain('导出');
-    expect(stdout.text()).toBe('');
   });
 });

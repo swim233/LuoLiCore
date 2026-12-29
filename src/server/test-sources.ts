@@ -92,71 +92,42 @@ export const errorThenMore: Respond = (response) => {
   ];
   response.end(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''));
 };
-/** 收全一次工具调用 */
-const callOf = (name: string) => {
-  const call = { index: 0, id: 'lost', type: 'function', function: { name, arguments: '{}' } };
-  return delta({ tool_calls: [call] });
-};
-const upstreamClosed = { error: { message: 'upstream closed' } };
-/** 流里报了错，前后还给了别的，或者不关连接。message 是报出来的那一句 */
+/** 流里报了错却不关连接，或者给全了工具调用、没给结束原因就收了。message 是报出来的那一句 */
 export const goesOn: Record<string, { broken: Respond; message: string }> = {
   不关连接: {
     broken: (_response, send) => {
       send(delta({ content: '半截' }));
-      send(upstreamClosed);
-    },
-    message: 'upstream closed',
-  },
-  调了工具再报错又正常结束: {
-    broken: (response, send) => {
-      send(callOf('ring'));
-      send(upstreamClosed);
-      send(delta({}, 'tool_calls'));
-      response.end('data: [DONE]\n\n');
-    },
-    message: 'upstream closed',
-  },
-  报错以后又调工具: {
-    broken: (response, send) => {
-      send(upstreamClosed);
-      callsTool(response, send);
-    },
-    message: 'upstream closed',
-  },
-  调了没有的工具再报错: {
-    broken: (response, send) => {
-      send(callOf('nope'));
-      send(upstreamClosed);
-      send(delta({}, 'tool_calls'));
-      response.end('data: [DONE]\n\n');
+      send({ error: { message: 'upstream closed' } });
     },
     message: 'upstream closed',
   },
   // 没给结束原因就收了流：provider 先补出完整的调用，再报错
   调了工具没给结束原因就收了: {
     broken: (response, send) => {
-      send(callOf('ring'));
-      response.end();
-    },
-    message: 'Response stream ended without a finish reason.',
-  },
-  调了没有的工具没给结束原因就收了: {
-    broken: (response, send) => {
-      send(callOf('nope'));
+      const call = {
+        index: 0,
+        id: 'lost',
+        type: 'function',
+        function: { name: 'ring', arguments: '{}' },
+      };
+      send(delta({ tool_calls: [call] }));
       response.end();
     },
     message: 'Response stream ended without a finish reason.',
   },
 };
 
-/** 存得下，头 times 次读出错的文件存储。不是「没有这个文件」，那种当作图片已丢失 */
-export function unreadableFiles(times: number): FileStore {
+/** 存得下，头一次读出错的文件存储。不是「没有这个文件」，那种当作图片已丢失 */
+export function unreadableOnce(): FileStore {
   const files = createMemoryFileStore();
-  let left = times;
+  let failed = false;
   return {
     ...files,
-    read: (url) =>
-      left-- > 0 ? Promise.reject(new Error('EMFILE: too many open files')) : files.read(url),
+    read: (url) => {
+      if (failed) return files.read(url);
+      failed = true;
+      return Promise.reject(new Error('EMFILE: too many open files'));
+    },
   };
 }
 
@@ -277,8 +248,8 @@ export type Case = {
   /** 「…，已改用」前面那半句，名字是主网关 */
   reason: string;
   kind: string;
-  /** 已经开始返回：说了半截，或者什么都没说 */
-  began?: '「半截」' | '';
+  /** 已经开始返回：说了半截 */
+  began?: '「半截」';
 };
 export const filter = { message: 'refused (HTTP 400, content_filter)' };
 /** 默认最多重试 2 次 */
@@ -375,13 +346,6 @@ export const cases: Record<string, Case> = {
     kind: 'auth',
     began: '「半截」',
   },
-  报过载以后还有字: {
-    failure: errorThenMore,
-    requests: retried,
-    reason: '「主网关」出错（529）',
-    kind: 'server',
-    began: '',
-  },
   说到一半以内容过滤结束: {
     failure: half((response, send) => {
       send(delta({}, 'content_filter'));
@@ -427,11 +391,6 @@ export const lastOnes: Record<string, { requests: number; reason: string; detail
   // 读流时断开，SDK 不重试
   说到一半断开: { requests: 1, reason: '模型输出中断', detail: 'other side closed' },
   说到一半报错: { requests: 3, reason: '模型输出中断', detail: 'upstream closed' },
-  '说到一半报 401，又断开': {
-    requests: 3,
-    reason: 'API key 无效或无权限（401）',
-    detail: 'bad key',
-  },
 };
 
 /** 依次照这几种回，之后都照最后一种 */

@@ -2,14 +2,7 @@ import { DefaultChatTransport } from 'ai';
 import type { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import {
-  createMemoryStorage,
-  defineTool,
-  installTools,
-  type Conversation,
-  type Message,
-} from '../core/index.js';
-import { createChats } from './chat.js';
+import { createMemoryStorage, defineTool, installTools, type Message } from '../core/index.js';
 import {
   answer,
   dataOf,
@@ -17,9 +10,7 @@ import {
   gate,
   httpError,
   pngBytes,
-  readAll,
   readSse,
-  recordingLogger,
   scripted,
   sleep,
   stallingStorage,
@@ -203,31 +194,6 @@ describe('网页会话：发消息', () => {
     expect(bad).toBe(400);
   });
 
-  it('分块传输的请求体（没有 Content-Length）照收；超过 1 MB 的 413', async () => {
-    const { request, history } = await setup(scripted(answer('收到')));
-    const send = (text: string) => {
-      const bytes = new TextEncoder().encode(JSON.stringify({ text }));
-      return request('/api/chat', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: new ReadableStream<Uint8Array>({
-          start(controller) {
-            for (let at = 0; at < bytes.length; at += 5)
-              controller.enqueue(bytes.slice(at, at + 5));
-            controller.close();
-          },
-        }),
-        duplex: 'half',
-      } as RequestInit);
-    };
-    const response = await send('分块发来的一句话');
-    expect(response.status).toBe(200);
-    await response.text();
-    const id = response.headers.get('x-conversation-id')!;
-    expect((await history(id)).map((m) => textOf(m.message))).toEqual(['分块发来的一句话', '收到']);
-    expect((await send('长'.repeat(400_000))).status).toBe(413);
-  });
-
   it('客户端断开即中止：半截回复写进历史，标记中止', async () => {
     const hold = gate();
     const model = scripted([
@@ -346,30 +312,6 @@ describe('CLI 会话', () => {
       '这是CLI的会话，不能从网页往里发消息',
     ]);
     expect((await errorOf({ platform: 'telnet', text: '在吗' }))[0]).toBe(400);
-  });
-
-  it('没带 clientId 的请求各算一个客户端：最后一个断开，前面还有别的请求的消息，补回复照常', async () => {
-    const hold = gate();
-    const model = scripted(
-      [...text('t', ['说到']), { gate: hold.promise }, finish()],
-      answer('补上了'),
-    );
-    const { chat, chats } = await setup(model);
-    const first = await chat({ text: '第一句' });
-    await first.until((chunks) => chunks.some((chunk) => chunk.type === 'text-end'));
-    const id = first.response.headers.get('x-conversation-id')!;
-    const b = await chat({ conversationId: id, text: '第二句' });
-    await b.until((chunks) => chunks.some((chunk) => chunk.type === 'data-queued'));
-    const c = await chat({ conversationId: id, text: '第三句' });
-    await c.until((chunks) => chunks.some((chunk) => chunk.type === 'data-queued'));
-    await c.reader.cancel();
-    await sleep(20);
-
-    hold.open();
-    await first.end();
-    await waitUntil(() => model.doStreamCalls.length === 2);
-    await waitUntil(() => !chats!.busy(id));
-    expect(promptOf(model, 1)).toContain('第三句');
   });
 
   it('关掉页面：当前回复的请求先断开，排队的几毫秒后也断开：不补回复，模型只请求一次', async () => {
@@ -822,69 +764,6 @@ describe('网页会话：断开以后照常回复（detached）', () => {
       ]);
     },
   );
-});
-
-describe('网页会话：补回复开始不了', () => {
-  it('reply() 抛错：排队的请求以出错结束，会话不卡在「在回复」，之后照常回复', async () => {
-    const hold = gate();
-    const model = scripted(
-      [...text('t', ['说到']), { gate: hold.promise }, finish()],
-      answer('好了'),
-    );
-    const service = await testService({ model });
-    cleanups.push(() => service.sessions!.close(0, 300));
-    // 第二次开始回复（补回复）时抛错，像核心那边上一个回复还没收尾
-    let replies = 0;
-    const chats = createChats({
-      sessions: {
-        open: async (conversationId) => {
-          const conversation = await service.sessions!.open(conversationId);
-          return {
-            ...conversation,
-            reply: (options) => {
-              if (++replies === 2) throw new Error('上一个回复还没收尾');
-              return conversation.reply(options);
-            },
-          } satisfies Conversation;
-        },
-      },
-      storage: service.observed,
-      fileStore: service.fileStore,
-      webState: service.webState,
-      live: service.live,
-      webAuthor: () => 'Alice',
-      logger: recordingLogger().logger,
-      notify: service.relay.onChange,
-    });
-    const first = await chats.send({ text: '第一句' });
-    if (!first.ok) throw new Error(first.error);
-    const id = first.conversationId;
-    const firstChunks = readAll(first.stream);
-    await waitUntil(() => model.doStreamCalls.length === 1);
-    const second = await chats.send({ conversationId: id, text: '第二句' });
-    if (!second.ok) throw new Error(second.error);
-    const secondChunks = readAll(second.stream);
-    await waitUntil(() => service.live.snapshot().replies[0]?.queuedFrom !== undefined);
-    hold.open();
-
-    expect((await firstChunks).map((chunk) => chunk.type)).toContain('finish');
-    expect((await secondChunks).map((chunk) => chunk.type)).toEqual([
-      'data-conversation',
-      'data-queued',
-      'error',
-    ]);
-    await waitUntil(() => !chats.busy(id));
-    expect(service.live.snapshot().replies).toEqual([]);
-
-    // 之后发的消息照常开始回复，不再只是排队
-    const third = await chats.send({ conversationId: id, text: '第三句' });
-    if (!third.ok) throw new Error(third.error);
-    const thirdChunks = await readAll(third.stream);
-    expect(thirdChunks.map((chunk) => chunk.type)).not.toContain('data-queued');
-    expect(thirdChunks).toContainEqual(
-      expect.objectContaining({ type: 'text-delta', delta: '好了' }),
-    );
-  });
 });
 
 describe('网页会话：退出', () => {

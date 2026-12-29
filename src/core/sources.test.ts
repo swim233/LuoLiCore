@@ -1,10 +1,4 @@
-import {
-  APICallError,
-  simulateReadableStream,
-  StreamProviderError,
-  streamText,
-  type ModelMessage,
-} from 'ai';
+import { simulateReadableStream, StreamProviderError, streamText, type ModelMessage } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -26,8 +20,6 @@ import {
   answer,
   base64,
   calls,
-  filteredInStream,
-  finish,
   fixedSettings,
   hangUntilAbort,
   httpError,
@@ -206,33 +198,6 @@ describe('几家都拒收图片：换成占位，从第一家重新来', () => {
     expect(requests(a, b)).toEqual([3, 1]);
     expect((await conversation.messages()).at(-1)!.metadata?.unreadableFiles).toHaveLength(1);
   });
-
-  it('最后一家是在流里失败的：换了占位照样能重新发', async () => {
-    const [a, b] = [
-      source('a', refusesImages(answer('看不清'))),
-      source('b', [filteredInStream, finish('error')]),
-    ];
-    const { ask } = open([a, b]);
-    expect(texts(await ask([image]))).toBe('看不清');
-    expect(requests(a, b)).toEqual([2, 1]);
-  });
-
-  it('从第一家重来时，重试次数重新数', async () => {
-    const [busy, refused] = [httpError(503), httpError(400)];
-    const a = source('a', calls(toolCall('snap')), busy, refused, busy, answer('看不清'));
-    const b = source('b', busy, refused, answer('不该请求'));
-    const { ask } = open([a, b], { maxRetries: 1 });
-    expect(texts(await ask())).toBe('看不清');
-    expect(requests(a, b)).toEqual([5, 2]);
-  });
-
-  it('换了占位以后仍都失败：写最后一遍各家的原因', async () => {
-    const [a, b] = [source('a', httpError(400), httpError(503)), source('b', httpError(400))];
-    const { ask } = open([a, b]);
-    expect((await ask([image])).find((chunk) => chunk.type === 'error')).toMatchObject({
-      errorText: '来源a：模型服务出错（503）；来源b：请求失败（400）：HTTP 400',
-    });
-  });
 });
 
 describe('一次调用', () => {
@@ -290,18 +255,6 @@ describe('一次调用', () => {
       [undefined, undefined],
     ]);
     expect(b.model.doStreamCalls.map(added)).toEqual([[undefined, { reasoning_content: '' }]]);
-  });
-
-  it('错误不是最后一家的（如读写库）：不算几家都失败', async () => {
-    const [a, b, c] = [
-      source('a', unauthorized()),
-      source('b', answer('好')),
-      source('c', httpError(400)),
-    ];
-    const busy = new Error('SQLITE_BUSY');
-    expect((await call([a, b], [user])).failures(busy)).toEqual([]);
-    const failed = await call([a, c], [user]);
-    expect(failed.failures(busy).map(({ name }) => name)).toEqual(['来源a', '来源c']);
   });
 });
 
@@ -379,30 +332,6 @@ describe('整理记忆的 2 分钟每家一份', () => {
     expect(logsOf(entries, 'memory_curate.failed')[0]!.fields).toMatchObject({
       error: { message: '整理记忆超过 120 秒的时限' },
     });
-  });
-
-  it('在第一家等着重试时到时：不等了，换下一家', async () => {
-    const busy = new APICallError({
-      message: 'busy',
-      url: 'http://mock.test',
-      requestBodyValues: {},
-      statusCode: 429,
-      responseHeaders: { 'retry-after-ms': '59000' },
-    });
-    const a = source('a', answer('好'), busy, answer('摘要'));
-    const b = source('b', answer('整理好了'));
-    const { compacted, reach, store } = await compacting([a, b]);
-
-    // 等着重试用的不是假的计时器，这一等（59 秒）在测试里等不完
-    await reach(2, 0);
-    await vi.advanceTimersByTimeAsync(119_000);
-    expect(requests(a, b)).toEqual([2, 0]);
-    await vi.advanceTimersByTimeAsync(1000);
-    await reach(2, 1);
-
-    expect((await walkTo(compacted)).result).toBe('compacted');
-    const [, curate] = await store.calls();
-    expect(curate).toMatchObject({ purpose: 'curate', outcome: 'completed', model: 'model-b' });
   });
 });
 

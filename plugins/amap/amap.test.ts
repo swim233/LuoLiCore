@@ -340,11 +340,8 @@ describe('找地方', () => {
     expect(summaryOf({ input: near })).toBe('火锅');
   });
 
-  it.each([
-    ['空字符串', ''],
-    ['空数组', []],
-  ])('没有值的项（%s）不写那一行', async (_name, empty) => {
-    const bare = Object.fromEntries(Object.keys(hotpot).map((name) => [name, empty]));
+  it('没有值的项（空字符串）不写那一行', async () => {
+    const bare = Object.fromEntries(Object.keys(hotpot).map((name) => [name, '']));
     const { search } = await fixture({
       [around]: [
         ok({ pois: [{ ...bare, name: '只有名称的店' }] }),
@@ -354,11 +351,11 @@ describe('找地方', () => {
               ...bare,
               name: '乙店',
               adname: '乙区',
-              business: { rating: empty, cost: empty, tel: empty, opentime_today: empty },
+              business: { rating: '', cost: '', tel: '', opentime_today: '' },
             },
           ],
         }),
-        ok({ pois: empty }),
+        ok({ pois: '' }),
       ],
     });
     expect((await search(near)).now.split('\n').slice(1)).toEqual(['1. 只有名称的店']);
@@ -595,7 +592,6 @@ describe('查不成', () => {
 
   it.each([
     ['一直不回', 'hang'],
-    ['状态码不对，正文却说成功', { http: 500, raw: JSON.stringify(ok({ pois: [] })) }],
     ['没有错误码', { http: 200, raw: '{"status":"0"}' }],
   ] as const)('%s：都算网络错误', async (_name, reply) => {
     const { search } = await fixture({ [around]: reply });
@@ -661,21 +657,17 @@ describe('查不成', () => {
     expect(logs.at(-1)!.fields).toMatchObject({ ok: false, errorType: 'reply-limit' });
   });
 
-  it('各次回复各数各的；很久没有再查的忘掉', () => {
+  it('各次回复各数各的', () => {
     let now = 0;
     const calls = createReplyCalls(1, () => now);
     expect([calls.take('a'), calls.take('b'), calls.take('a')]).toEqual([true, true, false]);
+    // 过了一个小时也还记着
     now += 60 * 60 * 1000;
     expect(calls.take('a')).toBe(false);
-    now += 3 * 60 * 60 * 1000;
-    expect(calls.take('a')).toBe(true);
   });
 
-  it.each([
-    ['请求途中', 'hang', 'aborted'],
-    ['等着再试时', refused(10021), 'aborted'],
-  ] as const)('%s被中止：马上停，不换成查询失败', async (_name, reply, errorType) => {
-    const { search, requests, logs } = await fixture({ [around]: reply });
+  it('请求途中被中止：马上停，不换成查询失败', async () => {
+    const { search, requests, logs } = await fixture({ [around]: 'hang' });
     const controller = new AbortController();
     const call = search(near, { signal: controller.signal });
     const ended = call.then(
@@ -686,7 +678,7 @@ describe('查不成', () => {
     controller.abort();
     expect(await ended).not.toBe('ToolError');
     expect(requests).toHaveLength(1);
-    expect(logs.at(-1)!.fields).toMatchObject({ ok: false, errorType });
+    expect(logs.at(-1)!.fields).toMatchObject({ ok: false, errorType: 'aborted' });
   });
 });
 

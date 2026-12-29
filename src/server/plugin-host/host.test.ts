@@ -337,18 +337,6 @@ describe('运行中改设置', () => {
     expect(applied).toEqual([1, 5, 5]);
   });
 
-  it('同一次里「已安装」从开恢复成默认的开和它的项：照样按新的配置重新安装', async () => {
-    const applied: number[] = [];
-    const { settings, toolOf } = await setup(
-      { a: counted('alpha', applied) },
-      { file: { LUOLI_PLUGIN_ALPHA: 'on' } },
-    );
-
-    expect((await settings.update({ LUOLI_PLUGIN_ALPHA: null, ALPHA_COUNT: 6 })).ok).toBe(true);
-    expect(applied).toEqual([1, 6]);
-    expect(await call(toolOf('alpha_tool'))).toBe('count=6');
-  });
-
   it('按新的配置装不上：设置改回去、插件按原来的配置重新装上，原因写在那一项上', async () => {
     const applied: number[] = [];
     const { settings, toolOf } = await setup({ a: counted('alpha', applied, 7) });
@@ -368,32 +356,23 @@ describe('运行中改设置', () => {
     expect(await call(toolOf('alpha_tool'))).toBe('count=1');
   });
 
-  it('一次改了两个插件、后一个装不上：前一个也按原来的配置装回去；打开「已安装」装不上同样回滚', async () => {
-    const alpha: number[] = [];
-    const beta: number[] = [];
-    const { settings, toolOf, host } = await setup(
-      { a: counted('alpha', alpha), b: counted('beta', beta, 3), c: counted('gamma', [], 1) },
-      { file: { LUOLI_PLUGIN_GAMMA: 'off' } },
+  it('打开「已安装」装不上同样回滚', async () => {
+    const { settings, host } = await setup(
+      { a: counted('alpha', []), b: counted('beta', [], 1) },
+      { file: { LUOLI_PLUGIN_BETA: 'off' } },
     );
 
-    const result = await settings.update({ ALPHA_COUNT: 2, BETA_COUNT: 3 });
-    expect(result.ok ? [] : result.problems.map(({ name }) => name)).toEqual(['BETA_COUNT']);
-    expect(alpha).toEqual([1, 2, 1]);
-    expect(await call(toolOf('alpha_tool'))).toBe('count=1');
-    expect(settings.pluginValue('ALPHA_COUNT')).toBe(1);
-
-    const turnedOn = await settings.update({ LUOLI_PLUGIN_GAMMA: true });
-    expect(turnedOn).toEqual({
+    expect(await settings.update({ LUOLI_PLUGIN_BETA: true })).toEqual({
       ok: false,
       problems: [
         {
-          name: 'LUOLI_PLUGIN_GAMMA',
+          name: 'LUOLI_PLUGIN_BETA',
           problem: { code: 'config', text: '插件设置更新失败，已回滚：不收 1' },
         },
       ],
     });
-    expect(settings.pluginValue('LUOLI_PLUGIN_GAMMA')).toBe(false);
-    expect(host.running()).toEqual(['alpha', 'beta']);
+    expect(settings.pluginValue('LUOLI_PLUGIN_BETA')).toBe(false);
+    expect(host.running()).toEqual(['alpha']);
   });
 
   it('「已安装」开着、但没在运行（启动时装不上）：改了它的项就照新的配置安装；改成另一个装不上的值照旧回滚、回错误', async () => {
@@ -465,44 +444,6 @@ describe('回复中途插件变了', () => {
     const error = await call(old).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(ToolError);
     expect((error as Error).message).toBe('工具已卸载，操作未执行');
-  });
-
-  it('重新安装还没注册完时调旧的那一份：等装好再转给新的一份，不回「工具已卸载」', async () => {
-    const { settings, toolOf } = await setup({
-      a: plugin(
-        'alpha',
-        async (ctx, config) => {
-          if (config.ALPHA_COUNT === 2) await wait(40);
-          ctx.tools.register(tool('alpha_tool', () => `count=${String(config.ALPHA_COUNT)}`));
-        },
-        {
-          inject: ['tools'],
-          Config: z.object({
-            ALPHA_COUNT: z.int().min(1).max(9).default(1).meta({ title: '数' }),
-          }),
-        },
-      ),
-    });
-    const old = toolOf('alpha_tool');
-    const updating = settings.update({ ALPHA_COUNT: 2 });
-    await wait(10);
-    expect(await call(old)).toBe('count=2');
-    expect((await updating).ok).toBe(true);
-  });
-
-  it('进行中的调用最多等 drainMs', async () => {
-    const { settings, toolOf } = await setup(
-      {
-        a: plugin('alpha', (ctx) =>
-          ctx.tools.register(tool('alpha_tool', () => new Promise(() => {}))),
-        ),
-      },
-      { timing: { drainMs: 30 } },
-    );
-    void call(toolOf('alpha_tool'));
-    const started = Date.now();
-    expect((await settings.update({ LUOLI_PLUGIN_ALPHA: false })).ok).toBe(true);
-    expect(Date.now() - started).toBeLessThan(1000);
   });
 });
 

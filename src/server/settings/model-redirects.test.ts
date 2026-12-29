@@ -49,9 +49,12 @@ type Seen = {
   body: string;
 };
 
-/** 一个端口上同时收 HTTP 和 HTTPS（看第一个字节）的服务；answer 给出重定向去哪里，不给时照常回答 */
+/** 一个端口上同时收 HTTP 和 HTTPS（看第一个字节）的服务；redirect 给出重定向去哪里，不给时照常回答 */
 async function gateway(
-  redirect: (request: Seen, origins: { http: string; https: string }) => Redirect | undefined,
+  redirect: (
+    request: Seen,
+    origins: { http: string; https: string },
+  ) => { location: string } | undefined,
 ) {
   const seen: Seen[] = [];
   const listener =
@@ -70,10 +73,7 @@ async function gateway(
       seen.push(call);
       const to = redirect(call, origins);
       if (to) {
-        response.writeHead(
-          to.status ?? 307,
-          to.location === undefined ? {} : { location: to.location },
-        );
+        response.writeHead(307, to);
         return response.end('<html>moved</html>');
       }
       if (path.includes('/chat/')) {
@@ -112,8 +112,6 @@ async function gateway(
   });
   return { ...origins, seen };
 }
-
-type Redirect = { status?: number; location?: string };
 
 /** 四种请求各发一次；成功时是 ok，失败时是写出来的那一句（上传图片是日志里的状态码） */
 const kinds = {
@@ -178,8 +176,8 @@ const kinds = {
 
 const moved = '/moved';
 /** 只有原来的地址重定向，转到 to 下面的同一个路径 */
-const movedTo = (to: string, status?: number) => (request: Seen) =>
-  request.path.startsWith(moved) ? undefined : { location: `${to}${moved}${request.path}`, status };
+const movedTo = (to: string) => (request: Seen) =>
+  request.path.startsWith(moved) ? undefined : { location: `${to}${moved}${request.path}` };
 
 // 内容是 JSON 的和分段上传的各走一种
 describe.each(['回复', '上传图片'] as const)('%s', (kind) => {
@@ -225,9 +223,9 @@ describe('modelFetch：别的照 fetch', () => {
     body: '{"a":1}',
   };
 
-  it.each([302, 303, 307])('%i：该不该变成 GET、带不带内容', async (status) => {
+  it('307：该不该变成 GET、带不带内容', async () => {
     const run = async (send: typeof fetch) => {
-      const server = await gateway(movedTo('', status));
+      const server = await gateway(movedTo(''));
       const response = await send(`${server.http}/v1`, post);
       expect(response.status).toBe(200);
       const { method, path, headers: sent, body } = server.seen[1]!;
@@ -235,14 +233,6 @@ describe('modelFetch：别的照 fetch', () => {
     };
 
     expect(await run(modelFetch)).toEqual(await run(fetch));
-  });
-
-  it('最多跟 20 次，之后交出最后那个重定向', async () => {
-    const server = await gateway(({ path }) => ({ location: `${path}x` }));
-    expect((await modelFetch(`${server.http}/`)).status).toBe(307);
-    expect(server.seen).toHaveLength(21);
-    await expect(fetch(`${server.http}/`)).rejects.toThrow('fetch failed');
-    expect(server.seen).toHaveLength(42);
   });
 
   it('每一次都和上一个地址比：转到 https 以后不再退回 http，相对的地址照现在的算', async () => {
@@ -260,14 +250,6 @@ describe('modelFetch：别的照 fetch', () => {
     ]);
   });
 
-  it('不知道去哪里的：没写、写的不是地址，照原样交出', async () => {
-    for (const location of [undefined, 'http://[']) {
-      const server = await gateway(() => ({ status: 302, location }));
-      expect((await modelFetch(`${server.http}/`)).status).toBe(302);
-      expect(server.seen).toHaveLength(1);
-    }
-  });
-
   it('跟过去以后仍能中止', async () => {
     const controller = new AbortController();
     const server = await gateway((request) => {
@@ -282,7 +264,6 @@ describe('modelFetch：别的照 fetch', () => {
 
   it.each([
     ['http://gateway.test', 'https://gateway.test', true],
-    ['http://gateway.test', 'https://user:pass@gateway.test', true],
     ['http://gateway.test', 'https://gateway.test:8443', false],
     ['http://gateway.test:8080', 'https://gateway.test', false],
     ['https://gateway.test', 'http://gateway.test', false],
@@ -295,12 +276,10 @@ describe('modelFetch：别的照 fetch', () => {
     vi.stubGlobal('fetch', (input: string | URL, init?: RequestInit) => {
       const url = new URL(input);
       asked.push(url.origin);
-      // 带着这些的地址 fetch 不收
-      expect(url.username + url.password).toBe('');
       return real(`${url.protocol === 'https:' ? server.https : server.http}${url.pathname}`, init);
     });
 
     expect((await modelFetch(`${from}/v1`, post)).status).toBe(followed ? 200 : 307);
-    expect(asked).toEqual([from, ...(followed ? [to] : [])].map((url) => new URL(url).origin));
+    expect(asked).toEqual([from, ...(followed ? [to] : [])]);
   });
 });

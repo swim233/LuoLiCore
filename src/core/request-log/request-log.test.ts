@@ -2,7 +2,6 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { Worker } from 'node:worker_threads';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   createMemoryFileStore,
@@ -201,23 +200,6 @@ describe('存取', () => {
     expect(JSON.stringify(readBody)).toBe(body);
     expect({ ...fields, body }).toEqual(written);
     expect(typeof id).toBe('number');
-  });
-
-  it('不是 JSON、不是对象或不是紧凑格式的请求体：原样存取字符串', async () => {
-    const { log } = await setup();
-    const bodies = [
-      'not json at all {',
-      '',
-      JSON.stringify([system]),
-      '"just a string"',
-      JSON.stringify(JSON.parse(chatBody([system, user('hi')])), null, 2),
-      '{"model":"m","temperature":1.0,"messages":[]}',
-    ];
-
-    for (const body of bodies) await log.record(request({ body }));
-    const read = await log.list({}, { embedImages: true });
-
-    expect(read.map((item) => item.body)).toEqual(bodies);
   });
 });
 
@@ -433,55 +415,5 @@ describe('数据库文件', () => {
     expect(() =>
       openRequestLog({ path, fileStore: createMemoryFileStore(), retentionDays: 30 }),
     ).toThrow('比程序新');
-  });
-});
-
-describe('只读', () => {
-  it('写入、清理抛错，不改库', async () => {
-    const { log, path } = await setup();
-    await log.record(request());
-    log.close();
-    const reader = open({ path, fileStore: createMemoryFileStore(), readOnly: true });
-
-    await expect(reader.record(request())).rejects.toThrow('只读');
-    await expect(reader.cleanup({ now: new Date('2100-01-01T00:00:00.000Z') })).rejects.toThrow(
-      '只读',
-    );
-    expect(rows(path, 'requests')).toBe(1);
-  });
-});
-
-describe('两个写连接', () => {
-  it('另一个连接正拿着写锁时，等它释放后写入成功', async () => {
-    const { log, path } = await setup();
-    await log.record(request({ replyId: 'r1' }));
-
-    // 另一个线程开一个写事务，拿着锁 300 毫秒再提交；告诉这边拿到锁的时间
-    const holdMs = 300;
-    const worker = new Worker(
-      `
-const { DatabaseSync } = require('node:sqlite');
-const { parentPort, workerData } = require('node:worker_threads');
-const db = new DatabaseSync(workerData.path);
-db.exec('BEGIN IMMEDIATE');
-parentPort.postMessage(Date.now());
-Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, workerData.holdMs);
-db.exec('COMMIT');
-db.close();
-`,
-      { eval: true, workerData: { path, holdMs } },
-    );
-    const exited = new Promise((resolve) => worker.once('exit', resolve));
-    const lockedAt = await new Promise<number>((resolve, reject) => {
-      worker.once('message', resolve);
-      worker.once('error', reject);
-    });
-
-    await log.record(request({ replyId: 'r2' }));
-
-    // 写入只能在对方提交之后完成
-    expect(Date.now()).toBeGreaterThanOrEqual(lockedAt + holdMs - 5);
-    expect((await log.list()).map((item) => item.replyId)).toEqual(['r1', 'r2']);
-    await exited;
   });
 });

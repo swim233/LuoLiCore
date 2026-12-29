@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -323,8 +323,8 @@ export function settingsApi(
 }
 
 /**
- * 装一套：临时目录 dir 下，设置文件在单独的子目录 settingsDir 里（能单独改成只读），请求记录（requestLog 时）
- * 是 dir 下的 requests.db（requestLog 给了路径时用它）；环境变量里默认是 a.test、model-a、keyA、不重试。
+ * 装一套：临时目录 dir 下，设置文件在里面，请求记录（requestLog 时）是 dir 下的
+ * requests.db；环境变量里默认是 a.test、model-a、keyA、不重试。
  * 模型对象和测试连接都发给假的服务（routes）。连着一个 SSE 的面板，收到的事件按顺序记下（raw 是原文）。
  * cleanup 关掉面板、请求记录、删临时目录
  */
@@ -348,7 +348,7 @@ export async function modelService({
   /** 启动时设置文件的内容；不给时没有这个文件 */
   file?: Record<string, unknown>;
   routes: Record<string, Route>;
-  requestLog?: boolean | string;
+  requestLog?: boolean;
   tools?: ToolDefinition[];
   keyA?: string;
   /** 模型对象、测试连接用的 fetch：默认是按 routes 回的假服务；真的本地 HTTP 服务（httpEndpoint）给全局的 fetch */
@@ -368,10 +368,8 @@ export async function modelService({
   clock?: Clock;
 }) {
   const dir = mkdtempSync(join(tmpdir(), 'luoli-settings-model-'));
-  const settingsDir = join(dir, 'settings');
-  mkdirSync(settingsDir);
-  const path = join(settingsDir, 'settings.json');
-  const requestsPath = typeof requestLog === 'string' ? requestLog : join(dir, 'requests.db');
+  const path = join(dir, 'settings.json');
+  const requestsPath = join(dir, 'requests.db');
   const parsed = parseTestConfig(
     path,
     {
@@ -434,7 +432,6 @@ export async function modelService({
     await events.close();
     await service.captioner?.close();
     await service.requestLogging?.close();
-    chmodSync(settingsDir, 0o700);
     rmSync(dir, { recursive: true, force: true });
   };
   return {
@@ -442,7 +439,6 @@ export async function modelService({
     parsed,
     endpoints,
     dir,
-    settingsDir,
     path,
     fileContent,
     requestsPath,

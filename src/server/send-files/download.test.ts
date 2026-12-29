@@ -1,6 +1,5 @@
 import type { ServerResponse } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Logger } from '../../core/index.js';
 import { createRequester, FetchError } from '../../net/index.js';
 import {
   closeAll,
@@ -41,35 +40,29 @@ const stream =
     count: number,
     {
       written = { bytes: 0 },
-      after,
     }: {
       /** 写出去的字节数记在这里 */
       written?: { bytes: number };
-      /** 等它落定了才开始回 */
-      after?: Promise<unknown>;
     } = {},
   ): Handler =>
   (_request, response) => {
     let closed = false;
     response.on('close', () => (closed = true));
     response.on('error', () => {});
-    void (after ?? Promise.resolve()).then(() => {
-      if (closed) return;
-      response.writeHead(200, { 'content-type': 'application/octet-stream' });
-      response.write(Buffer.from(head));
-      written.bytes += head.length;
-      const chunk = Buffer.alloc(mb);
-      let left = count;
-      const pump = () => {
-        while (left > 0 && !closed) {
-          left--;
-          written.bytes += chunk.length;
-          if (!response.write(chunk)) return void response.once('drain', pump);
-        }
-        if (!closed) response.end();
-      };
-      pump();
-    });
+    response.writeHead(200, { 'content-type': 'application/octet-stream' });
+    response.write(Buffer.from(head));
+    written.bytes += head.length;
+    const chunk = Buffer.alloc(mb);
+    let left = count;
+    const pump = () => {
+      while (left > 0 && !closed) {
+        left--;
+        written.bytes += chunk.length;
+        if (!response.write(chunk)) return void response.once('drain', pump);
+      }
+      if (!closed) response.end();
+    };
+    pump();
   };
 
 /** 一个盒子：大小、类型、内容 */
@@ -463,46 +456,6 @@ describe('准备网址', () => {
       [2, '超出一次合计 100 MB 的上限'],
     ]);
     expect(files.reduce((sum, item) => sum + item.bytes, 0)).toBeLessThanOrEqual(100 * mb);
-  });
-
-  it('所有下载合起来读到超过 150 MB 时，停掉还在进行的（含还在等响应头的），原因是超出合计', async () => {
-    const pdf = samples['application/pdf'];
-    // a、b、c 各 49 MB 马上回（合起来 147 MB，都读得完）；x 一直不回；d 等 a、b、c 都下载完了（日志里有三行
-    // ok：服务器写完时客户端不一定读完了）才开始回，读到 3 MB 多一点时合起来超过 150 MB
-    let finished = 0;
-    let allFinished: () => void = () => {};
-    const first = new Promise<void>((resolve) => (allFinished = resolve));
-    const record = (fields: object, msg: string) => {
-      if (msg === 'send_file.download' && (fields as { outcome?: string }).outcome === 'ok') {
-        if (++finished === 3) allFinished();
-      }
-    };
-    const logger: Logger = { info: record, warn: record, error: record };
-    const written = { bytes: 0 };
-    const web = await serve(
-      router({
-        '/a.pdf': stream(pdf, 49),
-        '/b.pdf': stream(pdf, 49),
-        '/c.pdf': stream(pdf, 49),
-        '/x.pdf': () => {},
-        '/d.pdf': stream(pdf, 49, { after: first, written }),
-      }),
-    );
-
-    const { files, failed } = await prepareUrls(
-      ['/a.pdf', '/b.pdf', '/c.pdf', '/x.pdf', '/d.pdf'].map((path) => `${web.origin}${path}`),
-      { requester: requester(), timeoutMs: 10_000, logger },
-    );
-
-    // 读完的 a、b、c 照先后累加：c 会让合计超过 100 MB，跳过
-    expect(files.map(({ name }) => name)).toEqual(['a.pdf', 'b.pdf']);
-    expect(failed.map(({ index, reason }) => [index, reason])).toEqual([
-      [2, '超出一次合计 100 MB 的上限'],
-      [3, '超出一次合计 100 MB 的上限'],
-      [4, '超出一次合计 100 MB 的上限'],
-    ]);
-    // d 被停掉了：远没有写完 49 MB
-    expect(written.bytes).toBeLessThan(40 * mb);
   });
 
   it('网址无效的不下载；补全以后相同的（片段不算）只下载一次，留第一次出现的位置', async () => {

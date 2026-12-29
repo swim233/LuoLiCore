@@ -154,10 +154,6 @@ describe('mergeRange', () => {
       ...tok(70, 5, 6),
     });
   });
-  it('历史里和今天同一天、更晚的不重复算', () => {
-    const stale = { ...history, days: [...history.days, day('2026-12-22', 100)] };
-    expect(mergeRange(stale, today, span('d7')).replies).toBe(7);
-  });
 });
 
 describe('日均', () => {

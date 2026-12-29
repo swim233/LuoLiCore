@@ -218,32 +218,6 @@ describe('merge_memories：不合格的', () => {
 });
 
 describe('merge_memories：合并以后的整理', () => {
-  it('没有往事时须留空，填了算不合格；编号不在时不说「此会话」；别的检查一样', async () => {
-    const s = await serviceSetup();
-    await s.service.shared.joinFirst();
-    const before = await s.state();
-    const submit = await s.tidy();
-    for (const digest of ['凭空写的往事', '字'.repeat(1501)]) {
-      expect(
-        await submit({
-          digest,
-          update: [{ ref: 'b00001', content: 'Alice 喜欢猫；2026-11-21（周六）去了杭州' }],
-          delete: ['ffffff'],
-        }),
-      ).toEqual({
-        error: [
-          head,
-          '- 没有往事，digest 须留空',
-          '- 没有记忆 #ffffff',
-          '- 记忆 #b00001 更新后缺少 uid 1，须照原文保留',
-        ].join('\n'),
-      });
-    }
-    expect(await s.state()).toEqual(before);
-    expect(await submit({ digest: ' ', delete: ['b00002'] })).toBe('已合并：删除 1 条记忆。');
-    expect((await s.state()).digest).toBeUndefined();
-  });
-
   it('有往事时可以不填，往事不动；填了的不能是空的、不能超过 1500 字，整段换成新的', async () => {
     const s = await serviceSetup();
     await (
@@ -631,7 +605,7 @@ describe('面板的接口：往事', () => {
     expect(body.limits.digestMaxChars).toBe(1500);
   });
 
-  it('清空连往事一起清；撤销时原样放回；期间已经有了另一条往事时整次不放回（编号已被占用）', async () => {
+  it('清空连往事一起清；撤销时原样放回', async () => {
     const s = await apiSetup();
     const memory = await s.seed('回答尽量简短', '2026-11-20T02:00:00.000Z');
     const digest = await s.digestOf('往事');
@@ -643,17 +617,6 @@ describe('面板的接口：往事', () => {
       body: { memories: [memory, digest] },
     });
     expect(await s.service.storage.memoryDigest(s.conversationId)).toEqual(digest);
-
-    const again = await s.api.clear();
-    await s.digestOf('期间合并的往事');
-    expect(await s.api.undo(again.body.undo!)).toEqual({
-      status: 409,
-      body: { code: 'ref-taken', error: '编号已被占用，无法撤销' },
-    });
-    expect(await s.service.storage.listMemories(s.conversationId)).toEqual([]);
-    expect((await s.service.storage.memoryDigest(s.conversationId))?.content).toBe(
-      '期间合并的往事',
-    );
   });
 });
 

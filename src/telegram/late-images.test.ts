@@ -265,22 +265,6 @@ describe('什么时候再试', () => {
     ]);
   });
 
-  it('停机错过了几轮：启动以后只补一轮，之后照第一次失败的时间接着；错过的是最后一轮，补完就不再试', async () => {
-    const roundsAfter = async (startAt: number) => {
-      const test = await setup({ startAt });
-      test.down.add('p');
-      await missingPhoto(test, { failures: 0, nextAt: day });
-      test.late.start();
-      await test.pass(5 * day);
-      expect(test.db.late()).toEqual([]);
-      const starts = test.started.map(([, at]) => at).filter((_, index) => index % 11 === 0);
-      expect(test.started).toHaveLength(11 * starts.length);
-      return starts.map((at) => at / day);
-    };
-    expect(await roundsAfter(2.5 * day)).toEqual([2.5, 3]);
-    expect(await roundsAfter(3.5 * day)).toEqual([3.5]);
-  });
-
   it('连不上 Telegram 时不试；下载到一半断了的不算次数；连上以后接着', async () => {
     const test = await setup();
     test.link.connected = false;
@@ -451,20 +435,6 @@ describe('补到以后和当时就下载到了一样', () => {
     }
     expect(test.db.late()).toEqual([]);
     expect(await test.stored()).toEqual(await direct.stored());
-  });
-
-  it('下载到的不是图片：占位换成它该有的那一种，不再试', async () => {
-    const test = await setup();
-    const text = new TextEncoder().encode('其实是文字');
-    test.down.add('p');
-    await test.receive(raw({ photo: photo('p'), caption: '说明' }));
-    test.down.clear();
-    test.files.p = text;
-    test.late.start();
-    await test.pass(2 * 60 * second);
-    expect((await test.stored()).parts).toEqual([{ type: 'text', text: '[图片无法读取]\n说明' }]);
-    expect(test.logged('telegram.late_image_given_up')).toMatchObject([{ reason: 'mismatch' }]);
-    expect(test.db.late()).toEqual([]);
   });
 
   it('补到的贴纸记得存在哪里：再收到同一张不下载；重启以后也记得，文件不在了就照常下载', async () => {

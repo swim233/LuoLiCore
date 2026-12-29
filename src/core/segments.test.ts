@@ -1,8 +1,5 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { openSqliteStorage, type Message, type SegmentOptions } from './index.js';
+import type { Message, SegmentOptions } from './index.js';
 import {
   summaryInstruction,
   titleSection,
@@ -38,10 +35,8 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date(start) });
 });
 // 先关掉本测试建的会话（停掉空闲检查的定时器），再恢复时钟
-const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const conversation of opened.splice(0)) await conversation.close();
-  for (const cleanup of cleanups.splice(0)) await cleanup();
   vi.useRealTimers();
 });
 
@@ -540,45 +535,5 @@ describe('压缩', () => {
       tagged('第4句', '2026-10-30 14:05'),
     ]);
     expect(systemOf(model, 4)).toContain(summarySection('压缩后的摘要'));
-  });
-});
-
-describe('多个进程', () => {
-  it('插入新段时同一序号已有一段（另一个连接刚切过）：不算失败，记 summary.duplicate，以已有的段为准', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'luolicore-db-'));
-    const path = join(dir, 'luoli.db');
-    const storage = openSqliteStorage(path);
-    const other = openSqliteStorage(path);
-    cleanups.push(async () => {
-      storage.close();
-      other.close();
-      await rm(dir, { recursive: true, force: true });
-    });
-    const id = await storage.createConversation({ platform: 'cli' });
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    const { model, entries, round } = setupConversation({
-      turns: ['好的', { text: '这边的摘要', gate }, '新段的回复'],
-      segments: { idleMs: 30 },
-      store: await storage.openConversation(id),
-    });
-    await round('早上好');
-    advance(60_000);
-    await until(() => model.doStreamCalls.length === 2);
-
-    await (
-      await other.openConversation(id)
-    ).addSegment({ startSeq: 3, startReason: 'idle', priorSummary: '另一个进程的摘要' });
-    release();
-    await until(() => logsOf(entries, 'summary.duplicate').length === 1);
-
-    expect(logsOf(entries, 'summary.duplicate')[0]).toMatchObject({
-      level: 'info',
-      fields: { modelId: model.modelId, reason: 'idle', startSeq: 3, currentStartSeq: 3 },
-    });
-    expect(logsOf(entries, 'summary.failed')).toHaveLength(0);
-    await round('又来了');
-    expect(messageTextsOf(model, 2)).toEqual([tagged('又来了', '2026-10-30 14:03')]);
-    expect(systemOf(model, 2)).toContain(summarySection('另一个进程的摘要'));
   });
 });

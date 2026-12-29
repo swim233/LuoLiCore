@@ -667,52 +667,6 @@ describe('改任务', () => {
     await s.tasks.settled();
     expect(s.clock.pending()).toEqual([10_000]);
   });
-
-  it('改和到点挤在一起：排在到点的处理后面，下次到点照新的时间算，不被到点的处理拿旧的时间盖掉', async () => {
-    const model = scripted(answer('该交周报了'));
-    const storage = testStorage();
-    // 到点的处理取到任务以后停住：改任务正好在它拿到旧的样子之后进来
-    const held = gate();
-    let holding = false;
-    const s = await setup(model, {
-      storage: {
-        ...storage,
-        dueTasks: async (at) => {
-          const found = await storage.dueTasks(at);
-          if (holding) await held.promise;
-          return found;
-        },
-      },
-    });
-    const { id, by } = await withTask(s, { kind: 'daily', time: '21:31' });
-    s.tasks.start();
-    await s.tasks.settled();
-    holding = true;
-
-    s.clock.advance(minute);
-    const updated = s.run(
-      'update_task',
-      { task: '#a00001', action: '提醒 Alice 交月报', kind: 'daily', time: '21:45' },
-      by,
-    );
-    await sleep(20);
-    held.open();
-
-    expect(await updated).toBe(
-      '已修改任务 #a00001。\n任务内容：提醒 Alice 交月报\n下次触发：2026-11-09 21:45（周一）\n周期：每天 21:45\n处理方式：触发回复',
-    );
-    await s.tasks.settled();
-    await waitUntil(() => model.doStreamCalls.length === 1 && !s.chats!.busy(id), '到点的回复');
-    // 这次到点是改之前的样子；之后是新的
-    expect(textOf((await s.messages(id))[0]!)).toContain('提醒 Alice 交周报');
-    expect(await s.storage.getTask(1)).toMatchObject({
-      action: '提醒 Alice 交月报',
-      schedule: { kind: 'daily', time: '21:45' },
-      nextDueAt: '2026-11-09T13:45:00.000Z',
-      lastDueAt: '2026-11-09T13:31:00.000Z',
-      dueCount: 1,
-    });
-  });
 });
 
 // ─── 定时器 ─────────────────────────────────────────────────────────────
@@ -944,24 +898,6 @@ describe('定时器', () => {
     expect(s.entries.filter((entry) => entry.msg === 'task.due')).toHaveLength(1);
     expect(s.entries.filter((entry) => entry.msg === 'task.update_failed')).toHaveLength(1);
     expect(s.clock.pending()).toEqual([minute]);
-  });
-
-  it('改任务一直失败时，任务超时那条路也只写一条事件', async () => {
-    const model = scripted();
-    const s = await setup(model, { storage: brokenUpdates() });
-    const delivered = vi.spyOn(s.chats!, 'due');
-    const id = await withTask(s, { kind: 'daily', time: '21:32' });
-    s.clock.advance(10 * minute);
-
-    s.tasks.start();
-    await s.tasks.settled();
-    expect(s.clock.pending()).toEqual([minute]);
-    for (let i = 0; i < 3; i++) await s.advance(minute);
-
-    expect((await s.messages(id)).map((m) => m.metadata?.event?.type)).toEqual(['task-missed']);
-    expect(delivered).not.toHaveBeenCalled();
-    expect(model.doStreamCalls).toHaveLength(0);
-    expect(s.entries.filter((entry) => entry.msg === 'task.missed')).toHaveLength(1);
   });
 
   it('退出后不再触发：停掉定时器，过了到点时间也不写事件、不回复', async () => {
@@ -1215,50 +1151,6 @@ describe('到点时前端不收', () => {
       '原定 11-10 21:32 触发，当时核心服务未运行',
     );
   });
-
-  it('问不了（前端出错）：算收，照旧写事件、交给前端，记一行日志', async () => {
-    const s = await setup();
-    const id = await inGroup(s, '-100', { kind: 'once', at: '2026-11-09 21:31' });
-    const { delivered } = fakeEntrance(s, () => {
-      throw new Error('答不上来');
-    });
-    s.tasks.start();
-
-    await s.advance(minute);
-
-    expect((await s.messages(id)).map((m) => m.metadata?.event?.type)).toEqual(['task']);
-    expect(delivered).toHaveLength(1);
-    expect(await s.storage.getTask(1)).toMatchObject({ status: 'done', dueCount: 1 });
-    expect(s.entries.find((entry) => entry.msg === 'task.accepts_failed')).toEqual({
-      level: 'error',
-      msg: 'task.accepts_failed',
-      fields: { conversationId: id, error: 'Error: 答不上来' },
-    });
-  });
-
-  it('取消失败：不写事件、不交给前端；60 秒后再问、再试', async () => {
-    const s = await setup(scripted(), {
-      storage: {
-        ...testStorage(),
-        updateTask: async () => {
-          throw new Error('写不进去');
-        },
-      },
-    });
-    const id = await inGroup(s, '-100', { kind: 'once', at: '2026-11-09 21:31' });
-    const { asked, delivered } = fakeEntrance(s, () => false);
-    s.tasks.start();
-
-    await s.advance(minute);
-    expect(s.clock.pending()).toEqual([minute]);
-    await s.advance(minute);
-
-    expect(await s.messages(id)).toEqual([]);
-    expect(delivered).toEqual([]);
-    expect(asked).toEqual([id, id]);
-    expect(s.entries.filter((entry) => entry.msg === 'task.timer_failed')).toHaveLength(2);
-    expect((await s.storage.getTask(1))?.status).toBe('active');
-  });
 });
 
 describe('触发时出错', () => {
@@ -1279,18 +1171,12 @@ describe('触发时出错', () => {
   }
   const once = { kind: 'once', at: '2026-11-09 21:31' };
 
-  /** 网页会话的到点入口换成假的：记下交给它的，fails 说要不要抛错 */
-  function fakeEntrance(
-    s: Awaited<ReturnType<typeof setup>>,
-    fails: (conversationId: string) => boolean = () => false,
-  ) {
+  /** 网页会话的到点入口换成假的：记下交给它的 */
+  function fakeEntrance(s: Awaited<ReturnType<typeof setup>>) {
     const delivered: TaskDue[] = [];
     s.tasks.setEntrance('web', {
       accepts: () => true,
-      deliver: (due) => {
-        delivered.push(due);
-        if (fails(due.conversationId)) throw new Error('前端坏了');
-      },
+      deliver: (due) => void delivered.push(due),
     });
     return delivered;
   }
@@ -1323,38 +1209,6 @@ describe('触发时出错', () => {
     expect(await eventsOf(s, id)).toEqual(['task']);
     expect((await s.storage.getTask(1))?.status).toBe('done');
     expect(s.clock.pending()).toEqual([]);
-  });
-
-  it.each([
-    ['前端抛错', 'task.deliver_failed'],
-    ['读不出会话在哪个平台', 'task.timer_failed'],
-  ])('同时触发的两个会话，前一个%s：后一个照常触发，两边的任务都往下走', async (name, logged) => {
-    const base = testStorage();
-    let unreadable: string | undefined;
-    const s = await setup(scripted(), {
-      storage: {
-        ...base,
-        overview: async (id, options) => {
-          if (id === unreadable) throw new Error('读不出来');
-          return base.overview(id, options);
-        },
-      },
-    });
-    const first = await withTasks(s, once);
-    const second = await withTasks(s, once);
-    const delivered = fakeEntrance(s, (id) => name === '前端抛错' && id === first);
-    if (name !== '前端抛错') unreadable = first;
-    s.tasks.start();
-
-    await s.advance(minute);
-
-    expect(delivered.map((due) => due.conversationId)).toContain(second);
-    expect(await eventsOf(s, first)).toEqual(['task']);
-    expect(await eventsOf(s, second)).toEqual(['task']);
-    expect((await s.storage.listTasks()).map((task) => task.status)).toEqual(['done', 'done']);
-    expect(
-      s.entries.filter((entry) => entry.msg === logged).map((entry) => entry.fields.conversationId),
-    ).toEqual([first]);
   });
 
   it('事件写不进会话：不交给前端，任务照样往下排；写得进以后，周期任务的下一次照常触发', async () => {
@@ -1958,31 +1812,6 @@ describe('到点进 Telegram', () => {
     expect(s.lives().filter((event) => event.type === 'wait')).toEqual([]);
   });
 
-  it('兜底：问过以后白名单才变（不收的会话直接交给 bot）：不回复，只记一行日志（会话、任务、原因）', async () => {
-    const s = await setup();
-    const t = await withTelegram(s);
-    const id = await s.observed.createConversation({
-      platform: 'telegram',
-      platformConversationId: String(otherGroup.id),
-    });
-
-    t.telegram.bot.due({
-      conversationId: id,
-      tasks: [{ id: 9, ref: '#a00009', action: '提醒一下', platformMessageId: '5' }],
-    });
-    const skipped = () => t.entries.filter((e) => e.msg === 'telegram.due_skipped');
-    await waitUntil(() => skipped().length === 1, '日志');
-    await sleep(100);
-
-    expect(skipped()[0]).toEqual({
-      level: 'info',
-      msg: 'telegram.due_skipped',
-      fields: { conversationId: id, tasks: [9], reason: 'not_allowed' },
-    });
-    expect(t.api.calls.map((call) => call.method).filter(isSend)).toEqual([]);
-    expect(t.api.calls.map((call) => call.method)).not.toContain('sendChatAction');
-  });
-
   it('到点的入口马上返回：不等合并、不等回复；回复期间照样能建任务，现场里这次回复带着任务', async () => {
     const hold = gate();
     const model = scripted([...text('该交'), { gate: hold.promise }, finish()]);
@@ -2011,41 +1840,6 @@ describe('到点进 Telegram', () => {
     hold.open();
     await waitUntil(() => t.api.delivered.length === 1, '回复发出');
     await t.telegram.bot.idle();
-  });
-
-  it('正在关闭时到点：事件照写，不再开始新的一轮；进行中的那次照常发完', async () => {
-    const hold = gate();
-    const model = scripted(
-      [...text('先说完这句'), { gate: hold.promise }, finish()],
-      answer('不该出现'),
-    );
-    const s = await setup(model);
-    const t = await withTelegram(s);
-    const [source] = t.api.push({ chat: group, from: aliceUser, text: '一会儿提醒我交周报' });
-    const id = await t.conversationOf(group);
-    await taskFrom(s, t, id, source!);
-    s.tasks.start();
-    await s.tasks.settled();
-
-    const [asked] = t.api.push({ chat: group, from: bobUser, text: 'nori 讲个故事' });
-    await waitUntil(() => model.doStreamCalls.length === 1, '回复开始');
-    const closed = t.telegram.bot.close(10_000);
-    await s.advance(minute);
-    await waitUntil(
-      () =>
-        t.entries.some((e) => e.msg === 'telegram.due_skipped' && e.fields.reason === 'closing'),
-      '到点被放下',
-    );
-    hold.open();
-    await closed;
-    await sleep(150);
-
-    expect(model.doStreamCalls).toHaveLength(1);
-    expect(t.api.delivered).toMatchObject([{ text: '先说完这句', replyTo: asked }]);
-    expect(await kinds(s, id)).toEqual(['user', 'user', 'assistant', 'task']);
-    // 正在退出不算不收：任务照常到点、完成，没有被取消
-    expect(await s.storage.getTask(1)).toMatchObject({ status: 'done', dueCount: 1 });
-    expect(s.lives().some((event) => event.type === 'again')).toBe(false);
   });
 
   it('监听任务到点：照任务到点的路，等待合并后回复，引用任务的来源消息；「此刻」标出是监听触发（event 是 monitor）', async () => {

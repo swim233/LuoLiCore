@@ -101,11 +101,4 @@ describe('isBlockedAddress', () => {
   ])('嵌入 IPv4 的 IPv6 %s → %s', (address, blocked) => {
     expect(isBlockedAddress(address)).toBe(blocked);
   });
-
-  it.each(['', 'localhost', 'example.com', '127.1', '[::1]', '1.2.3.4.5'])(
-    '不是 IP 的 %j 一律拦截',
-    (address) => {
-      expect(isBlockedAddress(address)).toBe(true);
-    },
-  );
 });

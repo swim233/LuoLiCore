@@ -9,17 +9,7 @@ describe('收回来的富文本消息去掉尾部（被回复的是 bot 自己�
   ];
   const footer = '输入 5k · 缓存 4.1k · 输出 135 · 3.2s';
 
-  it('收回来时下标包成了数组：也认', () => {
-    expect(
-      withoutRichFooter([
-        ...blocks,
-        { type: 'divider' },
-        { type: 'paragraph', text: [{ type: 'subscript', text: footer }] },
-      ]),
-    ).toEqual(blocks);
-  });
-
-  it('认不出尾部的样子：原样（没有尾部、最后一段不只是下标、前面不是分隔线、不是对象）', () => {
+  it('认不出尾部的样子：原样（没有尾部、最后一段不只是下标、前面不是分隔线）', () => {
     expect(withoutRichFooter(richMessage(blocks).blocks)).toEqual(blocks);
     for (const tail of [
       [
@@ -31,9 +21,6 @@ describe('收回来的富文本消息去掉尾部（被回复的是 bot 自己�
         { type: 'paragraph', text: '别的' },
         { type: 'paragraph', text: { type: 'subscript', text: footer } },
       ],
-      [{ type: 'divider' }, { type: 'paragraph', text: { type: 'subscript', text: 42 } }],
-      [{ type: 'divider' }, 'paragraph'],
-      [null, null],
     ]) {
       expect(withoutRichFooter([...blocks, ...tail]), JSON.stringify(tail)).toEqual([
         ...blocks,

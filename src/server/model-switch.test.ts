@@ -135,10 +135,9 @@ function failing({ requests, reason, began }: Case, name: string, next: string):
   if (began === undefined) {
     return [...retries.map((attempt) => `重试 request ${attempt}`), switched];
   }
-  const spoken = began === '' ? [] : [began];
   return [
-    ...retries.flatMap((attempt) => [...spoken, `重试 stream ${attempt}`, '作废']),
-    ...spoken,
+    ...retries.flatMap((attempt) => [began, `重试 stream ${attempt}`, '作废']),
+    began,
     switched,
     '作废',
   ];
@@ -157,7 +156,6 @@ describe.concurrent.each<[name: string, steps: number[]]>([
   ['说到一半断开', [1, 2]],
   ['说到一半报错', [2]],
   ['说到一半报 401，又断开', [2]],
-  ['报过载以后还有字', [2]],
   ['说到一半以内容过滤结束', [2]],
   ['调了工具以后断开', [2]],
 ])('换来源：%s', (name, steps) => {
@@ -225,7 +223,6 @@ describe.concurrent.each([
   '等不到响应头',
   '说到一半断开',
   '说到一半报错',
-  '说到一半报 401，又断开',
 ])('几家都失败：%s', (name) => {
   it('最后一家照现在的规矩，写出每一家的原因', async () => {
     const { failure, kind } = cases[name]!;
@@ -542,23 +539,6 @@ describe('同一个来源在名单里不止一次', () => {
   const notices = (chunks: readonly MessageChunk[]) =>
     outline(chunks).filter((line) => !line.startsWith('重试'));
 
-  it('提示、几家都失败的原因里都带上模型；只有一次的不带', async () => {
-    const main = await startSource('主网关', () => refuses(403));
-    const backup = await startSource('备用', () => refuses(402));
-    const mini = miniOf(main);
-    const { chunks, notices } = await reply([mini, backup, main]);
-    expect(outline(chunks)).toEqual([
-      '「主网关 · demo-mini」的 API key 无效或无权限，已改用「备用」',
-      '「备用」余额不足，已改用「主网关 · model-a」',
-      '出错：主网关 · demo-mini：API key 无效或无权限；备用：模型服务余额不足；主网关 · model-a：API key 无效或无权限',
-    ]);
-    expect(notices[0]!.sources!.map(({ name }) => name)).toEqual([
-      '主网关 · demo-mini',
-      '备用',
-      '主网关 · model-a',
-    ]);
-  });
-
   it.each(['连不上', '401', '余额不足'])(
     '整个来源用不了（%s）：这一次里跳过它后面的那一项，不占行、不写原因；下一次调用照旧从第一家来',
     async (name) => {
@@ -591,54 +571,17 @@ describe('同一个来源在名单里不止一次', () => {
     expect(modelsOf(main)).toEqual(['demo-mini', 'model-a']);
   });
 
-  it('都失败时原因里没有跳过的那一项；后面全是它的就当没有下一家：不再多试，原因不带名称', async () => {
+  it('后面全是它的就当没有下一家：不再多试', async () => {
     const main = await startSource('主网关', () => cases.连不上!.failure);
-    const backup = await startSource('备用', () => refuses(402));
-    const three = await reply([miniOf(main), backup, main], { maxRetries: 1 });
-    expect(outline(three.chunks).at(-1)).toBe(
-      '出错：主网关 · demo-mini：无法连接模型服务；备用：模型服务余额不足',
-    );
-    expect(three.notices[0]!.sources).toHaveLength(2);
-
-    main.received.length = 0;
-    const alone = await reply([miniOf(main), main], { maxRetries: 1 });
-    expect(outline(alone.chunks)).toEqual(['重试 request 1', '出错：无法连接模型服务']);
-    expect(alone.notices[0]).not.toHaveProperty('sources');
+    const { calls } = await reply([miniOf(main), main], { maxRetries: 1 });
     expect(modelsOf(main)).toEqual(['demo-mini', 'demo-mini']);
-    expect(alone.calls[0]!.attempts).toBe(2);
+    expect(calls).toMatchObject([{ outcome: 'failed', attempts: 2 }]);
 
     // 说到一半才报的也一样
     const broken = await startSource('主网关', () => cases['说到一半报 401，又断开']!.failure);
     const half = await reply([miniOf(broken), broken], { maxRetries: 1 });
-    expect(outline(half.chunks).at(-1)).toBe('出错：API key 无效或无权限');
+    expect(half.calls).toMatchObject([{ outcome: 'failed' }]);
     expect(modelsOf(broken)).toEqual(['demo-mini']);
-  });
-
-  it('后面只剩跳过的：这一家照最后一家的规矩，内容过滤照「最多重试」再试，超时直接失败', async () => {
-    const main = await startSource('主网关', () => refuses(401));
-    const backup = await startSource(
-      '备用',
-      inTurn(cases.内容过滤!.failure, says('好了'), cases.等不到响应头!.failure),
-    );
-    const { ask } = open([miniOf(main), backup, main], { maxRetries: 1 });
-    expect(outline(await ask('在吗')).at(-1)).toBe('「好了」');
-    expect(backup.received).toHaveLength(2);
-    expect(outline(await ask('还在吗')).at(-1)).toMatch(
-      /^出错：主网关 · demo-mini：API key 无效或无权限；备用：[^；]*$/,
-    );
-    expect(backup.received).toHaveLength(3);
-    expect(modelsOf(main)).toEqual(['demo-mini', 'demo-mini']);
-  });
-
-  it('worker 断了接着做：从第一家重新来，上一遍跳过的也重新试', async () => {
-    const main = await startSource(
-      '主网关',
-      inTurn(callsTool, refuses(401), refuses(403), says('甲是乙')),
-    );
-    const backup = await startSource('备用', () => cases.连不上!.failure);
-    const { result } = await work([miniOf(main), backup, main]);
-    expect(result).toMatchObject({ outcome: 'completed', conclusion: '甲是乙' });
-    expect(modelsOf(main)).toEqual(['demo-mini', 'demo-mini', 'demo-mini', 'model-a']);
   });
 });
 

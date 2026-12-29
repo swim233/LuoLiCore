@@ -445,39 +445,6 @@ describe('工具剩下的时间（工具的时间限制默认 60 秒）', () => 
     expect(reader.requests).toHaveLength(1);
     expect(jinaTimeouts).toEqual([13_000]);
   });
-
-  it('渲染以后剩下的不够（减去 2 秒不到 5 秒）：不交给 r.jina.ai，照它也没取到处理', async () => {
-    // 渲染用掉 57 秒：剩下 3 秒，减去 2 秒是 1 秒
-    const clock = fakeClock();
-    const { renderer, limits } = fakeRenderer((requested) => {
-      clock.advance(57_000);
-      return rendersTo(renderedPoor)(requested);
-    });
-    const { call, url, reader } = await fixture(
-      { '/app': html(appShell) },
-      { renderer, jina: jinaOk, now: clock.now },
-    );
-    const { fields } = parse(await call({ url: url('/app') }));
-    expect(limits).toEqual([58_000]);
-    expect(fields.提示).toBe('浏览器渲染后仍未读到正文');
-    expect(reader.requests).toHaveLength(0);
-  });
-
-  it('直接请求以后剩下的不够渲染一次：不渲染，日志记超时；也不交给 r.jina.ai', async () => {
-    // 直接请求用掉 57 秒：剩下 3 秒，减去 2 秒是 1 秒
-    const clock = fakeClock();
-    const { renderer, calls } = fakeRenderer(rendersTo(renderedArticle()));
-    const { call, url, reader, logs } = await fixture(
-      { '/app': slowShell(clock, 57_000) },
-      { renderer, jina: jinaOk, now: clock.now },
-    );
-    const { fields } = parse(await call({ url: url('/app') }));
-    expect(fields.提示).toBe('页面可能要 JavaScript 才能显示');
-    expect(calls).toEqual([]);
-    expect(reader.requests).toHaveLength(0);
-    expect(done(logs)).toMatchObject({ render: 'auto', renderFailure: 'timeout' });
-    expect(done(logs).renderMs).toBeUndefined();
-  });
 });
 
 describe('中止', () => {

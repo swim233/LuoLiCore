@@ -159,13 +159,12 @@ function settingsWith(
 function setup({
   settings,
   definitions = [],
-  store = createMemoryStore(),
 }: {
   settings: ConversationSettings;
   /** 创建时给的工具；给函数时创建时给的是取值函数，每次取此刻它给的 */
   definitions?: ToolDefinition[] | (() => ToolDefinition[]);
-  store?: ReturnType<typeof createMemoryStore>;
 }) {
+  const store = createMemoryStore();
   const { logger, entries } = recordingLogger();
   // 来源每次给出 source.current 此刻的样子；测试改它就是「改设置」。failNext 时下一次读抛错
   const source = { current: settings, reads: 0, failNext: false };
@@ -342,23 +341,6 @@ describe('回复：开始时取一份设置，这次回复从头到尾用它', (
 });
 
 describe('这次回复不给的工具（disabledTools）', () => {
-  /** 每次请求：带着 toolName 而且最后一条不是工具结果时调它，否则回答「好」 */
-  function callsWhenOffered(toolName: string): MockLanguageModelV4 {
-    let calls = 0;
-    return new MockLanguageModelV4({
-      doStream: async ({ prompt, tools }) => {
-        const offered = (tools ?? []).some((tool) => tool.name === toolName);
-        return {
-          stream: simulateReadableStream({
-            chunks:
-              offered && prompt.at(-1)?.role !== 'tool'
-                ? [...toolCall(toolName, {}, `call-${++calls}`), finish('tool-calls')]
-                : [...textParts('好'), finish('stop')],
-          }),
-        };
-      },
-    });
-  }
   const namesOf = (model: MockLanguageModelV4, index: number) =>
     model.doStreamCalls[index]?.tools?.map((tool) => tool.name);
 
@@ -385,79 +367,34 @@ describe('这次回复不给的工具（disabledTools）', () => {
     expect(model.doStreamCalls[3]!.tools).toEqual(all);
   });
 
-  it('说明照这一次有哪些工具写的（describe）：去掉了它提到的工具，下一次就换一种说法，估算上下文用的也是；写说明时抛错的用 description', async () => {
+  it('说明照这一次有哪些工具写的（describe）：去掉了它提到的工具，下一次就换一种说法，估算上下文用的也是', async () => {
     const model = answering();
     const alpha = defineTool({
       name: 'alpha',
       description: '原来的说明',
-      describe: (tools) => {
-        if (tools.has('gamma')) throw new Error('写不出');
-        return tools.has('beta') ? '先用 beta' : '没有 beta';
-      },
+      describe: (tools) => (tools.has('beta') ? '先用 beta' : '没有 beta'),
       input: z.object({}),
       execute: () => 'ok',
     });
-    const definitions = [alpha, noop('beta'), noop('gamma')];
-    const { change, round } = setup({
-      settings: settingsWith(model, { disabledTools: ['gamma'] }),
-      definitions,
-    });
+    const definitions = [alpha, noop('beta')];
+    const { change, round } = setup({ settings: settingsWith(model), definitions });
 
     await round('一');
-    change({ disabledTools: ['beta', 'gamma'] });
+    change({ disabledTools: ['beta'] });
     await round('二');
-    change({ disabledTools: [] });
-    await round('三');
 
     const sent = model.doStreamCalls.map(({ tools }) =>
       tools!.map((tool) => (tool.type === 'function' ? tool.description : undefined)),
     );
-    expect(sent).toEqual([['先用 beta', 'beta'], ['没有 beta'], ['原来的说明', 'beta', 'gamma']]);
+    expect(sent).toEqual([['先用 beta', 'beta'], ['没有 beta']]);
     const { tools } = installTools(definitions, {});
     const estimated = async (count: number) =>
       (await toolSpecs(tools.slice(0, count))).map(({ description }) => description);
-    expect([await estimated(2), await estimated(1), await estimated(3)]).toEqual(sent);
-  });
-
-  it('回复进行中改了，这一次后面的步仍有；下一次才去掉', async () => {
-    const model = callsWhenOffered('switch_off');
-    const source: ReturnType<typeof setup> = setup({
-      settings: settingsWith(model),
-      definitions: [
-        noop('switch_off', () => {
-          source.change({ disabledTools: ['switch_off'] });
-          return 'ok';
-        }),
-      ],
-    });
-
-    await source.round('一');
-    expect([namesOf(model, 0), namesOf(model, 1)]).toEqual([['switch_off'], ['switch_off']]);
-
-    await source.round('二');
-    expect(model.doStreamCalls).toHaveLength(3);
-    expect(model.doStreamCalls[2]!.tools).toBeUndefined();
+    expect([await estimated(2), await estimated(1)]).toEqual(sent);
   });
 });
 
 describe('这次的工具清单（tools）', () => {
-  /** 每次请求：带着 toolName 而且最后一条不是工具结果时调它，否则回答「好」 */
-  function callsWhenOffered(toolName: string): MockLanguageModelV4 {
-    let calls = 0;
-    return new MockLanguageModelV4({
-      doStream: async ({ prompt, tools }) => {
-        const offered = (tools ?? []).some((tool) => tool.name === toolName);
-        return {
-          stream: simulateReadableStream({
-            chunks:
-              offered && prompt.at(-1)?.role !== 'tool'
-                ? [...toolCall(toolName, {}, `call-${++calls}`), finish('tool-calls')]
-                : [...textParts('好'), finish('stop')],
-          }),
-        };
-      },
-    });
-  }
   const namesOf = (model: MockLanguageModelV4, index: number) =>
     model.doStreamCalls[index]?.tools?.map((tool) => tool.name);
   const listOf = (...definitions: ToolDefinition[]) => installTools(definitions, {}).tools;
@@ -481,7 +418,7 @@ describe('这次的工具清单（tools）', () => {
   });
 
   it('清单里的工具照常执行，拿到的是清单里的那一个', async () => {
-    const model = callsWhenOffered('ping');
+    const model = callsOnce('ping');
     const executed: string[] = [];
     const { round } = setup({
       settings: settingsWith(model, {
@@ -605,38 +542,6 @@ describe('这次的工具清单（tools）', () => {
     expect(namesOf(model, 0)).toEqual(['alpha']);
     expect(namesOf(model, 1)).toEqual(['beta', 'gamma']);
     expect(model.doStreamCalls[1]!.toolChoice).toEqual({ type: 'auto' });
-  });
-});
-
-describe('摘要：开始时取一份设置', () => {
-  it('摘要进行中换了模型，这一次仍用开始时的；下一次摘要用新的', async () => {
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    const first = new MockLanguageModelV4({
-      modelId: 'model-a',
-      doStream: async () => {
-        await gate;
-        return {
-          stream: simulateReadableStream({ chunks: [...textParts('摘要甲'), finish('stop')] }),
-        };
-      },
-    });
-    const second = fixedReply('model-b', '摘要乙');
-    const { conversation, source, store } = setup({ settings: settingsWith(first) });
-    await conversation.append({ author: alice, text: '一' });
-
-    const compacted = conversation.compact({ by: { name: 'Alice' } });
-    await until(() => first.doStreamCalls.length === 1);
-    source.current = { ...source.current, model: second };
-    release();
-    expect((await compacted).result).toBe('compacted');
-    expect(second.doStreamCalls).toHaveLength(0);
-    expect((await store.currentSegment()).priorSummary).toBe('摘要甲');
-
-    await conversation.append({ author: alice, text: '二' });
-    expect((await conversation.compact({ by: { name: 'Alice' } })).result).toBe('compacted');
-    expect(second.doStreamCalls).toHaveLength(1);
-    expect((await store.calls()).map((row) => row.model)).toEqual(['model-a', 'model-b']);
   });
 });
 

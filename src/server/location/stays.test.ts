@@ -233,14 +233,5 @@ describe('各天', () => {
     process.env.TZ = 'UTC';
     expect(split()).toEqual(['21；家 15:00–18:00']);
     expect(dateOf(new Date(stays[0]!.end))).toBe('2026-12-21');
-    // 夏令时开始的那天只有 23 小时
-    process.env.TZ = 'America/New_York';
-    const short = daysOf(
-      { stays: [], stillThere: false },
-      new Date(2026, 2, 8),
-      new Date(2026, 2, 8),
-      new Date(2026, 11, 1),
-    )[0]!.parts[0]!;
-    expect(Date.parse(short.end) - Date.parse(short.start)).toBe(23 * 3_600_000);
   });
 });

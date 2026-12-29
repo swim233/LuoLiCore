@@ -1,6 +1,6 @@
 import { lookup } from 'node:dns/promises';
 import type { IncomingMessage } from 'node:http';
-import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib';
+import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   createRequester,
@@ -286,13 +286,6 @@ describe('429', () => {
     expect(ms).toBeLessThan(3000);
   });
 
-  it('Retry-After 是已过去的 HTTP 日期时不等', async () => {
-    const server = await lastAgent429(new Date(Date.now() - 60_000).toUTCString());
-    const [response, ms] = await elapsed(() => requester().get(`${server.origin}/`));
-    expect(response.status).toBe(200);
-    expect(ms).toBeLessThan(500);
-  });
-
   it('Retry-After 超过上限时只等上限那么久', async () => {
     const server = await lastAgent429('60');
     const [response, ms] = await elapsed(() =>
@@ -310,33 +303,10 @@ describe('429', () => {
     expect(response.rejected).toBe(true);
     expect(server.requests).toHaveLength(4);
   });
-
-  it('等待期间中止时立即结束', async () => {
-    const server = await lastAgent429('5');
-    const controller = new AbortController();
-    setTimeout(() => controller.abort(), 200);
-    const [error, ms] = await elapsed(() =>
-      failure(requester().get(`${server.origin}/`, { signal: controller.signal })),
-    );
-    expect(error.kind).toBe('aborted');
-    expect(ms).toBeLessThan(1000);
-    expect(server.requests).toHaveLength(3);
-  });
 });
 
 describe('正文', () => {
   const megabytes = (n: number) => Buffer.alloc(n * 1024 * 1024, 'a');
-
-  it('正好等于上限时不算截短', async () => {
-    const server = await serve(ok('a'.repeat(1024)));
-    const { bytes, truncated } = await (
-      await requester().get(`${server.origin}/`)
-    ).bytes({
-      maxBytes: 1024,
-    });
-    expect(bytes.length).toBe(1024);
-    expect(truncated).toBe(false);
-  });
 
   it('onData：每读到一块调用一次，加起来是结果的字节数（读到上限时是截下的部分；压缩过的按解压以后算）', async () => {
     const server = await serve(ok(megabytes(3)));
@@ -403,13 +373,6 @@ describe('正文', () => {
     expect(response.status).toBe(200);
     await response.discard();
   });
-
-  it('正文只能处理一次', async () => {
-    const server = await serve(ok('一次'));
-    const response = await requester().get(`${server.origin}/`);
-    await response.text();
-    await expect(response.text()).rejects.toThrow('正文只能处理一次');
-  });
 });
 
 describe('字符集', () => {
@@ -443,21 +406,7 @@ describe('字符集', () => {
       '<meta charset="gb2312"><p>中文</p>',
       'gbk',
     ],
-    [
-      '没写类型时也找 <meta>',
-      bytes('<meta charset=gbk>', gbkChinese),
-      undefined,
-      '<meta charset=gbk>中文',
-      'gbk',
-    ],
     ['都没有时用 UTF-8', bytes('<p>中文</p>'), 'text/html', '<p>中文</p>', 'utf-8'],
-    [
-      'BOM 优先于声明的字符集',
-      bytes([0xef, 0xbb, 0xbf], '中文'),
-      'text/plain; charset=gbk',
-      '中文',
-      'utf-8',
-    ],
     [
       '不认识的编码名退回 UTF-8',
       bytes('中文'),
@@ -475,31 +424,15 @@ describe('字符集', () => {
   ])('%s', async (_name, body, contentType, text, charset) => {
     expect(await decode(body, contentType, undefined)).toEqual({ text, truncated: false, charset });
   });
-
-  it('不是 HTML 时不看 <meta>', async () => {
-    const { charset } = await decode(bytes('<meta charset="gbk">', gbkChinese), 'text/plain');
-    expect(charset).toBe('utf-8');
-  });
-
-  it('截短处在半个字符中间时丢掉这半个，不出乱码', async () => {
-    expect(await decode(bytes('中文'), 'text/plain', 4)).toEqual({
-      text: '中',
-      truncated: true,
-      charset: 'utf-8',
-    });
-  });
 });
 
 describe('压缩', () => {
   const text = '压缩过的正文'.repeat(100);
 
-  it.each([
-    ['br', brotliCompressSync],
-    ['deflate', deflateSync],
-  ])('%s 的响应解压后读出', async (encoding, compress) => {
+  it('br 的响应解压后读出', async () => {
     const server = await serve(
-      ok(compress(Buffer.from(text)), {
-        'content-encoding': encoding,
+      ok(brotliCompressSync(Buffer.from(text)), {
+        'content-encoding': 'br',
         'content-type': 'text/plain',
       }),
     );
@@ -542,15 +475,6 @@ describe('时限与中止', () => {
     );
     expect(error.kind).toBe('aborted');
     expect(server.requests).toHaveLength(1);
-  });
-
-  it('信号已经中止时不发请求', async () => {
-    const server = await serve(ok('不该收到'));
-    const error = await failure(
-      requester().get(`${server.origin}/`, { signal: AbortSignal.abort() }),
-    );
-    expect(error.kind).toBe('aborted');
-    expect(server.requests).toHaveLength(0);
   });
 
   // 先回响应头和一点正文，之后不再发

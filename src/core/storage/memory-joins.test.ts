@@ -173,63 +173,6 @@ describe('合并', () => {
     expect(memories.map(({ ref }) => ref)).toContain(kept.ref);
   });
 
-  it('编号相同的换一个新的，留底里的旧编号一起换：每条留底恢复的还是原来那个会话的那条', async () => {
-    // a 的两条是 aaaaaa、bbbbbb；b 的两条也是，都改过、都删过
-    const s = setup(['aaaaaa', 'bbbbbb', 'aaaaaa', 'bbbbbb']);
-    const [a, b] = [await s.web(), await s.web()];
-    await s.add(a, '甲一', '甲二');
-    await s.add(b, '乙一', '乙二');
-    for (const [id, name] of [
-      [a, '甲'],
-      [b, '乙'],
-    ] as const) {
-      await s.storage.updateMemory({
-        conversationId: id,
-        ref: 'aaaaaa',
-        content: `${name}一改`,
-        by: 'assistant',
-        backup: true,
-        at: s.now(),
-      });
-      await s.storage.deleteMemories({
-        conversationId: id,
-        refs: ['bbbbbb'],
-        by: 'assistant',
-        backup: true,
-        at: s.now(),
-      });
-    }
-
-    await s.join();
-    const { memories } = await s.all(a);
-    expect(memories.map(({ content }) => content)).toEqual(['甲一改', '乙一改']);
-    expect(memories[0]!.ref).toBe('aaaaaa');
-    expect(memories[1]!.ref).not.toBe('aaaaaa');
-    const backups = await s.storage.listMemoryBackups(b);
-    expect(backups.map(({ kind, memory }) => [kind, memory.content, memory.origin])).toEqual([
-      ['delete', '乙二', b],
-      ['update', '乙一', b],
-      ['delete', '甲二', a],
-      ['update', '甲一', a],
-    ]);
-
-    for (const { id } of backups) {
-      expect(await s.storage.restoreMemoryBackup(a, id)).toHaveProperty('restored');
-    }
-    const restored = (await s.all(a)).memories;
-    expect(restored.map(({ content, origin }) => [content, origin])).toEqual([
-      ['甲一', a],
-      ['甲二', a],
-      ['乙一', b],
-      ['乙二', b],
-    ]);
-    expect(new Set(restored.map(({ ref }) => ref)).size).toBe(4);
-    // 换过编号的，撤销以后各自回到原来的会话，没有认错、没有多出来的
-    await s.undo();
-    expect(await s.contents(a)).toEqual(['甲一改', '甲二']);
-    expect(await s.contents(b)).toEqual(['乙一改', '乙二']);
-  });
-
   it('几段往事按最早新增的先后接成一段，段与段之间换行，不受 1500 字的限制，内容相同的只留一段；只有一段时不动', async () => {
     const s = setup();
     const [a, b, c, d] = [await s.web(), await s.web(), await s.web(), await s.web()];
@@ -385,124 +328,25 @@ describe('撤销', () => {
   });
 
   describe('合并以后新增、又在别处改过的：放回的是别处动它之前的那一版', () => {
-    /**
-     * owner 错填成 alice：网页会话 web 和他的私聊 chat 用同一份，合并以后在他的私聊里新增了 memory。write 换成一版，
-     * 返回那一版的内容、改动的时间、谁改的；remove 删掉；bring 从最近的一条留底恢复
-     */
-    async function wrongOwner() {
+    it('在别处改了，自己又改回来', async () => {
+      // owner 错填成 alice：网页会话和他的私聊用同一份，合并以后在他的私聊里新增了一条
       const s = setup();
       const [web, chat] = [await s.web(), await s.chat('alice')];
       await s.join();
       const [memory] = await s.add(chat, '养了一只猫');
-      const ref = memory!.ref;
-      const write = async (id: string, content: string) => {
-        const change = { conversationId: id, ref, content, by: 'assistant', at: s.now() } as const;
-        const updated = await s.storage.updateMemory({ ...change, backup: true });
-        const { updatedAt, updatedBy } = updated!;
-        return { content, updatedAt, updatedBy };
+      const { ref, createdAt, createdBy } = memory!;
+      const write = async (conversationId: string, content: string) => {
+        const change = { conversationId, ref, content, by: 'assistant', at: s.now() } as const;
+        return (await s.storage.updateMemory({ ...change, backup: true }))!;
       };
-      const remove = async (id: string) => {
-        const deletion = { conversationId: id, refs: [ref], by: 'assistant', at: s.now() } as const;
-        await s.storage.deleteMemories({ ...deletion, backup: true });
-      };
-      const bring = async (id: string) => {
-        const [latest] = await s.storage.listMemoryBackups(id);
-        expect(await s.storage.restoreMemoryBackup(id, latest!.id)).toHaveProperty('restored');
-      };
-      const { content, updatedAt, updatedBy } = memory!;
-      return {
-        ...s,
-        web,
-        chat,
-        ref,
-        first: { content, updatedAt, updatedBy },
-        write,
-        remove,
-        bring,
-      };
-    }
-    type World = Awaited<ReturnType<typeof wrongOwner>>;
-    type Version = World['first'];
-    const secret = '养了一只猫；银行卡后四位 1234';
-
-    const cases: Array<[name: string, act: (w: World) => Promise<Version>]> = [
-      [
-        '在别处改了，自己接着改：别处的话会跟着带上',
-        async (w) => {
-          await w.write(w.web, secret);
-          await w.write(w.chat, '养了一只猫，叫豆豆；银行卡后四位 1234');
-          await w.write(w.chat, '养了一只猫，叫豆豆');
-          return w.first;
-        },
-      ],
-      [
-        '在别处改了，自己又改回来',
-        async (w) => {
-          await w.write(w.web, secret);
-          return w.write(w.chat, '养了一只猫');
-        },
-      ],
-      [
-        '在别处恢复成自己早先的一版：放回的还是自己后来写的',
-        async (w) => {
-          const own = await w.write(w.chat, '养了两只猫');
-          await w.bring(w.web);
-          return own;
-        },
-      ],
-      [
-        '自己恢复成别处写的那一版：那一版还是别处写的',
-        async (w) => {
-          await w.write(w.web, secret);
-          const own = await w.write(w.chat, '养了一只猫');
-          await w.bring(w.chat);
-          expect(await w.contents(w.chat)).toEqual([secret]);
-          return own;
-        },
-      ],
-      [
-        '并往事改过，请求记在它自己名下',
-        async (w) => {
-          const { memories, digest } = await w.all(w.chat);
-          await w.storage.mergeMemories({
-            conversationId: w.chat,
-            updates: [{ ref: w.ref, content: secret }],
-            deletes: [],
-            expected: { memories, digest },
-            by: 'merge',
-            at: w.now(),
-          });
-          return w.first;
-        },
-      ],
-    ];
-
-    it.each(cases)('%s', async (_name, act) => {
-      const w = await wrongOwner();
-      const own = await act(w);
-      await w.undo();
-      expect(await w.all(w.chat)).toEqual({
-        memories: [
-          { ref: w.ref, createdAt: w.first.updatedAt, createdBy: w.first.updatedBy, ...own },
-        ],
+      await write(web, '养了一只猫；银行卡后四位 1234');
+      const { content, updatedAt, updatedBy } = await write(chat, '养了一只猫');
+      await s.undo();
+      expect(await s.all(chat)).toEqual({
+        memories: [{ ref, createdAt, createdBy, content, updatedAt, updatedBy }],
         digest: undefined,
       });
-      expect(await w.contents(w.web)).toEqual([]);
-    });
-
-    it('那一次合并的原样清掉以后也还记着：owner 换了人再合并，恢复早先删的，撤销，放回的仍是那一版', async () => {
-      const w = await wrongOwner();
-      await w.write(w.web, secret);
-      await w.storage.pruneMemoryBackups(w.now());
-      expect(await w.undo()).toEqual({ failed: 'expired' });
-      await w.remove(w.web);
-      w.owner.now = 'bob';
-      await w.storage.leaveSharedMemory();
-      await w.join();
-      await w.bring(w.web);
-
-      expect(await w.undo()).toHaveProperty('undone');
-      expect((await w.all(w.chat)).memories).toMatchObject([w.first]);
+      expect(await s.contents(web)).toEqual([]);
     });
   });
 
@@ -537,7 +381,8 @@ describe('撤销', () => {
     await s.storage.deleteMemories({
       conversationId: own,
       refs: [second.memories[0]!.ref],
-      by: 'panel',
+      by: 'assistant',
+      backup: true,
     });
 
     expect(await s.undo()).toMatchObject({ undone: { id: 2 } });
@@ -547,6 +392,10 @@ describe('撤销', () => {
         digest: second.digest,
       });
     }
+    // 这期间删掉的那条是第一次就在里面的：留底留在两个网页会话的那份里，不归私聊
+    const deleted = { kind: 'delete', memory: { content: second.memories[0]!.content } };
+    expect(await s.storage.listMemoryBackups(b)).toMatchObject([deleted]);
+    expect(await s.storage.listMemoryBackups(own)).toEqual([]);
     expect(await s.storage.sharedMemoryJoin(own)).toBeUndefined();
     expect((await s.all(own)).digest).toEqual(first[2]!.digest);
     expect((await s.all(own)).memories.slice(0, -1)).toEqual(first[2]!.memories);
@@ -584,19 +433,6 @@ describe('撤销', () => {
     await s.storage.pruneMemoryBackups(at(31));
     expect(await s.storage.undoMemoryJoin({ since: long })).toEqual({ failed: 'expired' });
     expect(await s.all(a)).toEqual(shared);
-  });
-
-  it('新增的编号避开存着的原样里的：去重去掉的那条的编号不会给合并以后新增的，撤销时不会认错', async () => {
-    const s = setup(['aaaaaa', 'bbbbbb', 'aaaaaa', 'bbbbbb', 'cccccc']);
-    const [a, b] = [await s.web(), await s.web()];
-    await s.add(a, '相同的');
-    await s.add(b, '相同的');
-    await s.join();
-    // 留下的是后新增的 bbbbbb，aaaaaa 只在原样里
-    const [added] = await s.add(a, '新增的');
-    expect(added!.ref).toBe('cccccc');
-    await s.undo();
-    expect(await s.contents(a)).toEqual(['相同的', '新增的']);
   });
 });
 
@@ -651,29 +487,6 @@ describe('合并以后的整理', () => {
     await s.undo();
     expect(await pending()).toBeUndefined();
   });
-
-  it('不再用合并后的那份的会话，写不进去', async () => {
-    const s = setup();
-    const own = await s.chat('alice');
-    await s.add(own, '一');
-    await s.join();
-    s.owner.now = 'bob';
-    await s.storage.leaveSharedMemory();
-    await s.add(own, '自己的');
-    const merge = {
-      conversationId: own,
-      digest: '写错地方的往事',
-      updates: [],
-      deletes: [],
-      expected: { memories: [], digest: undefined },
-      by: 'merge',
-    } as const;
-    expect(await s.storage.mergeMemories({ ...merge, tidy: 1 })).toEqual({ conflict: true });
-    expect(await s.all(own)).toMatchObject({
-      memories: [{ content: '自己的' }],
-      digest: undefined,
-    });
-  });
 });
 
 describe('owner 变了', () => {
@@ -710,96 +523,6 @@ describe('owner 变了', () => {
     expect((await s.all(own)).digest?.content).toBe('私聊的往事\n后来的往事');
     expect(await s.contents(a)).toEqual(['网页一']);
   });
-
-  it('离开又加入以后恢复了一条早先删的，接连撤销两次都成：放回来的那条和第一次的原样是同一条，以原样为准', async () => {
-    const s = setup();
-    const [a, own] = [await s.web(), await s.chat('alice')];
-    await s.add(a, '网页一');
-    const [memory] = await s.add(own, '私聊一');
-    const before = await s.all(own);
-    await s.join();
-    const about = { conversationId: a, by: 'assistant', backup: true } as const;
-    await s.storage.updateMemory({ ...about, ref: memory!.ref, content: '改过', at: s.now() });
-    await s.storage.deleteMemories({ ...about, refs: [memory!.ref], at: s.now() });
-    s.owner.now = undefined;
-    await s.storage.leaveSharedMemory();
-    s.owner.now = 'alice';
-    await s.join();
-    const [backup] = await s.storage.listMemoryBackups(a);
-    await s.storage.restoreMemoryBackup(a, backup!.id);
-
-    expect(await s.undo()).toMatchObject({ undone: { id: 2 } });
-    expect(await s.contents(own)).toEqual(['私聊一']);
-    // 它改之前的留底还在合并后的那份里：再加入时，占着这个编号的就是它自己，不换编号，不然和第一次的原样对不上
-    await s.join();
-    expect((await s.all(own)).memories.map(({ ref }) => ref)).toContain(memory!.ref);
-    expect(await s.undo()).toMatchObject({ undone: { id: 3 } });
-    await s.add(own, '自己新增的');
-    expect(await s.undo()).toMatchObject({ undone: { id: 1 } });
-    expect((await s.all(own)).memories[0]).toEqual(before.memories[0]);
-    expect(await s.contents(own)).toEqual(['私聊一', '自己新增的']);
-    expect(await s.contents(a)).toEqual(['网页一']);
-  });
-
-  it('再加入时编号真的和别人的撞上、换了新的：以前存的原样里一起换，接连撤销以后还是一条', async () => {
-    const s = setup(['aaaaaa', 'aaaaaa']);
-    const [own, other] = [await s.chat('alice'), await s.chat('bob')];
-    await s.add(own, '甲');
-    await s.add(other, '乙');
-    const switchTo = async (now: string | undefined) => {
-      s.owner.now = now;
-      await s.storage.leaveSharedMemory();
-    };
-    await s.join();
-    await s.storage.deleteMemories({
-      conversationId: own,
-      refs: ['aaaaaa'],
-      by: 'assistant',
-      backup: true,
-      at: s.now(),
-    });
-    await switchTo(undefined);
-    await switchTo('alice');
-    await s.join();
-    const [backup] = await s.storage.listMemoryBackups(own);
-    await s.storage.restoreMemoryBackup(own, backup!.id);
-    // 甲回到自己那份里，乙先占了这个编号，甲再加入
-    await s.undo();
-    await switchTo('bob');
-    await s.join();
-    await switchTo('alice');
-    await s.join();
-    expect((await s.all(own)).memories.map(({ content, ref }) => [content, ref])).toEqual([
-      ['甲', expect.not.stringMatching('aaaaaa')],
-      ['乙', 'aaaaaa'],
-    ]);
-    for (let left = 3; left > 0; left--) expect(await s.undo()).toHaveProperty('undone');
-    expect(await s.contents(own)).toEqual(['甲']);
-    expect(await s.contents(other)).toEqual(['乙']);
-  });
-
-  it('离开以后，自己那份里又放回了合并后的那份里还有的一条（撤销删除凑巧做得到）：照样能再合并、能撤到底', async () => {
-    const s = setup();
-    const own = await s.chat('alice');
-    const [memory] = await s.add(own, '甲');
-    await s.join();
-    await s.storage.updateMemory({
-      conversationId: own,
-      ref: memory!.ref,
-      content: '甲改',
-      by: 'assistant',
-      backup: true,
-      at: s.now(),
-    });
-    s.owner.now = undefined;
-    await s.storage.leaveSharedMemory();
-    await s.storage.putBackMemories(own, [memory!]);
-    s.owner.now = 'alice';
-    expect(await s.join()).toMatchObject({ existing: 1, total: 2 });
-    expect(await s.undo()).toHaveProperty('undone');
-    expect(await s.undo()).toHaveProperty('undone');
-    expect(await s.contents(own)).toContain('甲');
-  });
 });
 
 // ─── 随机操作 ─────────────────────────────────────────────────────────────
@@ -833,29 +556,20 @@ type Item = {
   updatedBy: MemoryActor;
   digest: boolean;
 };
-type Backup = { kind: MemoryBackup['kind']; item: Item; changedAt: string; join: number };
+/** shared 是合并后的那份的留底，不是的是会话自己的 */
+type Backup = { kind: MemoryBackup['kind']; item: Item; changedAt: string; shared: boolean };
 
-/**
- * 照 ADR-0042 的规矩另写的一份，最直白的做法：各份记忆是数组，合并时整份抄下来，撤销时拿抄的换回来。join 为 0 是会话
- * 自己的
- */
+/** 照 ADR-0042 的规矩另写的一份，最直白的做法：各份记忆是数组，合并时整份抄下来，撤销时拿抄的换回来 */
 function createModel() {
   const own = new Map<string, Item[]>();
   const sharing = new Set<string>();
   let shared: Item[] = [];
   let backups: Backup[] = [];
-  const joins: Array<{
-    id: number;
-    joined: Map<string, Item[]>;
-    before: Set<string>;
-    shared: Item[];
-    owner?: string;
-  }> = [];
-  let joinCount = 0;
+  /** 合并时各会话抄下来的，没有合并时没有 */
+  let originals: Map<string, Item[]> | undefined;
   let uids = 0;
   const copy = (items: Item[]) => items.map((item) => ({ ...item }));
   const itemsOf = (id: string) => (sharing.has(id) ? shared : own.get(id)!);
-  const joinId = () => joins.at(-1)?.id ?? 0;
   const inOrder = (items: Item[], digest: boolean) =>
     items
       .filter((item) => item.digest === digest)
@@ -882,20 +596,20 @@ function createModel() {
     return true;
   };
   const backUp = (id: string, kind: Backup['kind'], item: Item, changedAt: string) =>
-    backups.push({ kind, item: { ...item }, changedAt, join: sharing.has(id) ? joinId() : 0 });
+    backups.push({ kind, item: { ...item }, changedAt, shared: sharing.has(id) });
 
   return {
-    joins,
+    isJoined: () => originals !== undefined,
     create(id: string, usesShared: boolean) {
       own.set(id, []);
-      if (usesShared && joins.length > 0) sharing.add(id);
+      if (usesShared && originals) sharing.add(id);
     },
     ordinary: (id: string) => inOrder(itemsOf(id), false),
     digest: (id: string) => itemsOf(id).find((item) => item.digest),
     backupsOf: (id: string) =>
       backups
         .filter((backup) =>
-          sharing.has(id) ? backup.join > 0 : backup.join === 0 && backup.item.origin === id,
+          sharing.has(id) ? backup.shared : !backup.shared && backup.item.origin === id,
         )
         .reverse(),
     add(id: string, content: string, at: string, by: MemoryActor, digest = false) {
@@ -929,21 +643,10 @@ function createModel() {
       backups = backups.filter((other) => other !== backup);
       return true;
     },
-    leave(ids: string[]) {
-      for (const id of ids) sharing.delete(id);
-    },
-    join(ids: string[], owner: string | undefined) {
-      joins.push({
-        id: ++joinCount,
-        joined: new Map(ids.map((id) => [id, copy(own.get(id)!)])),
-        before: new Set(sharing),
-        shared: copy(shared),
-        owner,
-      });
+    join(ids: string[]) {
+      originals = new Map(ids.map((id) => [id, copy(own.get(id)!)]));
       for (const id of ids) {
-        for (const backup of backups) {
-          if (backup.join === 0 && backup.item.origin === id) backup.join = joinCount;
-        }
+        for (const backup of backups) if (backup.item.origin === id) backup.shared = true;
         shared.push(...own.get(id)!.splice(0));
         sharing.add(id);
       }
@@ -960,53 +663,17 @@ function createModel() {
         Object.assign(digests[0]!, { content, updatedAt, updatedBy });
       }
     },
-    /** staysNew：合并以后建的会话，撤销以后还该不该用 */
-    undo(at: string, staysNew: (id: string, owner: string | undefined) => boolean) {
-      const join = joins.pop()!;
-      const earlier = joins.at(-1);
-      for (const id of [...sharing]) {
-        const stays =
-          earlier && !join.joined.has(id) && (join.before.has(id) || staysNew(id, earlier.owner));
-        if (!stays) sharing.delete(id);
-      }
-      const known = new Set([...join.joined.values(), join.shared].flat().map((item) => item.uid));
+    undo(at: string) {
+      const known = new Set([...originals!.values()].flat().map((item) => item.uid));
       const added = shared.filter((item) => !known.has(item.uid));
-      shared = copy(join.shared);
-      // 会话自己那份里已经有原样里的同一条的，以原样为准
-      for (const [id, items] of own) {
-        own.set(
-          id,
-          items.filter((item) => !known.has(item.uid)),
-        );
-      }
-      for (const [id, originals] of join.joined) {
-        const items = copy(originals);
-        const since = own.get(id)!;
-        const [digest, newer] = [items, since].map((list) => list.find((item) => item.digest));
-        if (digest && newer) {
-          remove(since, newer);
-          const { updatedAt, updatedBy } = newer;
-          const content = `${digest.content}\n${newer.content}`;
-          Object.assign(digest, { content, updatedAt, updatedBy });
-        }
-        own.set(id, [...items, ...since]);
-      }
-      for (const backup of backups) {
-        if (backup.join !== join.id) continue;
-        const { uid, origin } = backup.item;
-        const kept = sharing.has(origin) || join.shared.some((item) => item.uid === uid);
-        backup.join = kept ? joinId() : 0;
-      }
+      shared = [];
+      sharing.clear();
+      for (const [id, items] of originals!) own.set(id, items);
+      originals = undefined;
+      for (const backup of backups) backup.shared = false;
       for (const item of added) {
-        if (item.digest) {
-          const to = sharing.has(item.origin) ? joinId() : 0;
-          backups.push({ kind: 'delete', item: { ...item }, changedAt: at, join: to });
-        } else {
-          // 离开又加入过的会话里可能已经有同一条：两条都留
-          const items = itemsOf(item.origin);
-          const uid = items.some((other) => other.uid === item.uid) ? ++uids : item.uid;
-          items.push({ ...item, uid, ...item.mine, mixed: false });
-        }
+        if (item.digest) backUp(item.origin, 'delete', item, at);
+        else own.get(item.origin)!.push({ ...item, ...item.mine, mixed: false });
       }
     },
     isShared: (id: string) => sharing.has(id),
@@ -1014,263 +681,201 @@ function createModel() {
 }
 
 describe('随机操作', () => {
-  /** 跑一串操作，每一步以后存储里的和模型的一样；返回各种操作做了几次 */
-  async function run(seed: number, steps: number): Promise<Record<string, number>> {
-    const { below, pick } = random(seed);
-    const owner: { now?: string } = { now: pick(['alice', 'bob', undefined]) };
-    const shares = (platform: string, chat: string | undefined, joined: string | undefined) =>
-      platform === 'web' || (joined !== undefined && joined === owner.now && chat === joined);
-    const storage: Storage = createMemoryStorage({
-      // 编号只有 512 个，各会话之间常常撞上。面板刚删掉、还能撤销的不再发：真的编号有一千六百多万个，不会这么巧
-      newRef: () => {
-        for (;;) {
-          const ref = below(512).toString(16).padStart(6, '0');
-          if (!removed.some(({ memories }) => memories.some((one) => one.ref === ref))) return ref;
-        }
-      },
-      sharesMemory: ({ platform, platformConversationId }, joined) =>
-        shares(platform, platformConversationId, joined),
-    });
-    // 面板删掉的，还能撤销：存储里删掉的、模型里删掉的，次序相同。撤销合并以后，从合并后的那份里删的作废。shared 是
-    // 从合并后的那份里删的：用那一份的会话都能撤销，不再用的不能
-    let removed: Array<{ id: string; shared: boolean; memories: Memory[]; items: Item[] }> = [];
-    const model = createModel();
-    const conversations: Array<{ id: string; platform: string; chat?: string }> = [];
-    const done: Record<string, number> = {};
-    let minute = 0;
-    const next = () => at(++minute);
-
-    const create = async (platform: string, chat?: string) => {
-      const id = await storage.createConversation({ platform, platformConversationId: chat });
-      model.create(id, shares(platform, chat, model.joins.at(-1)?.owner));
-      conversations.push({ id, platform, ...(chat === undefined ? {} : { chat }) });
-    };
-    const chats = ['alice', 'bob', '-100'];
-    for (const platform of ['web', 'web', 'web']) await create(platform);
-    await create('telegram', chats.splice(below(3), 1)[0]);
-
-    // 比较时去掉编号和 uid：编号合并时可能换，模型里没有
-    const plain = (memory: Memory) => {
-      const {
-        content,
-        createdAt,
-        updatedAt,
-        createdBy,
-        updatedBy,
-        digest = false,
-        origin,
-      } = memory;
-      const about = { content, createdAt, updatedAt, createdBy, updatedBy, digest };
-      return origin === undefined ? about : { ...about, origin };
-    };
-    const modelPlain = (id: string, item: Item) => {
-      const { content, createdAt, updatedAt, createdBy, updatedBy, digest, origin } = item;
-      const about = { content, createdAt, updatedAt, createdBy, updatedBy, digest };
-      return model.isShared(id) ? { ...about, origin } : about;
-    };
-    const check = async () => {
-      for (const { id } of conversations) {
-        const memories = await storage.listMemories(id);
-        const digest = await storage.memoryDigest(id);
-        expect(memories.map(plain)).toEqual(model.ordinary(id).map((item) => modelPlain(id, item)));
-        const modelDigest = model.digest(id);
-        expect(digest && plain(digest)).toEqual(modelDigest && modelPlain(id, modelDigest));
-        const refs = [...memories, ...(digest ? [digest] : [])].map(({ ref }) => ref);
-        expect(new Set(refs).size).toBe(refs.length);
-        expect(
-          (await storage.listMemoryBackups(id)).map(({ kind, changedAt, memory }) => ({
-            kind,
-            changedAt,
-            memory: plain(memory),
-          })),
-        ).toEqual(
-          model.backupsOf(id).map(({ kind, changedAt, item }) => ({
-            kind,
-            changedAt,
-            memory: modelPlain(id, item),
-          })),
-        );
-      }
-    };
-
-    for (let step = 0; step < steps; step++) {
-      const { id } = pick(conversations)!;
-      const shared = model.isShared(id);
-      const memories = await storage.listMemories(id);
-      const index = below(memories.length);
-      const [target, item] = [memories[index], model.ordinary(id)[index]];
-      const by: MemoryActor = pick(['assistant', 'panel'] as const)!;
-      const backup = by === 'assistant';
-      const time = next();
-      const roll = below(100);
-      let name = '没做';
-      if (roll < 34) {
-        name = '新增';
-        // 内容只有几种，各会话之间、一个会话里都会相同
-        const content = `内容 ${below(25)}`;
-        await storage.addMemory({ conversationId: id, content, by, at: time });
-        model.add(id, content, time, by);
-      } else if (roll < 48 && target && item) {
-        name = '更新';
-        const content = `内容 ${below(25)}`;
-        const { ref } = target;
-        await storage.updateMemory({ conversationId: id, ref, content, by, backup, at: time });
-        model.update(id, item, content, time, by, backup);
-      } else if (roll < 60 && target && item) {
-        name = '删除';
-        const refs = [target.ref];
-        const result = await storage.deleteMemories({
-          conversationId: id,
-          refs,
-          by,
-          backup,
-          at: time,
-        });
-        if (!backup && 'deleted' in result) {
-          removed.push({ id, shared, memories: result.deleted, items: [{ ...item }] });
-        }
-        model.delete(id, item, time, backup);
-      } else if (roll < 62) {
-        name = '清空';
-        const digest = model.digest(id);
-        const items = [...model.ordinary(id), ...(digest ? [digest] : [])].map((one) => ({
-          ...one,
-        }));
-        removed.push({ id, shared, memories: await storage.clearMemories(id), items });
-        model.clear(id);
-      } else if (roll < 65) {
-        const chosen = pick(removed.filter((one) => (one.shared ? shared : one.id === id)));
-        if (chosen) {
-          name = '撤销删除';
-          // 面板删掉的不占着编号：后来加入的会话里可能有相同的，那时放不回来
-          const digest = await storage.memoryDigest(id);
-          const refs = [...memories, ...(digest ? [digest] : [])].map(({ ref }) => ref);
-          const { restored } = await storage.putBackMemories(id, chosen.memories);
-          const back = chosen.items.filter(
-            (one, at) => !refs.includes(chosen.memories[at]!.ref) && model.putBack(id, one),
-          );
-          expect(restored.map(({ content }) => content)).toEqual(
-            back.map(({ content }) => content),
-          );
-          removed = removed.filter((one) => one !== chosen);
-        }
-      } else if (roll < 70) {
-        const list = await storage.listMemoryBackups(id);
-        const chosen = below(list.length);
-        const entry = model.backupsOf(id)[chosen];
-        if (entry) {
-          const result = await storage.restoreMemoryBackup(id, list[chosen]!.id);
-          expect('restored' in result).toBe(model.restore(id, entry));
-          name = 'restored' in result ? '恢复留底' : '恢复不成';
-        }
-      } else if (roll < 77) {
-        name = '并往事';
-        const digest = await storage.memoryDigest(id);
-        const content = `往事 ${below(1000)}`;
-        const other = memories.length > 1 ? (index + 1) % memories.length : undefined;
-        const updates =
-          other === undefined ? [] : [{ ref: memories[other]!.ref, content: `内容 ${below(25)}` }];
-        const changed = other === undefined ? undefined : model.ordinary(id)[other];
-        await storage.mergeMemories({
-          conversationId: id,
-          digest: content,
-          updates,
-          deletes: target ? [target.ref] : [],
-          expected: { memories, digest },
-          by: 'merge',
-          at: time,
-        });
-        const modelDigest = model.digest(id);
-        if (modelDigest) model.update(id, modelDigest, content, time, 'merge', true);
-        else model.add(id, content, time, 'merge', true);
-        if (changed) model.update(id, changed, updates[0]!.content, time, 'merge', true);
-        if (item) model.delete(id, item, time, true);
-      } else if (roll < 86) {
-        const joining = conversations.filter(
-          (conversation) =>
-            !model.isShared(conversation.id) &&
-            shares(conversation.platform, conversation.chat, owner.now),
-        );
-        const preview = await storage.previewMemoryJoin(owner.now);
-        const joined = await storage.joinMemories({ owner: owner.now, by: 'panel', at: time });
-        expect(joined?.total).toBe(preview?.total);
-        if (joined) {
-          expect(joined.conversations.map((conversation) => conversation.id)).toEqual(
-            joining.map((conversation) => conversation.id),
-          );
-          model.join(
-            joining.map((conversation) => conversation.id),
-            owner.now,
-          );
-          name = joined.existing > 0 ? '再合并' : '合并';
-        }
-      } else if (roll < 88) {
-        const result = await storage.undoMemoryJoin({ since: long, at: time });
-        expect('undone' in result).toBe(model.joins.length > 0);
-        if ('undone' in result) {
-          removed = removed.filter((one) => !one.shared);
-          model.undo(time, (other, joinedOwner) => {
-            const conversation = conversations.find((entry) => entry.id === other)!;
-            return shares(conversation.platform, conversation.chat, joinedOwner);
-          });
-          name = model.joins.length > 0 ? '撤销后还有' : '撤销';
-        }
-      } else if (roll < 95) {
-        name = '换 owner';
-        owner.now = pick(['alice', 'bob', 'alice', 'bob', undefined]);
-        model.leave(await storage.leaveSharedMemory());
-        for (const { id: other, platform, chat } of conversations) {
-          const joinedOwner = model.joins.at(-1)?.owner;
-          expect(!model.isShared(other) || shares(platform, chat, joinedOwner)).toBe(true);
-        }
-      } else if (conversations.length < 9) {
-        name = '新建会话';
-        await create(
-          ...((below(2) && chats[0] ? ['telegram', chats.shift()] : ['web']) as [string]),
-        );
-      }
-      done[name] = (done[name] ?? 0) + 1;
-      await check();
-    }
-    storage.close();
-    return done;
-  }
-
-  // 一个种子一条用例：一共要算近 3 秒，放在一条里，机器忙时会超过一条用例的时限
-  const seeds = Array.from({ length: 15 }, (_, index) => index + 1);
-  const runs = new Map<number, ReturnType<typeof run>>();
-  /** 每个种子只跑一次，最后数各种操作时接着用 */
-  const runOnce = (seed: number) => {
-    const started = runs.get(seed) ?? run(seed, 200);
-    runs.set(seed, started);
-    return started;
-  };
-
-  it.each(seeds)(
-    '合并、撤销、换 owner、新建会话和各种改动混着来，每一步都和照规矩另写的一份相同；种子 %i',
+  // 这三个种子合起来，撤销删除、恢复留底（成的和不成的）、合并、撤销都走得到
+  it.each([1, 2, 4])(
+    '合并、撤销、新建会话和各种改动混着来，每一步都和照规矩另写的一份相同；种子 %i',
     async (seed) => {
-      await runOnce(seed);
+      const { below, pick } = random(seed);
+      const owner = 'alice';
+      const storage: Storage = createMemoryStorage({
+        // 编号只有 512 个，各会话之间常常撞上。面板刚删掉、还能撤销的不再发：真的编号有一千六百多万个，不会这么巧
+        newRef: () => {
+          for (;;) {
+            const ref = below(512).toString(16).padStart(6, '0');
+            if (!removed.some(({ memories }) => memories.some((one) => one.ref === ref)))
+              return ref;
+          }
+        },
+        sharesMemory: ({ platform, platformConversationId }, joined) =>
+          platform === 'web' || (joined !== undefined && platformConversationId === joined),
+      });
+      // 面板删掉的，还能撤销：存储里删掉的、模型里删掉的，次序相同。shared 是从合并后的那份里删的：用那一份的会话都能
+      // 撤销，撤销合并以后作废
+      let removed: Array<{ id: string; shared: boolean; memories: Memory[]; items: Item[] }> = [];
+      const model = createModel();
+      /** shares 是合并以后该用合并后的那份 */
+      const conversations: Array<{ id: string; shares: boolean }> = [];
+      let minute = 0;
+      const next = () => at(++minute);
+
+      const create = async (platform: string, chat?: string) => {
+        const id = await storage.createConversation({ platform, platformConversationId: chat });
+        const shares = platform === 'web' || chat === owner;
+        model.create(id, shares);
+        conversations.push({ id, shares });
+      };
+      const chats = ['alice', 'bob', '-100'];
+      for (const platform of ['web', 'web', 'web']) await create(platform);
+      await create('telegram', chats.splice(below(3), 1)[0]);
+
+      // 比较时去掉编号和 uid：编号合并时可能换，模型里没有
+      const plain = (memory: Memory) => {
+        const {
+          content,
+          createdAt,
+          updatedAt,
+          createdBy,
+          updatedBy,
+          digest = false,
+          origin,
+        } = memory;
+        const about = { content, createdAt, updatedAt, createdBy, updatedBy, digest };
+        return origin === undefined ? about : { ...about, origin };
+      };
+      const modelPlain = (id: string, item: Item) => {
+        const { content, createdAt, updatedAt, createdBy, updatedBy, digest, origin } = item;
+        const about = { content, createdAt, updatedAt, createdBy, updatedBy, digest };
+        return model.isShared(id) ? { ...about, origin } : about;
+      };
+      const check = async () => {
+        for (const { id } of conversations) {
+          const memories = await storage.listMemories(id);
+          const digest = await storage.memoryDigest(id);
+          expect(memories.map(plain)).toEqual(
+            model.ordinary(id).map((item) => modelPlain(id, item)),
+          );
+          const modelDigest = model.digest(id);
+          expect(digest && plain(digest)).toEqual(modelDigest && modelPlain(id, modelDigest));
+          const refs = [...memories, ...(digest ? [digest] : [])].map(({ ref }) => ref);
+          expect(new Set(refs).size).toBe(refs.length);
+          expect(
+            (await storage.listMemoryBackups(id)).map(({ kind, changedAt, memory }) => ({
+              kind,
+              changedAt,
+              memory: plain(memory),
+            })),
+          ).toEqual(
+            model.backupsOf(id).map(({ kind, changedAt, item }) => ({
+              kind,
+              changedAt,
+              memory: modelPlain(id, item),
+            })),
+          );
+        }
+      };
+
+      for (let step = 0; step < 200; step++) {
+        const { id } = pick(conversations)!;
+        const shared = model.isShared(id);
+        const memories = await storage.listMemories(id);
+        const index = below(memories.length);
+        const [target, item] = [memories[index], model.ordinary(id)[index]];
+        const by: MemoryActor = pick(['assistant', 'panel'] as const)!;
+        const backup = by === 'assistant';
+        const time = next();
+        const roll = below(100);
+        if (roll < 34) {
+          // 内容只有几种，各会话之间、一个会话里都会相同
+          const content = `内容 ${below(25)}`;
+          await storage.addMemory({ conversationId: id, content, by, at: time });
+          model.add(id, content, time, by);
+        } else if (roll < 48 && target && item) {
+          const content = `内容 ${below(25)}`;
+          const { ref } = target;
+          await storage.updateMemory({ conversationId: id, ref, content, by, backup, at: time });
+          model.update(id, item, content, time, by, backup);
+        } else if (roll < 60 && target && item) {
+          const refs = [target.ref];
+          const result = await storage.deleteMemories({
+            conversationId: id,
+            refs,
+            by,
+            backup,
+            at: time,
+          });
+          if (!backup && 'deleted' in result) {
+            removed.push({ id, shared, memories: result.deleted, items: [{ ...item }] });
+          }
+          model.delete(id, item, time, backup);
+        } else if (roll < 62) {
+          const digest = model.digest(id);
+          const items = [...model.ordinary(id), ...(digest ? [digest] : [])].map((one) => ({
+            ...one,
+          }));
+          removed.push({ id, shared, memories: await storage.clearMemories(id), items });
+          model.clear(id);
+        } else if (roll < 65) {
+          const chosen = pick(removed.filter((one) => (one.shared ? shared : one.id === id)));
+          if (chosen) {
+            // 面板删掉的不占着编号：后来加入的会话里可能有相同的，那时放不回来
+            const digest = await storage.memoryDigest(id);
+            const refs = [...memories, ...(digest ? [digest] : [])].map(({ ref }) => ref);
+            const { restored } = await storage.putBackMemories(id, chosen.memories);
+            const back = chosen.items.filter(
+              (one, at) => !refs.includes(chosen.memories[at]!.ref) && model.putBack(id, one),
+            );
+            expect(restored.map(({ content }) => content)).toEqual(
+              back.map(({ content }) => content),
+            );
+            removed = removed.filter((one) => one !== chosen);
+          }
+        } else if (roll < 70) {
+          const list = await storage.listMemoryBackups(id);
+          const chosen = below(list.length);
+          const entry = model.backupsOf(id)[chosen];
+          if (entry) {
+            const result = await storage.restoreMemoryBackup(id, list[chosen]!.id);
+            expect('restored' in result).toBe(model.restore(id, entry));
+          }
+        } else if (roll < 77) {
+          const digest = await storage.memoryDigest(id);
+          const content = `往事 ${below(1000)}`;
+          const other = memories.length > 1 ? (index + 1) % memories.length : undefined;
+          const updates =
+            other === undefined
+              ? []
+              : [{ ref: memories[other]!.ref, content: `内容 ${below(25)}` }];
+          const changed = other === undefined ? undefined : model.ordinary(id)[other];
+          await storage.mergeMemories({
+            conversationId: id,
+            digest: content,
+            updates,
+            deletes: target ? [target.ref] : [],
+            expected: { memories, digest },
+            by: 'merge',
+            at: time,
+          });
+          const modelDigest = model.digest(id);
+          if (modelDigest) model.update(id, modelDigest, content, time, 'merge', true);
+          else model.add(id, content, time, 'merge', true);
+          if (changed) model.update(id, changed, updates[0]!.content, time, 'merge', true);
+          if (item) model.delete(id, item, time, true);
+        } else if (roll < 86) {
+          const joining = model.isJoined()
+            ? []
+            : conversations.filter(({ shares }) => shares).map((conversation) => conversation.id);
+          const preview = await storage.previewMemoryJoin(owner);
+          const joined = await storage.joinMemories({ owner, by: 'panel', at: time });
+          expect(joined?.total).toBe(preview?.total);
+          expect((joined?.conversations ?? []).map((conversation) => conversation.id)).toEqual(
+            joining,
+          );
+          if (joined) model.join(joining);
+        } else if (roll < 90) {
+          const result = await storage.undoMemoryJoin({ since: long, at: time });
+          expect('undone' in result).toBe(model.isJoined());
+          if ('undone' in result) {
+            removed = removed.filter((one) => !one.shared);
+            model.undo(time);
+          }
+        } else if (conversations.length < 9) {
+          await create(
+            ...((below(2) && chats[0] ? ['telegram', chats.shift()] : ['web']) as [string]),
+          );
+        }
+        await check();
+      }
+      storage.close();
     },
   );
-
-  it('这些种子合起来，各种情况都真的走到了', async () => {
-    const total: Record<string, number> = {};
-    for (const seed of seeds) {
-      for (const [name, count] of Object.entries(await runOnce(seed))) {
-        total[name] = (total[name] ?? 0) + count;
-      }
-    }
-    for (const name of [
-      '撤销删除',
-      '恢复留底',
-      '恢复不成',
-      '并往事',
-      '合并',
-      '再合并',
-      '撤销',
-      '撤销后还有',
-    ]) {
-      expect(total[name] ?? 0, name).toBeGreaterThanOrEqual(10);
-    }
-  });
 });

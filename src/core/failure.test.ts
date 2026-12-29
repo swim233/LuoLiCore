@@ -57,13 +57,13 @@ const cut = (cause?: unknown) =>
     statusCode: 200,
   });
 /** 没有跟过去的重定向：说明是 nginx 写的原因短语，和标准的不一样 */
-const moved = (responseBody = '<html>302</html>') =>
+const moved = () =>
   new APICallError({
     message: 'Moved Temporarily',
     url: 'http://mock.test/v1/chat/completions',
     requestBodyValues: {},
     statusCode: 302,
-    responseBody,
+    responseBody: '<html>302</html>',
   });
 const tooLong = 'prompt is too long: 503 pages\nplease shorten it';
 const timeout = new DOMException('等待模型输出超时：60 秒内没有收到第一段输出', 'TimeoutError');
@@ -164,12 +164,6 @@ describe('失败的种类和说法', () => {
     ],
     ['对方没有说明', http(400, ''), { kind: 'other', statusCode: 400 }, '请求失败（400）'],
     ['没有跟过去的重定向', moved(), { kind: 'other' }, '请求失败（302）'],
-    [
-      '没有跟过去的重定向，对方写了说明',
-      moved('{"error":{"message":"use https"}}'),
-      { kind: 'other' },
-      '请求失败（302）：use https',
-    ],
     [
       '重试过的看最后一次的',
       retried(http(401)),

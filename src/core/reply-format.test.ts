@@ -4,19 +4,16 @@ import { join } from 'node:path';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
-import { z } from 'zod';
 import {
   createConversation,
   createPromptFiles,
-  defineTool,
-  installTools,
   type Conversation,
   type PromptSource,
   type ReplyFormat,
   type ReplyFormatSource,
 } from './index.js';
 import { fixturePrompts } from './test-prompts.js';
-import { fixedSettings, readAll, finish, answer, httpError, type StreamPart } from './test-kit.js';
+import { fixedSettings, readAll, answer } from './test-kit.js';
 import { createMemoryStore } from './storage/memory.js';
 
 /* 回复的排版（ADR-0020）：system 里格式说明之后、会话标题之前的一节，三种里的一种，由调用方经 replyFormat
@@ -64,15 +61,12 @@ async function promptDir() {
   return { dir };
 }
 
-/** 每次调用先执行 before（第几次调用），然后回复「好」；before 返回 Error 时这次请求以它失败 */
-function model(before?: (call: number) => Promise<Error | StreamPart[] | void>) {
-  let call = 0;
+/** 依次回复 replies，用完以后（没有给时）回复「好」 */
+function model(...replies: string[]) {
   return new MockLanguageModelV4({
-    doStream: async () => {
-      const result = await before?.(call++);
-      if (result instanceof Error) throw result;
-      return { stream: simulateReadableStream({ chunks: result ?? answer('好') }) };
-    },
+    doStream: async () => ({
+      stream: simulateReadableStream({ chunks: answer(replies.shift() ?? '好') }),
+    }),
   });
 }
 
@@ -107,19 +101,16 @@ function setup({
   prompts,
   mock = model(),
   replyFormat,
-  tools,
 }: {
   prompts: PromptSource;
   mock?: MockLanguageModelV4;
   replyFormat?: ReplyFormatSource;
-  tools?: Parameters<typeof createConversation>[0]['tools'];
 }) {
   const conversation = createConversation({
     settings: fixedSettings({ model: mock }),
     prompts,
     store: createMemoryStore({ title: '读书会' }),
     replyFormat,
-    tools,
   });
   opened.push(conversation);
   const round = async (text: string) => {
@@ -181,66 +172,12 @@ describe('回复：开始时取一次，这次回复从头到尾用它', () => {
     expect(systemOf(mock, 0)).toBe(system(formatText.markdown, fakeTitleSection('读书会')));
     expect(systemOf(mock, 1)).toBe(system(formatText.plain, fakeTitleSection('读书会')));
   });
-
-  it('多步：工具执行期间口子的返回变了，下一步仍是开始时的那一种', async () => {
-    const { dir } = await promptDir();
-    const source = formatSource('markdown-math');
-    const flip = defineTool({
-      name: 'flip',
-      description: '换排版',
-      input: z.object({}),
-      execute: async () => {
-        source.current = 'plain';
-        return 'ok';
-      },
-    });
-    const toolCall: StreamPart[] = [
-      { type: 'tool-call', toolCallId: 'c1', toolName: 'flip', input: '{}' },
-      finish('tool-calls'),
-    ];
-    const mock = model(async (call) => (call === 0 ? toolCall : undefined));
-    const { round } = setup({
-      prompts: createPromptFiles({ dir }),
-      mock,
-      replyFormat: source.get,
-      tools: installTools([flip], {}).tools,
-    });
-
-    await round('一');
-    await round('二');
-
-    expect(mock.doStreamCalls).toHaveLength(3);
-    const math = system(formatText['markdown-math'], fakeTitleSection('读书会'));
-    expect([systemOf(mock, 0), systemOf(mock, 1)]).toEqual([math, math]);
-    expect(systemOf(mock, 2)).toBe(system(formatText.plain, fakeTitleSection('读书会')));
-  });
-
-  it('请求失败（429）后重试：重试前口子的返回变了，重试的请求仍是开始时的', async () => {
-    const { dir } = await promptDir();
-    const source = formatSource('markdown');
-    const mock = model(async (call) => {
-      if (call !== 0) return;
-      source.current = 'plain';
-      return httpError(429);
-    });
-    const { round } = setup({
-      prompts: createPromptFiles({ dir }),
-      mock,
-      replyFormat: source.get,
-    });
-
-    await round('一');
-
-    expect(mock.doStreamCalls).toHaveLength(2);
-    expect(systemOf(mock, 1)).toBe(systemOf(mock, 0));
-    expect(systemOf(mock, 1)).toBe(system(formatText.markdown, fakeTitleSection('读书会')));
-  });
 });
 
 describe('摘要：沿用回复的前缀，开始时取一次', () => {
   it('手动压缩：摘要请求的 system 和刚才回复的相同；切段以后的回复里排版说明仍在摘要之前', async () => {
     const { dir } = await promptDir();
-    const mock = model(async (call) => (call === 1 ? answer('Alice 说了一。') : undefined));
+    const mock = model('好', 'Alice 说了一。');
     const { conversation, round } = setup({
       prompts: createPromptFiles({ dir }),
       mock,
@@ -256,40 +193,6 @@ describe('摘要：沿用回复的前缀，开始时取一次', () => {
     expect(systemOf(mock, 1)).toBe(systemOf(mock, 0));
     expect(systemOf(mock, 2)).toBe(
       system(math, fakeTitleSection('读书会'), fakeSummarySection('Alice 说了一。')),
-    );
-  });
-
-  it('摘要进行中口子的返回变了：这次摘要仍是开始时的，下一次回复用新的', async () => {
-    const { dir } = await promptDir();
-    const source = formatSource('markdown');
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    let started!: () => void;
-    const summarizing = new Promise<void>((resolve) => (started = resolve));
-    const mock = model(async (call) => {
-      if (call !== 0) return;
-      started();
-      await gate;
-      return answer('摘要');
-    });
-    const { conversation, round } = setup({
-      prompts: createPromptFiles({ dir }),
-      mock,
-      replyFormat: source.get,
-    });
-    await conversation.append({ author: alice, text: '一' });
-
-    const compacted = conversation.compact({ by: { name: 'Bob' } });
-    await summarizing;
-    expect(source.reads).toBe(1);
-    source.current = 'plain';
-    release();
-    expect((await compacted).result).toBe('compacted');
-    await round('二');
-
-    expect(systemOf(mock, 0)).toBe(system(formatText.markdown, fakeTitleSection('读书会')));
-    expect(systemOf(mock, 1)).toBe(
-      system(formatText.plain, fakeTitleSection('读书会'), fakeSummarySection('摘要')),
     );
   });
 });

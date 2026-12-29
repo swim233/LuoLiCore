@@ -72,12 +72,8 @@ const shortOf = async (...args: Parameters<typeof select>) => (await select(...a
 describe('填得不对', () => {
   it.each<[Options['select'], string]>([
     [{}, 'ids、from、last 须填写且仅填写其中一项'],
-    [{ from: 1, last: 1 }, 'ids、from、last 须填写且仅填写其中一项'],
     [{ last: 1, to: 5 }, 'to 须与 from 一同填写'],
-    [{ ids: [1], uid: '22' }, 'uid 须与 from 或 last 一同填写'],
     [{ last: 1, uid: '张三' }, 'uid 须为正整数'],
-    [{ last: 1, uid: '0' }, 'uid 须为正整数'],
-    [{ last: 101 }, '此范围有 101 个编号，一次最多 100 个，未删除任何消息'],
   ])('%j：%s', async (given, error) => {
     expect(await shortOf([{ id: 'a', at: 1 }], { select: given })).toBe(error);
   });

@@ -129,8 +129,6 @@ export async function startFakeTelegram() {
   // sendMessage、sendRichMessage 依次按这里失败；空了就成功
   const sendFailures: SendFailure[] = [];
   const richFailures: SendFailure[] = [];
-  // 为 false 时不认识 sendRichMessage（像旧版的服务端），和别的不认识的方法一样回 404
-  let richSupported = true;
   // 为 true 时 getUpdates 一律返回 502（模拟连不上 Telegram）
   let pollsFailing = false;
   // 之后新来的 getUpdates 依次出这样的毛病；空了就正常
@@ -194,8 +192,6 @@ export async function startFakeTelegram() {
   const unanswered = new Set<string>();
   const answers: Array<{ queryId: string; text?: string }> = [];
   let nextQueryId = 1;
-  // 这些方法的请求照常做完，先不回应，等放行；关闭时都放行
-  const heldAnswers = new Map<string, { gate: Promise<void>; release: () => void }>();
   // 接下来这个方法的请求依次按这里失败
   const callFailures = new Map<string, CallFailure[]>();
 
@@ -235,7 +231,6 @@ export async function startFakeTelegram() {
     if (failure) return failCall(response, failure);
     if (members.has(method)) {
       const answer = members.handle(method, body);
-      await heldAnswers.get(method)?.gate;
       if ('failure' in answer) {
         return fail(response, answer.failure.status, answer.failure.description);
       }
@@ -323,9 +318,8 @@ export async function startFakeTelegram() {
       }
       case 'sendMessage':
         if (sendDelayMs) await new Promise((resolve) => setTimeout(resolve, sendDelayMs));
-        return send(response, 'plain', body, heldAnswers.get(method)?.gate);
+        return send(response, 'plain', body);
       case 'sendRichMessage':
-        if (!richSupported) return notFound(response);
         if (sendDelayMs) await new Promise((resolve) => setTimeout(resolve, sendDelayMs));
         return send(response, 'rich', body);
       case 'editMessageText': {
@@ -367,7 +361,6 @@ export async function startFakeTelegram() {
       }
       case 'deleteMessages': {
         const refused = deleteMessages(String(body.chat_id), body.message_ids);
-        await heldAnswers.get(method)?.gate;
         return refused ? fail(response, 400, `Bad Request: ${refused}`) : ok(response, true);
       }
       case 'sendPhoto':
@@ -421,8 +414,6 @@ export async function startFakeTelegram() {
     response: ServerResponse,
     kind: Delivered['kind'],
     body: Record<string, unknown>,
-    /** 发出以后等它再回应 */
-    held?: Promise<void>,
   ): void {
     const failure = (kind === 'rich' ? richFailures : sendFailures).shift();
     if (failure) return fail(response, failure.status, failure.description);
@@ -482,7 +473,6 @@ export async function startFakeTelegram() {
       ...(buttons ? { buttons: buttons.map(({ text }) => text) } : {}),
       ...(buttons && threadId !== undefined ? { threadId } : {}),
     });
-    if (held) return void held.then(() => ok(response, sent));
     return ok(response, sent);
   }
 
@@ -651,16 +641,6 @@ export async function startFakeTelegram() {
     },
     /** 一个人此刻的身份（到了时限的封禁、禁言自己解除） */
     memberOf: (chatId: number, userId: number) => members.get(chatId, userId),
-    /** 之后这个方法（sendMessage、deleteMessages、管理成员的四个）的请求照常做完，先不回应，等 releaseAnswers（关闭时也回应） */
-    holdAnswers(method: string) {
-      let release!: () => void;
-      const gate = new Promise<void>((resolve) => (release = resolve));
-      heldAnswers.set(method, { gate, release: () => release() });
-    },
-    releaseAnswers() {
-      for (const held of heldAnswers.values()) held.release();
-      heldAnswers.clear();
-    },
     /** 封禁、禁言的时限，消息发出多久了，照这个时钟算（毫秒） */
     useClock(clock: () => number) {
       now = clock;
@@ -903,10 +883,6 @@ export async function startFakeTelegram() {
     delaySends(ms: number) {
       sendDelayMs = ms;
     },
-    /** 之后不认识 sendRichMessage（像旧版的服务端）：和别的不认识的方法一样回 404 */
-    dropRichMessages() {
-      richSupported = false;
-    },
     /** 等到满足条件的请求出现 */
     async waitFor(predicate: (calls: ApiCall[]) => boolean, timeoutMs = 3000): Promise<void> {
       const deadline = Date.now() + timeoutMs;
@@ -919,7 +895,6 @@ export async function startFakeTelegram() {
       for (const wake of [...waiting]) wake();
       for (const hold of fileHolds.values()) hold.release();
       fileHold?.release();
-      for (const held of heldAnswers.values()) held.release();
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
     },

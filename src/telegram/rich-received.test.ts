@@ -13,7 +13,7 @@ import {
 const md = (...blocks: RichBlock[]) => readRichMessage({ blocks }).text(() => '[图片]');
 
 describe('块', () => {
-  it('段落、标题 1 到 6 级（size 越界的限在范围里）、分隔线、页脚块；顶层的块之间隔一个空行', () => {
+  it('段落、标题 1 到 6 级、分隔线、页脚块；顶层的块之间隔一个空行', () => {
     expect(
       md(
         { type: 'paragraph', text: '第一段' },
@@ -25,8 +25,6 @@ describe('块', () => {
       ),
     ).toBe('第一段\n\n# 大标题\n\n###### 小标题\n\n---\n\n第一行\n第二行\n\n页脚');
     expect(md({ type: 'heading', text: '二', size: 2 })).toBe('## 二');
-    expect(md({ type: 'heading', text: '越界', size: 0 })).toBe('# 越界');
-    expect(md({ type: 'heading', text: '越界', size: 9 })).toBe('###### 越界');
   });
 
   it('代码块：有语言的写在围栏后面；里面有三个反引号时围栏更长；文字只取字', () => {

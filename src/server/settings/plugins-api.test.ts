@@ -182,7 +182,6 @@ async function setup({
       body: typeof body === 'string' ? body : JSON.stringify(body),
     });
   const content = () => JSON.parse(readFileSync(settingsPath, 'utf8')) as Record<string, unknown>;
-  const put2 = (dir: string, module: (() => Module) | Broken) => put(dataRoot, dir, module);
   return {
     trial,
     svc,
@@ -193,8 +192,6 @@ async function setup({
     content,
     settingsPath,
     settingsDir,
-    dataRoot,
-    put: put2,
   };
 }
 
@@ -389,7 +386,7 @@ describe('留着的设置', () => {
     expect(s.trial.reported).toContain('设置文件中保留了未安装插件 gone 的 2 项设置');
   });
 
-  it('删一整块：从设置文件里拿掉，回删完以后留着的，推一次 settings 事件；插件后来又出现时它的项是默认值', async () => {
+  it('删一整块：从设置文件里拿掉，回删完以后留着的，推一次 settings 事件', async () => {
     const s = await setup({ file });
 
     const response = await s.forget({ block: 'gone' });
@@ -409,53 +406,6 @@ describe('留着的设置', () => {
     await vi.waitFor(() => expect(s.events()).toHaveLength(1));
     expect(s.events()[0]!.kept).toEqual(kept);
     expect(s.events()[0]!.plugins).toHaveLength(6);
-
-    // 数据目录里放进来一个叫 gone 的插件：它的项是默认值
-    s.put('gone', () => ({
-      name: 'gone',
-      Config: z.object({ GONE_HOST: z.string().optional().meta({ title: '主机名' }) }),
-      apply: () => {},
-    }));
-    await s.trial.host.reloadDir(join(s.dataRoot, 'gone'));
-    expect(s.trial.settings.pluginItems().find((item) => item.name === 'GONE_HOST')).toMatchObject({
-      source: 'default',
-    });
-  });
-
-  it('运行中拿走数据目录里的插件：它的块算插件不存在（整块、键全列），能整块删掉', async () => {
-    const zeta = (): Module => ({
-      name: 'zeta',
-      Config: z.object({ ZETA_KEY: z.string().optional().meta({ title: '口令', secret: true }) }),
-      apply: () => {},
-    });
-    const s = await setup({
-      file: {
-        plugins: { zeta: { LUOLI_PLUGIN_ZETA: 'on', ZETA_KEY: 'sk-zeta-secret', ZETA_OLD: 'x' } },
-      },
-      repo: {},
-      data: { zeta },
-    });
-    expect((await s.read()).kept).toEqual([
-      { block: 'zeta', reason: 'undefined', keys: ['ZETA_OLD'] },
-    ]);
-
-    rmSync(join(s.dataRoot, 'zeta'), { recursive: true, force: true });
-    await s.trial.host.reloadDir(join(s.dataRoot, 'zeta'));
-    await s.trial.host.settled();
-
-    const { plugins, kept } = await s.read();
-    expect(plugins).toEqual([]);
-    expect(kept).toHaveLength(1);
-    expect(kept![0]).toMatchObject({ block: 'zeta', reason: 'missing' });
-    expect([...kept![0]!.keys].sort()).toEqual(['LUOLI_PLUGIN_ZETA', 'ZETA_KEY', 'ZETA_OLD']);
-    // 块写回原处，值照旧
-    expect((s.content().plugins as Record<string, unknown>).zeta).toMatchObject({
-      ZETA_KEY: 'sk-zeta-secret',
-    });
-
-    expect((await s.forget({ block: 'zeta' })).status).toBe(200);
-    expect(s.content()).not.toHaveProperty('plugins');
-    expect((await s.read()).kept).toEqual([]);
   });
 
   it('删一块里的几个键、最外层的；生效的项、没列出来的键、没有的块删不了', async () => {

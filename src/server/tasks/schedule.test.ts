@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TaskSchedule } from '../../core/index.js';
 import {
   endOfLocalDay,
+  everyText,
   formatDue,
   nextDue,
   parseLocalTime,
@@ -91,6 +92,15 @@ describe('下次到点', () => {
 });
 
 describe('时间的写法', () => {
+  it('监听的周期按能整除的最大单位写', () => {
+    expect([10, 90, 120, 1440].map(everyText)).toEqual([
+      '每 10 分钟',
+      '每 90 分钟',
+      '每 2 小时',
+      '每 1 天',
+    ]);
+  });
+
   it('本地时刻：和 <message> 的 time 同一种写法，也收 T；日期不存在、超出范围的不收', () => {
     expect(parseLocalTime('2026-11-10 09:00')?.toISOString()).toBe('2026-11-10T01:00:00.000Z');
     expect(parseLocalTime(' 2026-11-10T9:05 ')?.toISOString()).toBe('2026-11-10T01:05:00.000Z');

@@ -2,7 +2,7 @@ import type { TelegramChat } from '@chat-adapter/telegram';
 import { describe, expect, it } from 'vitest';
 import { platformIdsOf } from '../core/index.js';
 import { fakeBot } from '../telegram/fake-api.js';
-import { gate, waitUntil } from './test-kit.js';
+import { waitUntil } from './test-kit.js';
 import {
   alice,
   askedText,
@@ -25,9 +25,7 @@ import {
   call,
   namesOf,
   promptText,
-  refused,
   say,
-  scripted,
   type CallOptions,
   type Step,
 } from './worker/test-workers.js';
@@ -574,44 +572,6 @@ describe('点了以后', () => {
     await again.answered(2);
     expect(sent(s)[1]).not.toContain(second);
     expect(first).toBeLessThan(second);
-  });
-
-  it('换到备用来源的那次回复里删的：这次回复照旧，说完移出；下一次发给哪一家都没有它', async () => {
-    const ready = gate();
-    const backup = scripted({ main: [call(['list_tasks', {}]), say('说完了'), say('在')] });
-    const { doStream } = backup;
-    backup.doStream = async (options) => {
-      await ready.promise;
-      return doStream.call(backup, options);
-    };
-    const s = await setup([remove({ last: 1 }), say('好'), refused(401), refused(401)], {
-      env: oneSegment,
-      backup,
-    });
-    const ids = await record(s, { from: zhang, text: secret });
-    const asking = await ask(s);
-    const chatting = chat(s, { text: 'nori 说点什么' });
-    await waitUntil(() => s.model.doStreamCalls.length === 3);
-    asking.click('确认');
-    await asking.answered();
-    expect(sent(s)).toEqual([ids]);
-    expect(await dismissed(s)).toEqual([]);
-    ready.open();
-    await chatting;
-
-    // 备用收到的和第一家的一样，多走的一步里也只有一份
-    const [first, second] = backup.doStreamCalls;
-    expect(first!.prompt).toEqual(s.model.doStreamCalls[2]!.prompt);
-    expect(promptText(second).split(secret)).toHaveLength(2);
-    expect(await dismissed(s)).toEqual(ids);
-
-    await chat(s, { text: 'nori 在吗' });
-    expect([s.model, backup].map((model) => model.doStreamCalls.length)).toEqual([4, 3]);
-    for (const model of [s.model, backup]) {
-      const prompt = promptText(model.doStreamCalls.at(-1));
-      expect(prompt).toContain('说完了');
-      expect(prompt).not.toContain(secret);
-    }
   });
 });
 

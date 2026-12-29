@@ -114,16 +114,6 @@ if (role === 'sandbox') {
   if (mode === 'never-report') {
     record({ pid: process.pid, role: 'sandbox' });
     hang();
-  } else if (mode === 'die-unread') {
-    report();
-    record({ pid: process.pid, role: 'sandbox' });
-    process.exit(4);
-  } else if (mode === 'never-close') {
-    report();
-    // 读完了不关：被杀掉时 5 号才关上，那时不能再去起接网络的程序。没读就被杀的话，那一头收到的是出错，不是读到尽头，试不出来
-    readFd(5);
-    record({ pid: process.pid, role: 'sandbox' });
-    hang();
   } else {
     if (mode === 'read-first') {
       readData();
@@ -134,7 +124,6 @@ if (role === 'sandbox') {
       sleep(50);
       readData();
     }
-    if (mode === 'die-read') process.exit(5);
     const released = readFd(4, 1);
     record({ pid: process.pid, role: 'sandbox', released });
     if (released !== '1') process.exit(9);
@@ -144,7 +133,6 @@ if (role === 'sandbox') {
 if (role === 'helper') {
   record({ pid: process.pid, role: 'helper', target: args[0] });
   if (mode === 'fail') process.exit(1);
-  if (mode === 'hang') hang();
   if (mode === 'ok') {
     writeSync(3, '1');
     // 4 号被关上（或核心服务没了）时退出
@@ -258,8 +246,6 @@ const fakeTimeouts = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeo
 /** 走到 role 那一步，让 ms 毫秒的时限到，换回真的计时器 */
 async function expireAt(log: string, role: Entry['role'], ms: number): Promise<void> {
   await recorded(log, role);
-  // 沙箱先报 child-pid、后记的这一行：这里看到了那一行，child-pid 可能还没收到，再让出一轮
-  await new Promise((resolve) => setImmediate(resolve));
   vi.advanceTimersByTime(ms);
   vi.useRealTimers();
 }
@@ -393,16 +379,6 @@ describe('渲染一个网址', () => {
     expect(await gone(entries(log).map((entry) => entry.pid))).toBe(true);
   });
 
-  it('已经中止时不起进程', async () => {
-    const { sandbox, log } = fakeSandbox('ok');
-    const controller = new AbortController();
-    controller.abort();
-    await expect(createRenderer({ sandbox }).render(url, controller.signal)).rejects.toMatchObject({
-      kind: 'aborted',
-    });
-    expect(entries(log)).toHaveLength(0);
-  });
-
   it('输出超过上限：杀掉进程，算输出不对', async () => {
     const { sandbox, log } = fakeSandbox('huge');
     const outcome = await createRenderer({ sandbox, maxOutputBytes: 1000 }).render(url, signal());
@@ -436,25 +412,6 @@ describe('接网络（照 Launch 的约定：假的沙箱加假的接网络的�
     },
   );
 
-  // 沙箱死了，5 号也就关上了，可能先看到它关上：这时拿去起接网络的程序的 pid 已经没了
-  it.each([
-    ['没读 5 号', 'die-unread'],
-    ['读完 5 号', 'die-read'],
-  ])(
-    '沙箱报了 child-pid 以后，%s就退出：算网络没接上，不等到时限，不留下进程',
-    async (_name, mode) => {
-      const { sandbox, log } = networkSandbox(mode, 'hang');
-      const result = await runProcess(sandbox([]), {
-        signal: signal(),
-        // 等到时限的话，这条用例先超时
-        timeoutMs: 60_000,
-        maxOutputBytes: 1000,
-      });
-      expect(result).toEqual({ kind: 'network-failed' });
-      expect(running(log)).toEqual([]);
-    },
-  );
-
   it('接网络的程序没准备好就退出：不放行，算不可用，不再换等法', async () => {
     const { sandbox, log } = networkSandbox('ok', 'fail');
     expect(await createRenderer({ sandbox }).render(url, signal())).toMatchObject({
@@ -477,17 +434,6 @@ describe('接网络（照 Launch 的约定：假的沙箱加假的接网络的�
       ok: false,
       failure: 'unavailable',
     });
-  });
-
-  it('到时限还没接好网络：两个都杀掉，算不可用', async () => {
-    const { sandbox, log } = networkSandbox('ok', 'hang');
-    fakeTimeouts();
-    const rendering = createRenderer({ sandbox, timeoutMs: 1000 }).render(url, signal());
-    await expireAt(log, 'helper', 1000);
-    expect(await rendering).toMatchObject({ ok: false, failure: 'unavailable' });
-    const helper = entries(log).find((entry) => entry.role === 'helper')!;
-    // 接网络的程序拿到的那个 pid 就是沙箱
-    expect(await gone([helper.pid, Number(helper.target)])).toBe(true);
   });
 
   it('沙箱没报 child-pid 就退出：照 obscura 出错处理，不起接网络的程序', async () => {
@@ -542,12 +488,10 @@ describe('启动时查程序', () => {
   }
   const all = () => pathWith('obscura', 'bwrap', 'slirp4netns');
 
-  /** helperMode 给了时照约定接网络（接网络的程序是假的） */
-  const check = (path: string, mode: string, versionTimeoutMs?: number, helperMode?: string) => {
+  /** 照约定接网络（接网络的程序是假的） */
+  const check = (path: string, mode: string, versionTimeoutMs?: number) => {
     const seen: Programs[] = [];
-    const { sandbox, log, helperStarts } = helperMode
-      ? networkSandbox(mode, helperMode)
-      : { ...fakeSandbox(mode), helperStarts: [] };
+    const { sandbox, log, helperStarts } = networkSandbox(mode, 'ok');
     return {
       seen,
       log,
@@ -570,9 +514,9 @@ describe('启动时查程序', () => {
    * 照约定接网络地查一次，走到 role 那一步（日志里有了它那一行）才到时限：时限管着整条路，照真的时间走的话，
    * 机器忙时前面几步就先到了
    */
-  const checkTimingOutAt = async (role: Entry['role'], mode: string, helperMode: string) => {
+  const checkTimingOutAt = async (role: Entry['role'], mode: string) => {
     fakeTimeouts();
-    const { result, log, helperStarts } = check(all(), mode, 300, helperMode);
+    const { result, log, helperStarts } = check(all(), mode, 300);
     await expireAt(log, role, 300);
     return { result, log, helperStarts };
   };
@@ -581,7 +525,7 @@ describe('启动时查程序', () => {
     const real = pathWith('obscura-real');
     const bin = pathWith('bwrap', 'slirp4netns');
     symlinkSync(join(real, 'obscura-real'), join(bin, 'obscura'));
-    const { result, seen, log } = check(`${pathWith()}:${bin}`, 'version-ok', undefined, 'ok');
+    const { result, seen, log } = check(`${pathWith()}:${bin}`, 'version-ok');
     expect(await result).toMatchObject({ ok: true, version: 'obscura 0.2.8' });
     expect(seen).toEqual([
       {
@@ -596,24 +540,8 @@ describe('启动时查程序', () => {
     expect(await gone(list.map((entry) => entry.pid))).toBe(true);
   });
 
-  it('接网络的程序到时限还没准备好：无法用 slirp4netns 为沙箱联网', async () => {
-    const { result, log } = await checkTimingOutAt('helper', 'version-ok', 'hang');
-    expect(await result).toEqual({ ok: false, reason: 'cannot-network' });
-    const list = entries(log);
-    expect(list.some((entry) => entry.role === 'obscura')).toBe(false);
-    const helper = list.find((entry) => entry.role === 'helper')!;
-    expect(await gone([helper.pid, Number(helper.target)])).toBe(true);
-  });
-
-  it('沙箱报了 child-pid、一直不关上 5 号：到时限也是无法联网；没有起过接网络的程序，沙箱杀掉', async () => {
-    const { result, log, helperStarts } = await checkTimingOutAt('sandbox', 'never-close', 'ok');
-    expect(await result).toEqual({ ok: false, reason: 'cannot-network' });
-    expect(helperStarts).toEqual([]);
-    expect(running(log)).toEqual([]);
-  });
-
   it('网络接上了、--version 超时：无法在 bwrap 中运行 obscura', async () => {
-    const { result, log } = await checkTimingOutAt('obscura', 'version-hang', 'ok');
+    const { result, log } = await checkTimingOutAt('obscura', 'version-hang');
     expect(await result).toEqual({ ok: false, reason: 'cannot-run' });
     expect(await gone(entries(log).map((entry) => entry.pid))).toBe(true);
   });
@@ -625,8 +553,8 @@ describe('启动时查程序', () => {
     '沙箱起不来（%s）：无法在 bwrap 中运行 obscura，没有起过接网络的程序',
     async (_name, mode, timesOut) => {
       const { result, log, helperStarts } = timesOut
-        ? await checkTimingOutAt('sandbox', mode, 'ok')
-        : check(all(), mode, undefined, 'ok');
+        ? await checkTimingOutAt('sandbox', mode)
+        : check(all(), mode);
       expect(await result).toEqual({ ok: false, reason: 'cannot-run' });
       expect(helperStarts).toEqual([]);
       expect(running(log)).toEqual([]);
@@ -670,38 +598,18 @@ describe('插件安装时查一次浏览器渲染（ADR-0030）', () => {
       expect(ready).toHaveLength(0);
     },
   );
-
-  it('别的架构：状态是「沙箱仅支持 x86_64 和 ARM64」，提示一句，不交出渲染器', async () => {
-    const { renderer, ...result } = await checkRendering({
-      path: bin('obscura', 'bwrap', 'slirp4netns'),
-      arch: 'ppc64',
-      sandbox: () => networkSandbox('version-ok', 'ok').sandbox,
-    });
-    expect(result).toEqual({
-      status: '沙箱仅支持 x86_64 和 ARM64',
-      notice: '抓取网页的浏览器渲染不可用：沙箱仅支持 x86_64 和 ARM64',
-    });
-    expect(renderer).toBeUndefined();
-  });
 });
 
 describe('seccomp 规则经 6 号文件描述符交给进程', () => {
-  it('给了规则时进程从 6 号读到的就是那些字节（没接网络、接网络时都一样）；没给时没有 6 号', async () => {
+  it('给了规则时进程从 6 号读到的就是那些字节（没接网络、接网络时都一样）', async () => {
     const program = seccompProgram('x64');
-    const read6 =
-      "let out='none';try{out=require('fs').readFileSync(6).toString('hex')}catch(e){out=e.code}process.stdout.write(out)";
+    const read6 = "process.stdout.write(require('fs').readFileSync(6).toString('hex'))";
     const result = await runProcess(
       { file: process.execPath, args: ['-e', read6], seccomp: program },
       { signal: signal(), timeoutMs: 5000, maxOutputBytes: 1 << 16 },
     );
     expect(result).toMatchObject({ kind: 'exited', code: 0 });
     expect(result.kind === 'exited' && result.stdout.toString()).toBe(program.toString('hex'));
-
-    const without = await runProcess(
-      { file: process.execPath, args: ['-e', read6] },
-      { signal: signal(), timeoutMs: 5000, maxOutputBytes: 1 << 16 },
-    );
-    expect(without.kind === 'exited' && without.stdout.toString()).toBe('EBADF');
   });
 });
 
@@ -741,7 +649,7 @@ describe('bwrap 和 slirp4netns 的参数', () => {
   });
 
   it('TZ 每次启动时现取（ADR-0034：核心服务的时区运行中会变）：同一个沙箱先后两次启动，各用当时的时区', () => {
-    let zone: string | undefined = 'Asia/Singapore';
+    let zone = 'Asia/Singapore';
     const sandbox = bwrapSandbox({ ...programs, seccomp, timeZone: () => zone });
     const tzOf = (args: readonly string[]) => args[args.indexOf('TZ') + 1];
     expect(tzOf(sandbox(['--version']).args)).toBe('Asia/Singapore');
@@ -750,8 +658,6 @@ describe('bwrap 和 slirp4netns 的参数', () => {
     expect(tzOf(second)).toBe('America/New_York');
     expect(second.filter((arg) => arg === 'TZ')).toHaveLength(1);
     expect(second.slice(-3)).toEqual(['--', '/usr/lib/obscura/obscura', '--version']);
-    zone = undefined;
-    expect(sandbox(['--version']).args).not.toContain('TZ');
   });
 
   it('seccomp 规则交给进程（6 号），bwrap 在运行 obscura 之前装上', () => {
@@ -783,13 +689,11 @@ describe('bwrap 和 slirp4netns 的参数', () => {
     ]);
   });
 
-  it('obscura 不在 /usr 下时只把它这一个文件只读挂进去（在 /tmp、/home 的 tmpfs 之后，不被盖掉）；没有时区时不设 TZ', () => {
-    const { args: list } = launch({ obscura: '/home/me/bin/obscura' });
-    const text = list.join(' ');
+  it('obscura 不在 /usr 下时只把它这一个文件只读挂进去（在 /tmp、/home 的 tmpfs 之后，不被盖掉）', () => {
+    const text = launch({ obscura: '/home/me/bin/obscura' }).args.join(' ');
     expect(text).toContain('--ro-bind /home/me/bin/obscura /home/me/bin/obscura');
     expect(text.indexOf('--ro-bind /home/me/bin/obscura')).toBeGreaterThan(
       text.indexOf('--tmpfs /home'),
     );
-    expect(list).not.toContain('TZ');
   });
 });

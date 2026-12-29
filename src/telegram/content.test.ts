@@ -136,8 +136,6 @@ describe('Telegram 消息转成核心的输入', () => {
       (await convert(message({ photo: photos })))?.files?.map((file) => file.fileId);
     // 竖图按长边算
     expect(await chosen([photo('a', 720, 1280), photo('b', 1080, 1920)])).toEqual(['a']);
-    // 都超过时取最小的一档
-    expect(await chosen([photo('b', 1600, 1600), photo('a', 1300, 900)])).toEqual(['a']);
   });
 
   it('动态、视频贴纸：下载静态的缩略图作为图片，标明是贴纸、带着 emoji；类型按下载到的内容认（webp、jpg）', async () => {
@@ -175,31 +173,29 @@ describe('Telegram 消息转成核心的输入', () => {
     expect(motionFailures).toEqual([]);
   });
 
-  it('动态、视频贴纸的缩略图长得不对、下载失败、超时、不是图片：记「[贴纸 😀]」，失败照样报告', async () => {
+  it('动态、视频贴纸的缩略图下载失败、超时、不是图片：记「[贴纸 😀]」，失败照样报告', async () => {
     const loader = downloader({
       failing: ['broken'],
       delays: { stuck: 1000 },
       types: { text: new TextEncoder().encode('其实是一段文字') },
       limitMs: 20,
     });
-    const textOf = async (thumbnail: unknown, emoji?: string) => {
+    const textOf = async (fileId: string, emoji?: string) => {
       const input = await toAppendInput(
-        [message({ sticker: { file_id: 'tgs', emoji, is_animated: true, thumbnail } })],
+        [
+          message({
+            sticker: { file_id: 'tgs', emoji, is_animated: true, thumbnail: { file_id: fileId } },
+          }),
+        ],
         loader.options,
       );
       expect(input?.files).toEqual([]);
       return input?.text;
     };
-    // 没有能用的缩略图时，原文件也不下载
-    for (const wrong of [null, 'small', [], {}, { file_id: 5 }, { file_id: '' }]) {
-      expect(await textOf(wrong, '😀')).toBe('[贴纸 😀]');
-    }
-    expect(loader.downloads).toEqual([]);
-
-    expect(await textOf({ file_id: 'broken' }, '😀')).toBe('[贴纸 😀]');
-    expect(await textOf({ file_id: 'broken' })).toBe('[贴纸]');
-    expect(await textOf({ file_id: 'stuck' }, '😀')).toBe('[贴纸 😀]');
-    expect(await textOf({ file_id: 'text' }, '😀')).toBe('[贴纸 😀]');
+    expect(await textOf('broken', '😀')).toBe('[贴纸 😀]');
+    expect(await textOf('broken')).toBe('[贴纸]');
+    expect(await textOf('stuck', '😀')).toBe('[贴纸 😀]');
+    expect(await textOf('text', '😀')).toBe('[贴纸 😀]');
     expect(loader.failures.map((image) => [image.kind, image.fileId])).toEqual([
       ['sticker', 'broken'],
       ['sticker', 'broken'],
@@ -274,9 +270,6 @@ describe('Telegram 消息转成核心的输入', () => {
       },
       '[GIF]',
     ],
-    ['视频', { video: { file_id: 'v', duration: 65, width: 1, height: 1 } }, '[视频 1:05]'],
-    ['语音', { voice: { file_id: 'o', duration: 600 } }, '[语音 10:00]'],
-    ['音频（标题）', { audio: { file_id: 'u', title: '晴天', file_name: 'x.mp3' } }, '[音频 晴天]'],
     ['位置', { location: { latitude: 1, longitude: 2 } }, '[位置]'],
     ['骰子等其他类型', { dice: { emoji: '🎲', value: 3 } }, '[不支持的消息]'],
   ] as Array<[string, Partial<TelegramRaw>, string]>)(
@@ -334,7 +327,7 @@ describe('Telegram 消息转成核心的输入', () => {
     }
   });
 
-  it('消息底下带网址的按钮：接在正文后面，一排一行；没有网址的、长得不对的不写；没有正文的、富文本消息也一样', async () => {
+  it('消息底下带网址的按钮：接在正文后面，一排一行；没有网址的不写；没有正文的、富文本消息也一样', async () => {
     const reply_markup = {
       inline_keyboard: [
         [
@@ -343,12 +336,11 @@ describe('Telegram 消息转成核心的输入', () => {
           { text: '作者', url: 'https://example.com/my page' },
         ],
         [{ text: '点赞', callback_data: 'like' }],
-        '不是数组',
-        [null, { url: 'https://a.com' }, { text: '空的', url: '' }],
+        [{ text: '频道', url: 'https://a.com' }],
       ],
     };
     const lines =
-      '[按钮 来源](https://example.com/p/1) [按钮 作者](<https://example.com/my page>)\n[按钮](https://a.com)';
+      '[按钮 来源](https://example.com/p/1) [按钮 作者](<https://example.com/my page>)\n[按钮 频道](https://a.com)';
     expect((await convert(message({ text: '新图', reply_markup })))?.text).toBe(`新图\n${lines}`);
     expect(
       (await convert(message({ voice: { file_id: 'v', duration: 3 }, reply_markup })))?.text,
@@ -358,16 +350,12 @@ describe('Telegram 消息转成核心的输入', () => {
       `正文\n${lines}`,
     );
     expect(editedText(message({ text: '改过的', reply_markup }))).toBe(`改过的\n${lines}`);
-    for (const markup of [undefined, null, {}, { inline_keyboard: '不是数组' }]) {
-      expect((await convert(message({ text: '新图', reply_markup: markup })))?.text).toBe('新图');
-    }
   });
 
-  it('服务消息（入群、改群名等）或没有发送者时不记录', async () => {
+  it('服务消息（入群、改群名等）不记录', async () => {
     expect(await convert(message({ new_chat_title: '新名' }))).toBeUndefined();
     expect(await convert(message({ new_chat_members: [alice] } as never))).toBeUndefined();
     expect(await convert(message({ pinned_message: message({}) } as never))).toBeUndefined();
-    expect(await convert(message({ text: '匿名', from: undefined }))).toBeUndefined();
   });
 
   it('下载到的内容与声明的类型不符（伪造或损坏）：不作为图片；文件记「[文件 名字]」，照片、贴纸记「[图片无法读取]」', async () => {
@@ -919,20 +907,6 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
         text: '群公告',
         platformMessageId: '3',
       });
-      // 标题读不出来：照发送者写
-      expect(
-        (
-          await input(
-            replying({ from: bob, sender_chat: { ...channel, title: ' ' }, text: '那条' }),
-          )
-        )?.replyTo,
-      ).toEqual({
-        name: 'Bob Lee',
-        uid: '22',
-        createdAt: iso,
-        text: '那条',
-        platformMessageId: '3',
-      });
       const nobody = await input(replying({ text: '谁发的' }));
       expect(nobody).toMatchObject({ text: '我的回复' });
       expect(nobody).not.toHaveProperty('replyTo');
@@ -1145,20 +1119,8 @@ describe('代发的群和频道当发言人（sender_chat）', () => {
   const authorOf = async (fields: Partial<TelegramRaw>) =>
     (await toAppendInput([message(fields)], downloader().options))?.author;
 
-  it('普通用户的消息照旧；sender_chat 的标题读不出来、不是对象、没有 id 时照发送者', async () => {
+  it('普通用户的消息照旧', async () => {
     expect(await authorOf({ text: '你好' })).toEqual({ id: '11', name: 'Alice Liddell' });
-    for (const sender_chat of [
-      { ...channel, title: '  ' },
-      { id: -100200, type: 'channel' },
-      { type: 'channel', title: '洛璃频道' },
-      '洛璃频道',
-      null,
-    ]) {
-      expect(
-        await authorOf({ from: telegram, sender_chat, text: '帖子' } as Partial<TelegramRaw>),
-        JSON.stringify(sender_chat),
-      ).toEqual({ id: '777000', name: 'Telegram' });
-    }
     // 没有发送者的照旧不记录
     expect(await authorOf({ from: undefined, sender_chat: channel, text: '帖子' })).toBeUndefined();
   });

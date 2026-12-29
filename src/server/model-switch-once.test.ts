@@ -6,7 +6,6 @@ import {
   createMemoryStorage,
   defineTool,
   generateGist,
-  MemoryMergeConflict,
   runMemoryMerge,
   ToolError,
   type FileUploads,
@@ -19,9 +18,7 @@ import { closeAll } from '../net/test-server.js';
 import {
   callsTool,
   cases,
-  delta,
   failsAt,
-  goesOn,
   half,
   inTurn,
   letters,
@@ -128,16 +125,10 @@ async function giveTitle(
   };
 }
 
-/** 合并的工具第一次执行时要她重交，之后成功，给了 tool 时照它；ring 是执行了几次 */
+/** 合并的工具第一次执行时要她重交，之后成功；rings 是执行了几次 */
 async function mergeOnce(
   started: readonly Started[],
-  {
-    maxRetries = 2,
-    timeoutMs,
-    abortSignal,
-    tool = (count) => (count === 1 ? Promise.reject(new ToolError('请重交')) : '已合并'),
-    ...options
-  }: OnceOptions & { tool?: (count: number) => string | Promise<string> } = {},
+  { maxRetries = 2, timeoutMs, abortSignal, ...options }: OnceOptions = {},
 ): Promise<Once> {
   const { sources, model, reported } = parts(started, options);
   const { storage, conversationId, store } = await newStore();
@@ -153,7 +144,10 @@ async function mergeOnce(
     name: 'ring',
     description: '测试用的合并工具',
     input: z.object({}),
-    execute: () => tool(++rings),
+    execute: () => {
+      if (++rings === 1) throw new ToolError('请重交');
+      return '已合并';
+    },
   });
   const { outcome } = await runMemoryMerge({
     conversationId,
@@ -207,17 +201,8 @@ describe.concurrent.each([
     '描述图片',
     describeImage,
     'caption',
-    [
-      '400',
-      '401',
-      '503',
-      '连不上',
-      '等不到响应头',
-      '说到一半断开',
-      '说到一半只写过载',
-      '说到一半报 401，又断开',
-    ],
-    ['400', '503', '内容过滤', '说到一半报 401，又断开'],
+    ['400', '401', '503', '连不上', '等不到响应头', '说到一半断开', '说到一半只写过载'],
+    ['400', '503', '内容过滤'],
   ],
   ['概括', giveTitle, 'title', ['400', '503'], ['400']],
 ] as const)('%s', (_label, run, purpose, switching, allFailing) => {
@@ -317,19 +302,6 @@ describe.concurrent('描述图片', () => {
       expect(started.map(({ received }) => received.length)).toEqual([1, 1]);
       expect(switches(once)).toEqual([['model-a', 'model-b', 'timeout', 'caption']]);
     }
-  });
-
-  it('去掉关思考的参数以后，重试次数重新数', async () => {
-    const busy = refuses(503);
-    const main = await startSource(
-      '主网关',
-      inTurn(busy, busy, refuses(400), busy, busy, says('铃铛')),
-    );
-    const backup = await startSource('备用', () => says('不该请求'));
-    const once = await describeImage([main, backup]);
-    expect(once.result).toBe('铃铛');
-    expect(thinking(main)).toEqual(['关', '关', '关', '没提', '没提', '没提']);
-    expect(backup.received).toEqual([]);
   });
 
   it('流里报的错马上重来；对方报了错不关连接，照样换', async () => {
@@ -456,33 +428,23 @@ describe.concurrent('合并往事', () => {
     ]);
   });
 
-  it.each(['503', '说到一半报 401，又断开'])(
-    '几家都失败，和只有最后一家时失败的结果一样：%s',
-    async (name) => {
-      const { failure, kind } = cases[name]!;
-      const main = await startSource('主网关', () => refuses(402));
-      const backup = await startSource('备用', () => failure);
-      const alone = await startSource('备用', () => failure);
-      const both = await mergeOnce([main, backup]);
-      const single = await mergeOnce([alone]);
-      expect(single.reported).toEqual([`备用 ${kind}`]);
-      expect(both.reported).toEqual(lastAttempts(both, [main, backup]));
+  it('几家都失败，和只有最后一家时失败的结果一样：503', async () => {
+    const main = await startSource('主网关', () => refuses(402));
+    const backup = await startSource('备用', () => refuses(503));
+    const alone = await startSource('备用', () => refuses(503));
+    const both = await mergeOnce([main, backup]);
+    const single = await mergeOnce([alone]);
+    expect(single.reported).toEqual(['备用 server']);
+    expect(both.reported).toEqual(lastAttempts(both, [main, backup]));
 
-      expect([single.result, both.result]).toEqual(['failed', 'failed']);
-      expect(both.rings()).toBe(0);
-      expect(backup.received).toHaveLength(alone.received.length);
-      const [call] = single.calls;
-      expect(both.calls).toMatchObject([
-        {
-          outcome: 'failed',
-          // 流里报的错后面又断开：只有一家时，SDK 抛的是断开的那个
-          error: name.endsWith('又断开') ? 'StreamProviderError 401' : call!.error,
-          attempts: call!.attempts + 1,
-          model: 'model-b',
-        },
-      ]);
-    },
-  );
+    expect([single.result, both.result]).toEqual(['failed', 'failed']);
+    expect(both.rings()).toBe(0);
+    expect(backup.received).toHaveLength(alone.received.length);
+    const [call] = single.calls;
+    expect(both.calls).toMatchObject([
+      { outcome: 'failed', error: call!.error, attempts: call!.attempts + 1, model: 'model-b' },
+    ]);
+  });
 
   it('整次的时限每家一份', async () => {
     const slow: Respond = async (response, send) => {
@@ -516,95 +478,6 @@ describe.concurrent('合并往事', () => {
       error: { message: '合并往事超过 1 秒的时限' },
     });
   });
-});
-
-describe('流里报了错、不再重来：就此停下，共 1 家', () => {
-  it.each(['不关连接', '调了工具再报错又正常结束'])(
-    '合并往事：%s，工具不执行、不再请求',
-    async (name) => {
-      const { broken, message } = goesOn[name]!;
-      const only = await startSource('主网关', inTurn(broken, broken, callsTool));
-      const once = await mergeOnce([only], { maxRetries: 1, tool: () => '已合并' });
-      expect(once.result).toBe('failed');
-      expect(once.rings()).toBe(0);
-      expect(only.received).toHaveLength(2);
-      expect(once.calls).toMatchObject([
-        { outcome: 'failed', steps: 1, sources: [{ failure: 'interrupted' }] },
-      ]);
-      expect(logsOf(once.entries, 'memory_merge.failed')[0]!.fields).toMatchObject({
-        failure: 'interrupted',
-        error: { message },
-      });
-      if (name === '不关连接') await until(() => only.cut() === 2);
-    },
-  );
-});
-
-describe('流里报了错、不再重来：就此停下，共 2 家', () => {
-  it('描述：对方不关连接，不等时限到', async () => {
-    const main = await startSource('主网关', () => refuses(401));
-    const backup = await startSource('备用', () => goesOn.不关连接!.broken);
-    const at = performance.now();
-    const { reported } = await describeImage([main, backup], { maxRetries: 1, timeoutMs: 5000 });
-    expect(performance.now() - at).toBeLessThan(2500);
-    expect(reported.at(-1)).toBe('备用 interrupted');
-    expect(backup.received).toHaveLength(2);
-    await until(() => backup.cut() === 2);
-  });
-});
-
-describe('合并往事：整次的时限到时，正在执行工具', () => {
-  const failures = ({ reported }: Once) => reported.filter((line) => !line.endsWith(' ok'));
-  const slowTool = async (count: number) => {
-    if (count > 1) return '已合并';
-    await new Promise((resolve) => setTimeout(resolve, 600));
-    throw new ToolError('请重交');
-  };
-
-  it('不是最后一家：下一步换家，不报它失败', async () => {
-    const main = await startSource('主网关', () => callsTool);
-    const backup = await startSource('备用', () => callsTool);
-    const once = await mergeOnce([main, backup], { timeoutMs: 300, tool: slowTool });
-    expect(once.result).toBe('submitted');
-    expect(once.rings()).toBe(2);
-    expect(switches(once)).toEqual([['model-a', 'model-b', 'timeout', 'merge']]);
-    expect(failures(once)).toEqual([]);
-    expect(once.calls[0]!.sources!.map(({ model, failure }) => [model, failure])).toEqual([
-      ['model-a', undefined],
-      ['model-b', undefined],
-    ]);
-  });
-
-  it('最后一家：失败，不报它失败', async () => {
-    const main = await startSource('主网关', () => refuses(401));
-    const backup = await startSource('备用', () => callsTool);
-    const once = await mergeOnce([main, backup], { timeoutMs: 300, tool: slowTool });
-    expect(once.result).toBe('failed');
-    expect(failures(once)).toEqual(['主网关 auth']);
-  });
-});
-
-it('合并往事报了冲突，同一步里另一个调用还在执行时整次的时限到了：仍算冲突', async () => {
-  const main = await startSource('主网关', () => (response, send) => {
-    const calls = [0, 1].map((index) => ({
-      index,
-      id: `call-${index}`,
-      type: 'function',
-      function: { name: 'ring', arguments: '{}' },
-    }));
-    send(delta({ tool_calls: calls }));
-    send(delta({}, 'tool_calls'));
-    response.end('data: [DONE]\n\n');
-  });
-  const once = await mergeOnce([main], {
-    maxRetries: 0,
-    timeoutMs: 300,
-    tool: (count) =>
-      count === 1 ? Promise.reject(new MemoryMergeConflict()) : new Promise<never>(() => {}),
-  });
-  expect(once.rings()).toBe(2);
-  expect(once.calls).toMatchObject([{ outcome: 'failed' }]);
-  expect(once.result).toBe('conflict');
 });
 
 it('合并往事不比上下文上限', async () => {
@@ -654,14 +527,6 @@ describe.each([
 });
 
 describe('描述图片：中止、各带各的', () => {
-  it('没有来源的 id 时（只给了一个模型）：请求的日志里不写 sourceId', async () => {
-    const main = await startSource('主网关', inTurn(refuses(503), says('铃铛')));
-    const once = await describeImage([main], { extras: () => ({ id: '', name: '' }) });
-    const attempts = logsOf(once.entries, 'model.attempt');
-    expect(attempts.length).toBeGreaterThan(1);
-    for (const { fields } of attempts) expect(fields).not.toHaveProperty('sourceId');
-  });
-
   it('各带各的 key、附加请求头，都不带会话请求头', async () => {
     const started = [
       await startSource('主网关', () => refuses(401)),

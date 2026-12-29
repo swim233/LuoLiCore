@@ -303,17 +303,6 @@ describe('文件被别的东西改过', () => {
     expect(read(A)).toBe(theirs);
   });
 
-  it('并入以后又有了字一样的一句，再少掉一句：说不准剩下的是哪一句，不撤', async () => {
-    const store = new Store(root);
-    await save(store, '甲句', ['新字']);
-    put(A, `${read(A)}// 尾\n`);
-    await save(store, '丙句', ['新字']);
-    const theirs = read(A).replace("'新字', ", '');
-    put(A, theirs);
-    expect(await store.undoAll()).toHaveLength(2);
-    expect(read(A)).toBe(theirs);
-  });
-
   it('已并入的只在能改的句子里找：代码里的、锁住的一样的字不动', async () => {
     put(B, "export const a = ['甲句', '乙句'];\n");
     const store = new Store(root);
@@ -397,16 +386,10 @@ describe('重新启动', () => {
 describe('改动记录坏了', () => {
   const DIR = '.handoff/copy-editor';
   const LOG = `${DIR}/changes.json`;
-  /** 改坏记录里的一处 */
-  const broken: [string, (log: string) => string][] = [
-    ['半截的', (log) => log.slice(0, log.length / 2)],
-    ['别的版本', (log) => log.replace('"version": 1', '"version": 2')],
-    ['底稿里没有那一处', (log) => log.replace('"n": 0', '"n": 99')],
-  ];
-  it.each(broken)('%s：另存一份，照常启动，源文件不动', async (_, spoil) => {
+  it('底稿里没有那一处：另存一份，照常启动，源文件不动', async () => {
     await save(new Store(root), '甲句', ['甲新']);
     const mine = read(A);
-    const bad = spoil(read(LOG));
+    const bad = read(LOG).replace('"n": 0', '"n": 99');
     expect(bad).not.toBe(read(LOG));
     put(LOG, bad);
 

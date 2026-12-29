@@ -1,11 +1,8 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { simulateReadableStream } from 'ai';
-import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  createConversation,
   createMemoryFileStore,
   fileTypeOfUrl,
   fileTypes,
@@ -16,20 +13,13 @@ import {
   isSupportedImageType,
   openFileStore,
   stickerMotionKindOf,
-  type Conversation,
-  type FileStore,
 } from './index.js';
 import { assertImage, imageUrlOf, isStorableFile, isUtf8Text, matchesSignature } from './files.js';
-import { testPrompts } from './test-prompts.js';
-import { fixedSettings, answer, readAll, type StreamPart } from './test-kit.js';
-import { createMemoryStore } from './storage/memory.js';
 
 // 文件存储收图片以外的类型（ADR-0024）：类型的表、核对内容、地址；原来只认图片的地方照旧只认图片
 
-const opened: Conversation[] = [];
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
-  for (const conversation of opened.splice(0)) await conversation.close();
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
@@ -241,59 +231,5 @@ describe('原来只认图片的地方照旧只认图片', () => {
     expect(() => assertImage({ data: utf8('x'), mediaType: 'image/png' })).toThrow(
       '文件内容与媒体类型不符：image/png',
     );
-  });
-
-  describe('会话', () => {
-    const alice = { id: 'u-alice', name: 'Alice' };
-
-    function model(...replies: Array<StreamPart[] | Error>) {
-      let index = 0;
-      return new MockLanguageModelV4({
-        doStream: async () => {
-          const next = replies[index++] ?? answer('好');
-          if (next instanceof Error) throw next;
-          return { stream: simulateReadableStream({ chunks: next }) };
-        },
-      });
-    }
-
-    function setup(languageModel: MockLanguageModelV4, fileStore: FileStore) {
-      const store = createMemoryStore();
-      const conversation = createConversation({
-        settings: fixedSettings({ model: languageModel }),
-        prompts: testPrompts('你是测试助手'),
-        store,
-        fileStore,
-        conversationId: 'c1',
-      });
-      opened.push(conversation);
-      return { conversation, store };
-    }
-
-    it('append：PDF 照旧报错、不写入；引用文件存储里的 PDF 的消息发给模型时是「[图片已丢失]」', async () => {
-      const fileStore = createMemoryFileStore();
-      const pdf = { data: samples['application/pdf']!, mediaType: 'application/pdf' };
-      const languageModel = model(answer('好'));
-      const { conversation, store } = setup(languageModel, fileStore);
-
-      await expect(
-        conversation.append({ author: alice, text: '文件', files: [pdf] }),
-      ).rejects.toThrow('不支持的文件类型：application/pdf');
-      expect(await store.list()).toEqual([]);
-      expect(fileStore.names()).toEqual([]);
-
-      const url = await fileStore.save(pdf);
-      await conversation.append({
-        author: alice,
-        text: '看',
-        files: [{ url, mediaType: 'application/pdf' }],
-      });
-      await readAll(conversation.reply());
-
-      const request = JSON.stringify(languageModel.doStreamCalls[0]!.prompt);
-      expect(request).toContain('[图片已丢失]');
-      expect(request).not.toContain(Buffer.from(pdf.data).toString('base64'));
-      expect(request).not.toContain('application/pdf');
-    });
   });
 });

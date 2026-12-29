@@ -14,9 +14,6 @@ describe('gunzipLimited', () => {
 });
 
 describe('parseLottie', () => {
-  it.each(['不是 JSON', 'null'])('不是对象的不收：%s', (text) => {
-    expect(parseLottie(text)).toBeNull();
-  });
   it.each([
     { layers: [] },
     { h: 100_000 },

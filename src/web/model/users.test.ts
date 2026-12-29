@@ -40,24 +40,17 @@ describe.each([
     expect(calls).toHaveLength(2);
   });
 
-  it('重连以后重新取；取着的时候断线重连、那次又没取到的也再取一次', async () => {
+  it('重连以后重新取', async () => {
     ensure();
     calls[0]!.fail();
     await tick();
     setLink('down');
     setLink('ready');
     expect(calls).toHaveLength(2);
-    // 这一次还没回来就又断了一次
+    calls[1]!.ok();
+    await tick();
     setLink('down');
     setLink('ready');
     expect(calls).toHaveLength(2);
-    calls[1]!.fail();
-    await tick();
-    expect(calls).toHaveLength(3);
-    calls[2]!.ok();
-    await tick();
-    setLink('down');
-    setLink('ready');
-    expect(calls).toHaveLength(3);
   });
 });

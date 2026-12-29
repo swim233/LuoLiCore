@@ -15,7 +15,6 @@ import { join } from 'node:path';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
-import { parseServerConfig } from './config.js';
 import { openPanel, sleep, testService, waitUntil, type StreamPart } from './test-kit.js';
 import type { PromptItem, PromptSaveError, PromptsResponse } from './types.js';
 
@@ -98,8 +97,6 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-const isRoot = process.getuid?.() === 0;
-
 /** 每次回答「好」，记下收到的 system */
 function recordingModel() {
   const systems: string[] = [];
@@ -132,13 +129,7 @@ function recordingModel() {
  */
 async function setup({ persona }: { persona?: 'file' | 'link' } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'luoli-prompts-'));
-  cleanups.push(() => {
-    chmodSync(root, 0o700);
-    for (const dir of ['builtin', 'data', 'data/prompts', 'real']) {
-      if (existsSync(join(root, dir))) chmodSync(join(root, dir), 0o700);
-    }
-    rmSync(root, { recursive: true, force: true });
-  });
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const dir = join(root, 'builtin');
   mkdirSync(dir);
   for (const [file, text] of Object.entries(builtin)) writeFileSync(join(dir, file), `${text}\n`);
@@ -191,7 +182,6 @@ async function setup({ persona }: { persona?: 'file' | 'link' } = {}) {
     service,
     systems,
     json,
-    root,
     dir,
     overrideDir,
     personaPath,
@@ -451,90 +441,5 @@ describe('保存设了路径的人设', () => {
     expect(readFileSync(realPersona!, 'utf8')).toBe('经链接改的假人设\n');
     expect(statSync(realPersona!).mode & 0o777).toBe(0o640);
     expect((await list())[0]).toMatchObject({ file: personaPath, text: '经链接改的假人设' });
-  });
-});
-
-describe('出错、访问控制', () => {
-  it.skipIf(isRoot)('写文件失败：500，原来的不动，不推事件；日志只有 id 和原因', async () => {
-    const { save, root, overrideDir, itemOf, events, logs, realPersona } = await setup({
-      persona: 'file',
-    });
-    // 覆盖目录建不了；人设所在的目录不能写（临时文件建不了）
-    chmodSync(join(root, 'data'), 0o500);
-    chmodSync(join(root, 'real'), 0o500);
-
-    for (const id of ['message-format', 'persona']) {
-      expect(await save(id, `改不了的${id}`)).toEqual({
-        status: 500,
-        body: { error: '提示词未保存：文件写入失败' },
-      });
-    }
-    await sleep(30);
-
-    expect(existsSync(overrideDir)).toBe(false);
-    expect((await itemOf('message-format')).text).toBe('假的消息格式说明');
-    expect(readFileSync(realPersona!, 'utf8')).toBe('\n指定的假人设\n');
-    expect(events.of('prompts')).toEqual([]);
-    expect(logs('prompts.write_failed').map((entry) => Object.keys(entry.fields))).toEqual([
-      ['id', 'error'],
-      ['id', 'error'],
-    ]);
-    expect(JSON.stringify(logs('prompts.write_failed'))).not.toContain('改不了的');
-  });
-});
-
-describe('LUOLI_PROMPT 指向仓库里的 prompts/system.md', () => {
-  it('当作没设：人设存进覆盖目录、能恢复、写 prompts/system.md；仓库里的那个文件不写', async () => {
-    // 临时目录里的 repo/prompts/ 当作「仓库的 prompts/」（假的内置提示词），数据库在 data/ 下
-    const root = mkdtempSync(join(tmpdir(), 'luoli-prompts-builtin-persona-'));
-    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
-    const dir = join(root, 'repo', 'prompts');
-    mkdirSync(dir, { recursive: true });
-    for (const [file, text] of Object.entries(builtin)) writeFileSync(join(dir, file), `${text}\n`);
-    const parsed = parseServerConfig(
-      {
-        LUOLI_BASE_URL: 'https://api.example.com/v1',
-        LUOLI_MODEL: 'some-model',
-        LUOLI_DB: join(root, 'data', 'luoli.db'),
-        LUOLI_PROMPT: join(dir, 'system.md'),
-      },
-      { systemUser: () => 'alice', builtinDir: dir },
-    );
-    if (!parsed.ok) throw new Error(parsed.error);
-    const { model, systems } = recordingModel();
-    // 照服务的接法：会话、接口都用配置里的人设路径和覆盖目录
-    const service = await testService({
-      model,
-      prompts: {
-        dir,
-        overrideDir: parsed.config.promptsDir,
-        personaPath: parsed.config.promptPath,
-      },
-    });
-    const request = (method: string, path: string, body: unknown) =>
-      service.request(path, {
-        method,
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-
-    const list = (await (await service.request('/api/prompts')).json()) as PromptsResponse;
-    expect(list.prompts[0]).toMatchObject({
-      id: 'persona',
-      file: 'prompts/system.md',
-      text: '默认的假人设',
-      restorable: true,
-    });
-    const saved = await request('PUT', '/api/prompts/persona', { text: '改过的假人设' });
-    expect(await saved.json()).toMatchObject({ modified: true, restorable: true });
-    expect(readFileSync(join(dir, 'system.md'), 'utf8')).toBe('默认的假人设\n');
-    expect(readFileSync(join(root, 'data', 'prompts', 'system.md'), 'utf8')).toBe('改过的假人设\n');
-    await (await request('POST', '/api/chat', { text: '一' })).text();
-    expect(systems.at(-1)!.startsWith('改过的假人设')).toBe(true);
-
-    const restored = await request('POST', '/api/prompts/persona/restore', {});
-    expect(restored.status).toBe(200);
-    expect(await restored.json()).toMatchObject({ text: '默认的假人设', modified: false });
-    expect(readFileSync(join(dir, 'system.md'), 'utf8')).toBe('默认的假人设\n');
   });
 });

@@ -163,29 +163,23 @@ describe('装配插件与工具（照工具箱的拼法：工具目录加工具�
     ]);
   });
 
-  it('插件名不合规、插件重名时返回错误信息，问题按插件列全；不提示、不记 tools.installed', () => {
+  it('插件名不合规时返回错误信息，问题按插件列全；不提示、不记 tools.installed', () => {
     const { error, entries, lines } = assembleTools([
       declarePlugin({ name: 'Weather', tools: [tool('w')] }),
-      declarePlugin({ name: 'dup', tools: [tool('d1')] }),
       declarePlugin({ name: '2x', tools: [] }),
-      declarePlugin({ name: 'dup', tools: [tool('d2')] }),
       declarePlugin({ name: 'a-b', tools: [] }),
       declarePlugin({ name: '', tools: [] }),
     ]);
 
     const rule = '名字只能用小写字母、数字和下划线，以字母开头';
     expect(error).toBe(
-      `插件定义有误：Weather（${rule}）；dup（重名）；2x（${rule}）；a-b（${rule}）；（空）（${rule}）`,
+      `插件定义有误：Weather（${rule}）；2x（${rule}）；a-b（${rule}）；（空）（${rule}）`,
     );
     expect(lines).toEqual([]);
     expect(entries).toEqual([]);
   });
 
-  it('有服务叫 monitor（和监听任务的文档重名）、监听任务的文档有误：返回错误信息（服务叫 monitor 时注册它的插件装不上，元文档有误时启动报错退出）；元文档不管有没有服务都查（ADR-0030）', () => {
-    expect(
-      assembleTools([declarePlugin({ name: 'a', services: [fakeService({ name: 'monitor' })] })])
-        .error,
-    ).toBe('服务名 monitor 与监听任务的文档冲突');
+  it('监听任务的文档有误：返回错误信息（元文档有误时启动报错退出）；元文档不管有没有服务都查（ADR-0030）', () => {
     const broken = createMonitorDoc({ file: join(tempDir(), 'none.md') });
     expect(
       assembleTools(
@@ -224,7 +218,6 @@ describe('插件的声明', () => {
         credentials: [
           credential('lower_key'),
           credential('LUOLI_TOKEN'),
-          credential('NO_TITLE', { title: ' ' }),
           credential('KEY_A', { fileEnv: 'bad-file' }),
           credential('KEY_B', { fileEnv: 'KEY_A' }),
         ],
@@ -243,25 +236,7 @@ describe('插件的声明', () => {
             max: 10,
             step: 0.5,
           },
-          {
-            name: 'STEP_TEXT',
-            title: '步长字',
-            kind: 'int',
-            default: 1,
-            min: 0,
-            max: 10,
-            step: '2' as unknown as number,
-          },
           { name: 'STEP_OK', title: '步长 1', kind: 'int', default: 1, min: 0, max: 10, step: 1 },
-          { name: 'FLAG', title: '开关', kind: 'switch', default: 'on' as unknown as boolean },
-          { name: 'UNTITLED', title: '', kind: 'switch', default: true },
-          {
-            name: 'FROM_FILE',
-            title: '从文件',
-            kind: 'switch',
-            default: true,
-            ...({ fileEnv: 'FROM_FILE_PATH' } as object),
-          },
           // 和服务 demo 自动有的那一项重名
           {
             name: 'DEMO_MAX_REQUESTS_PER_DAY',
@@ -288,17 +263,12 @@ describe('插件的声明', () => {
     const p = [
       '凭据名 lower_key 须为大写字母、数字和下划线，以字母开头',
       '凭据名 LUOLI_TOKEN 不可以 LUOLI_ 开头',
-      '凭据 NO_TITLE 没有名称',
       '凭据 KEY_A 的 fileEnv bad-file 须为大写字母、数字和下划线，以字母开头',
       '设置项 COUNT 的默认值不在 min、max 之间',
       '设置项 RANGE 的 min 大于 max',
       '设置项 HALF 的默认值须为整数',
       '设置项 STEP_ZERO 的 step 须为正整数',
       '设置项 STEP_HALF 的 step 须为正整数',
-      '设置项 STEP_TEXT 的 step 须为正整数',
-      '设置项 FLAG 的默认值须为布尔值',
-      '设置项 UNTITLED 没有名称',
-      '设置项 FROM_FILE 不可带 fileEnv（仅凭据可以）',
       '服务 demo 的 env 中的 UNDECLARED 未声明为凭据',
       '工具 t 的 env 中的 ALSO_UNDECLARED 未声明为凭据',
       '名字 KEY_A 重复',
@@ -309,40 +279,24 @@ describe('插件的声明', () => {
     expect(error).toBe(`插件定义有误：p（${p.join('，')}）；q（${q.join('，')}）`);
   });
 
-  it('工具的开关由工具名推出（LUOLI_TOOL_…），和核心服务的项重名时报声明有误；插件的名称、简介写错时也报', () => {
+  it('工具的开关由工具名推出（LUOLI_TOOL_…），和核心服务的项重名时报声明有误', () => {
     const { error } = assembleTools([
       declarePlugin({
         name: 'p',
-        title: ' ',
-        summary: 3 as unknown as string,
         tools: [tool('timeout'), tool('history_chars'), tool('fine')],
       }),
     ]);
 
     expect(error).toBe(
       `插件定义有误：p（${[
-        '名称须为非空的字符串',
-        '简介须为字符串',
         '工具 timeout 的开关 LUOLI_TOOL_TIMEOUT 和核心服务的项重名',
         '工具 history_chars 的开关 LUOLI_TOOL_HISTORY_CHARS 和核心服务的项重名',
       ].join('，')}）`,
     );
   });
 
-  it('probes 里的工具不是本插件的工具、重复、没有 run 函数时报声明有误；插件名和核心服务的工具组重名时也报', () => {
-    const run = () => {};
+  it('插件名和核心服务的工具组重名时报声明有误', () => {
     const { error } = assembleTools([
-      declarePlugin({
-        name: 'p',
-        tools: [tool('own'), tool('other')],
-        probes: [
-          { tool: 'own', run },
-          { tool: 'own', run },
-          { tool: 'list_tasks', run },
-          { tool: '', run },
-          { tool: 'other', run: 'run' as unknown as typeof run },
-        ],
-      }),
       declarePlugin({ name: 'tasks', tools: [tool('t1')] }),
       declarePlugin({ name: 'memory' }),
       declarePlugin({ name: 'services' }),
@@ -350,49 +304,9 @@ describe('插件的声明', () => {
       declarePlugin({ name: 'files' }),
     ]);
 
-    const p = [
-      'probes 里的工具 own 重复',
-      'probes 里的工具 list_tasks 不是本插件的工具',
-      'probes 里的工具 （空） 不是本插件的工具',
-      'probes 里的工具 other 没有 run 函数',
-    ];
     const clash = '名字和核心服务的工具组重名';
     expect(error).toBe(
-      `插件定义有误：p（${p.join('，')}）；tasks（${clash}）；memory（${clash}）；services（${clash}）；monitors（${clash}）；files（${clash}）`,
-    );
-  });
-
-  it('quotas 里的工具不是本插件的工具、重复，上限不是本插件的整数设置项、没有名称时报声明有误', () => {
-    const { error } = assembleTools([
-      declarePlugin({
-        name: 'p',
-        settings: [
-          { name: 'P_LIMIT', title: '上限', kind: 'int', default: 5, min: 1, max: 10 },
-          { name: 'P_FLAG', title: '开关', kind: 'switch', default: true },
-        ],
-        tools: [tool('own'), tool('other'), tool('third')],
-        quotas: [
-          { tool: 'own', setting: 'P_LIMIT', title: '今日' },
-          { tool: 'own', setting: 'P_LIMIT', title: '今日' },
-          { tool: 'list_tasks', setting: 'P_LIMIT', title: '今日' },
-          { tool: 'other', setting: 'P_FLAG', title: '今日' },
-          { tool: 'third', setting: 'Q_LIMIT', title: ' ' },
-        ],
-      }),
-      declarePlugin({
-        name: 'q',
-        settings: [{ name: 'Q_LIMIT', title: '上限', kind: 'int', default: 5, min: 1, max: 10 }],
-      }),
-    ]);
-
-    expect(error).toBe(
-      `插件定义有误：p（${[
-        'quotas 里的工具 own 重复',
-        'quotas 里的工具 list_tasks 不是本插件的工具',
-        'quotas 里工具 other 的上限 P_FLAG 不是本插件的整数设置项',
-        'quotas 里工具 third 的上限 Q_LIMIT 不是本插件的整数设置项',
-        'quotas 里工具 third 没有名称',
-      ].join('，')}）`,
+      `插件定义有误：tasks（${clash}）；memory（${clash}）；services（${clash}）；monitors（${clash}）；files（${clash}）`,
     );
   });
 

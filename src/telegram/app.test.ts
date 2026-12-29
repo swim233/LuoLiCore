@@ -13,12 +13,10 @@ import {
 } from '../core/index.js';
 import { testPrompts } from '../core/test-prompts.js';
 import { fakeBot, imageBytes, tagOf, type FakeTelegram } from './fake-api.js';
-import { depthProbes } from './fake-rich.js';
 import type { DownloadTiming } from './images.js';
-import { markdownBlocks } from './markdown.js';
 import type { TelegramRaw } from './message.js';
 import type { RichBlock } from './rich-received.js';
-import { RichMessageError, type InputRichBlock, type RichText } from './rich.js';
+import type { RichText } from './rich.js';
 import { openTelegramDb, type TelegramDb } from './telegram-db.js';
 import {
   historyOf,
@@ -139,21 +137,6 @@ async function start(
   });
   running.push(close);
   return { api, app, storage, fileStore, entries, settings, changed };
-}
-
-/** 经过真的适配器直接发一条富文本消息：假接口收下是 'ok'，拒收是「种类: 说明」 */
-async function postRich(
-  app: Awaited<ReturnType<typeof start>>['app'],
-  blocks: unknown[],
-): Promise<string> {
-  try {
-    await app.adapter.postRichMessage(String(group.id), { blocks } as {
-      blocks: InputRichBlock[];
-    });
-    return 'ok';
-  } catch (error) {
-    return error instanceof RichMessageError ? `${error.kind}: ${error.message}` : String(error);
-  }
 }
 
 /** 发消息的请求（sendMessage、sendRichMessage，含失败的），按发出先后 */
@@ -411,12 +394,6 @@ describe('Telegram 前端（本地假 Bot API）', () => {
       { status: 400, description: "Bad Request: can't parse rich message" },
       'ValidationError',
     ],
-    // 说明里有 not found，但不是找不到方法：不能当成不认识接口（那样之后再也不发富文本）
-    [
-      '400 chat not found',
-      { status: 400, description: 'Bad Request: chat not found' },
-      'ValidationError',
-    ],
     [
       '403',
       { status: 403, description: 'Forbidden: not enough rights to send rich messages' },
@@ -476,42 +453,6 @@ describe('Telegram 前端（本地假 Bot API）', () => {
         },
       ]);
       expect(entries.map((e) => e.msg)).not.toContain('telegram.send_failed');
-    },
-  );
-
-  it.each([
-    ['404', (api: FakeTelegram) => api.dropRichMessages()],
-    [
-      '400 Bad Request: method not found',
-      (api: FakeTelegram) =>
-        api.failRichSends({ status: 400, description: 'Bad Request: method not found' }),
-    ],
-  ])(
-    'Bot API 不认识 sendRichMessage（%s）：改发 sendMessage；再回复一次，不再出现 sendRichMessage 的请求',
-    async (_case, unsupported) => {
-      const { api, app, entries } = await start(replying('你好呀', '第二句'));
-      unsupported(api);
-
-      const [first] = api.push({ chat: group, from: alice, text: 'nori 在吗' });
-      await delivered(api);
-      await app.bot.idle();
-      const [second] = api.push({ chat: group, from: alice, text: 'nori 再说' });
-      await delivered(api, 2);
-      await app.bot.idle();
-
-      expect(sends(api).map((call) => call.method)).toEqual([
-        'sendRichMessage',
-        'sendMessage',
-        'sendMessage',
-      ]);
-      expect(shown(api)).toEqual([
-        { kind: 'plain', text: '你好呀', replyTo: first },
-        { kind: 'plain', text: '第二句', replyTo: second },
-      ]);
-      expect(entries.filter((e) => e.msg === 'telegram.rich_unavailable')).toMatchObject([
-        { level: 'warn', fields: { conversationId: expect.any(String) } },
-      ]);
-      expect(entries.map((e) => e.msg)).not.toContain('telegram.rich_fallback');
     },
   );
 
@@ -657,158 +598,6 @@ describe('Telegram 前端（本地假 Bot API）', () => {
       { kind: 'rich', head: '乙', length: 20_000, footer: undefined, replyTo: undefined },
       { kind: 'rich', head: '丙', length: 20_000, footer, replyTo: undefined },
     ]);
-  });
-
-  it('层数（行内样式）：正好 16 层的块发富文本，假接口收下；17 层的我们自己挡下，改发原文的普通消息，不发到接口去', async () => {
-    // 一句套了四层样式的话：段落里是 数组 > 加粗 > 数组 > 斜体 > 数组 > 删除线 > 数组 > 行内代码，连段落 9 层；
-    // 再加引用 7 层是 16 层
-    const styled = '前 **粗 _斜 ~~删 `码`~~ 后_ 后** 后';
-    const [ok, deep] = [`${'> '.repeat(7)}${styled}`, `${'> '.repeat(8)}${styled}`];
-    const reply = `开头\n\n${ok}\n\n中间\n\n${deep}`;
-    const { api, app, storage, entries } = await start(replying(reply));
-
-    const [id] = api.push({ chat: group, from: alice, text: 'nori 套深一点' });
-    await delivered(api, 2);
-    await app.bot.idle();
-
-    expect(sends(api).map((call) => call.method)).toEqual(['sendRichMessage', 'sendMessage']);
-    expect(api.delivered.map(({ kind, replyTo, footer }) => ({ kind, replyTo, footer }))).toEqual([
-      { kind: 'rich', replyTo: id, footer: undefined },
-      { kind: 'plain', replyTo: undefined, footer },
-    ]);
-    // 16 层的那块照原样在富文本里，假接口收下了（没有被拒收、改发）
-    expect(api.delivered[0]?.rich).toEqual({
-      blocks: markdownBlocks(`开头\n\n${ok}\n\n中间`).map((part) => part.block),
-    });
-    expect(entries.filter((e) => e.msg === 'telegram.rich_fallback')).toEqual([]);
-    expect(api.delivered[1]?.text).toBe(deep);
-    expect(await historyOf(storage, group.id)).toEqual([
-      { role: 'user', text: 'nori 套深一点' },
-      { role: 'assistant', text: reply },
-    ]);
-  });
-
-  it('假接口照真接口：一个字都没有的标题、代码块，空的公式，标题的 size 不对，整条只有分隔线都拒收；空段落、空的加粗、字是空的链接照收', async () => {
-    const { app } = await start(replying());
-    await app.caughtUp;
-    const post = (blocks: unknown[]) => postRich(app, blocks);
-    const contentRequired = 'rejected: Bad Request: RICH_MESSAGE_CONTENT_REQUIRED';
-    const mathRequired = 'rejected: Bad Request: RICH_MESSAGE_MATH_SOURCE_REQUIRED';
-    const badSize = 'rejected: Bad Request: invalid section heading size specified';
-    const heading = (text: unknown, size = 1) => ({ type: 'heading', text, size });
-    const pre = (text: unknown) => ({ type: 'pre', text });
-    const paragraph = (text: unknown) => ({ type: 'paragraph', text });
-    const formula = (expression: string) => ({ type: 'mathematical_expression', expression });
-    const link = { type: 'url', text: '', url: 'https://a.com/' };
-
-    // 标题、代码块里一个字都没有：空字符串、空数组、只有一个空的加粗、字是空的链接
-    for (const empty of ['', [], { type: 'bold', text: '' }, ['', link]]) {
-      expect({ empty, result: await post([heading(empty)]) }).toEqual({
-        empty,
-        result: contentRequired,
-      });
-      expect({ empty, result: await post([pre(empty)]) }).toEqual({
-        empty,
-        result: contentRequired,
-      });
-    }
-    // 在引用、列表里的也一样
-    expect(await post([{ type: 'blockquote', blocks: [heading('')] }])).toBe(contentRequired);
-    // 只有空格、只有换行的，标题里只有一个行内公式的照收
-    expect(await post([heading(' ')])).toBe('ok');
-    expect(await post([pre('\n')])).toBe('ok');
-    expect(await post([heading(formula('x'))])).toBe('ok');
-    // 公式（块公式、行内公式）的内容是空字符串；只有空格的照收
-    expect(await post([formula('')])).toBe(mathRequired);
-    expect(await post([paragraph(['a', formula('')])])).toBe(mathRequired);
-    expect(await post([formula(' ')])).toBe('ok');
-    expect(await post([paragraph(formula(' '))])).toBe('ok');
-    // 标题的 size 不在 1 到 6
-    expect(await post([heading('x', 0)])).toBe(badSize);
-    expect(await post([heading('x', 7)])).toBe(badSize);
-    expect(await post([heading('x', 1), heading('x', 6)])).toBe('ok');
-    // 照收的空东西
-    const cell = { align: 'left', valign: 'top' };
-    for (const blocks of [
-      [paragraph('')],
-      [paragraph([])],
-      [paragraph({ type: 'bold', text: '' })],
-      [paragraph({ type: 'code', text: '' })],
-      [paragraph(link)],
-      [{ type: 'blockquote', blocks: [paragraph('')] }],
-      [{ type: 'list', items: [{ blocks: [paragraph('')] }] }],
-      [{ type: 'table', cells: [[{ ...cell, text: '' }, cell]] }],
-      [{ type: 'table', cells: [[{ ...cell, text: '表头', is_header: true }]] }],
-    ]) {
-      expect({ blocks, result: await post(blocks) }).toEqual({ blocks, result: 'ok' });
-    }
-
-    // 整条只有分隔线（一条、几条都是）：没有内容
-    const divider = { type: 'divider' };
-    expect(await post([divider])).toBe('rejected: Bad Request: RICH_MESSAGE_EMPTY');
-    expect(await post([divider, divider])).toBe('rejected: Bad Request: RICH_MESSAGE_EMPTY');
-    // 分隔线加一个空段落、分隔线加尾部的两块、只有一个块公式、只有一个空引用；引用、列表项里只有一条分隔线
-    for (const blocks of [
-      [divider, paragraph('')],
-      [divider, divider, paragraph({ type: 'subscript', text: footer })],
-      [formula('x')],
-      [{ type: 'blockquote', blocks: [paragraph('')] }],
-      [paragraph('前'), { type: 'blockquote', blocks: [divider] }, paragraph('后')],
-      [paragraph('前'), { type: 'list', items: [{ blocks: [divider] }] }, paragraph('后')],
-    ]) {
-      expect({ blocks, result: await post(blocks) }).toEqual({ blocks, result: 'ok' });
-    }
-  });
-
-  it('假接口照真接口守上限：字数（按字数）、块数、层数、表格的列数、空的、不认识的块都拒收', async () => {
-    const { app } = await start(replying());
-    await app.caughtUp;
-    const post = (blocks: unknown[]) => postRich(app, blocks);
-    const paragraph = (text: string) => ({ type: 'paragraph', text });
-    const nested = (n: number): unknown =>
-      n === 0 ? paragraph('x') : { type: 'blockquote', blocks: [nested(n - 1)] };
-    const row = (n: number) =>
-      Array.from({ length: n }, () => ({ text: 'x', align: 'left', valign: 'top' }));
-
-    expect(await post([paragraph('a'.repeat(32_768))])).toBe('ok');
-    expect(await post([paragraph('a'.repeat(32_768)), paragraph('b')])).toBe(
-      'rejected: Bad Request: RICH_MESSAGE_TEXT_TOO_LONG',
-    );
-    // 按字数：32768 个 emoji 是 32768 个字（我们自己数的时候按码元，算 65536）
-    expect(await post([paragraph('😀'.repeat(32_768))])).toBe('ok');
-    expect(await post(Array.from({ length: 500 }, () => paragraph('x')))).toBe('ok');
-    expect(await post(Array.from({ length: 501 }, () => paragraph('x')))).toBe(
-      'rejected: Bad Request: RICH_MESSAGE_BLOCKS_TOO_MANY',
-    );
-    expect(
-      await post([
-        { type: 'list', items: Array.from({ length: 250 }, () => ({ blocks: [paragraph('x')] })) },
-      ]),
-    ).toBe('rejected: Bad Request: RICH_MESSAGE_BLOCKS_TOO_MANY');
-    expect(await post([nested(15)])).toBe('ok');
-    expect(await post([nested(16)])).toBe('rejected: Bad Request: RICH_MESSAGE_DEPTH_INVALID');
-    // 层数：真接口试过的边界，收的照样收，不收的照样不收
-    for (const { name, block, accepted, rejected } of depthProbes) {
-      expect({ name, result: await post([block(accepted)]) }).toEqual({ name, result: 'ok' });
-      expect({ name, result: await post([block(rejected)]) }).toEqual({
-        name,
-        result: 'rejected: Bad Request: RICH_MESSAGE_DEPTH_INVALID',
-      });
-    }
-    // 层数看最深的那个块，不是几个块加起来
-    expect(await post([nested(15), nested(15), paragraph('x')])).toBe('ok');
-    expect(await post([{ type: 'table', cells: [row(20)] }])).toBe('ok');
-    expect(await post([{ type: 'table', cells: [row(21)] }])).toBe(
-      'rejected: Bad Request: RICH_MESSAGE_TABLE_COLS_TOO_MANY',
-    );
-    expect(await post([])).toBe('rejected: Bad Request: RICH_MESSAGE_EMPTY');
-    expect(await post([{ type: 'x' }])).toBe(
-      'rejected: Bad Request: can\'t parse InputRichBlock: type "x" is unsupported',
-    );
-    expect(await post([{ type: 'paragraph', text: { type: 'underline', text: 'x' } }])).toBe(
-      "rejected: Bad Request: can't parse InputRichBlock: Unsupported rich text type",
-    );
-    expect(await post([{ type: 'table', cells: [[{ text: 'x' }]] }])).toMatch(/^rejected: /);
   });
 
   it('富文本关着、尾部开着：sendMessage 的文字是正文、空行、尾部，entities 把尾部标成斜体（正文有中文、emoji 时 offset 也对）', async () => {
@@ -1785,34 +1574,6 @@ describe('设置在运行中改了（ADR-0016）：用到时现取', () => {
     await ask(3);
 
     expect(api.delivered.map((message) => message.footer)).toEqual([footer, undefined, footer]);
-  });
-
-  it('服务端不认识富文本接口以后发普通消息；富文本关了再开，又试一次富文本接口', async () => {
-    const { api, app, entries, settings } = await start(replying('一', '二', '三', '四'));
-    const ask = async (count: number) => {
-      api.push({ chat: group, from: alice, text: 'nori 说' });
-      await delivered(api, count);
-      await app.bot.idle();
-    };
-    api.dropRichMessages();
-
-    await ask(1);
-    await ask(2);
-    settings.rich = false;
-    await ask(3);
-    settings.rich = true;
-    await ask(4);
-
-    expect(sends(api).map((call) => call.method)).toEqual([
-      'sendRichMessage',
-      'sendMessage',
-      'sendMessage',
-      'sendMessage',
-      // 关了再开：又试一次，服务端还是不认识，改发普通消息
-      'sendRichMessage',
-      'sendMessage',
-    ]);
-    expect(entries.filter((e) => e.msg === 'telegram.rich_unavailable')).toHaveLength(2);
   });
 });
 

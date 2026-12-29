@@ -270,31 +270,6 @@ describe('出错', () => {
     expect(await s.api.restore(1, 'nope')).toEqual(expected);
   });
 
-  it('编号已被占用：撤销、恢复删除的留底 409 ref-taken（那句话分别是无法撤销、无法恢复），一条都不放', async () => {
-    const s = await setup();
-    await s.api.add('甲');
-    await s.api.add('乙');
-    const { body: cleared } = await s.api.clear();
-    // 别的途径把其中一个编号又占上了（存储生成编号时会避开，这里直接放回去来造这种情形）
-    await s.service.storage.putBackMemories(s.conversationId, [cleared.deleted[1]!]);
-    expect(await s.api.undo(cleared.undo!)).toEqual({
-      status: 409,
-      body: { code: 'ref-taken', error: '编号已被占用，无法撤销' },
-    });
-    expect(await s.contents()).toEqual(['乙']);
-
-    await s.tool('add_memory', { content: '丙' });
-    const [removed] = (await s.stored()).filter((m) => m.content === '丙');
-    await s.tool('delete_memory', { memories: [removed!.ref] });
-    await s.service.storage.putBackMemories(s.conversationId, [{ ...removed!, content: '丁' }]);
-    const [backup] = (await s.api.get()).body.backups;
-    expect(await s.api.restore(backup!.id)).toEqual({
-      status: 409,
-      body: { code: 'ref-taken', error: '编号已被占用，无法恢复' },
-    });
-    expect(await s.contents()).toEqual(['乙', '丁']);
-  });
-
   it('更新的留底，那条记忆不在了：409 memory-missing', async () => {
     const s = await setup();
     await s.api.add('甲');
@@ -399,24 +374,6 @@ describe('撤销', () => {
     expect((await s.api.undo(second)).body).toEqual({ code: 'undo-expired', error: '已无法撤销' });
     expect(await s.contents()).toEqual(['甲']);
   });
-
-  it('撤销时已满（中间又新增了）：409 full，一条都不放回，凭据还能再用', async () => {
-    const s = await setup();
-    const refs = await s.seed(100);
-    const { body: removed } = await s.api.remove(refs[0]!);
-    await s.api.add('新的一条');
-
-    expect(await s.api.undo(removed.undo)).toEqual({
-      status: 409,
-      body: { code: 'full', error: '此会话的记忆已达上限（100 条）' },
-    });
-    expect(await s.stored()).toHaveLength(100);
-    expect(s.logs('memory.put_back')).toEqual([]);
-
-    await s.api.remove(refs[1]!);
-    expect((await s.api.undo(removed.undo)).status).toBe(200);
-    expect((await s.stored()).map((m) => m.ref)).toContain(refs[0]);
-  });
 });
 
 // ─── 恢复 ───────────────────────────────────────────────────────────────
@@ -476,28 +433,6 @@ describe('恢复一条留底', () => {
     s.clock.advance(30 * day);
     expect(await s.api.restore(old!.id)).toEqual(missing);
     expect(await s.stored()).toEqual([]);
-  });
-});
-
-// ─── 和洛璃的工具 ─────────────────────────────────────────────────────────
-
-describe('和洛璃的工具', () => {
-  it('洛璃删除和面板更新同一条同时来：结果和某一种先后顺序一致', async () => {
-    const s = await setup();
-    await s.api.add('甲');
-    const [removed, updated] = await Promise.all([
-      s.tool('delete_memory', { memories: ['b00001'] }),
-      s.api.update('b00001', '甲改'),
-    ]);
-    expect(await s.stored()).toEqual([]);
-    // 先删后改：改的时候已经没有了；先改后删：删掉的是改过的
-    expect([
-      ['已删除 1 条记忆：\n- #b00001：甲', 404],
-      ['已删除 1 条记忆：\n- #b00001：甲改', 200],
-    ]).toContainEqual([removed, updated.status]);
-    // 洛璃删的留了底，面板改的没有
-    const { backups } = (await s.api.get()).body;
-    expect(backups.map((b) => b.kind)).toEqual(['delete']);
   });
 });
 

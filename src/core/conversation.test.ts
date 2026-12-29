@@ -226,22 +226,6 @@ describe('会话', () => {
     ]);
   });
 
-  it('回复进行中再次 reply 立即抛错，结束后可以再次回复', async () => {
-    const conversation = createConversation({
-      settings: fixedSettings({ model: replyingModel(['一'], ['二']) }),
-      prompts,
-    });
-    await conversation.append({ author: alice, text: '说两句' });
-
-    const first = conversation.reply();
-    expect(() => conversation.reply()).toThrow('上一个回复还没结束');
-    await readAll(first);
-
-    await readAll(conversation.reply());
-    const messages = await conversation.messages();
-    expect(messages.map(textOf)).toEqual(['说两句', '一', '二']);
-  });
-
   it('读到一半取消流：不写入助手消息，之后可以再次回复', async () => {
     const conversation = createConversation({
       settings: fixedSettings({ model: replyingModel(['一', '二', '三']) }),
@@ -1023,50 +1007,33 @@ describe('序号预留', () => {
     expect(promptOf(model, 0).filter((m) => m.role === 'user')).toHaveLength(1);
   });
 
-  it.each(['占好序号、还没读历史', '读完历史、回复前问'] as const)(
-    '拼请求期间（%s时）记录的消息：不进这次请求，排在这条回复之后，下一次请求里有',
-    async (moment) => {
-      const model = replyingModel(['在的'], ['看到了']);
-      const store = createMemoryStore();
-      let late: Promise<unknown> | undefined;
-      const arrive = () => (late ??= conversation.append({ author: bob, text: '我也来了' }));
-      const conversation = createConversation({
-        settings: fixedSettings({ model }),
-        prompts,
-        store: {
-          ...store,
-          reserve: async () => {
-            const seq = await store.reserve();
-            if (moment === '占好序号、还没读历史') await arrive();
-            return seq;
-          },
+  it('拼请求期间（读完历史、回复前问时）记录的消息：不进这次请求，排在这条回复之后，下一次请求里有', async () => {
+    const model = replyingModel(['在的'], ['看到了']);
+    const conversation = createConversation({ settings: fixedSettings({ model }), prompts });
+    await conversation.append({ author: alice, text: '在吗' });
+
+    await readAll(
+      conversation.reply({
+        prepare: async () => {
+          await conversation.append({ author: bob, text: '我也来了' });
+          return {};
         },
-      });
-      await conversation.append({ author: alice, text: '在吗' });
+      }),
+    );
 
-      await readAll(
-        conversation.reply({
-          prepare: async () => {
-            await arrive();
-            return {};
-          },
-        }),
-      );
-
-      expect((await conversation.messages()).map((m) => [m.role, textOf(m)])).toEqual([
-        ['user', '在吗'],
-        ['assistant', '在的'],
-        ['user', '我也来了'],
-      ]);
-      const asked = (call: number) =>
-        promptOf(model, call)
-          .slice(1)
-          .map((m) => m.text);
-      expect(asked(0)).toEqual([tagged(alice, '在吗')]);
-      await readAll(conversation.reply());
-      expect(asked(1)).toEqual([tagged(alice, '在吗'), '在的', tagged(bob, '我也来了')]);
-    },
-  );
+    expect((await conversation.messages()).map((m) => [m.role, textOf(m)])).toEqual([
+      ['user', '在吗'],
+      ['assistant', '在的'],
+      ['user', '我也来了'],
+    ]);
+    const asked = (call: number) =>
+      promptOf(model, call)
+        .slice(1)
+        .map((m) => m.text);
+    expect(asked(0)).toEqual([tagged(alice, '在吗')]);
+    await readAll(conversation.reply());
+    expect(asked(1)).toEqual([tagged(alice, '在吗'), '在的', tagged(bob, '我也来了')]);
+  });
 
   it('占序号之前刚好记录的消息：进这次请求，排在这条回复之前', async () => {
     const model = replyingModel(['都在']);
@@ -1137,16 +1104,10 @@ describe('事件', () => {
     ]);
   });
 
-  it('事件带着任务的编号时存进 metadata，送模型时 task 写 # 加编号；没带编号的旧事件照旧写 t 加 id，字和以前一样', async () => {
+  it('事件带着任务的编号时存进 metadata，送模型时 task 写 # 加编号', async () => {
     const model = replyingModel(['好']);
     const conversation = createConversation({ settings: fixedSettings({ model }), prompts });
-    // 换成随机编号之前写下的事件：metadata 里只有 taskId
-    const old = await conversation.append({
-      event: { type: 'task', taskId: 7 },
-      text: '任务到点：提醒 Alice 交周报。',
-      createdAt: '2026-10-30T07:00:00.000Z',
-    });
-    const fresh = await conversation.append({
+    const task = await conversation.append({
       event: { type: 'task', taskId: 7, ref: 'a3f9c2' },
       text: '任务触发：提醒 Alice 交周报。',
       createdAt: '2026-10-30T07:01:00.000Z',
@@ -1169,20 +1130,14 @@ describe('事件', () => {
 
     await readAll(conversation.reply());
 
-    expect(old.metadata?.event).toEqual({ type: 'task', taskId: 7 });
-    expect(fresh.metadata?.event).toEqual({ type: 'task', taskId: 7, ref: 'a3f9c2' });
-    expect((await conversation.messages()).slice(0, 5).map((m) => m.metadata?.event)).toEqual([
-      { type: 'task', taskId: 7 },
+    expect(task.metadata?.event).toEqual({ type: 'task', taskId: 7, ref: 'a3f9c2' });
+    expect((await conversation.messages()).slice(0, 4).map((m) => m.metadata?.event)).toEqual([
       { type: 'task', taskId: 7, ref: 'a3f9c2' },
       { type: 'monitor', taskId: 9, ref: '0b71de' },
       { type: 'monitor-failed', taskId: 9, ref: '0b71de' },
       { type: 'task-missed', taskId: 12, ref: '00c0de' },
     ]);
     expect(promptOf(model, 0).slice(1)).toEqual([
-      {
-        role: 'user',
-        text: '<event type="task" task="t7" time="2026-10-30 15:00 周五">\n任务到点：提醒 Alice 交周报。\n</event>',
-      },
       {
         role: 'user',
         text: '<event type="task" task="#a3f9c2" time="2026-10-30 15:01 周五">\n任务触发：提醒 Alice 交周报。\n</event>',

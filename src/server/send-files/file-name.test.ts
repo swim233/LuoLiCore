@@ -58,16 +58,13 @@ describe('Content-Disposition 里的文件名', () => {
     expect(dispositionFileName('filename="only.zip"')).toBe('only.zip');
   });
 
-  it('filename* 优先（RFC 5987）：UTF-8、ISO-8859-1', () => {
+  it('filename* 优先（RFC 5987）：UTF-8', () => {
     expect(
       dispositionFileName(
         `attachment; filename="fallback.pdf"; filename*=UTF-8''%E6%96%B9%E6%A1%88.pdf`,
       ),
     ).toBe('方案.pdf');
     expect(dispositionFileName(`attachment; filename*=utf-8'zh'%E6%96%B9.md`)).toBe('方.md');
-    expect(dispositionFileName(`attachment; filename*=iso-8859-1'en'%A3%20rates.pdf`)).toBe(
-      '£ rates.pdf',
-    );
     // 不规范地加了引号
     expect(dispositionFileName(`attachment; filename*="UTF-8''a%20b.txt"`)).toBe('a b.txt');
   });

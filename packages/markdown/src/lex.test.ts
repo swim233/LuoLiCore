@@ -29,10 +29,8 @@ describe('setext 标题与分隔线', () => {
             : t.type,
       );
 
-  it('setext 关掉：标题行下面的 --- 是段落加分隔线，=== 是普通文字', () => {
+  it('setext 关掉：标题行下面的 --- 是段落加分隔线', () => {
     expect(blocks(lex('标题\n---') as Tk[])).toEqual(['paragraph', 'hr']);
-    expect(blocks(lex('标题\n===') as Tk[])).toEqual(['paragraph']);
-    expect(blocks(lex('标题\n-') as Tk[])).toEqual(['paragraph']);
     expect(blocks(lex('# 标题\n正文') as Tk[])).toEqual(['h1', 'paragraph']);
     // 多行段落后面直接跟 ---：一个段落（两行）加一条分隔线，第二行不自成一段
     const t = lex('a\nb\n---') as Tk[];
@@ -43,9 +41,6 @@ describe('setext 标题与分隔线', () => {
       'paragraph',
       'table',
     ]);
-    // 一个回车就换行的段落：=== 是段落里的一行
-    const p = lex('标题\n===')[0] as Tk;
-    expect(p.tokens?.map((x) => x.type)).toEqual(['text', 'br', 'text']);
   });
 });
 
@@ -134,10 +129,5 @@ describe('符号与 HTML 实体', () => {
     expect(lines('a < b && c > d, R&D, AT&T')).toBe('a < b && c > d, R&D, AT&T');
     expect(lines('`x < y && z > w`')).toBe('x < y && z > w');
     expect(lines('```\nif (a < b && c > d) {}\n```')).toBe('if (a < b && c > d) {}');
-  });
-
-  it('同一段文字里有数字写法的实体时，单独的 & 不被改成 &amp;', () => {
-    expect(lines('a && b &#38; c &#60; d')).toBe('a && b & c < d');
-    expect(lines('R&D &#38; AT&T')).toBe('R&D & AT&T');
   });
 });

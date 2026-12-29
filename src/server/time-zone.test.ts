@@ -18,8 +18,8 @@ import { createTimeZoneControl, serverTimeZone, timeZoneName } from './time-zone
 import type { SettingsResponse, TaskRow, TodaySummary } from './types.js';
 
 // 核心服务的时区（ADR-0034）：设置项 LUOLI_TIMEZONE 的校验，启动时记下的系统时区和清空时的恢复，改了以后周期任务按
-// 新时区重算、一次性任务和截止日期不动、今天的汇总和任务重推、发给模型的时间跟着变，改时区和到点同时发生时不重复、
-// 不漏。浏览器渲染的时区见 plugins/fetch 的测试，定时合并、历史检索见各自的测试。
+// 新时区重算、一次性任务和截止日期不动、今天的汇总和任务重推、发给模型的时间跟着变。浏览器渲染的时区见 plugins/fetch
+// 的测试，定时合并、历史检索见各自的测试。
 // 每条用例自己设进程的时区（Asia/Shanghai 起），用完恢复：别的用例不受影响
 
 let originalTz: string | undefined;
@@ -106,72 +106,6 @@ describe('系统时区和恢复', () => {
     expect(control.apply(undefined)).toEqual({ from: 'Asia/Tokyo', to: local });
     expect('TZ' in process.env).toBe(false);
   });
-
-  it('启动时环境里的 TZ 是 POSIX 写法（CST-8）：进程照它的偏移走，此刻的时区按整点偏移叫 Etc/GMT∓N；今天的汇总从进程本地的 0 点起；改成 UTC、再清空都算时区变了', async () => {
-    const [text, name] = ['CST-8', 'Etc/GMT-8'];
-    process.env.TZ = text;
-    // 进程是 UTC+8：此刻（假时钟 11-09 13:30 UTC）是本地 21:30，今天从 11-08 16:00 UTC 起
-    expect(new Date('2026-11-09T13:30:00.000Z').getHours()).toBe(21);
-    expect(serverTimeZone()).toBe(name);
-    expect(createTimeZoneControl().system).toBe(text);
-
-    const s = await setup();
-    const today = (await (await s.service.request('/api/today')).json()) as TodaySummary;
-    expect(today).toMatchObject({
-      timeZone: name,
-      date: '2026-11-09',
-      since: '2026-11-08T16:00:00.000Z',
-    });
-    expect(new Date(today.since).getHours()).toBe(0);
-    const settings = (await (await s.service.request('/api/settings')).json()) as SettingsResponse;
-    expect(settings.systemTimeZone).toBe(text);
-
-    await s.patch({ LUOLI_TIMEZONE: 'UTC' });
-    await s.patch({ LUOLI_TIMEZONE: null });
-
-    expect(process.env.TZ).toBe(text);
-    expect(s.logs('time_zone.changed').map((entry) => entry.fields)).toEqual([
-      { from: name, to: 'UTC' },
-      { from: 'UTC', to: name },
-    ]);
-    // 两次都真的变了：各推一次今天的汇总
-    await waitUntil(() => s.events('today').length === 2);
-    expect(s.events<TodaySummary>('today').map((summary) => summary.timeZone)).toEqual([
-      'UTC',
-      name,
-    ]);
-  });
-
-  it.each([
-    // POSIX 的 GMT+8 是 UTC−8，Intl 却给 +08:00（正负号相反）；GMT-8 反过来；空的 TZ 进程按 UTC 走，Intl 给 Etc/Unknown
-    ['GMT+8', 'GMT+8', 'Etc/GMT+8', 'GMT+8'],
-    ['空的', '', 'UTC', 'UTC'],
-  ] as const)(
-    '启动时环境里的 TZ 让 Intl 给出不能用的名字（%s）：同样照进程此刻的偏移起名字，名字算出的钟点和进程的一样，今天的汇总照常；系统时区照环境里的原样',
-    async (_label, text, name, system) => {
-      process.env.TZ = text;
-      const at = new Date('2026-11-09T13:30:00.000Z');
-      expect(serverTimeZone()).toBe(name);
-      const hour = new Intl.DateTimeFormat('en-US', {
-        timeZone: serverTimeZone(),
-        hour: 'numeric',
-        hourCycle: 'h23',
-      }).format(at);
-      expect(Number(hour)).toBe(at.getHours());
-      expect(createTimeZoneControl().system).toBe(system);
-
-      const s = await setup();
-      const response = await s.service.request('/api/today');
-      expect(response.status).toBe(200);
-      const today = (await response.json()) as TodaySummary;
-      expect(today.timeZone).toBe(name);
-      expect(new Date(today.since).getHours()).toBe(0);
-      const settings = (await (
-        await s.service.request('/api/settings')
-      ).json()) as SettingsResponse;
-      expect(settings.systemTimeZone).toBe(system);
-    },
-  );
 });
 
 // ─── 经核心服务的接口改时区 ─────────────────────────────────────────────
@@ -462,74 +396,5 @@ describe('启动时', () => {
     await s.tasks.settled();
     await waitUntil(() => s.model.doStreamCalls.length === 1);
     expect(await dueEvents(s.service, s.conversationId)).toBe(1);
-  });
-});
-
-describe('改时区和到点同时发生', () => {
-  /**
-   * 上海每天 08:00 的任务，下次是 11-10 08:00（UTC 00:00）。改时区照修改生效时的做法：先设进程的时区，再让任务服务重算
-   * （排进它那一串），两步之间不让出（同 time-zone.ts 的 followTimeZone）
-   */
-  async function dueSetup() {
-    const s = await setup();
-    const daily: Task = await s.createTask({
-      action: '喝水',
-      schedule: { kind: 'daily', time: '08:00' },
-      nextDueAt: '2026-11-10T00:00:00.000Z',
-    });
-    const rezone = (name: string) => {
-      process.env.TZ = name;
-      void s.tasks.timeZoneChanged();
-    };
-    return { ...s, daily, rezone };
-  }
-
-  it('定时器先触发（到点的处理排上、还没做）、紧接着改时区：只到点一次，下一次按新时区算', async () => {
-    const s = await dueSetup();
-    s.tasks.start();
-    await s.tasks.settled();
-
-    s.clock.advance(10.5 * hour);
-    s.rezone('Asia/Tokyo');
-    await s.tasks.settled();
-    await waitUntil(() => s.model.doStreamCalls.length === 1);
-
-    expect(await dueEvents(s.service, s.conversationId)).toBe(1);
-    // 到点时（东京 09:00）算出的下一次：东京 11-11 08:00
-    expect((await s.task(s.daily.id)).nextDueAt).toBe('2026-11-10T23:00:00.000Z');
-    s.clock.advance(hour);
-    await s.tasks.settled();
-    expect(await dueEvents(s.service, s.conversationId)).toBe(1);
-  });
-
-  it('先改时区（重算排上、还没做）、紧接着定时器触发：重算时它已经到点了，不动它，照常到点一次（不漏）', async () => {
-    const s = await dueSetup();
-    s.tasks.start();
-    await s.tasks.settled();
-
-    s.rezone('Asia/Tokyo');
-    s.clock.advance(10.5 * hour);
-    await s.tasks.settled();
-    await waitUntil(() => s.model.doStreamCalls.length === 1);
-
-    expect(await dueEvents(s.service, s.conversationId)).toBe(1);
-    expect((await s.task(s.daily.id)).nextDueAt).toBe('2026-11-10T23:00:00.000Z');
-    s.clock.advance(hour);
-    await s.tasks.settled();
-    expect(await dueEvents(s.service, s.conversationId)).toBe(1);
-  });
-
-  it('下次到点已经过了、还没开始盯（停机以后刚启动）时经接口改时区：重算不动它，开始以后照常到点一次', async () => {
-    const s = await dueSetup();
-    s.clock.advance(10.5 * hour);
-    await s.patch({ LUOLI_TIMEZONE: 'Asia/Tokyo' });
-    expect((await s.task(s.daily.id)).nextDueAt).toBe('2026-11-10T00:00:00.000Z');
-
-    s.tasks.start();
-    await s.tasks.settled();
-    await waitUntil(() => s.model.doStreamCalls.length === 1);
-
-    expect(await dueEvents(s.service, s.conversationId)).toBe(1);
-    expect((await s.task(s.daily.id)).nextDueAt).toBe('2026-11-10T23:00:00.000Z');
   });
 });

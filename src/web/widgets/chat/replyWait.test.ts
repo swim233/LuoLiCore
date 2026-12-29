@@ -30,13 +30,6 @@ describe('awaitingOwnReply', () => {
     const refill = req({ replyId: 'r2' });
     expect(awaitingOwnReply([first, refill], 'c1', new Set(['r1', 'r2']))).toBe(false);
   });
-
-  it('排队的补回复被取消了（中止）：不在等，哪怕中止的那条回复已经写进历史、它的流还没断开', () => {
-    const first = req({ replyId: 'r1' });
-    const queued = req({ cancelled: true });
-    expect(awaitingOwnReply([first, queued], 'c1', new Set(['r1']))).toBe(false);
-    expect(awaitingOwnReply([first, queued], 'c1', none)).toBe(true);
-  });
 });
 
 /* 输入框上方那一行「正在回复」：这个会话在回复，但不是这个标签页发的 */

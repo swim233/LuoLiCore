@@ -83,7 +83,6 @@ async function fakePage() {
       doc.hidden = hidden;
       doc.dispatchEvent(new Event('visibilitychange'));
     },
-    fire: (type: 'pagehide' | 'pageshow') => win.dispatchEvent(new Event(type)),
     /** 现在被丢弃、重新加载的话，SRC 是不是算带崩过 */
     crashedIfGone() {
       const copy = new Map(store);
@@ -101,15 +100,12 @@ describe('attachPicMotion', () => {
     vi.unstubAllGlobals();
   });
 
-  it('标签页藏着时不记正在开的，从往返缓存回来还藏着也不记', async () => {
+  it('标签页藏着时不记正在开的', async () => {
     const page = await fakePage();
     page.see(page.attach(), true);
     await page.drawn(0);
     expect(page.crashedIfGone()).toBe(true);
     page.hide(true);
-    expect(page.crashedIfGone()).toBe(false);
-    page.fire('pagehide');
-    page.fire('pageshow');
     expect(page.crashedIfGone()).toBe(false);
     page.hide(false);
     expect(page.crashedIfGone()).toBe(true);

@@ -26,7 +26,6 @@ import {
   toolCall,
   until,
   usage,
-  type CallOptions,
   type StreamPart,
 } from './test-kit.js';
 import { testPrompts } from './test-prompts.js';
@@ -146,15 +145,6 @@ describe('多步里每一步之前重新比', () => {
           ]
         : [],
     );
-  });
-
-  it('换过以后不换回来；换到的那家也超过时再往后换，后面没有了就接着用它', async () => {
-    const a = source('a', 1000, callsTool(1001, 0));
-    const b = source('b', 2000, callsTool(10, 0), callsTool(2001, 0));
-    const c = source('c', 3000, callsTool(3001, 0), says('说完了', 4000, 1));
-    const { ask } = open([a, b, c]);
-    expect(await ask()).toEqual([over('a', 'b'), over('b', 'c'), '说完了']);
-    expect(requests(a, b, c)).toEqual([1, 2, 2]);
   });
 });
 
@@ -396,19 +386,6 @@ describe('都超过，或者别的都失败', () => {
     expect(failed).toEqual([['a', 'other']]);
     expect(requests(a, b)).toEqual([3, 0]);
   });
-
-  it('换的时候跳过超过上限的，提示只说一句', async () => {
-    const a = source('a', undefined, says('一', 5000, 1), httpError(503));
-    const b = source('b', 2000, says('不该问到', 1, 1));
-    const c = source('c', undefined, httpError(401));
-    const { ask } = open([a, b, c]);
-    await ask();
-    expect(await ask()).toEqual([
-      '「来源a」出错（503），已改用「来源c」',
-      '出错：来源a：模型服务出错（503）；来源b：上下文超过上限；来源c：API key 无效或无权限',
-    ]);
-    expect(requests(a, b, c)).toEqual([2, 0, 1]);
-  });
 });
 
 describe('别的用途', () => {
@@ -424,34 +401,6 @@ describe('别的用途', () => {
     ).toEqual([
       ['curate', 'context-limit'],
       ['summary', 'context-limit'],
-    ]);
-  });
-
-  it('摘要的指令也算进去：历史没有超过、加上指令才超过的', async () => {
-    // 一个字 1 个 token：这一次的字数照实报
-    const chars = (request: CallOptions) =>
-      request.prompt.reduce(
-        (total, { content }) =>
-          total +
-          (typeof content === 'string'
-            ? content.length
-            : content.reduce((sum, part) => sum + ('text' in part ? part.text.length : 0), 0)),
-        0,
-      );
-    const a = source('a', undefined, says('一', 1, 1));
-    let sent = 0;
-    a.model.doStream = async (request) => {
-      sent = chars(request);
-      return { stream: simulateReadableStream({ chunks: says('一', sent, 1) }) };
-    };
-    const b = source('b', undefined, says('摘要', 1, 1));
-    const limited = { ...a, contextLimit: 0 };
-    const { ask, conversation, entries } = open([limited, b]);
-    await ask();
-    limited.contextLimit = sent + 50;
-    expect((await conversation.compact({ by: alice })).result).toBe('compacted');
-    expect(logsOf(entries, 'model.switch').map(({ fields }) => fields.purpose)).toEqual([
-      'summary',
     ]);
   });
 

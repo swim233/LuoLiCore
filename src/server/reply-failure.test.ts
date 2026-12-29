@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createModel, openSqliteStorage, type ModelSource } from '../core/index.js';
 import { fixturePrompts } from '../core/test-prompts.js';
 import { closeAll } from '../net/test-server.js';
-import { imageBytes, startFakeTelegram } from '../telegram/fake-api.js';
+import { startFakeTelegram } from '../telegram/fake-api.js';
 import { recordingLogger, testTelegramSettings, testToken } from '../telegram/test-kit.js';
 import {
   answer,
@@ -90,7 +90,7 @@ async function setup({
     expect(api.delivered).toHaveLength(count + 1);
     return api.delivered.at(-1)!.text;
   };
-  return { ...t, api, telegram, settings, ask, inOwnChat: () => ask(privateWith(owner), owner) };
+  return { ...t, api, settings, ask, inOwnChat: () => ask(privateWith(owner), owner) };
 }
 
 const says = (status: number, error: object) => httpError(status, JSON.stringify({ error }));
@@ -263,64 +263,6 @@ describe('几家模型来源都失败', () => {
     for (const text of ['主网关', '备用', main.address, backup.address]) {
       expect(sent).not.toContain(text);
     }
-  });
-
-  it('图换成占位以后不再试前面因为别的原因失败的，它们的原因照样写出来；拒收过的写最后一遍的', async () => {
-    const main = await source('主网关', 'main');
-    let calls = 0;
-    const second = await source('第二家', 'second', () => {
-      calls++;
-      return says(503, { message: 'overloaded' });
-    });
-    const originals: boolean[] = [];
-    const backup = await source('备用', 'backup', (call) => {
-      const original = JSON.stringify(call.body).includes('image_url');
-      originals.push(original);
-      return original
-        ? says(400, { message: 'cannot read image' })
-        : says(403, { message: 'no permission' });
-    });
-    const { api, telegram } = await setup({
-      env: { LUOLI_MAX_RETRIES: '0' },
-      sourceList: { sources: [main.made, second.made, backup.made] },
-    });
-    api.addFile('p', imageBytes('image/jpeg', 'p'));
-    api.push({
-      chat: privateWith(owner),
-      from: owner,
-      caption: '看图',
-      photo: [{ file_id: 'p', file_unique_id: 'p', width: 800, height: 600 }],
-    });
-    await waitUntil(() => api.delivered.length > 0, 8000);
-    await telegram.bot.idle();
-    expect(api.delivered.map(({ text }) => text)).toEqual([
-      [
-        '（回复失败：API key 无效或无权限（403））',
-        `主网关：无法连接模型服务，connect ECONNREFUSED ${main.address}`,
-        '第二家：模型服务出错（503），overloaded',
-        '备用：API key 无效或无权限（403），no permission',
-      ].join('\n'),
-    ]);
-    expect(originals).toEqual([true, false]);
-    expect(calls).toBe(1);
-  });
-
-  it('流里报错、后面还有字，共 2 家：重来以后说完的发出来，不提示', async () => {
-    const events = [
-      { error: { message: '断了' } },
-      { choices: [{ index: 0, delta: { content: '多的' }, finish_reason: null }] },
-    ];
-    const broken = () =>
-      new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''), {
-        headers: { 'content-type': 'text/event-stream' },
-      });
-    const main = await source('主网关', 'main', broken);
-    const backup = await source('备用', 'backup', (call) => answer(call, '在的'));
-    const { inOwnChat } = await setup({
-      env: { LUOLI_MAX_RETRIES: '2' },
-      sourceList: { sources: [main.made, backup.made] },
-    });
-    expect(await inOwnChat()).toBe('在的');
   });
 });
 

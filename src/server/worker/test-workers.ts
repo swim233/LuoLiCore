@@ -144,18 +144,15 @@ export const plain = (name: string, run: (ctx: ToolContext) => unknown = () => `
   });
 
 /**
- * 照 main.ts 装一套：一个插件带着 tools、services，worker 的开关默认开着；removeTools 是回复前的钩子去掉的工具，hook 是
- * 自己写的钩子；history 时装上检索历史消息的索引（没有语义）；clock 是任务服务、worker 那一层用的假时钟；gists 是生成标题、
- * 摘要用的模型，不给时不生成。storage、workersDb、webDbPath、workerFilesDir、conversationId 给了时接着用（当作核心服务
- * 重启），否则都是新的
+ * 照 main.ts 装一套：一个插件带着 tools、services，worker 的开关默认开着；history 时装上检索历史消息的索引（没有语义）；
+ * clock 是任务服务、worker 那一层用的假时钟；gists 是生成标题、摘要用的模型，不给时不生成。storage、workersDb、webDbPath、
+ * workerFilesDir、conversationId 给了时接着用（当作核心服务重启），否则都是新的
  */
 export async function setup({
   model,
   tools = [plain('alpha'), plain('beta')],
   services = [],
   env = {},
-  removeTools,
-  hook = removeTools && (async () => ({ removeTools })),
   history = false,
   clock,
   storage = testStorage(),
@@ -172,8 +169,6 @@ export async function setup({
   tools?: ToolDefinition[];
   services?: ServiceDefinition[];
   env?: Record<string, string>;
-  removeTools?: string[];
-  hook?: ReplyOptions['prepare'];
   history?: boolean;
   clock?: ReturnType<typeof fakeClock>;
   storage?: Storage;
@@ -229,12 +224,7 @@ export async function setup({
   /** 记一条消息，回复到结束；返回写进历史的那条回复 */
   const round = async (options: ReplyOptions = { triggers: [alice] }) => {
     await conversation.append({ author: alice.author, text: '帮我查查' });
-    await readAll(
-      conversation.reply({
-        ...options,
-        ...(hook ? { prepare: hook } : {}),
-      }),
-    );
+    await readAll(conversation.reply(options));
     return (await store.list()).at(-1)!;
   };
   const requests = () => ({

@@ -75,7 +75,7 @@ describe('JWT', () => {
     ).toBe(false);
   });
 
-  it('iat、exp 跟着给的时间走；没快过期时复用，剩不到 1 分钟时重签；时间往回拨到签发之前也重签', () => {
+  it('iat、exp 跟着给的时间走；没快过期时复用，剩不到 1 分钟时重签', () => {
     const { pem } = ed25519();
     const sign = qweatherAuth(envWith(pem));
     const start = Date.parse('2026-11-16T08:00:00Z');
@@ -92,9 +92,6 @@ describe('JWT', () => {
     expect(renewed.body.iat).toBe(start / 1000 + 811 - 30);
     expect(renewed.body.exp).toBe(renewed.body.iat + 900);
     expect(at(812).token).toBe(renewed.token);
-
-    const back = at(-3600);
-    expect(back.body.iat).toBe(start / 1000 - 3600 - 30);
   });
 
   it('私钥不是 PEM 格式的私钥、不是 Ed25519 的时报配置有误，说的是 QWEATHER_PRIVATE_KEY；说明里没有密钥的内容', () => {

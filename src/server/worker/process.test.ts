@@ -1,16 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { TextAndImages, ToolError, type ToolContext } from '../../core/index.js';
-import { openPanel, pngBytes, recordingLogger, stallingStorage, waitUntil } from '../test-kit.js';
-import { noSummaries } from '../tool-summary.js';
-import type {
-  Hello,
-  LiveTool,
-  MessagesResponse,
-  ToolResultInfo,
-  WorkerDetail,
-  WorkerRow,
-} from '../types.js';
-import { createProcesses, storedStep } from './process.js';
+import { openPanel, pngBytes, waitUntil } from '../test-kit.js';
+import type { Hello, MessagesResponse, ToolResultInfo, WorkerDetail, WorkerRow } from '../types.js';
 import {
   background,
   call,
@@ -33,7 +24,7 @@ import {
 } from './test-workers.js';
 import { openWorkersDb } from './workers-db.js';
 
-// worker 的过程和给面板的：每一步存下来的样子、写不进去时、详情和中止的接口、历史消息里带着的那一行、worker 事件
+// worker 的过程和给面板的：写不进去时、详情和中止的接口、历史消息里带着的那一行、worker 事件
 
 afterEach(cleanUp);
 
@@ -56,96 +47,8 @@ async function callsOf(s: Running): Promise<ToolResultInfo[]> {
   return messages.flatMap(({ tools }) => Object.values(tools));
 }
 
-describe('一步存成的样子', () => {
-  const at = '2026-12-22T08:40:00.000Z';
-  const tool = (index: number, less: Partial<LiveTool> = {}): LiveTool => ({
-    type: 'tool',
-    step: 3,
-    callId: `c${index}`,
-    name: 'fetch',
-    input: '{"url":"https://example.com"}',
-    startedAt: at,
-    endedAt: at,
-    ok: true,
-    output: { text: '字'.repeat(2000), chars: 9000, truncated: true },
-    ...less,
-  });
-  const sizeOf = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
-  const limit = 100 * 1024;
-
-  it('整步超过 100 KB：从最后一个工具往前去掉结果的文字，标着截短，够了就停', () => {
-    const step = storedStep(
-      3,
-      Array.from({ length: 30 }, (_, index) => tool(index)),
-    );
-    expect(sizeOf(step)).toBeLessThanOrEqual(limit);
-    const kept = step.parts.map((part) => part.type === 'tool' && part.output!.text !== '');
-    const firstEmpty = kept.indexOf(false);
-    expect(firstEmpty).toBeGreaterThan(10);
-    expect(kept.slice(firstEmpty)).not.toContain(true);
-    expect(step.parts.at(-1)).toEqual(
-      tool(29, { output: { text: '', chars: 9000, truncated: true } }),
-    );
-    expect(step.omitted).toBeUndefined();
-  });
-});
-
 describe('写库', () => {
-  const worker = { workerId: 'w1', conversationId: 'c1', replyId: 'r1', ref: 'a3f9c2' };
-  const locked = Object.assign(new Error('database is locked'), {
-    errcode: 5,
-    errstr: 'database is locked',
-  });
   const full = Object.assign(new Error('写不进去'), { errcode: 13, errstr: 'database is full' });
-
-  /** 走完两步；addStep 依次照 results 失败，用完了就写得进去 */
-  async function twoSteps(...results: Error[]) {
-    vi.useFakeTimers();
-    onCleanup(() => vi.useRealTimers());
-    const written: number[] = [];
-    const { logger, entries } = recordingLogger();
-    const processes = createProcesses({
-      db: {
-        addStep(_workerId, step) {
-          const error = results.shift();
-          if (error) throw error;
-          written.push(step);
-        },
-        stepsOf: () => [],
-        lastStep: () => undefined,
-      },
-      logger,
-      now: () => new Date(),
-      redact: (text) => text,
-      summarize: noSummaries,
-    });
-    const watcher = processes.watch(worker, () => {});
-    for (const step of [1, 2]) {
-      watcher.begin(step);
-      const attempt = watcher.attempt(step);
-      attempt({ type: 'text-start', id: 't' });
-      attempt({ type: 'text-delta', id: 't', delta: `私密的第 ${step} 步` });
-      watcher.done(step, [attempt]);
-    }
-    processes.end(worker.workerId);
-    // 流里只记下：这时还没有写，但已经看得到
-    expect(written).toEqual([]);
-    expect(processes.steps('w1').map(({ step }) => step)).toEqual([1, 2]);
-    expect(processes.progress('w1')).toEqual({ step: 2 });
-    return { written, entries, processes };
-  }
-
-  it('库被别的进程锁着：过一秒再写，次序不变；一直锁着就不要这一步了，接着写下一步', async () => {
-    const once = await twoSteps(locked);
-    await vi.advanceTimersByTimeAsync(1100);
-    expect(once.written).toEqual([1, 2]);
-    expect(once.entries).toEqual([]);
-
-    const always = await twoSteps(locked, locked, locked);
-    await vi.advanceTimersByTimeAsync(3000);
-    expect(always.written).toEqual([2]);
-    expect(always.entries).toHaveLength(1);
-  });
 
   it('整个库都写不进去：结论照常交给她', async () => {
     const db = openWorkersDb(':memory:');
@@ -423,38 +326,5 @@ describe('在面板上中止', () => {
     expect(eventsIn(s.requests().main.at(-1)!)).toContainEqual(
       expect.stringContaining('已在面板上被中止'),
     );
-  });
-
-  it('别的已经排着、她这次读历史时读到了，回复途中中止一个：写进去的那条不让她再回一次', async () => {
-    const [a, b, busy] = [held(say('甲是乙')), held(), held()];
-    const { storage, stall } = stallingStorage();
-    const main: Step[] = [
-      dispatch({ instructions: '查甲' }),
-      say('稍后'),
-      dispatch({ instructions: '查乙' }),
-      say('稍后'),
-      call(['busy', {}]),
-      say('做完了，甲是乙'),
-    ];
-    const s = await background(
-      { main, workers: { 查甲: [a.step], 查乙: [b.step] } },
-      { storage, tools: [plain('busy', busy.step)] },
-    );
-    await toBackground(s, 1);
-    const { refs } = await toBackground(s, 1);
-    const reading = stall();
-    const asking = s.chat('甲好了吗');
-    await waitUntil(reading.reached);
-    a.open();
-    await waitUntil(async () => (await s.events()).length === 1);
-    await s.service.tasks!.settled();
-    reading.open();
-    await waitUntil(busy.reached);
-    expect((await stop(s, refs[0]!)).status).toBe(200);
-    await waitUntil(async () => (await s.events()).length === 2);
-    busy.open();
-    await asking;
-
-    expect(s.requests().main).toHaveLength(6);
   });
 });

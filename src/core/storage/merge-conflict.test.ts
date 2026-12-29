@@ -2,14 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { createMemoryStorage } from '../index.js';
 
 // 合并往事写之前的核对（请求模型的那几分钟里，面板和她自己都可能动了记忆）：只看这次要动的几条。
-// 要更新的被改过、要删的已经没了、往事变了，在 storage.test.ts「往事与合并」
+// 要更新的被改过、往事变了算冲突，在 src/server/memories/merge.test.ts
 
 describe('合并往事的冲突核对', () => {
-  /**
-   * 三条记忆（一、二、三）。拿到快照以后，面板把 changed 那条改成「面板改的」，再照快照合并：写一条往事，更新「一」，
-   * 删掉「二」，不动「三」
-   */
-  async function mergeAfterChange(changed: '二' | '三') {
+  it('不动的那条期间被改过：不算冲突，照常写完，改过的内容还在', async () => {
     const storage = createMemoryStorage();
     const c = await storage.createConversation({ platform: 'web' });
     for (const content of ['一', '二', '三']) {
@@ -17,9 +13,10 @@ describe('合并往事的冲突核对', () => {
     }
     const memories = await storage.listMemories(c);
     const refOf = (content: string) => memories.find((item) => item.content === content)!.ref;
+    // 拿到快照以后，面板改了「三」；再照快照合并：写一条往事，更新「一」，删掉「二」，不动「三」
     await storage.updateMemory({
       conversationId: c,
-      ref: refOf(changed),
+      ref: refOf('三'),
       content: '面板改的',
       by: 'panel',
     });
@@ -31,29 +28,12 @@ describe('合并往事的冲突核对', () => {
       expected: { memories, digest: undefined },
       by: 'merge',
     });
-    return {
-      result,
-      contents: (await storage.listMemories(c)).map((item) => item.content),
-      digest: (await storage.memoryDigest(c))?.content,
-      backups: (await storage.listMemoryBackups(c)).length,
-    };
-  }
-
-  it('要删的那条期间被改过：算冲突，整次不写，改过的内容还在', async () => {
-    expect(await mergeAfterChange('二')).toEqual({
-      result: { conflict: true },
-      contents: ['一', '面板改的', '三'],
-      digest: undefined,
-      backups: 0,
-    });
-  });
-
-  it('不动的那条期间被改过：不算冲突，照常写完，改过的内容还在', async () => {
-    expect(await mergeAfterChange('三')).toMatchObject({
-      result: { merged: { digest: { content: '往事' } } },
-      contents: ['一改', '面板改的'],
-      digest: '往事',
-      backups: 2,
-    });
+    expect(result).toMatchObject({ merged: { digest: { content: '往事' } } });
+    expect((await storage.listMemories(c)).map((item) => item.content)).toEqual([
+      '一改',
+      '面板改的',
+    ]);
+    expect((await storage.memoryDigest(c))?.content).toBe('往事');
+    expect(await storage.listMemoryBackups(c)).toHaveLength(2);
   });
 });

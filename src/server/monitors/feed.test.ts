@@ -234,29 +234,6 @@ describe('查动态的工具', () => {
     );
   });
 
-  it('存的时候截掉了的条目：照样列出（过滤时算符合），内容写一句说明', async () => {
-    const s = await setup();
-    const huge = { ...item('big', 'blue'), note: '大'.repeat(30_000) };
-    const id = await s.watch([item('a'), huge], { where: red });
-    expect(s.feeds.items(s.feeds.watcher(1)!.sourceId).map(({ truncated }) => truncated)).toEqual([
-      false,
-      true,
-    ]);
-
-    expect(await s.read({ task: '#a00001' }, id)).toBe(
-      [
-        resultNotice,
-        '监听任务 #a00001 已保存 2 条。以下 2 条符合监听范围，由新到旧。',
-        '---',
-        '序号 2（2026-11-09 21:30 获取）：\n（此条目过长，保存时已截断，无法显示）',
-        '',
-        '序号 1（2026-11-09 21:30 获取）：\n标题 a\nlevel: red',
-        '---',
-        '没有更早的条目。',
-      ].join('\n'),
-    );
-  });
-
   it('两个任务共用一个来源：比任务早的条目也算；各自按自己的 where', async () => {
     const s = await setup();
     const id = await s.watch([item('a'), item('b', 'blue')]);

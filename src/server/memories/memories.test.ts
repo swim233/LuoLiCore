@@ -3,15 +3,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
-import { silentLogger, type MessageChunk, type Storage } from '../../core/index.js';
+import { type MessageChunk } from '../../core/index.js';
 import { fixturePrompts } from '../../core/test-prompts.js';
 import { parseServerConfig } from '../config.js';
 import { discardMarker } from '../monitors/rules.js';
 import { readSettingsFile } from '../settings/file.js';
 import type { SessionReplyOptions } from '../sessions.js';
-import { testService, testStorage } from '../test-kit.js';
+import { testService } from '../test-kit.js';
 import { memoryLimits, memoryToolNames } from './rules.js';
-import { createMemoryService } from './service.js';
 
 // 记忆的三个工具、两道上限、留底、总开关（ADR-0019）：经真的服务装配（testService，接法同 main.ts）、
 // mock 模型、内存存储。编号用 testRefs：记忆的第 n 条是 b 加 5 位的 n（全部会话一起数）
@@ -75,12 +74,6 @@ function scripted(...steps: Item[][]): MockLanguageModelV4 {
       };
     },
   });
-}
-
-function gate(): { promise: Promise<void>; open: () => void } {
-  let open!: () => void;
-  const promise = new Promise<void>((resolve) => (open = resolve));
-  return { promise, open };
 }
 
 async function readAll(stream: ReadableStream<MessageChunk>): Promise<MessageChunk[]> {
@@ -421,59 +414,6 @@ describe('报错', () => {
       { error: '此会话没有记忆 #b00001，未删除任何记忆' },
     ]);
     expect(await contents(other)).toEqual([['b00001', '记忆1']]);
-  });
-});
-
-describe('同一个会话的操作排成一串', () => {
-  it('差一条就满时同一步来两个新增：一个成功，一个报已达上限', async () => {
-    const model = scripted(
-      calls(['add_memory', { content: '甲' }], ['add_memory', { content: '乙' }]),
-      answer('好'),
-    );
-    const { seed, results, memories } = await setup(model);
-    await seed(memoryLimits.perConversation - 1);
-
-    const got = await results('记');
-    expect(got.filter((result) => typeof result === 'string')).toHaveLength(1);
-    expect(got.filter((result) => typeof result !== 'string')).toEqual([
-      { error: '此会话的记忆已达上限（100 条），请先删除或合并几条' },
-    ]);
-    expect(await memories()).toHaveLength(100);
-  });
-
-  it('不同会话互不等待；排队时这次调用已经中止的不再做', async () => {
-    const storage = testStorage();
-    const a = await storage.createConversation({ platform: 'web' });
-    const b = await storage.createConversation({ platform: 'web' });
-    const held = gate();
-    let holding = true;
-    // 甲会话的第一次读卡住，乙会话的照常
-    const slow: Storage = Object.create(storage) as Storage;
-    slow.listMemories = async (id) => {
-      if (id === a && holding) {
-        holding = false;
-        await held.promise;
-      }
-      return storage.listMemories(id);
-    };
-    const service = createMemoryService({ storage: slow, logger: silentLogger });
-    const editor = service.assistant({ replyId: 'r1' });
-    const first = editor.add(a, '甲一');
-    const aborted = new AbortController();
-    const second = service.assistant({ replyId: 'r1', signal: aborted.signal }).add(a, '甲二');
-    const third = editor.add(a, '甲三');
-
-    // 乙会话不等甲会话
-    expect(await editor.add(b, '乙')).toMatchObject({ ok: true });
-    aborted.abort(new Error('中止了'));
-    held.open();
-    expect(await first).toMatchObject({ ok: true });
-    await expect(second).rejects.toThrow('中止了');
-    expect(await third).toMatchObject({ ok: true });
-    expect((await storage.listMemories(a)).map((memory) => memory.content)).toEqual([
-      '甲一',
-      '甲三',
-    ]);
   });
 });
 

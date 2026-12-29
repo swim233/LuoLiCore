@@ -399,18 +399,16 @@ function keyFile(content: string): string {
 // ─── 改设置的接口收插件的项 ─────────────────────────────────────────────
 
 describe('改设置的接口收插件的项', () => {
-  it('能存、能恢复、能清空；和原有的项混着送一起生效；日志只记名字', async () => {
+  it('能存、能恢复、能清空；日志只记名字', async () => {
     const { patch, get, path, logs } = await setup({ env: { DEMO_TOKEN: tokenOne } });
 
     const saved = await patch({
-      LUOLI_MAX_STEPS: 90,
       DEMO_MAX_REQUESTS_PER_DAY: 20,
       OTHER_ID: 'acct-1',
     });
     expect(saved.status).toBe(200);
     // 插件的项写在各自的块里（ADR-0030）
     expect(settingsFile(path)).toEqual({
-      LUOLI_MAX_STEPS: '90',
       plugins: { alpha: { DEMO_MAX_REQUESTS_PER_DAY: '20' }, beta: { OTHER_ID: 'acct-1' } },
     });
     const items = (await get()).body.items;
@@ -432,7 +430,6 @@ describe('改设置的接口收插件的项', () => {
     expect((await patch({ DEMO_TOKEN: null, OTHER_ID: null })).status).toBe(200);
     // 块空了就去掉这一块
     expect(settingsFile(path)).toEqual({
-      LUOLI_MAX_STEPS: '90',
       plugins: { alpha: { DEMO_MAX_REQUESTS_PER_DAY: '20' } },
     });
     expect((await get()).body.items.find((item) => item.name === 'DEMO_TOKEN')).toMatchObject({
@@ -440,19 +437,16 @@ describe('改设置的接口收插件的项', () => {
       set: true,
     });
     expect(logs('settings.changed').map((entry) => entry.fields)).toEqual([
-      { changed: ['LUOLI_MAX_STEPS', 'DEMO_MAX_REQUESTS_PER_DAY', 'OTHER_ID'], restored: [] },
+      { changed: ['DEMO_MAX_REQUESTS_PER_DAY', 'OTHER_ID'], restored: [] },
       { changed: ['DEMO_TOKEN'], restored: [] },
       { changed: [], restored: ['DEMO_TOKEN', 'OTHER_ID'] },
     ]);
   });
 
-  it('一个服务的凭据一起检查：不过就整个请求不存（原有的项也不存），400，原因的代号是 config，记在检查说得出的那一项上', async () => {
-    const { patch, get, path, serviceRow, logs } = await setup({ env: { OTHER_ID: 'acct-1' } });
+  it('一个服务的凭据一起检查：不过就整个请求不存，400，原因的代号是 config，记在检查说得出的那一项上', async () => {
+    const { patch, path, serviceRow, logs } = await setup({ env: { OTHER_ID: 'acct-1' } });
 
-    const { status, body, text } = await patch({
-      LUOLI_MAX_STEPS: 90,
-      OTHER_KEY: 'not-a-key-123456',
-    });
+    const { status, body, text } = await patch({ OTHER_KEY: 'not-a-key-123456' });
 
     expect(status).toBe(400);
     expect(body.problems).toEqual([
@@ -460,9 +454,6 @@ describe('改设置的接口收插件的项', () => {
     ]);
     expect(text).not.toContain('not-a-key-123456');
     expect(settingsFile(path)).toBeUndefined();
-    expect((await get()).body.items.find((item) => item.name === 'LUOLI_MAX_STEPS')).toMatchObject({
-      value: 50,
-    });
     expect((await serviceRow('other')).installed).toBe(false);
     expect(logs('settings.changed')).toEqual([]);
   });

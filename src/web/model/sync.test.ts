@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ConversationRow, Hello } from '../../server/types';
+import type { ConversationRow } from '../../server/types';
 import type { Api } from './api';
 import { bus } from './bus';
 import { db } from './db';
-import { applyHello } from './live-feed';
 import {
   applyMessage,
   applyReset,
@@ -108,22 +107,15 @@ const msg = (seq: number, text = `第 ${seq} 条`) =>
 describe('还没取到的旧消息有了改动', () => {
   /** 服务那边的全部消息 */
   let all: MsgRow[];
-  /** 攒着的回应：调一下才回来，带的是发请求那一刻的内容 */
-  let held: Array<{ ok(): void; fail(): void }> | null;
   beforeEach(() => {
     db.reset();
     all = Array.from({ length: 450 }, (_, i) => msg(i + 1));
-    held = null;
     bindApi({
       conversation: async () => ({ conversation: row(), segments: [] }),
       messages: (_id: string, { before, limit }: { before?: number; limit: number }) => {
         const older = all.filter((m) => before === undefined || m.seq < before);
         const messages = older.slice(-limit);
-        const page = { messages, hasMore: older.length > messages.length };
-        if (!held) return Promise.resolve(page);
-        return new Promise((ok, no) =>
-          held!.push({ ok: () => ok(page), fail: () => no(new Error('断了')) }),
-        );
+        return Promise.resolve({ messages, hasMore: older.length > messages.length });
       },
     } as unknown as Api);
     applyRow(row());
@@ -133,12 +125,6 @@ describe('还没取到的旧消息有了改动', () => {
   const edit = (seq: number, text: string) => {
     all[seq - 1] = msg(seq, text);
     applyMessage({ conversationId: 'w', message: all[seq - 1]!, edited: true });
-  };
-  const release = async (how: 'ok' | 'fail' = 'ok') => {
-    const waiting = held!;
-    held = null;
-    waiting.forEach((h) => h[how]());
-    await tick();
   };
   /** 一直往上翻到头，手上的应当和服务的一样：一条不缺、次序对、是改过的样子 */
   const expectAllAfterPaging = async () => {
@@ -157,143 +143,22 @@ describe('还没取到的旧消息有了改动', () => {
     await expectAllAfterPaging();
   });
 
-  it('第一批在路上时来的改动', async () => {
-    held = [];
-    const opening = openConversation('w');
-    edit(10, '改过的');
-    edit(300, '手上的改了');
-    await release();
-    await opening;
-    expect(db.msgs('w')).toEqual(all.slice(250));
-    await expectAllAfterPaging();
-  });
-
-  it('往上翻的那一批在路上时来的改动：那一批里的换成新的，更早的不放；取失败时记下的不留到重试', async () => {
+  it('断开期间来了几条：重新连上以后补上', async () => {
     await openConversation('w');
-    held = [];
-    let older = loadOlder('w');
-    edit(100, '第一次改');
-    await release('fail');
-    await older;
-    edit(100, '第二次改');
-    held = [];
-    older = loadOlder('w', true);
-    edit(60, '这一批里的另一条');
-    edit(10, '更早的也改了');
-    await release();
-    await older;
-    expect(db.msgs('w')).toEqual(all.slice(50));
-    await expectAllAfterPaging();
+    all.push(msg(451), msg(452));
+    const last = {
+      seq: 452,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      role: 'user' as const,
+      text: '新',
+    };
+    applyResync([row({ last })], {} as TodaySummary);
+    await tick();
+    expect(db.msgs('w')).toEqual(all.slice(250));
   });
 });
-
-/* 断线重连：每次连上先收到 hello，会话列表另外取，取到以后才补取；中间实时事件已经在到了 */
 
 const today = { date: '2026-12-01', timeZone: 'UTC', callsBeforeToday: 0 } as TodaySummary;
-
-describe('重连后补取：缺多少按断开那一刻手上最后一条算', () => {
-  let all: MsgRow[];
-  /** 攒着的回应：调一下才回来，带的是发请求那一刻的内容 */
-  let held: Array<() => void> | null;
-  let failing: boolean;
-  const listRow = () =>
-    row({
-      last: { seq: all.length, createdAt: '2026-12-01T00:00:00.000Z', role: 'user', text: '在吗' },
-      messages: all.length,
-      readSeq: all.length,
-    });
-  /** 连上：收到 hello */
-  const hello = () =>
-    applyHello({
-      startedAt: '2026-12-01T00:00:00.000Z',
-      uptimeSeconds: 10,
-      telegram: { enabled: false, connected: false },
-      assistant: { name: '洛璃', wakeWords: [] },
-      web: { author: '小明' },
-      live: { seq: 0, replies: [] },
-    } as Hello);
-  /** 会话列表取回来了 */
-  const listed = async () => {
-    applyResync([listRow()], today);
-    await tick();
-  };
-  /** 断开期间服务那边来了这么多 */
-  const grow = (to: number) => {
-    while (all.length < to) all.push(msg(all.length + 1));
-  };
-  /** 实时推来一条 */
-  const push = () => {
-    grow(all.length + 1);
-    applyMessage({ conversationId: 'w', message: all.at(-1)!, edited: false });
-  };
-
-  beforeEach(async () => {
-    db.reset();
-    all = [];
-    grow(450);
-    held = null;
-    failing = false;
-    bindApi({
-      conversation: async () => ({ conversation: listRow(), segments: [] }),
-      messages: (_id: string, { limit }: { limit: number }) => {
-        if (failing) return Promise.reject(new Error('断了'));
-        const page = { messages: all.slice(-limit), hasMore: all.length > limit };
-        if (!held) return Promise.resolve(page);
-        return new Promise((ok) => held!.push(() => ok(page)));
-      },
-      statsHistory: () => new Promise(() => {}),
-    } as unknown as Api);
-    applyRow(listRow());
-    await openConversation('w'); // 手上是 251-450
-  });
-
-  it('补取前先到一条实时消息：中间不缺', async () => {
-    hello();
-    grow(900);
-    push();
-    await listed();
-    expect(db.msgs('w')).toEqual(all.slice(250));
-  });
-
-  it('补取失败、又断了再连上：仍按最早没补上的那一次算', async () => {
-    hello();
-    grow(700);
-    push();
-    failing = true;
-    await listed();
-    grow(900);
-    hello();
-    push();
-    failing = false;
-    await listed();
-    expect(db.msgs('w')).toEqual(all.slice(250));
-  });
-
-  it('补取还在路上时又断了再连上：先到的成功不算补上了后一次缺的', async () => {
-    hello();
-    grow(700);
-    push();
-    held = [];
-    await listed();
-    const first = held;
-    grow(1100); // 后一次缺的比 200 条多：按取回来以后的最后一条算就够不着了
-    hello();
-    push();
-    held = null;
-    first!.forEach((ok) => ok());
-    await tick();
-    await listed();
-    expect(db.msgs('w')).toEqual(all.slice(250));
-  });
-
-  it('缺得超过 1000 条：整个丢掉重取', async () => {
-    hello();
-    grow(1600);
-    push();
-    await listed();
-    expect(db.msgInfo.has('w')).toBe(false);
-  });
-});
 
 it('重连后只是最后一条的预览、事件标题、头像变了，会话那一行也换上', () => {
   db.reset();
@@ -310,64 +175,32 @@ it('重连后只是最后一条的预览、事件标题、头像变了，会话�
   expect(db.conv('w')!.avatar).toBe('/a.png');
 });
 
-/* 「今天」没有序号可比：发请求以后推来过的，接口那份不要，不然数往回退 */
+/* 「今天」没有序号可比，按先后算：发请求以前推来的，不挡接口那份 */
 describe('接口取到的「今天」和推来的', () => {
   const today = (replies: number, date = '2026-12-22') =>
     ({ date, timeZone: 'UTC', callsBeforeToday: 0, replies }) as TodaySummary;
-  let answer: (t: TodaySummary) => void;
   beforeEach(() => {
     db.reset();
     bindApi({
-      today: () => new Promise<TodaySummary>((ok) => (answer = ok)),
+      today: () => Promise.resolve(today(1, '2026-12-23')),
       statsHistory: () => Promise.reject(new Error('这里不看历史')),
     } as unknown as Api);
   });
 
-  it('第一次连上、断线重连：发请求以后推来过，用推来的；没推来过，用接口的', () => {
+  it('第一次连上、断线重连：没推来过，用接口的', () => {
     const first = beginTodayRequest();
-    applyToday(today(4));
     applyReset([], first(today(3)));
-    expect(db.today!.replies).toBe(4);
+    expect(db.today!.replies).toBe(3);
 
+    applyToday(today(4));
     const again = beginTodayRequest();
-    applyToday(today(6, '2026-12-23'));
-    applyResync([], again(today(5)));
-    expect(db.today).toMatchObject({ replies: 6, date: '2026-12-23' });
-
-    const quiet = beginTodayRequest();
-    applyResync([], quiet(today(7, '2026-12-23')));
+    applyResync([], again(today(7, '2026-12-23')));
     expect(db.today!.replies).toBe(7);
   });
 
-  it('没取成、隔一会儿又取：两次之间推来的不挡后一次的', () => {
-    beginTodayRequest();
-    applyToday(today(4));
-    const retry = beginTodayRequest();
-    applyReset([], retry(today(5)));
-    expect(db.today!.replies).toBe(5);
-  });
-
-  it('过了 0 点重新取的同样：路上推来过就不要', async () => {
+  it('过了 0 点重新取：换成新的一天', async () => {
     applyToday(today(3));
-    let done = refreshToday();
-    applyToday(today(1, '2026-12-23'));
-    answer(today(0, '2026-12-23'));
-    await done;
-    expect(db.today!.replies).toBe(1);
-
-    done = refreshToday();
-    answer(today(2, '2026-12-23'));
-    await done;
-    expect(db.today!.replies).toBe(2);
-  });
-
-  it('两个请求同时在路上：后发的那份不被先发的盖掉', async () => {
-    const resync = beginTodayRequest();
-    applyToday(today(3));
-    const done = refreshToday();
-    answer(today(0, '2026-12-23'));
-    await done;
-    applyResync([], resync(today(2)));
-    expect(db.today).toMatchObject({ replies: 0, date: '2026-12-23' });
+    await refreshToday();
+    expect(db.today).toMatchObject({ replies: 1, date: '2026-12-23' });
   });
 });

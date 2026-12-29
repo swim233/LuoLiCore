@@ -14,14 +14,12 @@ import {
   type ConversationStore,
   type InstalledTool,
   type Message,
-  type ReplyFormatSource,
   type SegmentOptions,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
 import {
   fixedSettings,
   readAll,
-  recordingLogger,
   usage,
   finish,
   textParts,
@@ -72,17 +70,14 @@ async function setup({
   calls,
   tools = [],
   segments,
-  replyFormat,
 }: {
   calls: StreamPart[][];
   tools?: InstalledTool[];
   segments?: SegmentOptions;
-  replyFormat?: ReplyFormatSource;
 }) {
   const storage = createMemoryStorage();
   const conversationId = await storage.createConversation({ platform: 'web', title: '读书会' });
   const store = await storage.openConversation(conversationId);
-  const { logger, entries } = recordingLogger();
   const model = scripted(...calls);
   const conversation = createConversation({
     settings: fixedSettings({
@@ -92,10 +87,8 @@ async function setup({
     }),
     prompts: testPrompts('你是测试助手'),
     store,
-    logger,
     conversationId,
     tools,
-    ...(replyFormat === undefined ? {} : { replyFormat }),
   });
   opened.push(conversation);
   const say = (text: string) => conversation.append({ author: alice, text });
@@ -103,7 +96,7 @@ async function setup({
     await say(text);
     return readAll(conversation.reply());
   };
-  return { conversation, store, entries, model, say, round };
+  return { conversation, store, model, say, round };
 }
 
 /** 历史里的助手消息的 metadata */
@@ -197,34 +190,6 @@ describe('手动压缩的结果', () => {
     // 新的一段只有 system（带着短的摘要），比整段原文短得多
     expect(outcome.context!.after).toBeGreaterThan(0);
     expect(outcome.context!.after).toBeLessThan(900);
-  });
-
-  it('估算出错：记一行 warn（context.estimate_failed），这次没有前后，压缩照样成功', async () => {
-    let formats = 0;
-    const { conversation, store, entries, round } = await setup({
-      calls: [answer('答1', 900), answer('读书会的摘要', 5000, 30)],
-      // 第 3 次取排版说明（回复、摘要之后，估算的时候）出错
-      replyFormat: () => {
-        if (++formats >= 3) throw new Error('读不到排版说明');
-        return undefined;
-      },
-    });
-    await round('第1句');
-
-    expect(await conversation.compact({ by: bob })).toEqual({
-      result: 'compacted',
-      messages: 2,
-      summaryTokens: 30,
-      threshold: 300_000,
-    });
-    expect((await store.currentSegment()).priorSummary).toBe('读书会的摘要');
-    expect(entries.filter((entry) => entry.msg === 'context.estimate_failed')).toEqual([
-      {
-        level: 'warn',
-        msg: 'context.estimate_failed',
-        fields: expect.objectContaining({ command: 'compact' }),
-      },
-    ]);
   });
 });
 

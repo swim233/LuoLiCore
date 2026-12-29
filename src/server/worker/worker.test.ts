@@ -95,23 +95,23 @@ describe('派一个 worker', () => {
 });
 
 describe('worker 的工具', () => {
-  it('开关关着的、记忆和图像描述生成的总开关关着时它们的工具、回复前的钩子去掉的，worker 也没有', async () => {
+  it('开关关着的、记忆和图像描述生成的总开关关着时它们的工具，worker 也没有', async () => {
     const model = scripted({ main: [dispatch({ instructions: '查甲' })] });
     const { round, requests } = await setup({
       model,
-      tools: [plain('alpha'), plain('beta'), plain('gamma')],
+      tools: [plain('alpha'), plain('beta')],
       env: {
         LUOLI_TOOL_ALPHA: 'off',
         LUOLI_MEMORY: 'off',
         LUOLI_IMAGE_CAPTIONS: 'off',
       },
-      removeTools: ['beta', 'list_tasks'],
     });
     await round();
 
     expect(namesOf(requests().workers[0])).toEqual([
-      'gamma',
+      'beta',
       'create_task',
+      'list_tasks',
       'cancel_task',
       'update_task',
       'save_file',

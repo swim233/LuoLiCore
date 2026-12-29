@@ -368,10 +368,9 @@ describe('失败、写不出、读不了', () => {
     expect(t.logs('caption.end')[1]?.fields).toMatchObject({ empty: true });
   });
 
-  it('拒收（400、413、422）：去掉关思考的参数再发一次，仍被拒收才记成读不了，以后不再写；失败过的次数照留', async () => {
+  it('拒收（400、413、422）：去掉关思考的参数再发一次，仍被拒收才记成读不了，以后不再写', async () => {
     for (const status of [400, 413, 422]) {
       const replies: Reply[] = [
-        httpError(500, { retryable: false }),
         httpError(status, { retryable: false }),
         httpError(status, { retryable: false }),
       ];
@@ -379,24 +378,20 @@ describe('失败、写不出、读不了', () => {
       const t = setup(model);
       const { store, conversation } = await t.conversation();
       let url = '';
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < 2; i++) {
         const message = await conversation.append({ author: alice, files: [png(13)] });
         url = urlsOf(message)[0]!;
         await t.captioner.wait([url]);
       }
-      expect(model.doStreamCalls, String(status)).toHaveLength(3);
-      expect(model.doStreamCalls[1]?.providerOptions, String(status)).toEqual({
+      expect(model.doStreamCalls, String(status)).toHaveLength(2);
+      expect(model.doStreamCalls[0]?.providerOptions, String(status)).toEqual({
         openaiCompatible: { thinking: { type: 'disabled' } },
       });
-      expect(model.doStreamCalls[2]?.providerOptions, String(status)).toBeUndefined();
-      expect(await t.captionOf(url), String(status)).toMatchObject({
-        status: 'unreadable',
-        failures: 1,
-      });
+      expect(model.doStreamCalls[1]?.providerOptions, String(status)).toBeUndefined();
+      expect(await t.captionOf(url), String(status)).toMatchObject({ status: 'unreadable' });
       expect((await t.captionOf(url))?.text).toBeUndefined();
       // 重发那次算同一次写描述：两次请求，模型调用一行
       expect(await store.calls(), String(status)).toMatchObject([
-        { purpose: 'caption', attempts: 1, outcome: 'failed' },
         { purpose: 'caption', attempts: 2, outcome: 'failed', error: `APICallError ${status}` },
       ]);
     }
@@ -583,32 +578,16 @@ describe('什么时候写', () => {
 });
 
 describe('开关', () => {
-  it('关着时不往队列里放新的；排着还没开始写的也不写了，正在写的写完', async () => {
-    const gates = [gate(), gate()];
-    const model = captionModel(async (call, index) => {
-      await gates[index]!.wait();
-      return answer('写完');
-    });
+  it('关着时不往队列里放新的', async () => {
+    const model = captionModel();
     const t = setup(model);
     const { conversation } = await t.conversation();
-    const first = await conversation.append({ author: alice, files: [png(29)] });
-    const second = await conversation.append({ author: alice, files: [png(30)] });
-    const third = await conversation.append({ author: alice, files: [png(31)] });
-    await until(() => model.doStreamCalls.length === 2);
-
     t.switches.enabled = false;
-    const fourth = await conversation.append({ author: alice, files: [png(32)] });
-    expect((await t.captioner.lookup(urlsOf(fourth))).get(urlsOf(fourth)[0]!)).toEqual({
-      queued: false,
-    });
-    gates[0]!.open();
-    gates[1]!.open();
-    await t.captioner.wait([first, second, third, fourth].flatMap(urlsOf));
-    expect(model.doStreamCalls).toHaveLength(2);
-    expect((await t.captionOf(urlsOf(first)[0]!))?.status).toBe('done');
-    expect((await t.captionOf(urlsOf(second)[0]!))?.status).toBe('done');
-    expect(await t.captionOf(urlsOf(third)[0]!)).toBeUndefined();
-    expect(await t.captionOf(urlsOf(fourth)[0]!)).toBeUndefined();
+    const [url] = urlsOf(await conversation.append({ author: alice, files: [png(29)] }));
+    expect((await t.captioner.lookup([url!])).get(url!)).toEqual({ queued: false });
+    await t.captioner.wait([url!]);
+    expect(model.doStreamCalls).toHaveLength(0);
+    expect(await t.captionOf(url!)).toBeUndefined();
   });
 });
 

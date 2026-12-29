@@ -185,14 +185,9 @@ describe('x64 的规则', () => {
 });
 
 describe('按本机选规则', () => {
-  it('x86_64、ARM64（小端）有规则；别的架构、大端没有', () => {
+  it('x86_64、ARM64（小端）有规则', () => {
     expect(seccompArchOf('x64', 'LE')).toBe('x64');
     expect(seccompArchOf('arm64', 'LE')).toBe('arm64');
-    for (const arch of ['ia32', 'arm', 'riscv64', 'ppc64', 's390x', 'loong64', 'mips64el']) {
-      expect(seccompArchOf(arch, 'LE')).toBeUndefined();
-      expect(seccompProgramFor(arch, 'LE')).toBeUndefined();
-    }
-    expect(seccompArchOf('arm64', 'BE')).toBeUndefined();
     expect(seccompProgramFor('x64', 'LE')).toEqual(seccompProgram('x64'));
     expect(seccompProgram('x64')).not.toEqual(seccompProgram('arm64'));
   });

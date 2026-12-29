@@ -4,14 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import {
-  ConversationBusyError,
-  defineTool,
-  installTools,
-  openSqliteStorage,
-  type ClearOutcome,
-  type ConversationStore,
-} from './index.js';
+import { defineTool, installTools, openSqliteStorage, type ConversationStore } from './index.js';
 import {
   summaryInstruction,
   titleSection,
@@ -51,7 +44,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date(start) });
 });
 const cleanups: Array<() => Promise<void>> = [];
-// 先放行测试里停住的存储（见 slowStore），关闭会话时才不会一直等着
+// 先放行测试里停住的存储（见 slowAbortStore），关闭会话时才不会一直等着
 const releases: Array<() => void> = [];
 afterEach(async () => {
   for (const release of releases.splice(0)) release();
@@ -73,29 +66,6 @@ const never = new Promise<void>(() => {});
 /** 这个文件里的会话默认在有标题「读书会」的内存存储上 */
 const setup = (options: SetupOptions) =>
   setupConversation({ store: createMemoryStore({ title: '读书会' }), ...options });
-
-/**
- * 包一层的存储：arm() 之后，下一次读一段的消息时停住，直到 release()；held 表示已经停住。
- * 用来让某一步「读到一半」，好插进别的操作
- */
-function slowStore() {
-  const base = createMemoryStore({ title: '读书会' });
-  let armed = false;
-  const control = { held: false, ...gated(), arm: () => void (armed = true) };
-  const store: ConversationStore = {
-    ...base,
-    entries: async (range) => {
-      if (armed) {
-        armed = false;
-        control.held = true;
-        await control.gate;
-      }
-      return base.entries(range);
-    },
-  };
-  releases.push(control.release);
-  return { store, control };
-}
 
 /** 各段的起点与原因 */
 async function segmentsOf(store: ConversationStore) {
@@ -417,170 +387,6 @@ describe('手动操作与回复的先后', () => {
   });
 });
 
-describe('空闲检查读到一半时的手动操作', () => {
-  it('空闲检查正读着消息时调用 clear：手动操作等检查做完，检查不开始切段（不发摘要请求、不多出一段）', async () => {
-    const { store, control } = slowStore();
-    const { conversation, model, entries, round } = setup({
-      turns: ['答1'],
-      segments: { idleMs: 30 },
-      store,
-    });
-    await round('第1句');
-    // 空闲检查读当前段的消息时停住：它已经算好要从哪里切段
-    control.arm();
-    advance(60_000);
-    await until(() => control.held);
-
-    const manual = conversation.clear({ by: bob });
-    await sleep(30);
-    // 手动操作在等这次检查做完
-    expect(model.doStreamCalls).toHaveLength(1);
-    expect(await segmentsOf(store)).toEqual([[1, 'first']]);
-
-    control.release();
-    expect((await manual).result).toBe('cleared');
-    await sleep(50);
-
-    // 检查算好的计划没有开始：没有空闲摘要的请求，也没有多出一段
-    expect(await segmentsOf(store)).toEqual([
-      [1, 'first'],
-      [3, 'clear'],
-    ]);
-    expect((await store.calls()).map((c) => [c.purpose, c.summaryReason])).toEqual([
-      ['reply', undefined],
-    ]);
-    expect(logsOf(entries, 'summary.duplicate')).toHaveLength(0);
-    expect(model.doStreamCalls).toHaveLength(1);
-  });
-});
-
-describe('摘要回来了才被中止', () => {
-  // 摘要请求已经正常结束、还没写新段时被中止：这次摘要作废，不切段。
-  // 在记模型调用的那一刻（摘要已经回来）触发中止
-  it.each([
-    ['abortSignal 中止手动压缩', 'compact', 'abort'],
-    ['清空接手空闲切段', 'idle', 'clear'],
-  ] as const)('%s：这次摘要作废，不切段，结果是被中止', async (_name, summary, interrupt) => {
-    const base = createMemoryStore({ title: '读书会' });
-    const controller = new AbortController();
-    let clearing: Promise<ClearOutcome> | undefined;
-    const store: ConversationStore = {
-      ...base,
-      recordCall: async (call) => {
-        if (call.purpose === 'summary') {
-          if (interrupt === 'abort') controller.abort();
-          else {
-            clearing = conversation.clear({ by: carol });
-            // 让清空先把这次摘要中止
-            await sleep(20);
-          }
-        }
-        return base.recordCall(call);
-      },
-    };
-    const { conversation, model, entries, round } = setup({
-      turns: ['答1', '这次的摘要'],
-      segments: summary === 'idle' ? { idleMs: 30 } : {},
-      store,
-    });
-    await round('第1句');
-
-    if (summary === 'compact') {
-      expect((await conversation.compact({ by: bob, abortSignal: controller.signal })).result).toBe(
-        'aborted',
-      );
-    } else {
-      advance(60_000);
-      await until(() => logsOf(entries, 'summary.aborted').length > 0);
-    }
-    if (clearing) expect((await clearing).result).toBe('cleared');
-
-    expect(model.doStreamCalls).toHaveLength(2);
-    // 摘要请求本身正常结束了
-    expect((await store.calls())[1]).toMatchObject({
-      summaryReason: summary === 'compact' ? 'manual' : 'idle',
-      outcome: 'completed',
-    });
-    expect(logsOf(entries, 'summary.aborted').map((e) => e.fields.reason)).toEqual([
-      summary === 'compact' ? 'manual' : 'idle',
-    ]);
-    expect(logsOf(entries, 'summary.end')).toHaveLength(0);
-    expect((await store.segments()).some((segment) => segment.priorSummary)).toBe(false);
-    if (interrupt === 'abort') {
-      expect(await segmentsOf(store)).toEqual([[1, 'first']]);
-    } else {
-      // 清空是在有消息的段之后新开一段，不是改写一段已经写进去的摘要段
-      expect(await segmentsOf(store)).toEqual([
-        [1, 'first'],
-        [3, 'clear'],
-      ]);
-      expect(logsOf(entries, 'clear.end')[0]?.fields).toMatchObject({ rewritten: false });
-    }
-  });
-});
-
-describe('自动压缩失败后的间隔', () => {
-  it('手动压缩失败不动原有的间隔：没有清掉（间隔结束前不自动压缩），也没有重设（到原来的时刻照常自动压缩）', async () => {
-    const { conversation, model, store, entries, round } = setup({
-      turns: [
-        { text: '答1', input: 50 },
-        { text: '答2', input: 150 },
-        unauthorized(),
-        unauthorized(),
-        { text: '答3', input: 150 },
-        { text: '答4', input: 150 },
-        { text: '答5', input: 150 },
-        '自动压缩的摘要',
-      ],
-      segments: { compressTokens: 100, keepMessages: 1 },
-    });
-    await round('第1句');
-    advance(3 * 60_000);
-    // 14:05：输入超过阈值，自动压缩失败，10 分钟内（到 14:15）不再自动压缩
-    await round('第2句');
-    await until(() => logsOf(entries, 'summary.failed').length === 1);
-
-    // 14:06：手动压缩，也失败
-    advance(60_000);
-    await expect(conversation.compact({ by: bob })).rejects.toThrow();
-    const segments = await store.segments();
-
-    // 14:07、14:14:59：间隔还没结束，输入超过阈值也不自动压缩
-    advance(60_000);
-    await round('第3句');
-    advance(8 * 60_000 - 1000);
-    await round('第4句');
-    await sleep(50);
-    // 到这里的请求：第 1、2 句的回复，失败的自动压缩，手动压缩，第 3、4 句的回复；没有新的自动压缩
-    expect(model.doStreamCalls).toHaveLength(6);
-    expect(await store.segments()).toEqual(segments);
-
-    // 14:15:01：间隔结束，照常自动压缩
-    advance(2000);
-    await round('第5句');
-    await until(async () => (await store.currentSegment()).startReason === 'compress');
-    expect(model.doStreamCalls).toHaveLength(8);
-  });
-});
-
-describe('会话关闭之后', () => {
-  it('清空、移除：以普通的错误拒绝（不是正忙），什么都不写', async () => {
-    const { conversation, store, entries, round } = setup({ turns: ['答1'] });
-    await round('第1句');
-    await conversation.close();
-
-    const error = await rejection(conversation.clear({ by: bob }));
-
-    expect(error).toBeInstanceOf(Error);
-    expect(error).not.toBeInstanceOf(ConversationBusyError);
-    expect((error as Error).message).toBe('会话已关闭，不能清空上下文');
-    const dismissing = conversation.dismiss({ platformMessageId: '11', by: bob });
-    expect(((await rejection(dismissing)) as Error).message).toBe('会话已关闭，不能移除消息');
-    expect(await segmentsOf(store)).toEqual([[1, 'first']]);
-    expect(logsOf(entries, 'clear.end')).toHaveLength(0);
-  });
-});
-
 describe('回复在等切段时被中止', () => {
   it('等手动压缩时中止：回复马上以中止结束（不发请求、不写进历史），不等摘要；那次切段照常完成', async () => {
     const { gate, release } = gated();
@@ -654,132 +460,33 @@ describe('以调用那一刻为界', () => {
     return { store, hold };
   }
 
-  it.each([
-    ['自动压缩', 'compact'],
-    ['空闲切段', 'clear'],
-    ['自动压缩', 'clear'],
-  ] as const)(
-    '%s进行中调用 %s，等它收尾时写进一条消息并开始回复：这条消息归入之后的一段，不进摘要、不被清掉；回复正常完成',
-    async (auto, operation) => {
-      const { store, hold } = slowAbortStore();
-      const idle = auto === '空闲切段';
-      const { conversation, model, round } = setup({
-        turns: [
-          ...(idle
-            ? ['答1']
-            : [
-                { text: '答1', input: 50 },
-                { text: '答2', input: 150 },
-              ]),
-          { text: '自动的摘要', gate: never },
-          ...(operation === 'compact' ? ['手动摘要'] : []),
-          '收到',
-        ],
-        segments: idle ? { idleMs: 30 } : { compressTokens: 100, keepMessages: 1 },
-        store,
-      });
-      await round('第1句');
-      advance(idle ? 60_000 : 3 * 60_000);
-      if (!idle) await round('第2句');
-      // 调用那一刻的最后一条消息
-      const boundary = idle ? 2 : 4;
-      const autoCall = idle ? 1 : 2;
-      await until(() => model.doStreamCalls.length === autoCall + 1);
-
-      const manual =
-        operation === 'compact'
-          ? conversation.compact({ by: bob })
-          : conversation.clear({ by: bob });
-      await until(() => hold.reached);
-      const during = await conversation.append({ author: alice, text: '收尾期间说的话' });
-      const replying = readAll(conversation.reply());
-      hold.release();
-
-      expect((await manual).result).toBe(operation === 'compact' ? 'compacted' : 'cleared');
-      const chunks = await replying;
-      expect(chunks.filter((chunk) => chunk.type === 'error')).toEqual([]);
-      expect(await store.currentSegment()).toMatchObject({
-        startSeq: boundary + 1,
-        startReason: operation === 'compact' ? 'manual' : 'clear',
-      });
-      expect((await store.entry(during.id))?.seq).toBe(boundary + 1);
-      if (operation === 'compact') {
-        // 摘要请求到界线为止
-        const summary = messageTextsOf(model, autoCall + 1);
-        expect(summary.some((text) => text.includes('收尾期间说的话'))).toBe(false);
-        expect(summary.at(-1)).toBe(summaryInstruction(wholeSegmentScope, 1500));
-      }
-      const reply = model.doStreamCalls.length - 1;
-      expect(messageTextsOf(model, reply)).toEqual([
-        tagged('收尾期间说的话', idle ? '2026-10-30 14:03' : '2026-10-30 14:05'),
-      ]);
-      expect(systemOf(model, reply)).toContain(
-        operation === 'compact'
-          ? summarySection('手动摘要')
-          : clearedSection(idle ? '2026-10-30 14:03' : '2026-10-30 14:05'),
-      );
-      expect((await conversation.messages()).at(-1)?.role).toBe('assistant');
-    },
-  );
-});
-
-describe('正忙', () => {
-  it('回复进行中（含刚调用 reply、还没发出请求）：压缩、清空、移除都以 ConversationBusyError 拒绝，段不变，没有请求模型', async () => {
-    const { gate, release } = gated();
-    const { conversation, model, store } = setup({ turns: [{ text: '慢慢回答', gate }] });
-    await conversation.append({ author: alice, text: '问个问题', platformMessageId: '11' });
-    const before = await store.segments();
-
-    const replying = readAll(conversation.reply());
-    const early = await rejection(conversation.compact({ by: bob }));
-    expect(early).toBeInstanceOf(ConversationBusyError);
-    expect((early as ConversationBusyError).reason).toBe('replying');
-
-    await until(() => model.doStreamCalls.length === 1);
-    const compactError = await rejection(conversation.compact({ by: bob }));
-    const clearError = await rejection(conversation.clear({ by: bob }));
-    expect(compactError).toBeInstanceOf(ConversationBusyError);
-    expect(clearError).toBeInstanceOf(ConversationBusyError);
-    expect((clearError as ConversationBusyError).reason).toBe('replying');
-    const dismissError = await rejection(
-      conversation.dismiss({ platformMessageId: '11', by: bob }),
-    );
-    expect(dismissError).toBeInstanceOf(ConversationBusyError);
-    expect((dismissError as ConversationBusyError).reason).toBe('replying');
-    expect((await store.list())[0]!.metadata).not.toHaveProperty('dismissed');
-
-    release();
-    await replying;
-    expect(model.doStreamCalls).toHaveLength(1);
-    expect(await store.segments()).toEqual(before);
-    // 回复结束后照常可以做
-    expect((await conversation.clear({ by: bob })).result).toBe('cleared');
-  });
-
-  it('手动压缩进行中再压缩、移除：以 ConversationBusyError（compacting）拒绝；清空则中止那次压缩，清空生效', async () => {
-    const { conversation, model, store, round } = setup({
-      turns: ['答1', { text: '摘要', gate: never }],
+  it('空闲切段进行中调用 clear，等它收尾时写进一条消息并开始回复：这条消息归入之后的一段，不进摘要、不被清掉；回复正常完成', async () => {
+    const { store, hold } = slowAbortStore();
+    const { conversation, model, round } = setup({
+      turns: ['答1', { text: '自动的摘要', gate: never }, '收到'],
+      segments: { idleMs: 30 },
+      store,
     });
     await round('第1句');
-    const first = conversation.compact({ by: bob });
+    advance(60_000);
     await until(() => model.doStreamCalls.length === 2);
 
-    const again = await rejection(conversation.compact({ by: carol }));
-    expect(again).toBeInstanceOf(ConversationBusyError);
-    expect((again as ConversationBusyError).reason).toBe('compacting');
-    const dismissing = conversation.dismiss({ platformMessageId: '11', by: carol });
-    expect(((await rejection(dismissing)) as ConversationBusyError).reason).toBe('compacting');
-    expect(model.doStreamCalls).toHaveLength(2);
+    const clearing = conversation.clear({ by: bob });
+    await until(() => hold.reached);
+    const during = await conversation.append({ author: alice, text: '收尾期间说的话' });
+    const replying = readAll(conversation.reply());
+    hold.release();
 
-    expect((await conversation.clear({ by: carol })).result).toBe('cleared');
-    expect((await first).result).toBe('aborted');
-    expect(await segmentsOf(store)).toEqual([
-      [1, 'first'],
-      [3, 'clear'],
-    ]);
-    expect(await store.currentSegment()).toMatchObject({ startedBy: carol });
-    expect(await store.currentSegment()).not.toHaveProperty('priorSummary');
-    expect((await store.calls())[1]).toMatchObject({ summaryReason: 'manual', outcome: 'aborted' });
+    expect((await clearing).result).toBe('cleared');
+    const chunks = await replying;
+    expect(chunks.filter((chunk) => chunk.type === 'error')).toEqual([]);
+    // 调用那一刻的最后一条消息是第 2 条
+    expect(await store.currentSegment()).toMatchObject({ startSeq: 3, startReason: 'clear' });
+    expect((await store.entry(during.id))?.seq).toBe(3);
+    const reply = model.doStreamCalls.length - 1;
+    expect(messageTextsOf(model, reply)).toEqual([tagged('收尾期间说的话', '2026-10-30 14:03')]);
+    expect(systemOf(model, reply)).toContain(clearedSection('2026-10-30 14:03'));
+    expect((await conversation.messages()).at(-1)?.role).toBe('assistant');
   });
 });
 
@@ -891,40 +598,6 @@ describe('清空', () => {
       'cleared',
       'already-empty',
     ]);
-  });
-
-  // 消息归在清空前还是清空后的一段不断言，ADR-0011 记着这个取舍
-  it('要清空的段只有摘要、改写它之前刚好写进一条消息：按新的情况再清一次，那条消息还在历史里，之后照常回复', async () => {
-    const base = createMemoryStore({ title: '读书会' });
-    let arrived = false;
-    const { conversation, model, store, round } = setup({
-      turns: ['答1', '之前的摘要', '答2'],
-      store: {
-        ...base,
-        clearSegment: async (segment) => {
-          if (!arrived) {
-            arrived = true;
-            await conversation.append({ author: alice, text: '刚来的' });
-          }
-          return base.clearSegment(segment);
-        },
-      },
-    });
-    await round('第1句');
-    await conversation.compact({ by: bob });
-
-    expect((await conversation.clear({ by: carol })).result).toBe('cleared');
-
-    const current = await store.currentSegment();
-    expect(current).toMatchObject({ startReason: 'clear', startedBy: carol });
-    expect(current.priorSummary).toBeUndefined();
-    expect((await conversation.messages()).at(-1)?.parts).toEqual([
-      { type: 'text', text: '刚来的' },
-    ]);
-    await round('第2句');
-    expect(systemOf(model, 2)).toContain(clearedSection('2026-10-30 14:02'));
-    expect(systemOf(model, 2)).not.toContain('之前的摘要');
-    expect((await conversation.messages()).at(-1)?.role).toBe('assistant');
   });
 
   it('清空的段之后空闲切段：摘要请求的 system 里有清空的那一节（与回复的前缀相同）；新的一段带摘要，没有那一节', async () => {

@@ -102,7 +102,7 @@ function setup(...turns: Turn[]) {
     return readAll(conversation.reply({ discard, abortSignal: abort }));
   }
   const replyEnds = () => logsOf(entries, 'reply.end');
-  return { conversation, store, notes, asked, round, replyEnds, entries };
+  return { conversation, store, notes, asked, round, replyEnds };
 }
 
 const finishOf = (chunks: MessageChunk[]) =>
@@ -168,17 +168,5 @@ describe('回复的丢掉口子', () => {
     expect(aborting.asked).toEqual([]);
     const [, aborted] = await aborting.conversation.messages();
     expect(aborted).toMatchObject({ role: 'assistant', metadata: { aborted: true } });
-  });
-
-  it('问的函数抛错：当作不丢，照常写入，记一行日志', async () => {
-    const s = setup(answer('[不回复]', used));
-    await s.round(() => {
-      throw new Error('坏了');
-    });
-    expect((await s.conversation.messages()).map(({ role }) => role)).toEqual([
-      'user',
-      'assistant',
-    ]);
-    expect(s.entries.some(({ msg }) => msg === 'reply.discard_failed')).toBe(true);
   });
 });

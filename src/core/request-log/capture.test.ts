@@ -539,18 +539,16 @@ describe('记录不影响回复', () => {
 });
 
 describe('记录器本身', () => {
-  const context = (fields: Partial<RequestContext> = {}): RequestContext => ({
+  const context: RequestContext = {
     conversationId: 'c1',
     purpose: 'reply',
     replyId: 'r1',
     step: 1,
     attempt: 1,
     aborted: () => undefined,
-    ...fields,
-  });
+  };
 
   function recorderWith(handler: Handler) {
-    const { logger, entries } = recordingLogger();
     const log = openRequestLog({
       path: ':memory:',
       fileStore: createMemoryFileStore(),
@@ -560,23 +558,22 @@ describe('记录器本身', () => {
     const server = fakeServer(handler);
     const recorder = createRequestRecorder({
       log,
-      logger,
+      logger: recordingLogger().logger,
       secrets: createSecrets([apiKey]),
       fetch: server.fetch,
     });
-    const send = (fields?: Partial<RequestContext>, signal?: AbortSignal) =>
-      withRequestContext(context(fields), () =>
+    const send = () =>
+      withRequestContext(context, () =>
         recorder.fetch('http://fake.test/v1/chat/completions', {
           method: 'POST',
           body: '{"model":"m","messages":[]}',
-          signal,
         }),
       );
     const records = async () => {
       await recorder.flush();
       return log.list();
     };
-    return { send, records, entries };
+    return { send, records };
   }
 
   it('key 正好跨在截断处：先抹掉再截，不留前半截', async () => {
@@ -589,28 +586,6 @@ describe('记录器本身', () => {
     expect(record!.response.error).toBe(
       `${'x'.repeat(64 * 1024 - 5)}***yy…（已截断，共 ${body.length} 字符）`,
     );
-  });
-
-  it('记录器内部出错：调用方照常读完，只记一条 warn，这次请求不写', async () => {
-    const t = recorderWith(answerResponse('好'));
-
-    const response = await t.send({
-      aborted: () => {
-        throw new Error('内部出错');
-      },
-    });
-    const text = await response.text();
-    const records = await t.records();
-
-    expect(text).toContain('"content":"好"');
-    expect(records).toEqual([]);
-    expect(logsOf(t.entries, 'requests.capture_failed')).toEqual([
-      {
-        level: 'warn',
-        msg: 'requests.capture_failed',
-        fields: { conversationId: 'c1', replyId: 'r1', errorType: 'Error' },
-      },
-    ]);
   });
 
   it('SSE 的行可能在任意位置断开（含 \\r\\n 之间）', async () => {

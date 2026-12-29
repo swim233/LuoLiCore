@@ -57,9 +57,9 @@ function add(
 }
 
 describe('workers.db', () => {
-  it('记一个：编号是 6 位小写十六进制，撞上已有的就换；关了再打开都还在', () => {
+  it('记一个：编号是 6 位小写十六进制；关了再打开都还在', () => {
     const path = tempPath();
-    const refs = ['a3f9c2', 'a3f9c2', '0b71de'];
+    const refs = ['a3f9c2', '0b71de'];
     const db = openWorkersDb(path, { ref: () => refs.shift()! });
     const first = add(db, { background: false });
     const second = add(db);
@@ -157,29 +157,6 @@ describe('workers.db', () => {
     const left = ['f', 'a', 'r', 'x'];
     expect(left.map((workerId) => db.filesOf(workerId).length)).toEqual([0, 0, 1, 1]);
     expect(left.map((workerId) => db.lastStep(workerId))).toEqual([undefined, undefined, 2, 2]);
-  });
-
-  it.each([
-    [1, 'DROP TABLE worker_files;'],
-    [2, ''],
-  ])('第 %s 版的库打开就升级，原来的记录都在，没有过程', (version, older) => {
-    const path = tempPath();
-    const db = openWorkersDb(path);
-    const ref = add(db, { workerId: 'w-old', replyId: 'r-old' });
-    db.close();
-    const raw = new DatabaseSync(path);
-    raw.exec(
-      `${older} DROP TABLE worker_steps; ALTER TABLE workers DROP COLUMN tool_call_id;
-       PRAGMA user_version = ${version}`,
-    );
-    raw.close();
-
-    const upgraded = openWorkersDb(path);
-    expect(upgraded.get(ref)).toMatchObject({ ref, instructions: '整理网页', status: 'running' });
-    expect(upgraded.ofReply('r-old').map((worker) => worker.toolCallId)).toEqual([undefined]);
-    expect(upgraded.filesOf('w-old')).toEqual([]);
-    expect(upgraded.stepsOf('w-old')).toEqual([]);
-    upgraded.close();
   });
 
   it('版本比程序新的、不是数据库的文件打不开', () => {

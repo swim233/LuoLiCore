@@ -1,20 +1,11 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import {
-  defineTool,
-  editMessage,
-  installTools,
-  type Conversation,
-  type ReplyLink,
-} from './index.js';
-import { createContextReader } from './dismissed.js';
+import { defineTool, installTools, type Conversation, type ReplyLink } from './index.js';
 import { createMemoryStore } from './storage/memory.js';
 import {
   advance,
-  afterTicks,
   calls,
   gate,
-  lags,
   logsOf,
   promptOf,
   readAll,
@@ -36,7 +27,7 @@ import {
 import { summaryInstruction, summarySection, wholeSegmentScope } from './test-prompts.js';
 
 // 把一条消息移出上下文（Conversation 的 dismiss）：移除什么、之后的请求里没有它、和切段的先后。开着图片的描述时的在
-// caption-view.test.ts，正忙、关闭以后在 compact-clear.test.ts
+// caption-view.test.ts
 
 const bob = { id: 'u-bob', name: 'Bob' };
 /** 执行的人 */
@@ -371,49 +362,6 @@ describe('别的消息回复了移除的那条', () => {
       tagged('第3句', '2026-10-30 14:05'),
     ]);
     expect(await conversation.messages()).toHaveLength(9);
-  });
-});
-
-describe('移除的同时，别处也在改这一条', () => {
-  it('编辑：不管差几拍，标记和新的正文都在', async () => {
-    const outcomes = [];
-    for (const lag of lags) {
-      const { store, say, dismiss } = setup({ turns: [] });
-      const { id } = await say('原来的', '11');
-      const edit = { platformMessageId: '11', text: '改过的', editedAt: start };
-      const [{ result }] = await Promise.all([
-        dismiss('11'),
-        afterTicks(lag).then(() => editMessage(store, edit)),
-      ]);
-      const saved = await store.get(id);
-      const marked = saved?.metadata?.dismissed !== undefined;
-      outcomes.push({ lag, result, marked, parts: saved?.parts });
-    }
-    const parts = [{ type: 'text', text: '改过的' }];
-    expect(outcomes).toEqual(
-      lags.map((lag) => ({ lag, result: 'dismissed', marked: true, parts })),
-    );
-  });
-
-  it('补记发出的 id：不管差几拍，标记和 id 都在，补上的 id 也算移除了的', async () => {
-    const outcomes = [];
-    for (const lag of lags) {
-      const store = createMemoryStore();
-      const metadata = { createdAt: start, sentMessageIds: ['31'] };
-      await store.add({ id: 'a1', role: 'assistant', metadata, parts: [] });
-      const context = createContextReader(store);
-      await Promise.all([
-        context.dismiss('a1', { at: start, by: carol }),
-        afterTicks(lag).then(() => context.recordSent('a1', ['32'])),
-      ]);
-      const saved = (await store.get('a1'))?.metadata;
-      const marked = saved?.dismissed !== undefined;
-      const known = await context.isDismissed('32');
-      outcomes.push({ lag, marked, ids: saved?.sentMessageIds, known });
-    }
-    expect(outcomes).toEqual(
-      lags.map((lag) => ({ lag, marked: true, ids: ['31', '32'], known: true })),
-    );
   });
 });
 

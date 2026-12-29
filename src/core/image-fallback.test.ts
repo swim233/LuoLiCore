@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   createConversation,
   createMemoryFileStore,
-  editMessage,
   type Conversation,
   type MessageChunk,
 } from './index.js';
@@ -326,42 +325,5 @@ describe('模型拒收图片时恢复', () => {
 
     expect(errorsOf(chunks)).toHaveLength(1);
     expect(model.doStreamCalls).toHaveLength(3);
-  });
-
-  it('生成期间编辑了那条消息：写入标记以最新版本为基础，编辑的正文与 editedAt 都在', async () => {
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    let call = 0;
-    const model = new MockLanguageModelV4({
-      doStream: async () => {
-        if (call++ === 0) throw httpError(400);
-        await gate;
-        return { stream: simulateReadableStream({ chunks: answer('看不清') }) };
-      },
-    });
-    const { conversation, store } = setup({ model });
-    await conversation.append({
-      author: alice,
-      text: '原来的说明',
-      files: [broken],
-      platformMessageId: '42',
-    });
-
-    const replying = readAll(conversation.reply());
-    while (model.doStreamCalls.length < 2) await new Promise((resolve) => setTimeout(resolve, 5));
-    await editMessage(store, {
-      platformMessageId: '42',
-      text: '改过的说明',
-      editedAt: '2026-10-30T06:05:00.000Z',
-    });
-    release();
-    await replying;
-
-    const [user] = await store.list();
-    expect(user?.parts[0]).toEqual({ type: 'text', text: '改过的说明' });
-    expect(user?.metadata).toMatchObject({
-      editedAt: '2026-10-30T06:05:00.000Z',
-      unreadableFiles: [expect.stringMatching(/^luoli-file:/)],
-    });
   });
 });

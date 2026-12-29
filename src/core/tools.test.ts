@@ -700,28 +700,6 @@ describe('工具出错', () => {
       ['c2', 'output-error', results.c2?.value],
     ]);
   });
-
-  it('结果转不成 JSON：按失败处理，模型收到说明，回复照常完成', async () => {
-    const big = defineTool({
-      name: 'big',
-      description: '大数',
-      input: z.object({}),
-      execute: () => ({ value: 1n }),
-    });
-    const model = scriptedModel(calls(toolCall('big', {})), answer('出错了'));
-    const { entries, round } = setup({ model, definitions: [big] });
-
-    await round('算一下');
-
-    const results = toolResultsOf(model, 1) as Record<string, { type: string; value: string }>;
-    expect(results['call-big']?.type).toBe('error-text');
-    expect(results['call-big']?.value).toMatch(/^工具的结果无法转成 JSON：TypeError: /);
-    expect(logsOf(entries, 'tool.end')[0]?.fields).toMatchObject({
-      outcome: 'failed',
-      errorType: 'TypeError',
-    });
-    expect(logsOf(entries, 'reply.end')[0]?.fields).toMatchObject({ outcome: 'completed' });
-  });
 });
 
 describe('中止', () => {

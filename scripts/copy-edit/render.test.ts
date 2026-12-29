@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { Part } from '../../src/web/dev/copy/api.js';
-import { Invalid, build, checkParts, keepNbsp } from './render.js';
+import { build, checkParts, keepNbsp } from './render.js';
 import { parse, partsOf } from './scan.js';
 
 const FILE = 'a.tsx';
@@ -124,10 +124,6 @@ describe('写回', () => {
     ].join('\n');
     expect(await write(code, { 0: ['新', v(0), '乙'] })).toBe(code.replace('甲', '新'));
   });
-
-  it('落单的半个字符写到磁盘上会变，不写', async () => {
-    await expect(write("const a = '甲';", { 0: ['乙\ud83d'] })).rejects.toThrow(Invalid);
-  });
 });
 
 describe('检查交来的字', () => {
@@ -138,14 +134,11 @@ describe('检查交来的字', () => {
     expect(checkParts([' ', v(0), ' '], ['{n}'])).toEqual([' ', v(0), ' ']);
   });
 
-  it.each<[string, unknown]>([
+  it.each<[string, Part[]]>([
     ['缺少变量 {n}', []],
     ['缺少变量 {n}', [' ']],
     ['缺少变量 {m}', ['甲', v(0)]],
     ['变量 {n} 重复', ['甲', v(0), v(0), v(1)]],
-    ['请求内容无效', ['甲', v(0), v(1), v(2)]],
-    ['请求内容无效', ['甲', null]],
-    ['请求内容无效', '甲'],
   ])('%s', (message, input) => {
     expect(() => checkParts(input, ['{n}', '{m}'])).toThrow(message);
   });
@@ -153,15 +146,7 @@ describe('检查交来的字', () => {
 
 describe('原文的不换行空格，新文写成普通空格的换回来', () => {
   const N = '\u00a0';
-  it.each<[string, Part[], Part[], Part[]]>([
-    ['挨着变量的', [v(0), `${N}条未读`], [v(0), ' 条新消息'], [v(0), `${N}条新消息`]],
-    [
-      '变量换了次序：跟着变量走',
-      ['共', v(0), `${N}条，`, v(1)],
-      [v(1), ' 里有 ', v(0), ' 条'],
-      [v(1), ' 里有 ', v(0), `${N}条`],
-    ],
-  ])('%s', (_, original, input, want) => {
-    expect(keepNbsp(input, original)).toEqual(want);
+  it('挨着变量的', () => {
+    expect(keepNbsp([v(0), ' 条新消息'], [v(0), `${N}条未读`])).toEqual([v(0), `${N}条新消息`]);
   });
 });

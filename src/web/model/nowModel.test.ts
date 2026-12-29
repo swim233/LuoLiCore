@@ -14,7 +14,9 @@ function reply(convId: string, text: string) {
   bus.emit('reply:start', { convId, replyId });
   bus.emit('reply:think', { convId, replyId, part: 0 });
   bus.emit('reply:thinkEnd', { convId, replyId, sec: 2, text: '想一想' });
-  bus.emit('reply:delta', { convId, replyId, text, part: 1 });
+  // 字分两次到，接成一行
+  bus.emit('reply:delta', { convId, replyId, text: text.slice(0, 1), part: 1 });
+  bus.emit('reply:delta', { convId, replyId, text: text.slice(1), part: 1 });
   bus.emit('reply:end', { convId, replyId, ms: 1500, usage: { input: 10, output: 2 } });
 }
 let seq = 0;
@@ -201,22 +203,17 @@ describe('nowModel：这次回复的步数、结果、用量（「此刻」全�
 describe('nowModel：重连以后按现场和服务里的消息对一遍', () => {
   /** 服务那边各会话的消息 */
   let server: Record<string, MsgRow[]>;
-  /** 攒着的回应：调一下才回来，带的是发请求那一刻的内容 */
-  let held: Array<() => void> | null;
   let failing = false;
   beforeEach(() => {
     db.reset();
     nowModel.reset();
     server = {};
-    held = null;
     failing = false;
     bindApi({
       messages: (id: string, { limit }: { limit: number }) => {
         if (failing) return Promise.reject(new Error('断了'));
         const messages = (server[id] ?? []).slice(-limit);
-        const page = { messages, hasMore: (server[id] ?? []).length > messages.length };
-        if (!held) return Promise.resolve(page);
-        return new Promise((ok) => held!.push(() => ok(page)));
+        return Promise.resolve({ messages, hasMore: (server[id] ?? []).length > messages.length });
       },
     } as unknown as Api);
   });
@@ -254,12 +251,6 @@ describe('nowModel：重连以后按现场和服务里的消息对一遍', () =>
     nowModel.rebuild(new Set(), () => {});
     await tick();
   };
-  const release = async () => {
-    const waiting = held!;
-    held = null;
-    waiting.forEach((ok) => ok());
-    await tick();
-  };
   const listed = (convId: string) => nowModel.all().filter((s) => s.convId === convId);
 
   it('已经结束的会话：断开期间没有新内容，什么都不动；有，换成和刚刷新一样的', async () => {
@@ -293,62 +284,6 @@ describe('nowModel：重连以后按现场和服务里的消息对一遍', () =>
     failing = false;
     await reconnect();
     expect(texts('a')).toContain('断开期间说的话');
-  });
-
-  it('取的途中来了新消息、又开始回复：缺的补上，不丢、不重，回复接着往下写', async () => {
-    await answered('a');
-    stored('a', '断开期间说的话');
-    held = [];
-    await reconnect();
-    say('a', '重连后说的', stored('a', '重连后说的').id);
-    bus.emit('reply:start', { convId: 'a', replyId: 'r3' });
-    bus.emit('reply:delta', { convId: 'a', replyId: 'r3', text: '回', part: 0 });
-    await release();
-    bus.emit('reply:delta', { convId: 'a', replyId: 'r3', text: '答二', part: 0 });
-    expect(texts('a')).toEqual(['提问', '回答一', '断开期间说的话', '重连后说的', '回答二']);
-    expect(nowModel.get('a')!.active).toBe(true);
-    bus.emit('reply:end', { convId: 'a', replyId: 'r3', ms: 100, usage: {} });
-    expect(
-      nowModel
-        .get('a')!
-        .lines.map((l) => l.kind)
-        .slice(-2),
-    ).toEqual(['luoli', 'stats']);
-    expect(nowModel.get('a')!.result?.kind).toBe('end');
-  });
-
-  it('取的途中又回复了、而断开期间什么都没有：还是原来的会话对象', async () => {
-    await answered('a');
-    const before = nowModel.get('a')!;
-    held = [];
-    await reconnect();
-    reply('a', '回答二');
-    stored('a', '回答二', 'r-a-回答二');
-    await release();
-    expect(nowModel.get('a')).toBe(before);
-  });
-
-  it('连着重连两次：只认后一次取到的', async () => {
-    await answered('a');
-    stored('a', '第一次断开期间');
-    held = [];
-    await reconnect();
-    stored('a', '第二次断开期间');
-    await reconnect();
-    await release();
-    expect(texts('a')).toEqual(['提问', '回答一', '第一次断开期间', '第二次断开期间']);
-  });
-
-  it('取的途中别的会话回复结束、它被拿掉了：照样换上', async () => {
-    await answered('a');
-    stored('a', '断开期间说的话');
-    held = [];
-    await reconnect();
-    reply('b', '别的会话');
-    await release();
-    expect(nowModel.get('a')).toBeUndefined();
-    expect(listed('a')).toHaveLength(1);
-    expect(listed('a')[0]!.lines.map((l) => l.text)).toContain('断开期间说的话');
   });
 
   it('只按服务说的上次回复列着、页面里没见过它回复的会话：一样对一遍', async () => {

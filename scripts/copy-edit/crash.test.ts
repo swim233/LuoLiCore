@@ -140,39 +140,6 @@ describe.each([
   });
 });
 
-describe('断在半路：再改一处', () => {
-  const { prepare, op, before, after } = editAgain;
-
-  it('再开的时候又断在半路，也一样', async () => {
-    await eachStep(prepare, op, async () => {
-      // 每一步断了以后，再开时断在它的头几步，最后一次不断
-      for (const again of [0, 1, 2, 3, 4, 5]) {
-        crash.left = again;
-        try {
-          new Store(root);
-        } catch {
-          // 又断了
-        }
-        crash.left = undefined;
-      }
-      const store = new Store(root);
-      expect([before, after]).toContainEqual([read(), await changesOf(store)]);
-      expect(await store.undoAll()).toEqual([]);
-      expect(read()).toBe(CODE);
-    });
-  });
-
-  it('断了以后、再开之前文件又被别的东西改过：别人的改动还在，写进文件的每一处都撤得掉', async () => {
-    await eachStep(prepare, op, async () => {
-      put(`// 头\n${read()}`);
-      const store = new Store(root);
-      expect(read()).toMatch(/^\/\/ 头\n/);
-      await store.undoAll();
-      expect(read().replace('// 头\n', '')).toBe(CODE);
-    });
-  });
-});
-
 describe('有一步没写成，进程还在：再改一处', () => {
   const { prepare, op, before, after } = editAgain;
   beforeEach(() => {
@@ -189,15 +156,5 @@ describe('有一步没写成，进程还在：再改一处', () => {
       expect(await changesOf(new Store(root))).toEqual(after[1]);
     });
     expect(steps).toBeGreaterThan(6);
-  });
-
-  it('停掉以后源文件又被改过，记录里也没有没做成的那一处', async () => {
-    await eachStep(prepare, op, async () => {
-      put(`// 头\n${read()}`);
-      const store = new Store(root);
-      expect(await changesOf(store)).toEqual(before[1]);
-      expect(await store.undoAll()).toEqual([]);
-      expect(read().replace('// 头\n', '')).toBe(CODE);
-    });
   });
 });

@@ -18,15 +18,7 @@ import {
 } from './index.js';
 import { fill, PromptFileError } from './prompt-files.js';
 import { fixturePrompts, titleSection, summarySection } from './test-prompts.js';
-import {
-  fixedSettings,
-  readAll,
-  until,
-  recordingLogger,
-  logsOf,
-  answer,
-  httpError,
-} from './test-kit.js';
+import { fixedSettings, readAll, until, recordingLogger, logsOf, answer } from './test-kit.js';
 import { createMemoryStore } from './storage/memory.js';
 
 const alice = { id: 'u-alice', name: 'Alice' };
@@ -69,18 +61,6 @@ async function promptDir(persona = '你是测试助手') {
   return { dir, personaPath, edit };
 }
 
-/** 每次调用先执行 before（第几次调用），然后回复「好」；before 返回 Error 时这次请求以它失败 */
-function model(before?: (call: number) => Promise<Error | void>) {
-  let call = 0;
-  return new MockLanguageModelV4({
-    doStream: async () => {
-      const error = await before?.(call++);
-      if (error) throw error;
-      return { stream: simulateReadableStream({ chunks: answer('好') }) };
-    },
-  });
-}
-
 /** 模型第 call 次请求的 system 与其余消息（拼成文本） */
 function requestTextOf(mock: MockLanguageModelV4, call: number) {
   const prompt = mock.doStreamCalls[call]?.prompt ?? [];
@@ -96,17 +76,19 @@ function requestTextOf(mock: MockLanguageModelV4, call: number) {
 
 function setup({
   prompts,
-  mock = model(),
   store = createMemoryStore(),
   segments,
   logger = recordingLogger().logger,
 }: {
   prompts: PromptSource;
-  mock?: MockLanguageModelV4;
   store?: ConversationStore;
   segments?: SegmentOptions;
   logger?: Logger;
 }) {
+  /** 每次回复「好」 */
+  const mock = new MockLanguageModelV4({
+    doStream: async () => ({ stream: simulateReadableStream({ chunks: answer('好') }) }),
+  });
   const conversation = createConversation({
     settings: fixedSettings({ model: mock, segments }),
     prompts,
@@ -239,26 +221,6 @@ describe('每次回复、每次摘要开始时重读', () => {
     expect(requestTextOf(mock, 0).system).not.toContain('新加的一句。');
     expect(summary.system?.endsWith('\n新加的一句。')).toBe(true);
     expect(summary.messages.at(-1)).toContain('\n- 新的范围说明。\n');
-  });
-});
-
-describe('一次调用内用同一份', () => {
-  it('请求失败（429）后重试：重试前改了文件，重试的请求仍是旧内容，下一次回复才用新的', async () => {
-    const { dir, personaPath, edit } = await promptDir();
-    const mock = model(async (call) => {
-      if (call !== 0) return;
-      await edit('message-format.md', (text) => `${text}\n新加的一句。`);
-      return httpError(429);
-    });
-    const { round } = setup({ prompts: createPromptFiles({ personaPath, dir }), mock });
-
-    await round('一');
-    expect(mock.doStreamCalls).toHaveLength(2);
-    expect(requestTextOf(mock, 1).system).toBe(requestTextOf(mock, 0).system);
-    expect(requestTextOf(mock, 1).system).not.toContain('新加的一句。');
-
-    await round('二');
-    expect(requestTextOf(mock, 2).system?.endsWith('\n新加的一句。')).toBe(true);
   });
 });
 

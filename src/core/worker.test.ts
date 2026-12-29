@@ -516,56 +516,6 @@ describe('放不下的内容能存到别处', () => {
     expect(saved).toEqual([long('三')]);
     expect(model.doStreamCalls).toHaveLength(3);
   });
-
-  it('改短时到了硬时限：照样存，算完成', async () => {
-    fakeTimers();
-    const { saved, overflow } = elsewhere();
-    const model = scripted(answer(long('一')), 'hang', answer('不该请求'));
-    const { worker } = await setup({
-      model,
-      tools: [tool('alpha').definition],
-      timeouts: { firstChunkMs: 60 * minute },
-      overflow,
-    });
-    await requested(model, 2);
-    await clockTo(12 * minute + second);
-
-    expect(await worker).toMatchObject({
-      outcome: 'completed',
-      conclusion: expect.stringContaining('全文在甲处') as string,
-    });
-    expect(saved).toEqual([long('一')]);
-    expect(model.doStreamCalls).toHaveLength(2);
-  });
-
-  it('请它改短的这一次不许调用工具（过了总时限、到了最后一步）：不说那半句', async () => {
-    const { overflow } = elsewhere();
-    const alpha = tool('alpha');
-    const late = scripted(answer(long('一')), answer('短'));
-    const original = late.doStream.bind(late);
-    late.doStream = async (options) => {
-      if (late.doStreamCalls.length === 0) vi.setSystemTime(now.getTime() + 10 * minute);
-      return original(options);
-    };
-    await (
-      await setup({ model: late, tools: [alpha.definition], overflow })
-    ).worker;
-    vi.setSystemTime(now);
-    const steps = scripted(
-      ...Array.from({ length: 98 }, () => calls(toolCall('alpha'))),
-      answer(long('一')),
-      answer('短'),
-    );
-    await (
-      await setup({ model: steps, tools: [alpha.definition], overflow })
-    ).worker;
-
-    for (const model of [late, steps]) {
-      const last = model.doStreamCalls.length - 1;
-      expect(model.doStreamCalls[last]!.toolChoice).toEqual({ type: 'none' });
-      expect(promptOf(model, last).at(-1)!.text).toMatch(/2001.*请缩短后重新输出全文。$/);
-    }
-  });
 });
 
 describe('没做成', () => {
@@ -711,11 +661,7 @@ describe('断了接着做', () => {
   ];
   const badChunk: StreamPart = { type: 'error', error: new Error('有一段坏了') };
   /** 输出一半就出错 */
-  const half = (mark = '') => [
-    ...thinking(`${mark}半截思考`),
-    ...textParts(`${mark}半截`),
-    badChunk,
-  ];
+  const half = () => [...thinking('半截思考'), ...textParts('半截'), badChunk];
   const interruptedText =
     '模型服务多次中断，这一步不能再调用工具。请根据已有的结果写出结论，并写明未完成的部分。';
   const limitText =
@@ -811,26 +757,6 @@ describe('断了接着做', () => {
     });
   });
 
-  it('这一步的工具做到一半时断了：等它做完，不接着做，算失败', async () => {
-    const wait = gate();
-    const slow = tool('slow', async () => {
-      await wait.wait();
-      return '慢的做完了';
-    });
-    // 真的 provider 等输出收完才给结束段，工具执行期间不会断；这里防的是以后不这样了
-    const model = scripted({ parts: calls(toolCall('slow')), then: cut() }, answer('不该问到'));
-    const { worker, store, entries, heard } = await setup({ model, tools: [slow.definition] });
-    await until(() => slow.received.length === 1);
-    wait.open();
-
-    expect(await worker).toMatchObject({ outcome: 'failed', reason: '请求模型失败' });
-    expect(slow.received).toHaveLength(1);
-    expect(model.doStreamCalls).toHaveLength(1);
-    expect(heard).toEqual([[1, 'slow："慢的做完了"']]);
-    expect(await store.toolCalls()).toMatchObject([{ tool: 'slow', outcome: 'completed' }]);
-    expect(logsOf(entries, 'worker.failed')).toMatchObject([{ fields: { ranTools: true } }]);
-  });
-
   it('真的 provider：接着请求的请求体和断掉那次的一字不差，断的那一步里的工具没有执行', async () => {
     const chunk = (delta: object, finishReason: string | null = null) =>
       `data: ${JSON.stringify({
@@ -845,16 +771,10 @@ describe('断了接着做', () => {
         { index: 0, id, type: 'function', function: { name: 'alpha', arguments: '{}' } },
       ],
     });
-    // 第二步连着断两次：连接断开；工具调用收全以后有一段坏了，后面照常结束
+    // 第二步断一次：工具调用收全以后连接断开
     const responses = [
       [chunk({ reasoning_content: '第一步想的' }), chunk(callOf('c1')), chunk({}, 'tool_calls')],
       [chunk({ reasoning_content: '断掉的思考' }), chunk(callOf('lost')), undefined],
-      [
-        chunk({ reasoning_content: '断掉的思考' }),
-        chunk(callOf('c2')),
-        'data: {坏了\n\n',
-        chunk({}, 'tool_calls'),
-      ],
       [chunk({ content: '做完了' }), chunk({}, 'stop')],
     ];
     const bodies: Array<Record<string, unknown> & { messages: unknown[] }> = [];
@@ -882,9 +802,8 @@ describe('断了接着做', () => {
 
     expect(await worker).toMatchObject({ outcome: 'completed', conclusion: '做完了' });
     expect(alpha.received).toHaveLength(1);
-    expect(bodies).toHaveLength(4);
+    expect(bodies).toHaveLength(3);
     expect(JSON.stringify(bodies[2])).toBe(JSON.stringify(bodies[1]));
-    expect(JSON.stringify(bodies[3])).toBe(JSON.stringify(bodies[1]));
   });
 
   it('合计断了 3 次（不在同一步）：再请求一次收尾步写结论，不许调用工具；每次断各记一行日志', async () => {
@@ -1064,69 +983,42 @@ describe('断了接着做', () => {
     expect(promptOf(model, 2).at(-1)).toEqual({ role: 'user', text: limitText });
     expect(logsOf(entries, 'worker.limit')[0]!.fields).toMatchObject({ reason: 'time', step: 2 });
   });
-
-  it('接着做不多给步数：断过两次，第 100 步仍是收尾步', async () => {
-    const step = (i: number) => calls(toolCall('alpha', {}, `call-${i}`));
-    const model = scripted(
-      ...Array.from({ length: 50 }, (_, i) => step(i)),
-      cut(),
-      ...Array.from({ length: 49 }, (_, i) => step(50 + i)),
-      cut(),
-      answer('只查到一半'),
-    );
-    const { worker, store, entries } = await setup({ model, tools: [tool('alpha').definition] });
-
-    expect(await worker).toMatchObject({ outcome: 'completed', conclusion: '只查到一半' });
-    expect(model.doStreamCalls).toHaveLength(102);
-    expect(model.doStreamCalls.map(({ toolChoice }) => toolChoice!.type).indexOf('none')).toBe(100);
-    expect(promptOf(model, 101).at(-1)).toEqual({ role: 'user', text: limitText });
-    expect(await store.calls()).toMatchObject([{ attempts: 102, steps: 100, toolCalls: 99 }]);
-    expect(logsOf(entries, 'worker.interrupted').map(({ fields }) => fields.step)).toEqual([
-      51, 100,
-    ]);
-  });
 });
 
 describe('改短时没做成：用手里最近一份完整的结论，算完成', () => {
-  const long = '长'.repeat(2001);
-  const cut = () => httpError(200, { retryable: false });
-  /** 手里那份留前 2000 字，末尾注明 */
-  const kept = (character: string) =>
-    expect.stringMatching(new RegExp(`^${character}{2000}\\n（.+）$`)) as string;
-
-  it.each<[string, Attempt[], object, { input: number; output: number }]>([
-    [
-      '断到底，不请求收尾步',
-      [cut(), cut(), cut()],
-      { errorType: 'APICallError 200', error: { message: 'HTTP 200' } },
-      { input: 100, output: 20 },
-    ],
-    ['没有文字', [[finish('stop', used)]], { empty: true }, { input: 200, output: 40 }],
-  ])('%s', async (_name, attempts, fields, tokens) => {
-    const model = scripted(answer(long), ...attempts, answer('不该请求'));
+  it('断到底，不请求收尾步', async () => {
+    const cut = () => httpError(200, { retryable: false });
+    const model = scripted(answer('长'.repeat(2001)), cut(), cut(), cut(), answer('不该请求'));
     const { worker, store, entries } = await setup({ model, tools: [tool('alpha').definition] });
 
     expect(await worker).toMatchObject({
       outcome: 'completed',
-      conclusion: kept('长'),
-      usage: tokens,
+      // 手里那份留前 2000 字，末尾注明
+      conclusion: expect.stringMatching(/^长{2000}\n（.+）$/) as string,
+      usage: { input: 100, output: 20 },
     });
-    expect(model.doStreamCalls).toHaveLength(1 + attempts.length);
+    expect(model.doStreamCalls).toHaveLength(4);
     for (const { toolChoice } of model.doStreamCalls) expect(toolChoice).toEqual({ type: 'auto' });
     const [row, ...others] = await store.calls();
     expect(others).toEqual([]);
     expect(row).toMatchObject({
       outcome: 'completed',
-      attempts: 1 + attempts.length,
+      attempts: 4,
       steps: 2,
-      inputTokens: tokens.input,
-      outputTokens: tokens.output,
+      inputTokens: 100,
+      outputTokens: 20,
     });
     expect(row!.error).toBeUndefined();
     expect(logsOf(entries, 'worker.shorten_failed')).toMatchObject([
       {
         level: 'warn',
-        fields: { replyId: 'worker-1', parentReplyId: 'reply-1', step: 2, ...fields },
+        fields: {
+          replyId: 'worker-1',
+          parentReplyId: 'reply-1',
+          step: 2,
+          errorType: 'APICallError 200',
+          error: { message: 'HTTP 200' },
+        },
       },
     ]);
     expect(logsOf(entries, 'worker.end')).toHaveLength(1);

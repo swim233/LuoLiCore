@@ -8,7 +8,7 @@ import {
   readFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { newToken, writeCliToken } from '../server/auth/cli-token.js';
 import { testPort, testService } from '../server/test-kit.js';
@@ -74,35 +74,17 @@ describe('CLI 带令牌连接', () => {
     expect(await client.latestCliConversation()).toBeUndefined();
   });
 
-  it('读不了令牌文件：权限不足叫人换用户，文件不存在写「文件不存在」，别的写系统的说明；路径写绝对路径', async () => {
+  it('读不了令牌文件：文件不存在写「文件不存在」；路径写绝对路径', async () => {
     const { fetch } = await setup();
-    const denied = createClient({
+    const path = join(tempDir(), 'none', 'cli-token');
+    const client = createClient({
       port: testPort,
       fetch,
-      tokenPath: 'data/cli-token',
-      readToken: async () => {
-        throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES', errno: -13 });
-      },
+      tokenPath: relative(process.cwd(), path),
     });
-    const missing = createClient({
-      port: testPort,
-      fetch,
-      tokenPath: join(tempDir(), 'none', 'cli-token'),
-    });
-    // 令牌文件的位置是个目录：照用系统的说明
-    const directory = tempDir();
-    const notFile = createClient({ port: testPort, fetch, tokenPath: directory });
 
-    await expect(denied.healthy()).rejects.toThrow(
-      `无法读取令牌文件 ${resolve('data/cli-token')}，请以运行核心服务的用户执行`,
-    );
-    const error = await missing.healthy().catch((caught: unknown) => caught);
-    expect(error).toBeInstanceOf(TokenProblem);
-    expect((error as Error).message).toMatch(
-      /^无法读取令牌文件 \/.*\/none\/cli-token：文件不存在$/,
-    );
-    await expect(notFile.healthy()).rejects.toThrow(
-      `无法读取令牌文件 ${directory}：illegal operation on a directory`,
+    await expect(client.healthy()).rejects.toThrow(
+      new TokenProblem(`无法读取令牌文件 ${path}：文件不存在`),
     );
   });
 

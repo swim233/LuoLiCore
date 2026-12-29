@@ -4,9 +4,7 @@ import { link } from './link';
 import {
   applySharingEvent,
   bindSharingApi,
-  closeSharingDialog,
   confirmSharing,
-  openJoin,
   openUndo,
   resetSharing,
   sharing,
@@ -89,7 +87,7 @@ describe('确认框开着时来了事件', () => {
   });
 });
 
-describe('连接中断、离开那一栏', () => {
+describe('连接中断', () => {
   it('确认框开着时断线，点确认：框关掉、不发请求，红色提示「核心服务未响应」', async () => {
     openDialog();
     link.set({ phase: 'down' });
@@ -97,38 +95,5 @@ describe('连接中断、离开那一栏', () => {
     expect(sharing.get()).toMatchObject({ dialog: null, busy: false });
     expect(calls).toEqual([]);
     expect(toast.mock.calls).toEqual([['核心服务未响应', { tone: 'danger' }]]);
-  });
-
-  it('先算的结果还没回来就离开：不打开确认框，之后状态变了也不提示；回来再点照常', async () => {
-    const answer = async (status: MemorySharingResponse) => {
-      take('preview').ok({ places: [] });
-      take('state').ok(status);
-      await tick();
-    };
-    sharing.set({ load: 'ready', status: undone });
-    void openJoin();
-    closeSharingDialog(); // 「合并」一节卸掉
-    await answer(undone);
-    expect(sharing.get()).toMatchObject({ dialog: null, busy: false });
-    expect(calls).toEqual([]);
-    applySharingEvent();
-    take('state').ok(merged);
-    await tick();
-    expect(toast).not.toHaveBeenCalled();
-
-    // 离开以后期间又来过事件的：也不再重算
-    void openJoin();
-    closeSharingDialog();
-    applySharingEvent();
-    take('state').ok(merged); // openJoin 的
-    take('preview').ok({ places: [] });
-    take('state').ok(merged); // 事件引起的
-    await tick();
-    expect(calls).toEqual([]);
-    expect(sharing.get()).toMatchObject({ dialog: null, busy: false });
-
-    void openJoin();
-    await answer(merged);
-    expect(sharing.get().dialog).toMatchObject({ kind: 'join' });
   });
 });

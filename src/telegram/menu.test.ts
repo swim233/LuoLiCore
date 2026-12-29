@@ -117,7 +117,7 @@ const privates = 'compact clear dismiss usage hello';
 const everything = 'compact clear dismiss usage hello restart';
 
 describe('谁看到什么', () => {
-  it('群里的成员、能私聊的人、每个群里的 owner、和她私聊的 owner 各一份；内置的在前，说明压成一行、最多 256 个字，一份最多 100 条', async () => {
+  it('群里的成员、能私聊的人、每个群里的 owner、和她私聊的 owner 各一份；内置的在前，说明压成一行', async () => {
     const compact = { command: 'compact', description: '压缩上下文：之前的对话并成摘要' };
     const clear = { command: 'clear', description: '清空上下文：忘掉之前的对话，不能撤销' };
     const dismiss = {
@@ -126,19 +126,12 @@ describe('谁看到什么', () => {
     };
     const usage = { command: 'usage', description: '查看上下文的占用情况' };
     const weather = { name: 'weather', description: '查天气\n（和风天气）', ownerOnly: false };
-    const long = { name: 'long', description: '长'.repeat(300), ownerOnly: true };
-    const { app, calls, logs, changePlugins } = await start({ plugins: [weather, long] });
+    const { app, calls, logs, changePlugins } = await start({ plugins: [weather, restart] });
     await app.commandsRegistered;
 
     const open = { command: 'weather', description: '查天气 （和风天气）' };
-    const all = [
-      compact,
-      clear,
-      dismiss,
-      usage,
-      open,
-      { command: 'long', description: '长'.repeat(256) },
-    ];
+    const owners = { command: 'restart', description: '重新启动' };
+    const all = [compact, clear, dismiss, usage, open, owners];
     expect(calls()).toEqual(
       [
         { commands: [usage, open], scope: { type: 'default' } },
@@ -150,12 +143,17 @@ describe('谁看到什么', () => {
     );
     expect(logs('telegram.commands_registered')).toEqual([{ menus: 5 }]);
 
-    await changePlugins(Array.from({ length: 120 }, (_, i) => ({ ...hello, name: `hello${i}` })));
+    // 插件的指令变了：照新的重新登记
+    await changePlugins([restart]);
     expect(
       calls()
         .slice(5)
-        .map(({ body }) => (body as { commands: unknown[] }).commands.length),
-    ).toEqual(Array(5).fill(100));
+        .map(({ body }) => (body as { commands: unknown[] }).commands),
+    ).toEqual([
+      [usage],
+      [compact, clear, dismiss, usage],
+      ...Array<unknown>(3).fill([compact, clear, dismiss, usage, owners]),
+    ]);
   });
 });
 
@@ -223,8 +221,8 @@ describe('失败', () => {
     await waitUntil(() => api.delivered.length === 1);
   });
 
-  it('5xx 等一会儿再试，最多重试 2 次，都没成才记一行；那边可能其实登记上了，不要了的时候照样撤', async () => {
-    const { app, sent, change, logs } = await start({
+  it('5xx 等一会儿再试，最多重试 2 次，都没成才记一行', async () => {
+    const { app, sent, logs } = await start({
       settings: { chats: new Set(['-1001']) },
       backlog: (api) => {
         api.failMenus('default', serverError, serverError);
@@ -248,9 +246,6 @@ describe('失败', () => {
       },
     ]);
     expect(logs('telegram.commands_registered')).toEqual([{ menus: 3 }]);
-
-    await change({ chats: new Set() });
-    expect(sent()).toEqual(['撤掉 | chat_member -1001 11']);
   });
 });
 

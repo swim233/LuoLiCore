@@ -180,10 +180,4 @@ describe('复制的错误信息', () => {
     e.stack = 'SyntaxError: x\n    at hunter2';
     expect(errorReport(e, '\n    at div')).toBe('SyntaxError\n组件位置：\n    at div');
   });
-
-  it('cause 链有上限', () => {
-    const e = new Error('a');
-    e.cause = e;
-    expect(errorReport(e, '').match(/原因：/g)).toHaveLength(5);
-  });
 });

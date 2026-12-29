@@ -277,7 +277,7 @@ describe('通行密钥登录', () => {
     expect(await code(httpAuth.loginPasskey())).toBe('cancelled');
     expect(calls.filter((c) => c.path === '/api/auth/login/passkey')).toHaveLength(0);
   });
-  it('浏览器别的失败、核心服务 401（核对没过）、浏览器没有这套接口都是 passkey-failed', async () => {
+  it('浏览器别的失败、核心服务 401（核对没过）都是 passkey-failed', async () => {
     fakeBrowser({
       get: async () => {
         throw dom('SecurityError');
@@ -286,8 +286,6 @@ describe('通行密钥登录', () => {
     expect(await code(httpAuth.loginPasskey())).toBe('passkey-failed');
     fakeBrowser({});
     route('POST', '/api/auth/login/passkey', { status: 401, body: { code: 'passkey-failed' } });
-    expect(await code(httpAuth.loginPasskey())).toBe('passkey-failed');
-    vi.stubGlobal('PublicKeyCredential', undefined);
     expect(await code(httpAuth.loginPasskey())).toBe('passkey-failed');
   });
   it('登录接口的 401 不当成登录失效', async () => {

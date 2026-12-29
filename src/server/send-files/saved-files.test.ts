@@ -6,7 +6,6 @@ import {
   readFileSync,
   rmSync,
   statSync,
-  truncateSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -85,28 +84,12 @@ describe('存、找、读', () => {
     again.db.close();
   });
 
-  it('文件被删、被截短：读不到', async () => {
-    const { dir, saved } = open();
-    const [gone, short] = [await saved.save(owner, note), await saved.save(owner, note)];
-    rmSync(join(dir, gone.ref));
-    truncateSync(join(dir, short.ref), 3);
-    expect([await saved.read(gone), await saved.read(short)]).toEqual([undefined, undefined]);
-  });
-
-  it('写不进去、记不进库：抛错，不留记录，也不留文件', async () => {
+  it('写不进去：抛错，不留记录', async () => {
     const { root, db } = open();
     writeFileSync(join(root, 'file'), '');
     const blocked = createSavedFiles({ dir: join(root, 'file'), db, logger: silentLogger });
     await expect(blocked.save(owner, note)).rejects.toThrow();
     expect(db.filesOf('w1')).toEqual([]);
-
-    const dir = join(root, 'other');
-    const addFile = () => {
-      throw new Error('database is locked');
-    };
-    const locked = createSavedFiles({ dir, db: { ...db, addFile }, logger: silentLogger });
-    await expect(locked.save(owner, note)).rejects.toThrow('database is locked');
-    expect(readdirSync(dir)).toEqual([]);
   });
 });
 

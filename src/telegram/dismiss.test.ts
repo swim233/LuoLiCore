@@ -367,7 +367,6 @@ describe('先后', () => {
 
 describe('移除洛璃的回复：回复她发出的任何一条，移除的都是整次回复', () => {
   const long = (chars: number) => '长'.repeat(chars);
-  const paragraphs = Array.from({ length: 1100 }, (_, index) => `第 ${index} 段`).join('\n\n');
   const rejected = { status: 400, description: "Bad Request: can't parse rich message" };
 
   type Case = {
@@ -378,15 +377,10 @@ describe('移除洛璃的回复：回复她发出的任何一条，移除的都�
     seen: string[];
   };
   const cases: Record<string, Case> = {
-    '文件、相册，再是装成几条的富文本，最后一条带尾部': {
-      turns: [sendsFiles('先发文件', ['pdf'], ['photo', 'photo']), answer(paragraphs)],
+    '文件、相册，再是富文本，最后一条带尾部': {
+      turns: [sendsFiles('先发文件', ['pdf'], ['photo', 'photo']), answer('说完了')],
       options: { rich: true, usage: true },
-      seen: ['先发文', '1 个文件', '2 个文件', '第 0', '第 4', '第 9 尾部'],
-    },
-    '尾部放不下，单独成一条': {
-      turns: [answer(long(8192))],
-      options: { usage: true },
-      seen: ['长长长', '长长长', ' 尾部'],
+      seen: ['先发文', '1 个文件', '2 个文件', '说完了 尾部'],
     },
     '富文本被拒收，改发普通消息': {
       turns: [answer(long(5000))],

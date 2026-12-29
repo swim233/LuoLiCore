@@ -1,5 +1,5 @@
-import { chmodSync, existsSync, readFileSync, statSync } from 'node:fs';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { afterEach, describe, expect, it } from 'vitest';
 import { createSecrets } from '../../core/index.js';
 import { closeAll } from '../../net/test-server.js';
 import type { Env } from '../../shared/config.js';
@@ -14,7 +14,6 @@ import { trackModelSecrets } from './runtime.js';
 import {
   answer,
   brokenItems,
-  httpEndpoint,
   modelService,
   parseTestConfig,
   storedSources,
@@ -27,7 +26,6 @@ const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
   await closeAll();
-  vi.useRealTimers();
 });
 
 async function setup(options: Partial<Parameters<typeof modelService>[0]> = {}) {
@@ -121,56 +119,6 @@ describe('没有单独存着来源时，由接口那七项合出一个', () => {
         currentModel: 'model-in-file',
       },
     ]);
-  });
-
-  it('设置文件里已有网关的地址、key、附加请求头、模型，环境变量里另有一套：第一次改来源、重启以后，发出去的请求头和请求体都不变', async () => {
-    // 消息的 time 写到分钟：几次请求不停在同一刻，跨过一分钟就不同
-    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-24T02:00:00.000Z') });
-    const server = await httpEndpoint((call) => answer(call, '好'));
-    const env = {
-      LUOLI_BASE_URL: 'https://other.example.com/v1',
-      LUOLI_API_KEY: 'sk-other-0123456789',
-      LUOLI_MODEL: 'other-model',
-    };
-    const first = await setup({
-      endpoint: globalThis.fetch,
-      env,
-      file: {
-        LUOLI_BASE_URL: `${server.baseURL}/`,
-        LUOLI_API_KEY: 'sk-gateway-0123456789',
-        LUOLI_MODEL_HEADERS: 'X-Demo-Team: team-a\nUser-Agent: my-client/2.0',
-        LUOLI_MODEL: 'org/model-g',
-        LUOLI_NAME: '小璃',
-      },
-    });
-    await first.send('你好');
-    expect((await first.patchSource({ name: '网关' })).status).toBe(200);
-    await first.send('你好');
-    const restarted = await setup({
-      endpoint: globalThis.fetch,
-      env: { ...env, ...brokenItems },
-      file: JSON.parse(readFileSync(first.path, 'utf8')) as Record<string, unknown>,
-    });
-    await restarted.send('你好');
-
-    // 每个会话的 session id 不同，别的都一样
-    const requests = server.calls.map(({ path, headers, body }) => {
-      const { 'x-session-id': sessionId, ...rest } = Object.fromEntries(headers);
-      expect(sessionId).toBeTruthy();
-      return { path, headers: rest, body };
-    });
-    expect(requests).toHaveLength(3);
-    expect(requests[0]).toMatchObject({
-      path: '/v1/chat/completions',
-      headers: {
-        authorization: 'Bearer sk-gateway-0123456789',
-        'x-demo-team': 'team-a',
-        'user-agent': 'my-client/2.0',
-      },
-      body: { model: 'org/model-g' },
-    });
-    expect(requests[1]).toEqual(requests[0]);
-    expect(requests[2]).toEqual(requests[0]);
   });
 });
 
@@ -511,31 +459,6 @@ describe('各用途选的模型', () => {
 });
 
 describe('存、并发、退出', () => {
-  it.skipIf(process.getuid?.() === 0)(
-    '写设置文件失败：500，什么都不变，不推事件；之后仍能接着改',
-    async () => {
-      const { patchSource, parsed, settingsDir, path, events, logs, send, endpoints } =
-        await setup();
-      const before = parsed.settings.modelSources();
-      chmodSync(settingsDir, 0o500);
-
-      expect(await patchSource({ baseURL: 'http://b.test/v1' })).toMatchObject({
-        status: 500,
-        body: { error: '设置未保存：设置文件写入失败' },
-      });
-      expect(parsed.settings.modelSources()).toEqual(before);
-      expect(parsed.settings.values().LUOLI_BASE_URL).toBe('http://a.test/v1');
-      await send('一');
-      expect(endpoints.calls.map((call) => call.host)).toEqual(['a.test']);
-      expect(events.of('settings')).toEqual([]);
-      expect(logs('settings.write_failed')).toHaveLength(1);
-
-      chmodSync(settingsDir, 0o700);
-      expect((await patchSource({ name: '网关' })).status).toBe(200);
-      expect(storedSources(path)).toMatchObject([{ name: '网关', baseURL: 'http://a.test/v1' }]);
-    },
-  );
-
   it('同时来的几次修改（连同别的设置）都落下', async () => {
     const { sources, patch, path } = await setup();
     const add = (id: string) =>

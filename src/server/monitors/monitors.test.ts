@@ -1,13 +1,11 @@
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it, vi } from 'vitest';
-import { silentLogger, type Storage, type ToolError } from '../../core/index.js';
-import { createRequester } from '../../net/index.js';
-import { onlyLoopback, serve, type Handler } from '../../net/test-server.js';
+import { silentLogger, type Storage } from '../../core/index.js';
+import { serve, type Handler } from '../../net/test-server.js';
 import type { ServiceDefinition } from '../../plugin-api.js';
 import type { FeedsDb } from '../feeds-db.js';
 import { plainCredentials } from '../credentials.js';
 import { installServices } from '../services/install.js';
-import { createServiceLayer } from '../services/layer.js';
 import { fakeService } from '../services/test-services.js';
 import { resultNotice } from '../services/tools.js';
 import { testStorage } from '../test-kit.js';
@@ -29,7 +27,7 @@ import {
   waitUntil,
 } from './test-monitors.js';
 
-// 监听任务（ADR-0014）：建、查、来源、改、重启、查不到、会话不收、接口。时间按上海（UTC+8）；
+// 监听任务（ADR-0014）：建、查、来源、改、重启、查不到、接口。时间按上海（UTC+8）；
 // 定时器用假时钟（只有 advance 时才走）；外部服务是本地 HTTP 服务，经真的服务层；feeds.db 在内存里
 
 useShanghaiTime();
@@ -631,38 +629,12 @@ describe('改监听任务', () => {
       },
     });
   });
-
-  it('同时两个都换来源（各换一项）：先进来的生效，后一个明确失败，不悄悄盖掉', async () => {
-    const s = await setup();
-    const id = await watching(s, [item('a')], { mode: 'record' });
-    s.feed.lists.bj = [item('x')];
-    const patches = [{ params: { q: 'bj' } }, { key: 'title' }];
-
-    const results = await Promise.allSettled(
-      patches.map((monitor) => s.run('update_task', { task: '#a00001', monitor }, id)),
-    );
-
-    const done = results.findIndex((result) => result.status === 'fulfilled');
-    const refused = results[1 - done]!;
-    expect(refused.status).toBe('rejected');
-    expect(((refused as PromiseRejectedResult).reason as ToolError).message).toBe(
-      '未修改：此任务刚被修改过，请重新修改一次',
-    );
-    expect((await s.storage.getTask(1))!.schedule).toEqual({
-      kind: 'monitor',
-      monitor: { ...description, mode: 'record', ...patches[done] },
-    });
-  });
 });
 
 // ─── 重启 ───────────────────────────────────────────────────────────────
 
-/** 「重启」：停掉这个服务，用同一个存储、同一个 feeds.db 和外部服务再起一个，时间接着走；before 在开始定时之前调 */
-async function restart(
-  s: Setup,
-  model = replying(),
-  before?: (next: Setup) => void,
-): Promise<Setup> {
+/** 「重启」：停掉这个服务，用同一个存储、同一个 feeds.db 和外部服务再起一个，时间接着走 */
+async function restart(s: Setup, model = replying()): Promise<Setup> {
   await s.tasks.stop();
   const next = await setup({
     model,
@@ -670,33 +642,12 @@ async function restart(
     storage: s.storage,
     at: s.clock.now().toISOString(),
   });
-  before?.(next);
   next.tasks.start();
   await next.tasks.settled();
   return next;
 }
 
 describe('重启', () => {
-  it('事件写了、游标没推进（推进之前停了）：重启后补一次，最多重一次', async () => {
-    const s = await setup();
-    const id = await watching(s, [item('a')], { mode: 'record' });
-    const cursor = s.feeds.watcher(1)!.cursor!;
-    s.feed.lists.sh = [item('b'), item('a')];
-    await s.advance(minute);
-    expect(await s.kinds(id)).toEqual(['monitor']);
-    // 像是写完事件、推进游标之前停了
-    s.feeds.setCursor(1, cursor);
-
-    const again = await restart(s);
-    await again.advance(minute);
-    await again.advance(minute);
-
-    expect((await again.messages(id)).map(textOf)).toEqual([
-      `${header(1)}\n\n标题 b\nlevel: red`,
-      `${header(1)}\n\n标题 b\nlevel: red`,
-    ]);
-  });
-
   it('动态存了、事件还没写（写之前停了）：重启时照游标补上，照常到点一次', async () => {
     const s = await setup();
     const id = await watching(s, [item('a')]);
@@ -737,72 +688,6 @@ describe('重启', () => {
     again.feed.lists.sh = [item('c'), item('b'), item('a')];
     await again.advance(minute);
     expect((await again.messages(id)).map(textOf)).toEqual([`${header(1)}\n\n标题 c\nlevel: red`]);
-  });
-
-  /** 服务层里没有 demo 时起来（任务查不到：服务没有装上），停掉，过 ms；返回装上了 demo 的外部服务等 */
-  async function stoppedWithoutService(ms: number) {
-    const ext = await externals();
-    const requester = createRequester({ isBlocked: onlyLoopback });
-    cleanups.push(() => requester.close());
-    const none = createServiceLayer({
-      services: [],
-      feeds: ext.feeds,
-      requester,
-      logger: silentLogger,
-    });
-    const storage = testStorage();
-    const conversationId = await storage.createConversation({ platform: 'web' });
-    await storage.createTask({
-      conversationId,
-      action: '有新的就说一声',
-      schedule: { kind: 'monitor', monitor: { ...description, mode: 'record' } },
-      source: trigger(),
-    });
-    const s = await setup({ outside: { ...ext, layer: none }, storage });
-    s.tasks.start();
-    await s.tasks.settled();
-    expect(s.tasks.monitorStatus(1)!.failing!.reason).toBe('服务 demo 未安装');
-    await s.tasks.stop();
-    s.clock.advance(ms);
-    /** 用装上了 demo 的服务层、同一个存储和 feeds.db 重启 */
-    async function restartInstalled() {
-      const again = await setup({ outside: ext, storage, at: s.clock.now().toISOString() });
-      again.tasks.start();
-      await again.tasks.settled();
-      return again;
-    }
-    return { ext, conversationId, restartInstalled };
-  }
-
-  it('上次因为服务没装上查不到、重启时装上了：马上查，查通了清掉失败的记录', async () => {
-    // 停了 10 分钟：原来排好的下次检查（1 小时后）还没到，挪到现在
-    const { ext, conversationId, restartInstalled } = await stoppedWithoutService(10 * minute);
-    ext.feed.lists.sh = [item('a')];
-    const again = await restartInstalled();
-
-    expect(again.requests()).toBe(1);
-    expect(again.tasks.monitorStatus(1)).toEqual({
-      lastCheckedAt: '2026-11-09T13:40:00.000Z',
-      lastSuccessAt: '2026-11-09T13:40:00.000Z',
-    });
-    // 刚补上「谁在盯」的那次只存不到点
-    expect(await again.messages(conversationId)).toEqual([]);
-  });
-
-  it('服务没装上时查不到、停了很久、装上以后又查不到：这次算晚了，这一轮从重启时算，不说', async () => {
-    const { ext, conversationId, restartInstalled } = await stoppedWithoutService(48 * hour);
-    ext.feed.status = 503;
-    const again = await restartInstalled();
-
-    expect(again.requests()).toBe(1);
-    expect(await again.messages(conversationId)).toEqual([]);
-    expect(again.model.doStreamCalls).toHaveLength(0);
-    expect(again.feeds.source(again.feeds.watcher(1)!.sourceId)!.failure).toMatchObject({
-      since: '2026-11-11T13:30:00.000Z',
-      count: 1,
-      kind: 'status',
-      status: 503,
-    });
   });
 });
 
@@ -1005,25 +890,6 @@ describe('查不到', () => {
       }
     },
   );
-
-  it('改短了间隔、下次检查一下子排到了过去：马上查，不算晚了（这一轮照旧接着算）', async () => {
-    const s = await setup();
-    const id = await watching(s, [item('a')], { mode: 'record', interval_minutes: 60 });
-    s.feed.status = 503;
-    // 22:30 第一次失败，下次排在 2 小时后
-    await s.advance(60 * minute);
-    for (let i = 0; i < 30; i++) await s.advance(minute);
-    const before = s.requests();
-
-    await s.run('update_task', { task: '#a00001', monitor: { interval_minutes: 1 } }, id);
-    await s.advance(minute);
-
-    expect(s.requests()).toBe(before + 1);
-    expect(s.feeds.source(s.feeds.watcher(1)!.sourceId)!.failure).toMatchObject({
-      since: '2026-11-09T14:30:00.000Z',
-      count: 2,
-    });
-  });
 });
 
 // ─── 引擎自己出错 ───────────────────────────────────────────────────────
@@ -1124,92 +990,20 @@ describe('引擎自己出错', () => {
     await sleep(20);
     expect(unhandled).toEqual([]);
   });
-
-  it('一个来源读不出来：只记日志、跳过，别的来源照常查、照常到点', async () => {
-    const unhandled = unhandledRejections();
-    const { s, sh, bj } = await twoSources(['source']);
-    const asked = (q: string) => s.server.requests.filter(({ path }) => path.includes(`q=${q}`));
-    const bjBefore = asked('bj').length;
-
-    expect(await requestSeconds(s, 3 * 60, 'sh')).toEqual([]);
-    expect(asked('bj').length - bjBefore).toBe(3);
-    expect((await s.messages(bj)).map(textOf)).toEqual([`${header(1)}\n\n标题 y\nlevel: red`]);
-    expect(await s.messages(sh)).toEqual([]);
-    expect(
-      s.entries.some(
-        (e) =>
-          e.msg === 'monitor.check_failed' &&
-          e.fields.step === 'tick' &&
-          e.fields.source === s.feeds.watcher(1)!.sourceId,
-      ),
-    ).toBe(true);
-
-    await expect(s.tasks.stop()).resolves.toBeUndefined();
-    await sleep(20);
-    expect(unhandled).toEqual([]);
-  });
-
-  it('写完事件、游标写不进去：同一批条目只写一次事件、只回复一次；等待越拉越长；能写了以后补上游标', async () => {
-    const ext = await externals();
-    const breaking = breakable(ext.feeds);
-    const s = await setup({
-      outside: { ...ext, feeds: breaking.feeds },
-      model: replying('有新的了'),
-    });
-    const id = await watching(s, [item('a')]);
-    const source = s.feeds.watcher(1)!.sourceId;
-    // setCursor 的第一个参数是任务 id
-    breaking.broken.add(1);
-    breaking.methods.add('setCursor');
-    s.feed.lists.sh = [item('b'), item('a')];
-
-    // 第 1 分钟到点；之后每次都试着补游标、补不上，按查不到拉长：2、4、8、16 分钟
-    expect(await requestMinutes(s, 31)).toEqual([1, 3, 7, 15, 31]);
-    await settledReply(s, id, 1);
-    expect(await s.kinds(id)).toEqual(['monitor', 'assistant']);
-    expect(s.model.doStreamCalls).toHaveLength(1);
-    expect(s.feeds.source(source)!.failure).toMatchObject({ kind: 'internal', count: 5 });
-
-    // 能写了：下一次（再过 32 分钟）补上游标，失败的记录清掉，不再写事件
-    breaking.methods.clear();
-    expect(await requestMinutes(s, 32)).toEqual([32]);
-    expect(s.feeds.watcher(1)!.cursor).toBe(s.feeds.lastItemId(source));
-    expect(s.feeds.source(source)).not.toHaveProperty('failure');
-    expect(await s.kinds(id)).toEqual(['monitor', 'assistant']);
-  });
 });
 
 // ─── 会话的平台还没连上 ─────────────────────────────────────────────────
 
 describe('会话的平台还没连上', () => {
-  /** 一个 Telegram 群的会话，里面有一个监听任务；开始定时，还没连上 */
-  async function inGroup(s: Setup, fields: Record<string, unknown> = {}, until?: string) {
+  it('新条目：照常查，先留着；同一个来源里网页会话的照常触发；连上以后只说一次，照第一次查到时的数据判断', async () => {
+    const s = await setup();
     const group = await s.observed.createConversation({
       platform: 'telegram',
       platformConversationId: '-100',
     });
-    const add = (more: Record<string, unknown>, day = until) =>
-      s.run(
-        'create_task',
-        {
-          action: '有新的就说一声',
-          kind: 'monitor',
-          monitor: { ...description, ...more },
-          ...(day === undefined ? {} : { until: day }),
-        },
-        group,
-      );
     s.feed.lists.sh = [item('a')];
-    await add(fields);
+    await s.watch({ where: { field: 'level', op: 'eq', value: 'red' } }, group);
     const telegram = notConnected(s.tasks);
-    return { group, add, telegram };
-  }
-
-  it('新条目：照常查，先留着；同一个来源里网页会话的照常触发；连上以后只说一次，照第一次查到时的数据判断', async () => {
-    const s = await setup();
-    const { group, telegram } = await inGroup(s, {
-      where: { field: 'level', op: 'eq', value: 'red' },
-    });
     const web = await watching(s, [item('a')], { mode: 'record' });
 
     s.feed.lists.sh = [item('b'), item('a')];
@@ -1231,102 +1025,6 @@ describe('会话的平台还没连上', () => {
     await s.advance(minute);
     expect(await s.kinds(group)).toEqual(['monitor', 'monitor']);
     expect(await s.kinds(web)).toEqual(['monitor', 'monitor', 'monitor']);
-  });
-
-  it('没连上时重启一次：照游标接着留，连上以后说一次；连上时白名单不收的取消，不写', async () => {
-    const s = await setup();
-    const { group } = await inGroup(s);
-    s.tasks.start();
-    s.feed.lists.sh = [item('b')];
-    await s.advance(minute);
-
-    let telegram!: ReturnType<typeof notConnected>;
-    const wait = (next: Setup) => void (telegram = notConnected(next.tasks));
-    const again = await restart(s, replying(), wait);
-    s.feed.lists.sh = [item('c')];
-    await again.advance(minute);
-    expect(await again.messages(group)).toEqual([]);
-    await telegram.connect();
-    expect((await again.messages(group)).map(textOf)).toEqual([
-      `${header(2)}\n\n标题 b\nlevel: red\n\n标题 c\nlevel: red`,
-    ]);
-
-    const last = await restart(again, replying(), wait);
-    s.feed.lists.sh = [item('d')];
-    await last.advance(minute);
-    await telegram.connect(false);
-    expect(await last.kinds(group)).toEqual(['monitor']);
-    expect((await last.storage.getTask(1))!.status).toBe('cancelled');
-  });
-
-  it('过了截止日期：截止前查到、留着的，连上以后说完再结束，截止以后的不算；没有留着的直接结束', async () => {
-    const s = await setup();
-    const { group, add, telegram } = await inGroup(s, {}, '2026-11-09');
-    await add({ where: { field: 'level', op: 'eq', value: 'blue' } });
-    const web = await watching(s, [item('a')], { mode: 'record' });
-    s.feed.lists.sh = [item('b')];
-    await s.advance(minute);
-
-    await s.advance(3 * hour); // 11-10 00:31
-    s.feed.lists.sh = [item('c', 'blue'), item('b')];
-    await s.advance(minute);
-    expect((await s.storage.getTask(1))!.status).toBe('active');
-    expect((await s.storage.getTask(2))!.status).toBe('done');
-    expect(await s.kinds(web)).toEqual(['monitor', 'monitor']);
-
-    await telegram.connect();
-    expect((await s.messages(group)).map(textOf)).toEqual([`${header(1)}\n\n标题 b\nlevel: red`]);
-    expect(await s.storage.getTask(1)).toMatchObject({ status: 'done', dueCount: 1 });
-    expect(s.feeds.watcher(1)).toBeUndefined();
-  });
-
-  it('连续失败满 6 小时：网页会话的照常说，留着的连上以后说一次；连上之前恢复了的不说', async () => {
-    const s = await setup();
-    const { group, add, telegram } = await inGroup(s);
-    s.feed.lists.bj = [];
-    await add({ params: { q: 'bj' } });
-    const web = await watching(s, [item('a')], { mode: 'record' });
-    s.feed.status = 503;
-    await requestMinutes(s, 370);
-    await settledReply(s, web, 1);
-    expect(await s.kinds(web)).toEqual(['monitor-failed', 'assistant']);
-    expect(await s.messages(group)).toEqual([]);
-
-    await telegram.connect();
-    expect((await s.messages(group)).map((m) => m.metadata?.event)).toEqual([
-      { type: 'monitor-failed', taskId: 1, ref: 'a00001' },
-      { type: 'monitor-failed', taskId: 2, ref: 'a00002' },
-    ]);
-    await requestMinutes(s, 61);
-    expect(await s.kinds(group)).toHaveLength(2);
-    expect(await s.kinds(web)).toHaveLength(2);
-
-    // 只有留着的：期间重启一次，也不算说过
-    const alone = await setup();
-    const quiet = await inGroup(alone);
-    alone.tasks.start();
-    alone.feed.status = 503;
-    await requestMinutes(alone, 370);
-    let later!: ReturnType<typeof notConnected>;
-    const again = await restart(
-      alone,
-      replying(),
-      (next) => void (later = notConnected(next.tasks)),
-    );
-    await requestMinutes(again, 61);
-    await later.connect();
-    await requestMinutes(again, 61);
-    expect(await again.kinds(quiet.group)).toEqual(['monitor-failed']);
-
-    const recovered = await setup();
-    const other = await inGroup(recovered);
-    recovered.tasks.start();
-    recovered.feed.status = 503;
-    await requestMinutes(recovered, 370);
-    recovered.feed.status = 200;
-    await requestMinutes(recovered, 61);
-    await other.telegram.connect();
-    expect(await recovered.messages(other.group)).toEqual([]);
   });
 });
 

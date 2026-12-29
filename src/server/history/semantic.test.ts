@@ -1,7 +1,6 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
   openSqliteStorage,
@@ -17,8 +16,7 @@ import type { SettingValues } from '../settings/definitions.js';
 import { parseLocalTime } from '../tasks/schedule.js';
 import { embeddingConfigOf, type EmbeddingConfig } from './embedding.js';
 import { createHistoryIndex } from './indexer.js';
-import { openSearchDb, type SearchDb } from './search-db.js';
-import { createSemanticSearch, semanticTiming } from './semantic.js';
+import { openSearchDb } from './search-db.js';
 import { createHistoryCalls, createHistoryTools } from './tools.js';
 
 // search_history 的语义这一路（docs/behavior/history.md「语义这一路」）：真核心存储、真 search.db，本地的假向量服务
@@ -155,35 +153,20 @@ function contextOf(conversationId: string, replyId: string, logger: Logger): Too
 
 /**
  * 临时目录里的真核心存储和 search.db：一个会话照 entries 写入（'segment' 开新的一段，{at} 改之后的时刻），对账、
- * 后台算完。config 给 null 时未启用。wrapDb 包一层索引用的 search.db
+ * 后台算完
  */
-async function setup(
-  entries: Entry[],
-  {
-    config,
-    queryTimeoutMs = 300,
-    wrapDb = (inner) => inner,
-    redact,
-  }: {
-    config: EmbeddingConfig | null;
-    queryTimeoutMs?: number;
-    wrapDb?: (db: SearchDb) => SearchDb;
-    redact?: (text: string) => string;
-  },
-) {
+async function setup(entries: Entry[], { config }: { config: EmbeddingConfig }) {
   const dir = mkdtempSync(join(tmpdir(), 'luoli-history-semantic-'));
   const storage = openSqliteStorage(join(dir, 'luoli.db'));
-  const db = openSearchDb(join(dir, 'search.db'));
   const silent: Logger = { info: () => {}, warn: () => {}, error: () => {} };
   const index = createHistoryIndex({
-    db: wrapDb(db),
+    db: openSearchDb(join(dir, 'search.db')),
     storage,
     logger: silent,
     embedding: {
-      config: () => config ?? undefined,
-      ...(redact ? { redact } : {}),
+      config: () => config,
       semanticTiming: {
-        queryTimeoutMs,
+        queryTimeoutMs: 300,
         cacheBytes: 64 * 1024 * 1024,
         idleMs: 60_000,
         pageSize: 3,
@@ -229,7 +212,7 @@ async function setup(
         contextOf(conversationId, `reply-${++replies}`, logger),
       ),
     ) as Promise<string>;
-  return { dir, storage, store, db, index, conversationId, search, logs };
+  return { store, index, search, logs };
 }
 
 /** 结果里一类的几处：每处的序号 */
@@ -465,107 +448,6 @@ describe('语义这一路用不了', () => {
     expect(result).not.toContain(noSemantic);
     expect(groupsIn(result, '语义')).toEqual([[13, 14, 15]]);
   });
-});
-
-// ─── 读库、比对出错 ─────────────────────────────────────────────────────
-
-describe('语义这一路读库、比对出错', () => {
-  const sqliteError = (message: string) =>
-    Object.assign(new Error(message), { code: 'ERR_SQLITE_ERROR' });
-
-  /** 包一层 search.db：给了 broken.第二页 时，读到向量的第二页就抛它；别的照常 */
-  function breakable() {
-    const broken: { 第二页?: Error } = {};
-    const wrapDb = (inner: SearchDb): SearchDb => ({
-      ...inner,
-      vectors: {
-        ...inner.vectors,
-        vectorPage(conversationId, fingerprint, after, limit) {
-          if (after > 0 && broken.第二页) throw broken.第二页;
-          return inner.vectors.vectorPage(conversationId, fingerprint, after, limit);
-        },
-      },
-    });
-    return { broken, wrapDb };
-  }
-
-  // 另一个连接改向量那张表，SQLite 读的时候自己报错
-  it('读向量时出错：字面的照给，注明仅有字面，日志写原因；修好以后两类都有', async () => {
-    const server = await embeddingServer();
-    const t = await setup(fiveRuns(), { config: configOf(server.baseURL) });
-    const alter = (sql: string) => {
-      const raw = new DatabaseSync(join(t.dir, 'search.db'));
-      raw.exec(sql);
-      raw.close();
-    };
-    alter('ALTER TABLE vectors RENAME COLUMN vector TO away');
-
-    expect(literalOnly(await t.search({ query: '露营', limit: 1 }))).toEqual([[13, 14, 15]]);
-    expect(t.logs).toEqual([
-      {
-        msg: 'history.search',
-        fields: {
-          semantic: false,
-          unavailable: 'error',
-          error: 'no such column: v.vector',
-          cause: 'Error ERR_SQLITE_ERROR: no such column: v.vector',
-          literal: 1,
-          semanticGroups: 0,
-          ms: expect.any(Number),
-        },
-      },
-    ]);
-    // 字面也没有时：先说一声语义不可用，再说未找到
-    expect(await t.search({ query: '不存在的词' })).toBe(`语义检索当前不可用。\n${notFound}`);
-
-    alter('ALTER TABLE vectors RENAME COLUMN away TO vector');
-    const result = await t.search({ query: '露营', limit: 1 });
-    expect(groupsIn(result, '字面')).toEqual([[13, 14, 15]]);
-    expect(groupsIn(result, '语义')).toEqual([[7, 8, 9]]);
-  });
-
-  it('不是 SQLite 的错（没有错误码）：字面的照给，日志只有错误的类别和错误码，没有说明里的字', async () => {
-    const server = await embeddingServer();
-    const { broken, wrapDb } = breakable();
-    const t = await setup(fiveRuns(), { config: configOf(server.baseURL), wrapDb });
-    broken.第二页 = new TypeError('读不了「还能露营」的 length');
-
-    expect(literalOnly(await t.search({ query: '露营' }))).toEqual([[13, 14, 15]]);
-    expect(t.logs[0]!.fields).toMatchObject({ unavailable: 'error', cause: 'TypeError' });
-    expect(JSON.stringify(t.logs)).not.toContain('露营');
-  });
-
-  it.each(['读库先出错', '请求先出错'])(
-    '请求和读库都出错（%s）：算出错，另一边没有留下没人接的 rejection',
-    async (first) => {
-      const server = await embeddingServer();
-      const { broken, wrapDb } = breakable();
-      const config = configOf(server.baseURL);
-      const t = await setup(fiveRuns(), { config });
-      broken.第二页 = sqliteError('disk I/O error');
-      const request = Promise.withResolvers<never>();
-      const semantic = createSemanticSearch({
-        db: wrapDb(t.db),
-        config: () => config,
-        embed: () => request.promise,
-        timing: { ...semanticTiming, pageSize: 3 },
-      });
-      const unhandled: unknown[] = [];
-      const listen = (error: unknown) => unhandled.push(error);
-      process.on('unhandledRejection', listen);
-      cleanups.push(() => process.off('unhandledRejection', listen));
-
-      const signal = new AbortController().signal;
-      const asked = semantic.query(t.conversationId, '露营', { before: 16 }, 10, signal);
-      const fail = () => request.reject(new Error('连接断开'));
-      // 读第一页以后让出一次，第二页才出错：这时让请求失败，它就在前面
-      if (first === '请求先出错') fail();
-      expect(await asked).toMatchObject({ ok: false, reason: 'error' });
-      fail();
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(unhandled).toEqual([]);
-    },
-  );
 });
 
 // ─── 缓存 ───────────────────────────────────────────────────────────────

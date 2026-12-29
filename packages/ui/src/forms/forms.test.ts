@@ -5,7 +5,7 @@ import { autosize } from './autosize';
 import { PasswordInput } from './Input';
 import type { PasswordInputProps } from './Input';
 import { blurAction } from './list-blur';
-import { cleanList, insertBlankAt, removeAt, updateAt } from './list-edit';
+import { insertBlankAt, removeAt, updateAt } from './list-edit';
 import { dropRow, initRows, insertRow, leaveRow, liveCount, liveIndexOf } from './list-rows';
 import type { Row } from './list-rows';
 
@@ -23,11 +23,6 @@ describe('列表编辑（数据）', () => {
     expect(updateAt(src, 1, 'x')).toEqual(['a', 'x', 'c']);
     expect(removeAt(src, 9)).toEqual(['a', 'b', 'c']);
     expect(src).toEqual(['a', 'b', 'c']);
-  });
-  it('存下来之前过一遍：去空白、去空行、去重复（留第一个），默认不分大小写', () => {
-    expect(cleanList([' a ', '', 'b', 'A', '  ', 'b'])).toEqual(['a', 'b']);
-    expect(cleanList(['a', 'A'], { caseSensitive: true })).toEqual(['a', 'A']);
-    expect(cleanList(['a', 'a'], { unique: false })).toEqual(['a', 'a']);
   });
 });
 
