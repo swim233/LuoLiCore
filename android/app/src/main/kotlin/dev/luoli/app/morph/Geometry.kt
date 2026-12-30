@@ -1,5 +1,7 @@
 package dev.luoli.app.morph
 
+import kotlin.math.hypot
+
 /*
  * 换屏的几何：进度 → 每样东西在哪。进度 0 是列表里的那一行，1 是整屏的对话。
  * 对话始终按整屏排好、不动，外面有一扇窗：从那一行的框长成整屏。标题栏跟着窗的上边走，输入框跟着下边走，
@@ -42,12 +44,20 @@ class Geometry(
 
     fun windowAlpha(p: Float) = if (row.loose) clamp(clamp(p) / .1f) else 1f
 
-    // 头像和名字用没有夹住的进度：弹簧冲过头的那一下，它们也跟着过去一点。
-    fun avatarX(p: Float) = mix(row.avatarX, HEADER_AVATAR_X, p)
-    fun avatarY(p: Float) = mix(row.avatarY + drift(), statusBar + 10f, p)
-    fun avatarScale(p: Float) = mix(1f, HEADER_AVATAR_SCALE, p)
-    fun titleX(p: Float) = mix(row.titleX, HEADER_TITLE_X, p)
-    fun titleY(p: Float) = mix(row.titleY + drift(), statusBar + 8f, p)
+    // 弹簧冲过头的那一下，头像和名字也跟着过去一点。
+    fun avatarX(p: Float) = mix(row.avatarX, HEADER_AVATAR_X, held(p))
+    fun avatarY(p: Float) = mix(row.avatarY + drift(), statusBar + 10f, held(p))
+    fun avatarScale(p: Float) = mix(1f, HEADER_AVATAR_SCALE, held(p))
+    fun titleX(p: Float) = mix(row.titleX, HEADER_TITLE_X, held(p))
+    fun titleY(p: Float) = mix(row.titleY + drift(), statusBar + 8f, held(p))
+
+    /** 冲过头的部分按头像挪了多少 dp 算，越往外越挪不动，到不了 [OVERSHOOT]：甩得再快也碰不到下面的预览和上面的状态栏 */
+    private fun held(p: Float): Float {
+        val over = p - clamp(p)
+        if (over == 0f) return p
+        val way = hypot(HEADER_AVATAR_X - row.avatarX, statusBar + 10f - row.avatarY - drift())
+        return clamp(p) + over / hypot(1f, over * way / OVERSHOOT)
+    }
 
     /** 行里剩下的几样（预览、时间、未读数）：跟着窗的上边走，很快淡掉 */
     fun restY(p: Float) = top(p) + 10f * clamp(p)
@@ -71,6 +81,7 @@ class Geometry(
         const val HEADER_AVATAR_X = 56f
         const val HEADER_AVATAR_SCALE = .75f
         const val HEADER_TITLE_X = 102f
+        const val OVERSHOOT = 6f
 
         /** 快收到底时从 0 到 1：窗和列表里的那一行一点点变得一样，接手时才不跳 */
         fun nearing(p: Float) = 1f - clamp(p / .08f)
