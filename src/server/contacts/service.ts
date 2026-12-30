@@ -36,7 +36,8 @@ export function createContacts({
   now = () => new Date(),
 }: {
   store: ContactStore;
-  avatars: Pick<Avatars, 'request' | 'forget'>;
+  /** 用到时才取：头像是组件，比这里晚启动；没启动时名单照给，只是不去取头像 */
+  avatars: () => Pick<Avatars, 'request' | 'forget'> | undefined;
   logger: Logger;
   /** 测试里换成假的时钟 */
   now?: () => Date;
@@ -170,9 +171,9 @@ export function createContacts({
         .filter((record) => record.kind === kind)
         .sort((a, b) => compare(b.lastAt, a.lastAt));
       const present = records.filter((record) => !record.gone);
-      avatars.request('telegram', present, avatarsPerList);
+      avatars()?.request('telegram', present, avatarsPerList);
       for (const { id } of present) known.add(id);
-      avatars.forget('telegram', kind, known);
+      avatars()?.forget('telegram', kind, known);
       return records;
     },
   };

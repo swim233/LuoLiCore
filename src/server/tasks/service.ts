@@ -19,6 +19,7 @@ import {
   triggerOf,
   type MonitorDescription,
 } from '../monitors/describe.js';
+import { systemClock, type Clock } from '../clock.js';
 import {
   createMonitorEngine,
   monitorOf,
@@ -64,19 +65,8 @@ export const maxActionChars = 200;
 /** 周期任务错过的次数最多数到这么多（服务停了很久时不一直数下去） */
 const maxMissedCount = 10_000;
 
-/** 定时器用的时钟；测试里换成假的 */
-export type Clock = {
-  now(): Date;
-  setTimeout(run: () => void, ms: number): unknown;
-  clearTimeout(handle: unknown): void;
-};
-
-export const systemClock: Clock = {
-  now: () => new Date(),
-  // 不拖住进程退出
-  setTimeout: (run, ms) => setTimeout(run, ms).unref(),
-  clearTimeout: (handle) => clearTimeout(handle as NodeJS.Timeout),
-};
+// 时钟在 clock.ts；引用这里的几处还没改过去
+export { systemClock, type Clock };
 
 /**
  * 到点的一个任务：前端据此在「此刻」标出。platformMessageId 是任务来源消息在平台上的 id

@@ -23,10 +23,12 @@ import { createApp } from './app.js';
 import { newToken, writeCliToken } from './auth/cli-token.js';
 import { createLoginNotifier } from './auth/notify.js';
 import { createAuth } from './auth/service.js';
-import { createAvatars } from './avatars.js';
 import { createContacts } from './contacts/service.js';
 import { backfillCaptions, followCaptionSwitch } from './captions.js';
 import { createChats, type Chats } from './chat.js';
+import { systemClock } from './clock.js';
+import { createComponentHost } from './components/host.js';
+import { componentList } from './components/index.js';
 import { loadServerConfig, migrateSettingsFile } from './config.js';
 import { createCredentialSecrets, trackCredentials } from './credentials.js';
 import { createEvents, type Events } from './events.js';
@@ -118,7 +120,6 @@ import { createTaskService } from './tasks/service.js';
 import { startTelegramFrontend } from './telegram.js';
 import { createToolCatalog, type ToolCatalog } from './toolbox.js';
 import { createTimeZoneControl, followTimeZone, serverTimeZone } from './time-zone.js';
-import { createTitles } from './titles.js';
 import { startOfDay } from './today.js';
 import { createViews } from './views.js';
 import { lastSeqs, openWebState, type WebState } from './web-state.js';
@@ -274,6 +275,14 @@ const logger = createLogger({
 });
 ready.logger = logger;
 for (const write of earlyLogs.splice(0)) write(logger);
+// 组件（ADR-0049）：清单在 components/index.ts。底座的东西在下面建好一样交出一样（provide），这次没有的也说一声
+// （without）；组件等它要的都到齐了自己启动，不看这里的先后
+const components = createComponentHost({
+  components: componentList,
+  logger,
+  report: (line) => console.error(redact(line)),
+});
+components.provide('clock', systemClock);
 // 失败以后暂停着的模型来源（所有会话、各种用途共用）；变了就推给面板
 const sourcePauses = createSourcePauses({
   settings,
@@ -304,6 +313,7 @@ try {
   console.error((error as Error).message);
   process.exit(1);
 }
+components.provide('prompts', prompts);
 
 // 服务层与 feeds.db：总是有（ADR-0014）。feeds.db 记每天的请求数和监听的来源、动态、谁在盯，打不开时
 // 退出；请求经防内网的安全请求。安装着的服务由工具箱换（见下文）：一个服务都没安装时服务层里没有服务，
@@ -374,6 +384,7 @@ const observed = observeStorage(storage, (change) => {
   history?.onChange(change);
   if (change.type === 'task') panel.gists?.taskChanged(change.taskId);
 });
+components.provide('storage', observed);
 
 // 会话管理要等工具箱（插件装好以后）才建：任务服务写事件时等它
 let sessionsReady!: (sessions: Sessions) => void;
@@ -536,6 +547,7 @@ const serviceRows = () =>
   });
 
 const fileStore = openFileStore(config.filesDir);
+components.provide('fileStore', fileStore);
 
 // 发送文件的两个工具（ADR-0024）：下载经上面那个请求器（跟随跳转），投递按会话所在的平台交给登记的投递方。
 // 网页会话的存进文件存储，在这里登记；Telegram 的在连上以后登记（没启动时 Telegram 会话里两个工具
@@ -598,6 +610,9 @@ if (config.web) {
     storage.close();
     process.exit(1);
   }
+  components.provide('webState', webState);
+} else {
+  components.without('webState');
 }
 // 位置的 location.db（ADR-0041）：手机上报从网页的接口进来，也只在开网页服务时打开；打不开时退出
 let locationDb: LocationDb | undefined;
@@ -775,19 +790,14 @@ host.onChange(async () => {
     ...pluginsNow(),
   });
 });
-// 头像（面板用）：只在开着网页服务时有（记在 web.db 里）。Telegram 前端见到群、人时报告给它，它照规矩排队去取，
-// 存进文件存储；显示的头像变了时推 avatar 事件（和对得上的会话的 conversation 事件）
-const avatars =
-  webState &&
-  createAvatars({
-    webState,
-    fileStore,
-    logger,
-    onUpdate: (update) => relay?.onAvatar(update),
-  });
-// Telegram 白名单外的人和群（ADR-0043）：同样只在开着网页服务时记，没开时没有地方看
+// Telegram 白名单外的人和群（ADR-0043）：只在开着网页服务时记，没开时没有地方看
 const contacts =
-  webState && avatars && createContacts({ store: webState.contacts, avatars, logger });
+  webState &&
+  createContacts({
+    store: webState.contacts,
+    avatars: () => components.get('avatars'),
+    logger,
+  });
 const views =
   webState &&
   createViews({
@@ -797,7 +807,6 @@ const views =
     summarize,
     // 监听任务的描述、检查的状态（任务服务建好以后才用到）
     monitorView: (task) => taskService.monitorView(task),
-    ...(avatars ? { avatars } : {}),
     ...(contacts ? { contacts } : {}),
     // 看图层的描述：描述的队列在下面建好，用到时才取
     captions: { lookup: (urls) => captioner.lookup(urls) },
@@ -809,7 +818,10 @@ const views =
     },
     redact,
   });
-const relay = views && events ? relayChanges({ views, events, logger }) : undefined;
+if (views) components.provide('views', views);
+else components.without('views');
+const relay =
+  views && events ? relayChanges({ views, events, bus: components.bus, logger }) : undefined;
 panel.relay = relay;
 // 改了时区（ADR-0034）：修改生效时设进程的时区、记一行日志，再让任务服务在它那一串里重算周期任务的下次到点，之后推一次
 // 今天的汇总和任务
@@ -876,9 +888,12 @@ const conversationSettings = conversationSource(
   unavailableTools,
 );
 const replyTools = replyToolsFrom(settings, toolsForReply, unavailableTools);
-// 概括（核心的 gist.ts）：会话的标题（下面的 createTitles）、任务的标题、worker 的标题和摘要，合用一个队。只在开着网页服务
+// 概括（核心的 gist.ts）：会话的标题（标题那个组件）、任务的标题、worker 的标题和摘要，合用一个队。只在开着网页服务
 // 时有（存在 web.db 里）；补上次没生成完的在网页服务开好以后（见下面的 gists.start）
 const gistQueue = createGistQueue();
+const gistSettings = gistSource(settings, sourcesFor);
+components.provide('gistQueue', gistQueue);
+components.provide('gistSettings', gistSettings);
 const gists =
   webState && relay
     ? createGists({
@@ -886,7 +901,7 @@ const gists =
         storage: observed,
         workersDb,
         prompts,
-        settings: gistSource(settings, sourcesFor),
+        settings: gistSettings,
         queue: gistQueue,
         logger,
         notify: relay.onChange,
@@ -933,6 +948,7 @@ const sessions = createSessions({
   relatedMemories: () => memoryService.shared.fromGroups(),
   // 用户自己的会话附上手机最近一次上报的位置
   location,
+  bus: components.bus,
 });
 sessions.onReply(live.listener);
 // 一次回复派出的 worker 要等它结束了才来说
@@ -943,20 +959,6 @@ settings.subscribe(() => void workers.settingsChanged());
 sessions.onReply(host.extensions.replyListener);
 // 回复结束时丢掉她查历史位置时查到的地名
 if (location) sessions.onReply(location.replyListener);
-// 网页、CLI 会话的回复完成以后，在后台生成标题（titles.ts）
-const titles =
-  webState && relay
-    ? createTitles({
-        storage: observed,
-        webState,
-        prompts,
-        settings: gistSource(settings, sourcesFor),
-        queue: gistQueue,
-        logger,
-        notify: relay.onChange,
-      })
-    : undefined;
-if (titles) sessions.onReply(titles.replyListener);
 sessionsReady(sessions);
 
 // 网页会话与 CLI 会话的对话：发消息、排队与补回复、重试（只有网页）、中止。只在开网页服务时有
@@ -989,10 +991,13 @@ async function fail(message: string, web?: { events: Events; listener: Listener 
   await web?.events.close();
   await web?.listener.close();
   workers.close();
-  await sessions.close(0);
+  // 和退出时一样分三段停组件（见 stop）
+  await components.quiesce();
+  const sessionsClosed = sessions.close(0);
+  await Promise.all([sessionsClosed, components.drain(sessionsClosed)]);
   await workers.settled();
-  await Promise.all([captioner.close(), titles?.close(), gists?.close()]);
-  avatars?.close();
+  await Promise.all([captioner.close(), gists?.close()]);
+  await components.stop();
   webState?.close();
   location?.stop();
   locationDb?.close();
@@ -1013,6 +1018,9 @@ async function closeServices(): Promise<void> {
 
 // 开始退出以后为 true（见 stop）；先在这里声明：网页服务开起来以后就可能有请求要读它
 let stopping = false;
+
+// 组件启动好了再收请求、连 Telegram；启动慢的不一直等，启动好以后再接上
+await components.settled();
 
 // 先开网页服务：端口被占用时，在连 Telegram 之前就退出
 let web: { events: Events; listener: Listener; port: number } | undefined;
@@ -1163,6 +1171,9 @@ if (config.web && events && views && webState) {
   location?.start();
 }
 
+// 占住端口了：组件里会改数据、会发请求的事从这时起才做
+components.run();
+
 // 先处理停机期间错过的、正好到点的任务，再盯着最近的下次到点；监听的引擎对账、开始查
 taskService.start();
 
@@ -1204,6 +1215,10 @@ logger.info(
 );
 if (web) console.log(`网页面板：http://${hostname}:${web.port}/`);
 console.log('按 Ctrl+C 退出');
+// 哪些组件没启动、为什么、影响什么，一次列全。不等它：启动慢的最多要一分钟才有结果
+void components.started().then((lines) => {
+  for (const line of lines) console.error(redact(line));
+});
 
 const stop = async (exitCode = 0) => {
   // 第二次按 Ctrl+C 时直接退出
@@ -1233,16 +1248,19 @@ const stop = async (exitCode = 0) => {
   web?.listener.stopListening();
   // 网页会话不再接新消息，排队的补回复取消
   chats?.close();
-  // 不再取头像：清掉排队的；正在取的那一个在 Telegram 关掉连接池时以出错结束、不记（web.db 关之前等它）
-  avatars?.close();
+  // 组件分三段停（ADR-0049）。第一段：不再接新的工作，手上正在做的那一件做完。要在 Telegram 收尾、关会话之前：头像清掉
+  // 排队的（正在取的那一个等 Telegram 关掉连接池，见下）；会话管理一开始关就不再打开会话，这时要写进会话的得先写完
+  await components.quiesce();
   // Telegram 收尾（不再开始新的一轮，进行中的回复照它的做法等完或中止），同时其余进行中的回复
-  // 也等完或中止，再关闭各会话：两段宽限期一起等，最多 10 秒。描述的队列不再接新的，正在写的中止；标题和摘要也是
+  // 也等完或中止，再关闭各会话：两段宽限期一起等，最多 10 秒。描述的队列不再接新的，正在写的中止；标题和摘要也是。
+  // 组件的第二段（等进行中的工作收尾）和它们同时，不另加一段宽限期
+  const sessionsClosed = sessions.close();
   await Promise.all([
     connected?.then(() => telegram?.stop()),
-    sessions.close(),
+    sessionsClosed,
     captioner.close(),
-    titles?.close(),
     gists?.close(),
+    components.drain(sessionsClosed),
   ]);
   // 中止的 worker（后台的、跟着回复的）记完账
   await workers.settled();
@@ -1252,14 +1270,16 @@ const stop = async (exitCode = 0) => {
   await relay?.settled();
   await web?.events.close();
   await web?.listener.close();
-  await avatars?.settled();
-  webState?.close();
   location?.stop();
   locationDb?.close();
   telegramDb?.close();
   // 插件：会话都关了，不会再有工具调用；不再重新加载，卸载全部插件（关掉它们的请求器等）
   pluginWatcher?.close();
   await host.dispose();
+  // 组件的第三段：撤掉登记、关各自的库。放在这么后面，是因为在这之前还会用到它们：最后几条消息的事件、断开之前的请求要读
+  // （如行里的头像），插件的回调要到卸载完才停。底座的库在它们之后关
+  await components.stop();
+  webState?.close();
   // 服务层：会话都关了，不会再有调用。search.db 一起关
   await closeServices();
   // 进行中的设置修改做完（可能正在开、关请求记录），再等已经开始的请求记录写完、关掉
@@ -1277,6 +1297,7 @@ process.on('SIGTERM', () => void stop());
  * worker 这时说。Telegram 说 token 不对时照正常退出收尾，退出码 1
  */
 async function connectTelegram(telegramConfig: NonNullable<typeof config.telegram>): Promise<void> {
+  const avatars = components.get('avatars');
   try {
     telegram = await startTelegramFrontend({
       config: telegramConfig,

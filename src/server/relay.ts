@@ -1,4 +1,5 @@
 import type { Logger } from '../core/index.js';
+import type { Bus } from './bus.js';
 import type { Events } from './events.js';
 import type { StorageChange } from './observed-storage.js';
 import type { AvatarEvent } from './types.js';
@@ -13,8 +14,8 @@ import { fileScheme, type Views } from './views.js';
  * - task → task 事件（这个任务此刻的样子）；
  * - memory → memory 事件（这个会话此刻有几条记忆，ADR-0019；合并后的那份变了时也只推一个，带 shared）；
  * - memory-sharing → 一个 memory_sharing 事件（哪些会话用合并后的那份记忆变了，ADR-0042）。
- * 另有头像变了（onAvatar，见 avatars.ts）→ avatar 事件，对得上某个会话（群自己、私聊的对方）时再推那个会话的
- * conversation 事件（行里的头像变了）。
+ * 总线（见 bus.ts）的两种另外接上：conversation:changed 同上面的 conversation；avatar:changed → avatar 事件，对得上某个
+ * 会话（群自己、私聊的对方）时再推那个会话的 conversation 事件（行里的头像变了）。
  * 另有一张图离开了写描述的队列（onDescription，接在核心描述队列的 onSettled 上）→ image-description 事件，带着它
  * 此刻的描述（同 GET /api/images/:name；没有描述时不带，如失败了还不到 3 次、排着时开关关了、读不到文件）。
  * 另有核心服务的时区改了（timeZoneChanged，ADR-0034）→ 一次 today 事件，再给任务列表（GET /api/tasks 的那些）里的
@@ -25,14 +26,15 @@ import { fileScheme, type Views } from './views.js';
 export function relayChanges({
   views,
   events,
+  bus,
   logger,
 }: {
   views: Views;
   events: Events;
+  bus: Pick<Bus, 'on'>;
   logger: Logger;
 }): {
   onChange: (change: StorageChange) => void;
-  onAvatar: (update: AvatarEvent) => void;
   onDescription: (url: string) => void;
   timeZoneChanged: () => void;
   settled: () => Promise<void>;
@@ -97,14 +99,20 @@ export function relayChanges({
     });
   }
 
+  function onChange(change: StorageChange): void {
+    const conversationId = 'conversationId' in change ? change.conversationId : undefined;
+    enqueue({ change: change.type, conversationId }, () => relay(change));
+  }
+
+  bus.on('conversation:changed', ({ conversationId }) =>
+    onChange({ type: 'conversation', conversationId }),
+  );
+  bus.on('avatar:changed', (update) =>
+    enqueue({ change: 'avatar', platform: update.platform }, () => relayAvatar(update)),
+  );
+
   return {
-    onChange(change) {
-      const conversationId = 'conversationId' in change ? change.conversationId : undefined;
-      enqueue({ change: change.type, conversationId }, () => relay(change));
-    },
-    onAvatar(update) {
-      enqueue({ change: 'avatar', platform: update.platform }, () => relayAvatar(update));
-    },
+    onChange,
     timeZoneChanged() {
       enqueue({ change: 'time-zone' }, async () => {
         if (events.size === 0) return;

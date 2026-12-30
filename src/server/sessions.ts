@@ -18,10 +18,12 @@ import {
   type ToolsSource,
   type Usage,
 } from '../core/index.js';
+import type { Bus } from './bus.js';
 import type { LocationService } from './location/service.js';
 import type { ConversationPlace } from './memories/shared.js';
 import { endsWithMarker } from './monitors/rules.js';
 import type { LiveTask } from './types.js';
+import { within } from './within.js';
 
 /** 建会话对象的参数，所有会话共用这一份 */
 export type SessionOptions = {
@@ -61,6 +63,8 @@ export type SessionOptions = {
   relatedMemories?: () => Promise<readonly RelatedMemory[]>;
   /** 用户在哪（ADR-0041，见 location/service.ts）：哪些会话给由它定。不给时没有 */
   location?: Pick<LocationService, 'tail' | 'estimate'> | undefined;
+  /** 总线：一次回复结束时发 reply:end，在旁听者（onReply）都收到 end 以后。不给时不发 */
+  bus?: Pick<Bus, 'emit'>;
 };
 
 /**
@@ -278,6 +282,7 @@ export function createSessions(options: SessionOptions) {
       : replyOptions.prepare;
     let seq: number | undefined;
     let said = false;
+    let replyId: string | undefined;
     const source = core.reply({
       ...replyOptions,
       ...(tasks && tasks.length > 0 ? { eventTriggered: true as const } : {}),
@@ -307,6 +312,7 @@ export function createSessions(options: SessionOptions) {
     const outcome = trackSaid();
     const hear = (chunk: MessageChunk) => {
       said = outcome(chunk);
+      if (chunk.type === 'start' && chunk.messageId !== undefined) replyId = chunk.messageId;
       for (const watcher of watchers) safely(conversationId, () => watcher.chunk?.(chunk));
     };
     const reader = source.getReader();
@@ -357,6 +363,11 @@ export function createSessions(options: SessionOptions) {
       const reach = seq === undefined ? undefined : { seq, said };
       safely(conversationId, () => onEnd?.(reach));
       for (const watcher of watchers) safely(conversationId, () => watcher.end?.(reach));
+      options.bus?.emit('reply:end', {
+        conversationId,
+        ...(replyId === undefined ? {} : { replyId }),
+        ...(reach === undefined ? {} : { reach }),
+      });
     };
 
     return new ReadableStream<MessageChunk>({
@@ -510,16 +521,4 @@ export function createSessions(options: SessionOptions) {
       );
     },
   };
-}
-
-/** 等 promise，最多等 ms 毫秒 */
-async function within(promise: Promise<unknown>, ms: number): Promise<void> {
-  let timer: NodeJS.Timeout | undefined;
-  await Promise.race([
-    promise,
-    new Promise((resolve) => {
-      timer = setTimeout(resolve, ms);
-    }),
-  ]);
-  clearTimeout(timer);
 }

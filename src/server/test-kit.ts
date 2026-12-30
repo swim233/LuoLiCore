@@ -20,10 +20,13 @@ import { testPrompts } from '../core/test-prompts.js';
 import { createApp } from './app.js';
 import { newToken } from './auth/cli-token.js';
 import { createAuth, type AuthEvent } from './auth/service.js';
-import { createAvatars } from './avatars.js';
 import { createContacts } from './contacts/service.js';
 import { backfillCaptions, followCaptionSwitch } from './captions.js';
 import { createChats, type Chats } from './chat.js';
+import { systemClock } from './clock.js';
+import type { Component } from './components/component.js';
+import { createComponentHost } from './components/host.js';
+import { componentList } from './components/index.js';
 import { createEvents } from './events.js';
 import type { FeedsDb } from './feeds-db.js';
 import type { HistoryIndex } from './history/indexer.js';
@@ -319,6 +322,8 @@ export async function testService({
   captions = false,
   webDbPath = ':memory:',
   gists: gistModel,
+  titles: titleModel,
+  components: list = componentList,
   auth: authOptions = {},
   history,
   workersDb = openWorkersDb(':memory:'),
@@ -415,6 +420,10 @@ export async function testService({
    * 接上，不重试，等着再试的时间照 clock；启动时的补由测试调返回的 gists.start()。默认不接
    */
   gists?: Model;
+  /** 生成会话标题用的模型（和回复的分开），要同时给 model；不重试。不给时不启用标题那个组件 */
+  titles?: Model;
+  /** 组件的清单，默认和服务用同一份；测试里换掉其中一个（如启动失败的） */
+  components?: readonly Component[];
   /** web.db 的路径；默认在内存里（要另开一个连接模拟别的进程时给临时文件） */
   webDbPath?: string;
   /**
@@ -499,8 +508,29 @@ export async function testService({
   let toolbox: ToolBox | undefined;
   let credentialSecrets: CredentialSecrets | undefined;
   let toolExtras: PluginToolExtras | undefined;
-  /** 工具箱启动时打到 stderr 的话 */
+  /** 工具箱、组件启动时打到 stderr 的话 */
   const reports: string[] = [];
+  // 组件：照服务的接法，和服务用同一份清单；底座的东西在下面建好一样交出一样
+  const components = createComponentHost({
+    components: list,
+    logger,
+    report: (line) => reports.push(redact(line)),
+  });
+  const promptSource = prompts
+    ? createPromptFiles({ ...prompts, logger })
+    : testPrompts('你是测试助手');
+  const gistQueue = createGistQueue();
+  components.provide('clock', {
+    ...(clock ?? systemClock),
+    ...(avatarClock ? { now: avatarClock } : {}),
+  });
+  components.provide('fileStore', fileStore);
+  components.provide('webState', webState);
+  components.provide('prompts', promptSource);
+  components.provide('gistQueue', gistQueue);
+  if (titleModel) {
+    components.provide('gistSettings', () => ({ model: titleModel, maxRetries: 0 }));
+  } else components.without('gistSettings');
   if (plugins) {
     if (!settings) throw new Error('给了 plugins 时要同时给 settings');
     credentialSecrets = createCredentialSecrets((value) => secretSet.add(value));
@@ -627,18 +657,10 @@ export async function testService({
       uploadsOf,
       pauses: sourcePauses,
     });
-  // 头像：照服务的接法记在 web.db 里，变了经 relay 推事件（relay 在下面建，用到时才取）
-  const avatars = createAvatars({
-    webState,
-    fileStore,
-    logger,
-    onUpdate: (update) => relay.onAvatar(update),
-    ...(avatarClock ? { now: avatarClock } : {}),
-  });
   // 白名单外的人和群：照服务的接法，时钟同头像
   const contacts = createContacts({
     store: webState.contacts,
-    avatars,
+    avatars: () => components.get('avatars'),
     logger,
     ...(avatarClock ? { now: avatarClock } : {}),
   });
@@ -651,7 +673,6 @@ export async function testService({
     now,
     summarize,
     monitorView: (task) => tasks?.monitorView(task),
-    avatars,
     contacts,
     // 看图层的描述：照服务的接法，描述的队列在下面建（没建时都没有描述）
     captions: { lookup: async (urls) => captioner?.lookup(urls) ?? new Map() },
@@ -662,6 +683,7 @@ export async function testService({
     },
     redact,
   });
+  components.provide('views', views);
   // events 的 hello 要用 live，live 推事件要用 events：互相在用到时才取
   const lastReply = await storage.lastReply();
   const events = createEvents({
@@ -713,12 +735,13 @@ export async function testService({
     ...(historyDeps.index ? [] : historyToolNames),
     ...location.withheld(conversation),
   ];
-  const relay = relayChanges({ views, events, logger });
+  const relay = relayChanges({ views, events, bus: components.bus, logger });
   const observed = observeStorage(storage, (change) => {
     relay.onChange(change);
     history?.index?.onChange(change);
     if (change.type === 'task') gists?.taskChanged(change.taskId);
   });
+  components.provide('storage', observed);
   // 记忆的服务的「现在」：给了假时钟用它，没给时用 now（都没给时是真的时间）
   const memories = createMemoryService({
     storage: observed,
@@ -767,7 +790,7 @@ export async function testService({
         : {}),
     });
     const shared = {
-      prompts: prompts ? createPromptFiles({ ...prompts, logger }) : testPrompts('你是测试助手'),
+      prompts: promptSource,
       tools: installed,
       storage: observed,
       fileStore,
@@ -827,7 +850,7 @@ export async function testService({
         workersDb,
         prompts: shared.prompts,
         settings: () => ({ model: gistModel, maxRetries: 0 }),
-        queue: createGistQueue(),
+        queue: gistQueue,
         logger,
         notify: relay.onChange,
         workerChanged: (ref) => workers!.panel.titled(ref),
@@ -858,6 +881,7 @@ export async function testService({
       workers: workers.session,
       relatedMemories: () => memories.shared.fromGroups(),
       location,
+      bus: components.bus,
     });
     sessions.onReply(live.listener);
     sessions.onReply(workers.replyListener);
@@ -1124,6 +1148,8 @@ export async function testService({
       : {}),
     chatHeartbeat: heartbeat,
   });
+  // 照服务的接法，组件启动好了再收请求
+  await components.settled();
   const request = (path: string, init: RequestInit = {}) =>
     app.request(path, {
       ...init,
@@ -1149,8 +1175,10 @@ export async function testService({
     memories,
     /** 合并往事（面板手动合并的接口用的那一个；测试结束时不用关） */
     merging,
-    /** 头像的服务（Telegram 前端经 startTelegramFrontend 的 avatars 接上） */
-    avatars,
+    /** 组件的宿主：停组件、看谁没启动 */
+    components,
+    /** 头像的服务（Telegram 前端经 startTelegramFrontend 的 avatars 接上）；头像启动失败的测试里没有 */
+    avatars: components.get('avatars')!,
     /** 白名单外的人和群（Telegram 前端经 startTelegramFrontend 的 contacts 接上） */
     contacts,
     /** 发送文件的投递方（登记了网页会话的；测试可以再登记别的平台的） */
@@ -1158,7 +1186,7 @@ export async function testService({
     /** 给了 plugins 时的工具箱和服务层 */
     toolbox,
     layer: monitors?.layer,
-    /** 给了 plugins 时工具箱启动时打到 stderr 的话 */
+    /** 工具箱（给了 plugins 时）、组件启动时打到 stderr 的话 */
     reports,
     entries,
     /** 发一个请求：带上本机的 Host 和这次的 CLI 令牌 */

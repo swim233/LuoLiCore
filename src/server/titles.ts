@@ -6,25 +6,21 @@ import {
   type PromptSource,
   type Storage,
 } from '../core/index.js';
+import { titleLimit } from './gists/limits.js';
 import type { GistQueue } from './gists/queue.js';
-import type { StorageChange } from './observed-storage.js';
 import { messageText } from './parts.js';
-import type { ReplyListener } from './sessions.js';
 import type { WebState } from './web-state.js';
 
 // 网页、CLI 会话的标题：建会话时先用第一句的开头（见 chat.ts），一次回复正常完成以后在后台让模型概括最近的对话（核心的
 // generateGist），换掉它。标题和还能试几次都在 web.db 里（web-state.ts）；Telegram 会话在那里没有一行，自然不生成。
-
-/** 标题大约几个字以内；任务、worker 的标题也是 */
-export const titleLimit = 12;
 
 /** 给模型的对话最多取历史里最近多少条，每条最多取几个字（按码点数） */
 const maxMessages = 20;
 const maxMessageChars = 1000;
 
 export type Titles = {
-  /** 旁听回复：一次回复结束时看一次要不要生成，不等它做完（见 sessions.ts 的 onReply） */
-  replyListener: ReplyListener;
+  /** 一次回复结束了：看一次要不要生成，不等它做完 */
+  replied(conversationId: string, replyId: string): void;
   /** 中止进行中的生成并等它们收尾；之后完成的回复不再生成 */
   close(): Promise<void>;
 };
@@ -40,7 +36,7 @@ export function createTitles({
   settings,
   queue,
   logger,
-  notify,
+  onChange,
 }: {
   storage: Pick<Storage, 'openConversation'>;
   webState: Pick<WebState, 'titleTries' | 'finishTitle' | 'missTitle'>;
@@ -50,8 +46,8 @@ export function createTitles({
   /** 和任务、worker 的概括合用的一个队；插在它们前面，不等它们排完 */
   queue: GistQueue;
   logger: Logger;
-  /** 标题换掉以后，让会话列表的那一行重新推一次（服务里是 relay.onChange） */
-  notify: (change: StorageChange) => void;
+  /** 标题换掉了：会话列表的那一行要重新推一次 */
+  onChange: (conversationId: string) => void;
 }): Titles {
   // 正在生成的：会话 id → 做完时兑现，从不失败
   const running = new Map<string, Promise<void>>();
@@ -82,7 +78,7 @@ export function createTitles({
     if (result.outcome === 'aborted') return;
     if (result.outcome === 'titled') {
       webState.finishTitle(conversationId, result.text);
-      notify({ type: 'conversation', conversationId });
+      onChange(conversationId);
     } else {
       webState.missTitle(conversationId);
     }
@@ -107,17 +103,7 @@ export function createTitles({
   }
 
   return {
-    replyListener({ conversationId }) {
-      let replyId: string | undefined;
-      return {
-        chunk(chunk) {
-          if (chunk.type === 'start' && chunk.messageId !== undefined) replyId = chunk.messageId;
-        },
-        end() {
-          if (replyId !== undefined) replied(conversationId, replyId);
-        },
-      };
-    },
+    replied,
     async close() {
       closing.abort();
       await Promise.all(running.values());

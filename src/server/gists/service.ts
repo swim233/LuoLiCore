@@ -11,9 +11,9 @@ import {
 import { cut } from '../clip.js';
 import type { StorageChange } from '../observed-storage.js';
 import { systemClock, type Clock } from '../tasks/service.js';
-import { titleLimit } from '../titles.js';
 import type { LiveTask } from '../types.js';
 import type { WorkerRecord, WorkersDb } from '../worker/workers-db.js';
+import { titleLimit } from './limits.js';
 import type { GistQueue } from './queue.js';
 import type { GistKey, GistKind, GistStore } from './store.js';
 

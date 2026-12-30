@@ -65,7 +65,6 @@ import type {
   ToolResultInfo,
   WorkerRow,
 } from './types.js';
-import type { Avatars } from './avatars.js';
 import type { Contacts } from './contacts/service.js';
 import type { Gists } from './gists/service.js';
 import type { WebState } from './web-state.js';
@@ -91,6 +90,14 @@ export const fileScheme = 'luoli-file:';
 
 export type Views = ReturnType<typeof createViews>;
 
+/** 头像从哪来：由取头像的那一方登记（见 registerAvatars） */
+export type AvatarSource = {
+  /** 一个对象此刻显示的头像（取文件的地址）；没有时为 undefined */
+  src(platform: string, id: string): string | undefined;
+  /** 有头像的全部对象：平台 → 平台里的 id → 取文件的地址 */
+  all(): AvatarsResponse['avatars'];
+};
+
 /**
  * 把核心的读取结果变成接口的样子（类型见 types.ts）：会话列表的行、消息、数据统计、文件。
  * 接口和 SSE 事件都用它，同一种数据只有一种样子
@@ -103,7 +110,6 @@ export function createViews({
   now = () => new Date(),
   summarize = noSummaries,
   monitorView = () => undefined,
-  avatars,
   contacts,
   captions,
   workersOf = () => new Map(),
@@ -116,8 +122,6 @@ export function createViews({
     WebState,
     'auth' | 'titleTries' | 'finishTitle' | 'missTitle' | 'contacts' | 'forgetAvatars' | 'gists'
   >;
-  /** 头像（见 avatars.ts）：会话行的头像、GET /api/avatars；不给时都没有 */
-  avatars?: Pick<Avatars, 'src' | 'all'>;
   /** Telegram 白名单外的人和群；不给时名单里只有发过言的、有会话的 */
   contacts?: Pick<Contacts, 'list'>;
   /** 工具调用给界面看的一句话和显示名（见 tool-summary.ts）；不给时都没有 */
@@ -139,6 +143,9 @@ export function createViews({
 }) {
   // 图片按内容存，同一个地址的内容不会变：宽高读过一次就记下
   const imageInfos = new Map<string, ImageInfo>();
+
+  // 会话行的头像、GET /api/avatars；没有登记时都没有
+  let avatars: AvatarSource | undefined;
 
   /** 一张图此刻的描述（见 imageDescription）；没有描述的队列时没有 */
   async function describe(url: string): Promise<ImageDescription | undefined> {
@@ -387,6 +394,15 @@ export function createViews({
     async row(conversationId: string): Promise<ConversationRow | undefined> {
       const overview = await storage.overview(conversationId);
       return overview && row(overview);
+    },
+
+    /** 登记头像从哪来；返回撤掉的函数 */
+    registerAvatars(source: AvatarSource): () => void {
+      if (avatars) throw new Error('头像来源已登记，不可重复登记');
+      avatars = source;
+      return () => {
+        if (avatars === source) avatars = undefined;
+      };
     },
 
     /** 取到了头像的全部对象：平台 → 平台里的 id → 取文件的地址 */

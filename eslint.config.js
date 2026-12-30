@@ -5,6 +5,7 @@ import tseslint from 'typescript-eslint';
 import rootManifest from './package.json' with { type: 'json' };
 import markdownManifest from './packages/markdown/package.json' with { type: 'json' };
 import uiManifest from './packages/ui/package.json' with { type: 'json' };
+import { componentImports, noCordisAugmentation } from './scripts/component-imports.ts';
 
 // 前端（CLI、Telegram）、导出脚本（src/requests/）与前端共用的配置、日志：任何含这些路径段的写法，
 // 如 ../cli/x.js、../../src/cli/x.js、./../cli 等（不区分大小写）
@@ -48,6 +49,7 @@ const forbiddenInCore = [
   '^(node:)?readline(/|$)',
   '^chat(/|$)',
   '^@chat-adapter/',
+  '^cordis(/|$)',
 ];
 
 // 正则里要当普通字符的模块名（如 @mozilla/readability）先转义
@@ -103,7 +105,7 @@ const rule = (patterns, message, { allowTypeImports = false } = {}) => ({
 });
 
 /**
- * files 里的代码不得引用 groups 里各组规则匹配的模块，静态 import 与动态 import() 都查。
+ * files 里的代码不得引用 groups 里各组规则匹配的模块，静态 import、动态 import() 和类型里的 import('…') 都查。
  * 一个文件只认最后一份匹配到它的 no-restricted-imports、no-restricted-syntax 设置（后面的整份覆盖前面的，
  * 不合并），所以一个文件要守的几组规则要写在同一次调用里
  */
@@ -123,12 +125,21 @@ function restrictImports(files, ...groups) {
       ],
       'no-restricted-syntax': [
         'error',
-        ...groups.flatMap(({ patterns, message }) => [
+        ...groups.flatMap(({ patterns, message, allowTypeImports }) => [
           { selector: `ImportExpression > Literal[value=${re(patterns)}]`, message },
           {
             selector: `ImportExpression > TemplateLiteral[quasis.0.value.cooked=${re(patterns)}]`,
             message,
           },
+          // 写在类型里的 import('…').X
+          ...(allowTypeImports
+            ? []
+            : [
+                {
+                  selector: `TSImportType > Literal.source[value=${re(patterns)}]`,
+                  message,
+                },
+              ]),
         ]),
       ],
     },
@@ -170,6 +181,30 @@ const noNetTestServer = rule(
   [netTestServerFile],
   '测试用的本地 HTTP 服务（src/net/test-server.ts）只给测试用：src/net/ 与洛璃服务的测试文件、插件测试的入口文件',
 );
+
+// 洛璃服务的非测试文件都要守的几组
+const serverRules = [noPluginFiles, noPluginTestApi, noNetTestServer, noUi, viaPackageName];
+
+// cordis 只有组件宿主（src/server/components/host.ts）、插件宿主（src/server/plugin-host/）和插件的入口文件能引（ADR-0049），
+// 换掉它时只动这几处；测试不在此列。core 另有自己的一份
+const noCordis = rule(
+  ['^cordis(/|$)'],
+  'cordis 仅允许组件宿主（src/server/components/host.ts）、插件宿主（src/server/plugin-host/）与 src/plugin-api.ts 引用',
+);
+
+// 核心服务的底座和组件（ADR-0049）谁能引谁：规则和这几张表的意思见 scripts/component-imports.ts。路径都是在 src/server/ 下的，
+// 不带扩展名
+const componentTables = {
+  bodies: { avatars: 'avatars', titles: 'titles' },
+  notYet: ['telegram', 'contacts/service'],
+  pure: [],
+};
+const componentRules = {
+  rules: {
+    imports: componentImports(import.meta.dirname, componentTables),
+    'no-cordis-augmentation': noCordisAugmentation,
+  },
+};
 
 // CLI 是洛璃服务的客户端（不带核心）：服务端的代码只许 import type；core 只许纯函数的
 // tool-content（图片说明、工具结果的文字）与类型；不引用其他前端、共用代码、导出脚本、网页。
@@ -386,6 +421,7 @@ export default defineConfig(
       noPlugins,
       noPluginTestApi,
       noNetTestServer,
+      noCordis,
     ),
     ignores: ['src/web/**'],
   },
@@ -395,15 +431,9 @@ export default defineConfig(
     noUi,
     viaPackageName,
   ),
-  // 洛璃服务：不引插件；不引插件测试的入口文件；非测试文件不引测试用的本地服务
-  restrictImports(
-    ['src/server/**'],
-    noPluginFiles,
-    noPluginTestApi,
-    noNetTestServer,
-    noUi,
-    viaPackageName,
-  ),
+  // 洛璃服务：不引插件；不引插件测试的入口文件；非测试文件不引测试用的本地服务；不引 cordis，两个宿主除外
+  restrictImports(['src/server/**'], ...serverRules, noCordis),
+  restrictImports(['src/server/plugin-host/**', 'src/server/components/host.ts'], ...serverRules),
   // 洛璃服务的测试文件另外可以引测试用的本地服务（写在后面，对测试文件覆盖上面那一份）
   restrictImports(
     ['src/server/**/*.test.*', 'src/server/**/test-*.*'],
@@ -489,6 +519,7 @@ export default defineConfig(
       rule(webPatterns(d), WEB_MESSAGE, { allowTypeImports: true }),
       rule(webStrictPatterns(d), WEB_STRICT_MESSAGE),
       viaPackageName,
+      noCordis,
     ),
   ),
   restrictImports(
@@ -496,6 +527,7 @@ export default defineConfig(
     rule(webPatternsDeep, WEB_MESSAGE, { allowTypeImports: true }),
     rule(webStrictPatternsDeep, WEB_STRICT_MESSAGE),
     viaPackageName,
+    noCordis,
   ),
   {
     // import { type X } from '...' 在 verbatimModuleSyntax 下运行时仍会 import 那个模块，
@@ -516,6 +548,7 @@ export default defineConfig(
       noPlugins,
       noPluginTestApi,
       noNetTestServer,
+      noCordis,
     ),
     // 测试走最前面那一份（不得引用组件库、插件、插件的两个入口文件、测试用的本地服务）
     ignores: ['src/cli/**/*.test.ts'],
@@ -524,5 +557,17 @@ export default defineConfig(
     // 同上：CLI 引用服务、core 的类型时只许写 import type { X }，不把它们带进运行时
     files: ['src/cli/**/*.ts'],
     rules: { '@typescript-eslint/no-import-type-side-effects': 'error' },
+  },
+  {
+    // 底座不引组件、组件之间不引实现。测试不在此列
+    files: ['src/**'],
+    ignores: ['src/**/*.test.*', 'src/**/test-*.*'],
+    plugins: { components: componentRules },
+    rules: { 'components/imports': 'error' },
+  },
+  {
+    ignores: ['src/plugin-api.ts'],
+    plugins: { components: componentRules },
+    rules: { 'components/no-cordis-augmentation': 'error' },
   },
 );

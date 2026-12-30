@@ -5,9 +5,11 @@ import { createMemoryFileStore } from '../core/index.js';
 import type { TelegramSettings } from '../telegram/config.js';
 import { imageBytes, startFakeTelegram, tagOf } from '../telegram/fake-api.js';
 import {
+  gate,
   jpegBytes,
   openPanel,
   recordingLogger,
+  sleep,
   testService,
   waitUntil,
   type StreamPart,
@@ -406,5 +408,47 @@ describe('头像的接口', () => {
     const bob = await events();
     expect(bob.map(({ event }) => event)).toEqual(['avatar', 'conversation']);
     expect(bob[1]!.data).toMatchObject({ id: privateId, avatar: (await rows())[privateId] });
+  });
+
+  it('退出：停手以后不再取，排着的清掉；收尾时等正在取的那一个，取到了也不记；断开面板以前照样有头像，停了才没有', async () => {
+    const { service, groupId, photos, report, json, rows } = await apiSetup();
+    const { components } = service;
+    photos.set('-1001', { key: 'g1', tag: 'group-1' });
+    report({ kind: 'group', id: '-1001' }, 'seen');
+    await service.avatars.settled();
+    const shown = await json<AvatarsResponse>('/api/avatars');
+    expect(shown.avatars.telegram).toEqual({ '-1001': (await rows())[groupId] });
+
+    // 一个正在取，一个排着
+    const hold = gate();
+    const asked: string[] = [];
+    const slowly = service.avatars.connect('telegram', async ({ id }) => {
+      asked.push(id);
+      await hold.promise;
+      return {
+        kind: 'found',
+        key: id,
+        mediaType: 'image/jpeg',
+        download: async () => jpegBytes(id),
+      };
+    });
+    slowly({ kind: 'person', id: '11' }, 'seen');
+    slowly({ kind: 'person', id: '12' }, 'seen');
+    await components.quiesce();
+    slowly({ kind: 'person', id: '13' }, 'seen');
+
+    let drained = false;
+    const draining = components.drain(Promise.resolve()).then(() => (drained = true));
+    await sleep(20);
+    expect(drained).toBe(false);
+    hold.open();
+    await draining;
+    await service.avatars.settled();
+    expect(asked).toEqual(['11']);
+    expect(await json<AvatarsResponse>('/api/avatars')).toEqual(shown);
+
+    await components.stop();
+    expect(await json<AvatarsResponse>('/api/avatars')).toEqual({ avatars: {} });
+    expect((await rows())[groupId]).toBeUndefined();
   });
 });
