@@ -646,15 +646,20 @@ describe('启动和退出撞在一起', () => {
           needs: ['db'],
           start: async (_, { defer }) => {
             await leaving.promise;
-            while (!over) {
+            // 每一项清理做到一半时又登记下一项：总有一项没做完，和机器快慢无关
+            const again = () => {
+              if (over) return;
               try {
-                // 比重试的间隔长：前一项没做完，后一项又来了
-                defer(() => sleep(20));
+                defer(async () => {
+                  await sleep(1);
+                  again();
+                  await sleep(1);
+                });
               } catch {
-                // 不理会，照样重试
+                // 不理会登记时抛的错
               }
-              await sleep(2);
-            }
+            };
+            again();
           },
         }),
       ],
