@@ -125,7 +125,7 @@ export function checkServices(definitions: readonly ServiceDefinition[]): void {
       }
       const params = pathParams(path);
       if (!params) {
-        problem(`接口 ${id} 的路径 ${path} 写法不对（以 / 开头，路径参数单独占一段，写成 {名字}）`);
+        problem(`接口 ${id} 的路径 ${path} 格式无效（以 / 开头，路径参数单独占一段，写成 {名字}）`);
       } else if (new Set(params).size !== params.length) {
         problem(`接口 ${id} 的路径参数重复`);
       }

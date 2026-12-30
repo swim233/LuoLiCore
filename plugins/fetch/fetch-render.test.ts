@@ -172,7 +172,7 @@ describe('自动渲染：本地转出的太差', () => {
     expect(fields.URL).toBe('https://example.com/after-js');
   });
 
-  it('渲染以后到了验证页：「网站要求验证，读不到」', async () => {
+  it('渲染以后到了验证页：「网站要求验证，无法读取」', async () => {
     const { renderer } = fakeRenderer(
       rendersTo(renderedArticle(), { url: 'https://mp.example.com/mp/wappoc_appmsgcaptcha?x=1' }),
     );
@@ -180,10 +180,10 @@ describe('自动渲染：本地转出的太差', () => {
       { '/app': html(appShell) },
       { renderer, jina: jinaOk },
     );
-    expect(await toolError(call({ url: url('/app') }))).toBe('网站要求验证，读不到');
+    expect(await toolError(call({ url: url('/app') }))).toBe('网站要求验证，无法读取');
     expect(reader.requests).toHaveLength(0);
     expect(logs.find((log) => log.msg === 'fetch.failed')!.fields).toMatchObject({
-      reason: '网站要求验证，读不到',
+      reason: '网站要求验证，无法读取',
       render: 'auto',
       renderMs: 1234,
     });

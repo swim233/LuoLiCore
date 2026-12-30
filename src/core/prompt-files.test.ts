@@ -340,7 +340,7 @@ describe('覆盖目录（ADR-0016）', () => {
 
     expect(error.message).toBe(
       `提示词文件有误：${join(overrideDir, 'conversation.md')}（缺少变量 {{title}}）；` +
-        `${join(overrideDir, 'tool-limit.md')}（读不了（EISDIR））`,
+        `${join(overrideDir, 'tool-limit.md')}（无法读取（EISDIR））`,
     );
   });
 

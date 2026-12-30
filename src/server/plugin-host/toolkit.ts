@@ -113,7 +113,7 @@ export function createToolkit({
   );
 
   const need = () => {
-    if (!current) throw new Error('工具箱还没建好');
+    if (!current) throw new Error('工具箱尚未创建');
     return current;
   };
   // 配置有误的服务、凭据文件读不了的工具提示过的原因：每次重建传同一份，同一个原因只说一次

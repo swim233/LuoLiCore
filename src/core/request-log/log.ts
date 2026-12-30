@@ -380,7 +380,7 @@ function query(filter: RequestFilter): { sql: string; params: Array<string> } {
 /** 时间统一成 UTC 的 ISO 字符串：库里按字符串比较，格式须一致 */
 function isoTime(time: Date | string): string {
   const date = new Date(time);
-  if (Number.isNaN(date.getTime())) throw new RangeError(`时间格式不对：${String(time)}`);
+  if (Number.isNaN(date.getTime())) throw new RangeError(`时间格式无效：${String(time)}`);
   return date.toISOString();
 }
 

@@ -378,7 +378,7 @@ describe('被拒与 HTTP 出错', () => {
     expect(reader.requests).toHaveLength(0);
   });
 
-  it('跳到验证页的 200 报「网站要求验证，读不到」，不交给 jina', async () => {
+  it('跳到验证页的 200 报「网站要求验证，无法读取」，不交给 jina', async () => {
     const { call, url, reader } = await fixture(
       {
         '/s/abc': status(302, { location: '/mp/wappoc_appmsgcaptcha?poc_token=1' }),
@@ -386,7 +386,7 @@ describe('被拒与 HTTP 出错', () => {
       },
       { jina: jinaOk },
     );
-    expect(await toolError(call({ url: url('/s/abc') }))).toBe('网站要求验证，读不到');
+    expect(await toolError(call({ url: url('/s/abc') }))).toBe('网站要求验证，无法读取');
     expect(reader.requests).toHaveLength(0);
   });
 

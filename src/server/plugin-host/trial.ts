@@ -233,9 +233,9 @@ export async function toolError(promise: Promise<unknown>): Promise<string> {
     () => ({ ended: 'ok' as const }),
     (error: unknown) => ({ ended: 'error' as const, error }),
   );
-  if (outcome.ended === 'ok') throw new Error('调用正常结束了，没有以 ToolError 结束');
+  if (outcome.ended === 'ok') throw new Error('调用正常结束，未以 ToolError 结束');
   if (!(outcome.error instanceof ToolError)) {
-    throw new Error('调用以别的错结束了，不是 ToolError', { cause: outcome.error });
+    throw new Error('调用以其他错误结束，不是 ToolError', { cause: outcome.error });
   }
   return outcome.error.message;
 }

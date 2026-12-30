@@ -150,7 +150,7 @@ export function parseExportArgs(argv: string[], now: Date): ParsedArgs {
     if (!time) {
       return {
         ok: false,
-        error: `--${key} 的时间写法不对：「${text}」。接受这些写法：\n${timeFormats}`,
+        error: `--${key} 的时间格式无效：「${text}」。可用格式：\n${timeFormats}`,
       };
     }
     times[key] = time;

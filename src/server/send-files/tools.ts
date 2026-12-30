@@ -95,7 +95,7 @@ async function platformFor(
   const id = ctx.conversation.id;
   if (id === undefined) throw new Error('没有会话 id，无法发送文件');
   const platform = await deps.platformOf(id);
-  if (platform === undefined) throw new Error(`找不到会话 ${id}`);
+  if (platform === undefined) throw new Error(`未找到会话 ${id}`);
   if (platform === 'cli') throw new ToolError(errors.cli);
   if (!deps.deliveries.has(platform)) throw new Error(`没有登记 ${platform} 平台的投递方`);
   return { id, platform };

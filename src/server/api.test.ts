@@ -310,7 +310,7 @@ describe('未读', () => {
       body: '{',
     });
     expect(broken.status).toBe(400);
-    expect(await broken.json()).toEqual({ error: '请求参数不对：请求体不是合法的 JSON' });
+    expect(await broken.json()).toEqual({ error: '请求参数无效：请求体不是合法的 JSON' });
   });
 });
 

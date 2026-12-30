@@ -301,6 +301,6 @@ describe('接口', () => {
     const response = await request(`/api/logs?${encodeURI(query)}`);
 
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ error: expect.stringContaining('请求参数不对') });
+    expect(await response.json()).toEqual({ error: expect.stringContaining('请求参数无效') });
   });
 });

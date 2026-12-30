@@ -123,12 +123,12 @@ describe('装配插件与工具（照工具箱的拼法：工具目录加工具�
         {},
         { monitorDoc: broken },
       ).error,
-    ).toBe('监听任务的文档（src/server/monitors/docs/monitor.md）读不了：ENOENT');
+    ).toBe('监听任务的文档（src/server/monitors/docs/monitor.md）无法读取：ENOENT');
     // 一个服务都没有注册时也查元文档（它是核心的文件，坏了就是坏了）
     expect(
       assembleTools([declarePlugin({ name: 'a', tools: [tool('a1')] })], {}, { monitorDoc: broken })
         .error,
-    ).toBe('监听任务的文档（src/server/monitors/docs/monitor.md）读不了：ENOENT');
+    ).toBe('监听任务的文档（src/server/monitors/docs/monitor.md）无法读取：ENOENT');
     // 声明了服务、启动时缺凭据没装上：运行中随时可能装上，照样看元文档
     expect(
       assembleTools(
@@ -142,7 +142,7 @@ describe('装配插件与工具（照工具箱的拼法：工具目录加工具�
         {},
         { monitorDoc: broken },
       ).error,
-    ).toBe('监听任务的文档（src/server/monitors/docs/monitor.md）读不了：ENOENT');
+    ).toBe('监听任务的文档（src/server/monitors/docs/monitor.md）无法读取：ENOENT');
   });
 });
 
@@ -313,12 +313,12 @@ describe('装配服务', () => {
       '接口 ok_one 的查询参数名 bad name 不合规',
       '接口 ok_one 的查询参数重复',
       '接口 id ok_two 重复',
-      '接口 ok_two 的路径 no-slash 写法不对（以 / 开头，路径参数单独占一段，写成 {名字}）',
+      '接口 ok_two 的路径 no-slash 格式无效（以 / 开头，路径参数单独占一段，写成 {名字}）',
       '接口 ok_two 没有名称',
-      '接口 ok_two 的路径 /a/../b 写法不对（以 / 开头，路径参数单独占一段，写成 {名字}）',
+      '接口 ok_two 的路径 /a/../b 格式无效（以 / 开头，路径参数单独占一段，写成 {名字}）',
       '接口 id Bad 只能用小写字母、数字和下划线，以字母开头',
-      '接口 Bad 的路径 /a/{1x} 写法不对（以 / 开头，路径参数单独占一段，写成 {名字}）',
-      '接口 half 的路径 /a/b{x} 写法不对（以 / 开头，路径参数单独占一段，写成 {名字}）',
+      '接口 Bad 的路径 /a/{1x} 格式无效（以 / 开头，路径参数单独占一段，写成 {名字}）',
+      '接口 half 的路径 /a/b{x} 格式无效（以 / 开头，路径参数单独占一段，写成 {名字}）',
       '最短间隔要是正整数（秒）',
       '每天的上限要是正整数',
       '缺文档 ok_two.md、half.md',
@@ -448,7 +448,7 @@ describe('装配服务', () => {
       ...workerToolNames,
       ...locationToolNames,
     ]);
-    expect(lines).toEqual(['工具 needs_key 安装失败：TOOL_KEY_FILE 指向的文件读不了（ENOENT）']);
+    expect(lines).toEqual(['工具 needs_key 安装失败：无法读取 TOOL_KEY_FILE 指向的文件（ENOENT）']);
     expect(lines.join('\n')).not.toContain(missing);
     expect(skipped).toEqual([{ name: 'needs_key', missing: [] }]);
     expect(entries.filter(({ msg }) => msg === 'tools.config_failed')).toHaveLength(1);

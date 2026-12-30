@@ -57,7 +57,10 @@ describe('上传图片：POST /api/files', () => {
     big.set(pngBytes(1, 1));
     // app.request() 不会自己带上 Content-Length，要写明
     const headers = { 'content-type': 'image/png', 'content-length': String(big.length) };
-    expect(await errorOf(await upload(big, headers))).toEqual([413, '图片太大：每张不超过 20 MB']);
+    expect(await errorOf(await upload(big, headers))).toEqual([
+      413,
+      '图片过大：单张不得超过 20 MB',
+    ]);
   });
 
   it('声明的类型与内容不符、空的：400；类型不收、动图：415', async () => {

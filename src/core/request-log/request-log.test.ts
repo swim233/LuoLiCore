@@ -318,7 +318,7 @@ describe('筛选与排序', () => {
     ]);
     expect(keys(await log.list({ since: new Date(at(40)) }))).toEqual(['c:-:1', 'c:r4:1']);
     expect(keys(await log.list({ until: '2026-11-01T14:20:00+08:00' }))).toEqual(['a:r1:1']);
-    await expect(log.list({ since: 'not a time' })).rejects.toThrow('时间格式不对');
+    await expect(log.list({ since: 'not a time' })).rejects.toThrow('时间格式无效');
   });
 });
 

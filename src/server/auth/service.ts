@@ -294,7 +294,7 @@ export function createAuth({
   }
 
   const tooLarge = limitBody(maxAuthBody, () =>
-    Response.json({ error: '请求体太大' } satisfies ErrorResponse, { status: 413 }),
+    Response.json({ error: '请求体过大' } satisfies ErrorResponse, { status: 413 }),
   );
   const loginBody = z.object({ password: z.string() }) satisfies z.ZodType<LoginRequest>;
   const changeBody = z.object({

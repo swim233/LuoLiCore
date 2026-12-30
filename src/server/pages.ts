@@ -7,7 +7,7 @@ import type { Handler, MiddlewareHandler } from 'hono';
 /** 构建好的网页面板（pnpm web:build 的输出），按仓库位置找，不受启动目录影响 */
 export const webDist = fileURLToPath(new URL('../../dist/web/', import.meta.url));
 
-export const notBuiltText = '网页还没有构建，先运行 pnpm web:build';
+export const notBuiltText = '网页尚未构建，请先运行 pnpm web:build';
 
 /** dist 里有没有构建好的网页 */
 export function isBuilt(dist: string): boolean {

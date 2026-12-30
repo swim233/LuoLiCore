@@ -105,7 +105,7 @@ export function chatRoutes({
     .post(
       '/chat',
       limitBody(1024 * 1024, () =>
-        Response.json({ error: '请求体太大' } satisfies ErrorResponse, { status: 413 }),
+        Response.json({ error: '请求体过大' } satisfies ErrorResponse, { status: 413 }),
       ),
       zValidator('json', chatBody, invalid),
       async (c) => {
@@ -132,7 +132,7 @@ export function chatRoutes({
     .post(
       '/conversations/:id/:command{compact|clear}',
       limitBody(1024 * 1024, () =>
-        Response.json({ error: '请求体太大' } satisfies ErrorResponse, { status: 413 }),
+        Response.json({ error: '请求体过大' } satisfies ErrorResponse, { status: 413 }),
       ),
       zValidator(
         'param',
@@ -503,7 +503,7 @@ export function settingsRoutes(
     return isObject(values) ? values : undefined;
   };
   const tooLarge = limitBody(maxSettingsBody, () =>
-    Response.json({ error: '请求体太大' } satisfies ErrorResponse, { status: 413 }),
+    Response.json({ error: '请求体过大' } satisfies ErrorResponse, { status: 413 }),
   );
   const leaving = (c: Context) => c.json<ErrorResponse>({ error: '核心服务正在退出' }, 503);
   return new Hono()
@@ -688,7 +688,7 @@ export function invalid(
   const detail = result.error.issues
     .map((issue) => [issue.path.map(String).join('.'), issue.message].filter(Boolean).join(' '))
     .join('；');
-  return c.json<ErrorResponse>({ error: `请求参数不对：${detail}` }, 400);
+  return c.json<ErrorResponse>({ error: `请求参数无效：${detail}` }, 400);
 }
 
 /** 提示词的接口要用的：读、存、恢复，推事件，核心服务是不是正在退出 */
@@ -736,7 +736,7 @@ export function promptRoutes({ store, notify, closing }: PromptsApi, logger: Log
     .put(
       '/prompts/:id',
       limitBody(maxPromptBody, () =>
-        Response.json({ error: '请求体太大' } satisfies ErrorResponse, { status: 413 }),
+        Response.json({ error: '请求体过大' } satisfies ErrorResponse, { status: 413 }),
       ),
       async (c) => {
         if (closing()) return leaving(c);

@@ -150,8 +150,8 @@ export function createApp({
     // 请求本身不对（如请求体不是合法的 JSON）：照它的状态码返回，不算服务出错
     if (error instanceof HTTPException) {
       const message = /json/i.test(error.message)
-        ? '请求参数不对：请求体不是合法的 JSON'
-        : `请求不对（${error.status}）`;
+        ? '请求参数无效：请求体不是合法的 JSON'
+        : `请求无效（${error.status}）`;
       return c.json<ErrorResponse>({ error: message }, error.status);
     }
     logger.error(

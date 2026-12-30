@@ -113,7 +113,7 @@ export async function readGeneric(url: URL, options: ReadOptions): Promise<ReadR
   }
   if (isChallenge(response.url)) {
     await response.discard();
-    throw new ToolError('网站要求验证，读不到');
+    throw new ToolError('网站要求验证，无法读取');
   }
 
   const textual = (
@@ -322,7 +322,7 @@ async function fromHtml(
         ? () => local(converted, [askedNote ?? javaScriptNote])
         : undefined,
     options,
-    '抓取失败：页面内容取不到',
+    '抓取失败：无法获取页面内容',
   );
 }
 
@@ -346,7 +346,7 @@ type Rendered = {
 /**
  * 要渲染时渲染一次（ADR-0025）：有渲染器时（自动的、她要求的都是）；没有渲染器、她又要求了时是 unavailable；
  * 都不是时 undefined（不渲染，和没有这一步时一样）。失败时是 failed。日志的几项记进 trace。
- * 渲染器取回的网址不是 http、https 时（页面的脚本能改它）用请求的网址；它是验证页时报「网站要求验证，读不到」
+ * 渲染器取回的网址不是 http、https 时（页面的脚本能改它）用请求的网址；它是验证页时报「网站要求验证，无法读取」
  */
 async function renderIfWanted(
   url: string,
@@ -372,7 +372,7 @@ async function renderIfWanted(
     return { kind: 'failed' };
   }
   const pageUrl = httpUrl(outcome.page.url) ?? url;
-  if (isChallenge(pageUrl)) throw new ToolError('网站要求验证，读不到');
+  if (isChallenge(pageUrl)) throw new ToolError('网站要求验证，无法读取');
   const converted = convert(outcome.page.html, pageUrl, mode);
   return { kind: 'done', page: outcome.page, url: pageUrl, ...(converted ? { converted } : {}) };
 }

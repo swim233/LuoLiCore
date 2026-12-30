@@ -468,7 +468,7 @@ export function createLocationService({
         return undefined;
       }
       const until = new Date(now() + hours * 3_600_000);
-      if (!changeInterval({ minutes, until, by: 'assistant' })) throw new Error('间隔不对');
+      if (!changeInterval({ minutes, until, by: 'assistant' })) throw new Error('间隔无效');
       return until;
     },
   };

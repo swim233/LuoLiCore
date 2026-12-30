@@ -1317,7 +1317,7 @@ async function connectTelegram(telegramConfig: NonNullable<typeof config.telegra
       redact,
       signal: connecting.signal,
       onStartRetry: ({ attempt, reason }) => {
-        if (attempt === 1) console.error(`连不上 Telegram，正在后台重试（${reason}）`);
+        if (attempt === 1) console.error(`无法连接 Telegram，正在后台重试（${reason}）`);
       },
     });
   } catch (error) {

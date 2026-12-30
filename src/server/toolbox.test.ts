@@ -417,7 +417,7 @@ describe('改设置的接口收插件的项', () => {
       {
         name: 'OTHER_KEY',
         code: 'config',
-        text: 'OTHER_KEY_FILE 指向的文件读不了（ENOENT）',
+        text: '无法读取 OTHER_KEY_FILE 指向的文件（ENOENT）',
       },
     ]);
     expect(text).not.toContain(missing);

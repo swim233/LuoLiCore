@@ -165,7 +165,7 @@ export type PromptPlaces = { dir: string; overrideDir?: string; personaPath?: st
 /**
  * 一个提示词现在生效的那一份。path 是读的文件，label 是写进报错和日志的叫法（内置目录里的写
  * prompts/文件名，覆盖目录里的写它的路径，人设文件写配置的路径），overridden 是不是覆盖目录里的。
- * 读到时有 text（原文），读不了时有 problem（「文件不存在」「读不了（EACCES）」）
+ * 读到时有 text（原文），读不了时有 problem（「文件不存在」「无法读取（EACCES）」）
  */
 export type PromptRead = { path: string; label: string; overridden: boolean } & (
   { text: string; problem?: undefined } | { text?: undefined; problem: string }
@@ -277,7 +277,7 @@ export function createPromptFiles({
 function readProblem(error: unknown): string {
   const code = (error as NodeJS.ErrnoException).code;
   if (code === 'ENOENT') return '文件不存在';
-  return `读不了（${code ?? (error instanceof Error ? error.message : String(error))}）`;
+  return `无法读取（${code ?? (error instanceof Error ? error.message : String(error))}）`;
 }
 
 /**
