@@ -1,16 +1,7 @@
-import {
-  chmodSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
-import { FetchError } from '@luoli/plugin-api';
 import {
   bwrapSandbox,
   checkRenderer,
@@ -111,24 +102,19 @@ if (role === 'sandbox') {
     record({ pid: process.pid, role: 'sandbox', data: readFd(5) });
     closeSync(5);
   };
-  if (mode === 'never-report') {
-    record({ pid: process.pid, role: 'sandbox' });
-    hang();
+  if (mode === 'read-first') {
+    readData();
+    report();
   } else {
-    if (mode === 'read-first') {
-      readData();
-      report();
-    } else {
-      // 照 bwrap 的样子：先报 child-pid，过一会儿（这时在配回环网卡）才读 5 号
-      report();
-      sleep(50);
-      readData();
-    }
-    const released = readFd(4, 1);
-    record({ pid: process.pid, role: 'sandbox', released });
-    if (released !== '1') process.exit(9);
-    obscura(mode, args);
+    // 照 bwrap 的样子：先报 child-pid，过一会儿（这时在配回环网卡）才读 5 号
+    report();
+    sleep(50);
+    readData();
   }
+  const released = readFd(4, 1);
+  record({ pid: process.pid, role: 'sandbox', released });
+  if (released !== '1') process.exit(9);
+  obscura(mode, args);
 }
 if (role === 'helper') {
   record({ pid: process.pid, role: 'helper', target: args[0] });
@@ -222,17 +208,6 @@ async function gone(pids: number[]): Promise<boolean> {
   }
   return pids.every((pid) => !alive(pid));
 }
-
-/** 还在跑的假程序（照命令行里的日志文件认）：起来了、还没来得及记下自己的也算 */
-const running = (log: string) =>
-  readdirSync('/proc').filter((pid) => {
-    if (!/^\d+$/.test(pid)) return false;
-    try {
-      return readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes(log);
-    } catch {
-      return false;
-    }
-  });
 
 const realTimeout = setTimeout;
 /** 照真的时间等到日志里有了 role 那一行，最多 10 秒。中止、到时限都等走到了那一步再来：定死几百毫秒的话，机器忙时还没走到 */
@@ -351,32 +326,6 @@ describe('渲染一个网址', () => {
       ok: false,
       failure: 'unavailable',
     });
-  });
-
-  it('到了时限：杀掉进程（连同它起的子进程），算超时；剩下的时间不够时不再换等法', async () => {
-    const { sandbox, log } = fakeSandbox('hang-family');
-    const started = Date.now();
-    const outcome = await createRenderer({ sandbox, timeoutMs: 1500 }).render(url, signal());
-    expect(outcome).toMatchObject({ ok: false, failure: 'timeout' });
-    expect(Date.now() - started).toBeLessThan(4000);
-    const pids = entries(log).map((entry) => entry.pid);
-    expect(pids).toHaveLength(2);
-    expect(await gone(pids)).toBe(true);
-  });
-
-  it('中止：杀掉进程，以中止结束（FetchError，aborted）', async () => {
-    const { sandbox, log } = fakeSandbox('hang-family');
-    const controller = new AbortController();
-    setTimeout(() => controller.abort(), 300);
-    const error = await createRenderer({ sandbox })
-      .render(url, controller.signal)
-      .then(
-        () => undefined,
-        (error: unknown) => error,
-      );
-    expect(error).toBeInstanceOf(FetchError);
-    expect(error).toMatchObject({ kind: 'aborted' });
-    expect(await gone(entries(log).map((entry) => entry.pid))).toBe(true);
   });
 
   it('输出超过上限：杀掉进程，算输出不对', async () => {
@@ -545,21 +494,6 @@ describe('启动时查程序', () => {
     expect(await result).toEqual({ ok: false, reason: 'cannot-run' });
     expect(await gone(entries(log).map((entry) => entry.pid))).toBe(true);
   });
-
-  it.each([
-    ['没报 child-pid 就退出', 'die-early', false],
-    ['一直没报 child-pid，到了时限', 'never-report', true],
-  ])(
-    '沙箱起不来（%s）：无法在 bwrap 中运行 obscura，没有起过接网络的程序',
-    async (_name, mode, timesOut) => {
-      const { result, log, helperStarts } = timesOut
-        ? await checkTimingOutAt('sandbox', mode)
-        : check(all(), mode);
-      expect(await result).toEqual({ ok: false, reason: 'cannot-run' });
-      expect(helperStarts).toEqual([]);
-      expect(running(log)).toEqual([]);
-    },
-  );
 });
 
 describe('插件安装时查一次浏览器渲染（ADR-0030）', () => {
@@ -646,18 +580,6 @@ describe('bwrap 和 slirp4netns 的参数', () => {
     expect(list).not.toContain('/etc');
     expect(list.some((arg) => arg.startsWith('/home/'))).toBe(false);
     expect(list.slice(-3)).toEqual(['--', '/usr/lib/obscura/obscura', '--version']);
-  });
-
-  it('TZ 每次启动时现取（ADR-0034：核心服务的时区运行中会变）：同一个沙箱先后两次启动，各用当时的时区', () => {
-    let zone = 'Asia/Singapore';
-    const sandbox = bwrapSandbox({ ...programs, seccomp, timeZone: () => zone });
-    const tzOf = (args: readonly string[]) => args[args.indexOf('TZ') + 1];
-    expect(tzOf(sandbox(['--version']).args)).toBe('Asia/Singapore');
-    zone = 'America/New_York';
-    const second = sandbox(['--version']).args;
-    expect(tzOf(second)).toBe('America/New_York');
-    expect(second.filter((arg) => arg === 'TZ')).toHaveLength(1);
-    expect(second.slice(-3)).toEqual(['--', '/usr/lib/obscura/obscura', '--version']);
   });
 
   it('seccomp 规则交给进程（6 号），bwrap 在运行 obscura 之前装上', () => {

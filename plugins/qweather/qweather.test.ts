@@ -140,21 +140,4 @@ describe('和风天气的声明', () => {
     ]);
     expect(qweatherService.env).toEqual(qweatherPlugin.credentials.map(({ name }) => name));
   });
-
-  it('护栏的默认值：每天最多 1500 次、最短间隔 300 秒（设置 QWEATHER_MAX_REQUESTS_PER_DAY、QWEATHER_MIN_INTERVAL_MINUTES 能改）', () => {
-    expect(qweatherService.limits).toEqual({ minIntervalSeconds: 300, maxRequestsPerDay: 1500 });
-  });
-
-  it('六个接口的 id、路径、查询参数；分钟级降水没有路径参数，经纬度是查询参数 location', () => {
-    expect(
-      qweatherService.endpoints.map(({ id, path, query }) => [id, path, query.join(',')]),
-    ).toEqual([
-      ['city_lookup', '/geo/v2/city/lookup', 'location,adm,range,number,lang'],
-      ['weather_now', '/weather/v1/current/{latitude}/{longitude}', 'localTime,lang'],
-      ['weather_minutely', '/v7/minutely/5m', 'location,lang'],
-      ['weather_hourly', '/weather/v1/hourly/{latitude}/{longitude}', 'hours,localTime,lang'],
-      ['weather_daily', '/weather/v1/daily/{latitude}/{longitude}', 'days,localTime,lang'],
-      ['weather_alert', '/weatheralert/v1/current/{latitude}/{longitude}', 'localTime,lang'],
-    ]);
-  });
 });

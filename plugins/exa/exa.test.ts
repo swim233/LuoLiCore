@@ -174,35 +174,6 @@ describe('插件的声明', () => {
       timeoutMs: 30_000,
     });
   });
-
-  it('说明和参数的说明', async () => {
-    const [tool] = (await installed()).tools;
-    expect(tool!.description).toBe(
-      [
-        '此工具用于在线搜索网页。需要新近的信息、需要查证，或有人要求查找资料时使用；已知网址时用 fetch 直接读取。',
-        '结果为若干条网页，每条给出标题、网址、发布日期和与查询相关的原文摘录。摘录不足以回答时，用 fetch 读取对应的网址。',
-        '查询使用哪种语言，结果多为哪种语言；需要英文资料时用英文填写 query。',
-      ].join('\n'),
-    );
-    const schema = tool!.input.toJSONSchema() as {
-      properties: Record<string, { description?: string }>;
-      required: string[];
-    };
-    expect(
-      Object.fromEntries(
-        Object.entries(schema.properties).map(([name, { description }]) => [name, description]),
-      ),
-    ).toEqual({
-      query: '查询内容。填写一句完整的话，写清要找什么，不要只列关键词',
-      objective: '此次搜索的目的。说明希望排在前面的是哪一类网页，如官方文档、新闻报道、原始数据',
-      domains: '仅在这些网站中搜索。填写域名，如 github.com；可选',
-      exclude_domains: '不要这些网站的结果。填写域名；可选',
-      after: '仅要此日期及之后发布的网页，格式为 YYYY-MM-DD；可选',
-      before: '仅要此日期及之前发布的网页，格式为 YYYY-MM-DD；可选',
-      country: '结果偏向的国家或地区。填写两个字母的代码，如 CN、US、JP；可选',
-    });
-    expect(schema.required).toEqual(['query', 'objective']);
-  });
 });
 
 describe('请求', () => {

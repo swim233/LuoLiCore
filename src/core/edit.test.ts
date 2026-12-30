@@ -35,6 +35,12 @@ describe('编辑消息', () => {
       files: [{ data: png, mediaType: 'image/png' }],
       createdAt: '2026-10-30T12:00:00.000Z',
       platformMessageId: '42',
+      forward: {
+        name: 'Bob',
+        type: 'user',
+        uid: 'u-bob',
+        createdAt: '2026-10-29T08:00:00.000Z',
+      },
     });
     const [before] = await store.list();
 

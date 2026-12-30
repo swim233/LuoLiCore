@@ -112,6 +112,7 @@ import {
   type ModelOptions,
   type UnavailableTools,
 } from './settings/runtime.js';
+import type { LogSource } from './logs/read.js';
 import type { PluginCommands } from './plugin-host/commands.js';
 import type { HostExtensions } from './plugin-host/extensions.js';
 import type { PluginRows } from './settings/plugins-view.js';
@@ -318,6 +319,7 @@ export async function testService({
   plugins,
   avatarClock,
   commands,
+  logs,
   extensions,
   captions = false,
   webDbPath = ':memory:',
@@ -403,6 +405,8 @@ export async function testService({
   avatarClock?: () => Date;
   /** 插件的指令（ADR-0030）：给了时有指令的接口（CLI 用），和别的接口一样看「正在退出」 */
   commands?: PluginCommands;
+  /** 读日志的接口读哪个文件；不给时没有这个接口 */
+  logs?: LogSource;
   /**
    * 图片的描述（核心的 captions.ts）：给了 model 或 settings.endpoint 时照服务的接法建一个描述的队列，接到会话管理上；
    * 给了 settings 时开关、模型、重试次数从设置取（同 main.ts），开关从关拨到开时补写一遍；没给 settings 时一直开着、
@@ -1136,6 +1140,7 @@ export async function testService({
       closing: () => leaving,
     },
     location: { service: location, closing: () => leaving },
+    ...(logs ? { logs } : {}),
     ...(commands
       ? {
           commands: {

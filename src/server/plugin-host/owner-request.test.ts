@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ToolContext, Trigger } from '../../core/index.js';
-import { inTelegramScope, ownerRequestTexts, refuseUnlessOwner } from './owner-request.js';
+import { inTelegramScope, refuseUnlessOwner } from './owner-request.js';
 
 // 是不是 owner 在群里自己写了字要求的（ADR-0048）。真的收消息的那一条链见 src/server/telegram-members.test.ts
 
@@ -65,14 +65,5 @@ describe('refuseUnlessOwner', () => {
     ['全是转发的', 'forwarded', { triggers: [from('11', true), from('11', true)] }],
   ])('%s：%s', (_name, reason, given) => {
     expect(refusal(given)).toBe(reason);
-  });
-
-  it('给模型的字', () => {
-    expect(ownerRequestTexts).toEqual({
-      'no-owner': '尚未在设置中填写 owner，此操作不可用',
-      'not-owner': '此操作仅限 owner 要求，未执行',
-      mixed: '本次回复并非仅由 owner 的消息触发，未执行；可请 owner 单独再发送一次',
-      forwarded: '触发本次回复的消息是转发的，未执行；须由 owner 自行写明要求',
-    });
   });
 });

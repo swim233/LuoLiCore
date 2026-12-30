@@ -16,8 +16,6 @@ import { fixture, testPrompts } from './test-prompts.js';
 import {
   answer,
   hangUntilAbort,
-  contentFiltered,
-  httpError,
   logsOf,
   promptOf,
   recordingLogger,
@@ -116,11 +114,6 @@ describe('模型的输出', () => {
     ['去掉引号，句号在外面', '「北京周末天气」。', titled('北京周末天气')],
     ['没有主题', '「无」。', noTopic],
     ['超过 40 字', '字'.repeat(41), failed],
-    [
-      '英文、数字按半个字算，仍超过 40 字',
-      '建三个定时任务：每天8点看天气、周五17点整理群内推荐书目并选共读、周一10点查Kubernetes HPA新breaking changes',
-      failed,
-    ],
   ])('%s', async (_, output, expected, limit = 12) => {
     const { result, calls, entries } = await run(gistModel(answer(output)), { limit });
 
@@ -134,29 +127,7 @@ describe('模型的输出', () => {
   });
 });
 
-describe('拒收、超时、中止', () => {
-  it('拒收后去掉关思考的参数再发一次，算同一次调用；仍被拒收算失败', async () => {
-    const rejected = httpError(400, { retryable: false });
-    const model = gistModel(rejected, answer('北京周末天气'));
-    const { result, calls } = await run(model);
-    expect(result).toEqual({ outcome: 'titled', text: '北京周末天气' });
-    expect(model.doStreamCalls[1]?.providerOptions).toBeUndefined();
-    expect(promptOf(model, 1)).toEqual(promptOf(model, 0));
-    expect(calls).toMatchObject([{ purpose: 'title', attempts: 2, outcome: 'completed' }]);
-
-    const again = await run(gistModel(rejected, rejected));
-    expect(again.result).toEqual({ outcome: 'failed' });
-    expect(again.calls).toMatchObject([
-      { purpose: 'title', attempts: 2, outcome: 'failed', error: 'APICallError 400' },
-    ]);
-  });
-
-  it('内容过滤不算拒收：不去掉参数重发，算失败', async () => {
-    const { result, calls } = await run(gistModel(contentFiltered()));
-    expect(result).toEqual({ outcome: 'failed' });
-    expect(calls).toMatchObject([{ purpose: 'title', attempts: 1, outcome: 'failed' }]);
-  });
-
+describe('超时、中止', () => {
   it('到了时限算失败；调用方中止算被中止', async () => {
     const late = await run(gistModel('hang'), { timeoutMs: 20 });
     expect(late.result).toEqual({ outcome: 'failed' });

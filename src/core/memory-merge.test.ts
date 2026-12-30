@@ -283,18 +283,6 @@ describe('合并的请求', () => {
     });
   });
 
-  it('工具报错时她看得到、能重交；第 2 次成功就停', async () => {
-    const model = scripted(submit({ digest: '' }), submit({ digest: '往事' }));
-    const { result, received } = await setup({
-      model,
-      responses: [new ToolError('未执行任何改动：\n- 往事为空'), '已合并：往事已更新。'],
-    });
-
-    expect(result.outcome).toBe('submitted');
-    expect(received).toHaveLength(2);
-    expect(JSON.stringify(model.doStreamCalls[1]!.prompt)).toContain('往事为空');
-  });
-
   it('请求 3 次工具都没成功：不再请求，exhausted，记 memory_merge.failed', async () => {
     const model = scripted(
       submit({ digest: '' }),

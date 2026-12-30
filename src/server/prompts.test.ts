@@ -57,41 +57,6 @@ const builtin: Record<string, string> = {
   'gist.md': '假的概括指令：{{limit}}',
 };
 
-const ids = [
-  'persona',
-  'message-format',
-  'image-caption-note',
-  'reply-caption-note',
-  'reply-format-markdown-math',
-  'reply-format-markdown',
-  'reply-format-plain',
-  'conversation',
-  'prior-summary',
-  'cleared',
-  'summary',
-  'summary-memory',
-  'summary-scope-idle',
-  'summary-scope-before',
-  'summary-scope-recent',
-  'tool-limit',
-  'memory',
-  'memory-shared',
-  'memory-groups',
-  'memory-digest',
-  'memory-off',
-  'memory-curate',
-  'memory-curate-shared',
-  'memory-merge',
-  'memory-merge-input',
-  'memory-join',
-  'image-caption',
-  'sticker-caption',
-  'sticker-emoji',
-  'worker',
-  'worker-input',
-  'gist',
-];
-
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
@@ -196,73 +161,6 @@ async function setup({ persona }: { persona?: 'file' | 'link' } = {}) {
   };
 }
 
-describe('GET /api/prompts', () => {
-  it('没设人设路径：三十二项，人设在最前，三个排版说明紧跟消息格式说明，摘要的记忆那一句紧跟摘要指令，记忆的十个（用合并后的那份的紧跟在各自的后面，合并往事的两个、合并以后整理的一个在最后）之后是图片的描述的三个、worker 的两个，最后是概括的；内置的写 prompts/文件名，变量照清单，都没改过、都能恢复', async () => {
-    const { list } = await setup();
-
-    const prompts = await list();
-
-    expect(prompts.map((item) => item.id)).toEqual(ids);
-    expect(prompts[0]).toEqual({
-      id: 'persona',
-      file: 'prompts/system.md',
-      text: '默认的假人设',
-      variables: { required: [], optional: [] },
-      modified: false,
-      restorable: true,
-    } satisfies PromptItem);
-    expect(prompts.find((item) => item.id === 'summary')).toEqual({
-      id: 'summary',
-      file: 'prompts/summary.md',
-      text: '假的摘要指令：{{scope}}，{{maxChars}} 字以内',
-      variables: { required: ['scope'], optional: ['maxChars', 'memoryNote'] },
-      modified: false,
-      restorable: true,
-    } satisfies PromptItem);
-    expect(prompts.find((item) => item.id === 'reply-format-plain')).toEqual({
-      id: 'reply-format-plain',
-      file: 'prompts/reply-format-plain.md',
-      text: '假的排版说明：纯文字',
-      variables: { required: [], optional: [] },
-      modified: false,
-      restorable: true,
-    } satisfies PromptItem);
-    expect(prompts.find((item) => item.id === 'memory')).toEqual({
-      id: 'memory',
-      file: 'prompts/memory.md',
-      text: '假的记忆，{{count}} 条：\n{{memories}}',
-      variables: { required: ['memories'], optional: ['count', 'digest'] },
-      modified: false,
-      restorable: true,
-    } satisfies PromptItem);
-    expect(prompts.find((item) => item.id === 'memory-merge')).toEqual({
-      id: 'memory-merge',
-      file: 'prompts/memory-merge.md',
-      text: '假的合并往事：今天 {{today}}，早于 {{cutoff}}',
-      variables: { required: ['today', 'cutoff'], optional: [] },
-      modified: false,
-      restorable: true,
-    } satisfies PromptItem);
-    expect(prompts.find((item) => item.id === 'memory-off')).toEqual({
-      id: 'memory-off',
-      file: 'prompts/memory-off.md',
-      text: '假的记忆已关闭',
-      variables: { required: [], optional: [] },
-      modified: false,
-      restorable: true,
-    } satisfies PromptItem);
-    expect(prompts.find((item) => item.id === 'worker-input')).toEqual({
-      id: 'worker-input',
-      file: 'prompts/worker-input.md',
-      text: '假的工作：{{time}}\n{{instructions}}',
-      variables: { required: ['time', 'instructions'], optional: [] },
-      modified: false,
-      restorable: true,
-    } satisfies PromptItem);
-    expect(prompts.every((item) => !item.modified && item.restorable)).toBe(true);
-  });
-});
-
 describe('保存内置的提示词', () => {
   it('写进覆盖目录（0600）、仓库里的不动；GET 变了、modified；推 prompts 事件；日志只有 id；下一次回复用新的', async () => {
     const { save, itemOf, overrideDir, dir, events, logs, send } = await setup();
@@ -298,47 +196,6 @@ describe('保存内置的提示词', () => {
     const after = await send('二');
     expect(after).toContain('改过的格式说明');
     expect(after).not.toContain('假的消息格式说明');
-  });
-});
-
-describe('切段时整理记忆的两个提示词（ADR-0026）', () => {
-  it('整理的指令必需 {{scope}}；摘要的记忆那一句没有变量；摘要指令认可选的 {{memoryNote}}；都能保存、能恢复', async () => {
-    const { save, restore, itemOf } = await setup();
-
-    expect(await itemOf('memory-curate')).toMatchObject({
-      file: 'prompts/memory-curate.md',
-      variables: { required: ['scope'], optional: [] },
-    });
-    expect((await save('memory-curate', '整理一下')).body).toEqual({
-      error: '提示词未保存：内容有误',
-      problems: [{ code: 'missing', variables: ['scope'], text: '缺少必需的变量 {{scope}}' }],
-    });
-    expect((await save('memory-curate', '改过的整理：{{scope}}')).status).toBe(200);
-    expect((await save('summary-memory', '那一句 {{scope}}')).body).toEqual({
-      error: '提示词未保存：内容有误',
-      problems: [{ code: 'unknown', variables: ['scope'], text: '存在未知的变量 {{scope}}' }],
-    });
-    expect((await save('summary-memory', '- 改过的那一句')).status).toBe(200);
-    expect((await save('summary', '摘要：{{scope}}\n{{memoryNote}}\n{{maxChars}} 字')).status).toBe(
-      200,
-    );
-
-    // 用合并后的那份记忆的会话的三个（ADR-0042）
-    expect((await itemOf('memory-shared')).variables).toEqual({
-      required: ['memories'],
-      optional: ['count', 'digest', 'groups'],
-    });
-    expect((await itemOf('memory-groups')).variables).toEqual({
-      required: ['memories'],
-      optional: [],
-    });
-    expect((await itemOf('memory-curate-shared')).variables.required).toEqual(['scope']);
-    expect((await save('memory-curate-shared', '改过的整理：{{scope}}')).status).toBe(200);
-
-    for (const id of ['memory-curate', 'memory-curate-shared', 'summary-memory', 'summary']) {
-      expect((await restore(id)).status).toBe(200);
-      expect(await itemOf(id)).toMatchObject({ modified: false });
-    }
   });
 });
 

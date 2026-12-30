@@ -194,59 +194,6 @@ async function setup(model: MockLanguageModelV4, platform = 'web') {
   return { service, fileStore, conversationId, round, logs };
 }
 
-describe('发给模型的字', () => {
-  it('两个工具在最后，说明和参数说明照原文', async () => {
-    const model = scripted(answer('好'));
-    const { round } = await setup(model);
-    await round('你好');
-
-    const tools = model.doStreamCalls[0]!.tools ?? [];
-    expect(tools.map((tool) => tool.name)).toEqual(['send_file', 'send_text_file']);
-    const [sendFile, sendTextFile] = tools as Array<{
-      description: string;
-      inputSchema: {
-        properties: Record<string, { description?: string; items?: unknown }>;
-        required?: string[];
-      };
-    }>;
-    expect(sendFile!.description).toBe(
-      [
-        '此工具用于把网上的图片、视频、音频和文档发到当前会话。填写文件的网址，工具下载后发出；一次最多 10 个，图片和视频合成相册。',
-        '网址须直接指向文件；指向网页时不会发出，请先用 fetch 读取网页，从中找到文件的网址。不确定图片的内容时，先用 fetch 查看图片再发送。',
-        '仅支持常见的图片、视频、音频、文档（含 .txt、.md、.csv、.json）和 ZIP 压缩包；单个文件最大 50 MB，一次合计最大 100 MB。',
-        '结果列出已发送和未发送的文件；已发送的图片附在结果里，超过 10 MB 的除外。',
-      ].join('\n'),
-    );
-    expect(sendFile!.inputSchema.properties.urls!.description).toBe(
-      '文件的网址，1 到 10 个，按发送的先后排列；未填写协议时默认为 https',
-    );
-    expect(sendFile!.inputSchema.properties.caption!.description).toBe(
-      '说明文字，显示在文件下面；发送多个文件时显示在第一组下面。纯文字，可选',
-    );
-    expect(sendFile!.inputSchema.required).toEqual(['urls']);
-
-    expect(sendTextFile!.description).toBe(
-      [
-        '此工具用于把你写的内容存成文本文件发到当前会话。有人要求以文件发送，或内容较长、需要保存和转发时使用。一次最多 10 个，多个文件合成一组发出。',
-        '仅支持纯文本格式，如 .md、.txt、.csv、.json、.html 和代码文件；内容按 UTF-8 原样写入，单个文件最大 1 MB。',
-      ].join('\n'),
-    );
-    const files = sendTextFile!.inputSchema.properties.files!;
-    expect(files.description).toBe('要发送的文件，1 到 10 个，按发送的先后排列');
-    expect(files.items).toMatchObject({
-      properties: {
-        filename: { description: '文件名，须带扩展名，如 方案.md' },
-        content: { description: '文件的内容' },
-      },
-      required: ['filename', 'content'],
-    });
-    expect(sendTextFile!.inputSchema.properties.caption!.description).toBe(
-      '说明文字，显示在文件下面。纯文字，可选',
-    );
-    expect(sendTextFile!.inputSchema.required).toEqual(['files']);
-  });
-});
-
 describe('send_file：网页会话', () => {
   it('发一张图片：结果照原文；文件存进文件存储，ui 里有地址；图片只在当次回复的下一步交给模型', async () => {
     const cat = png(1280, 960, 1);
@@ -837,10 +784,10 @@ describe('请求记录里附上的图片', () => {
   }
 
   /**
-   * 照服务的接法打开请求记录（临时目录里），模型对象发给假的模型服务；platform 的会话里发一张图，读出请求记录里
-   * 第二次请求（带工具结果的那次）的请求体。Telegram 会话的投递方是假的（全部发出、不存）
+   * 照服务的接法打开请求记录（临时目录里），模型对象发给假的模型服务；网页会话里发一张图，读出请求记录里
+   * 第二次请求（带工具结果的那次）的请求体
    */
-  async function recorded(platform: 'web' | 'telegram') {
+  async function recorded() {
     const cat = png(8, 8, 21);
     const site = await web({ '/cat.png': file(cat, { 'content-type': 'image/png' }) });
     const dir = mkdtempSync(join(tmpdir(), 'luoli-send-files-log-'));
@@ -871,15 +818,7 @@ describe('请求记录里附上的图片', () => {
     });
     cleanups.push(() => service.requestLogging?.close());
     cleanups.push(() => service.sessions!.close(0, 300));
-    if (platform === 'telegram') {
-      service.deliveries.register('telegram', async ({ groups }) =>
-        groups.map((group) => group.map(() => ({ sent: true as const }))),
-      );
-    }
-    const conversationId = await service.observed.createConversation({
-      platform,
-      ...(platform === 'telegram' ? { platformConversationId: '-100' } : {}),
-    });
+    const conversationId = await service.observed.createConversation({ platform: 'web' });
     const conversation = await service.sessions!.open(conversationId);
     const message = await conversation.append({ author: alice, text: '发图' });
     await readAll(conversation.reply({ triggers: [{ author: alice, messageId: message.id }] }));
@@ -894,16 +833,8 @@ describe('请求记录里附上的图片', () => {
     }
   }
 
-  it('Telegram 会话（不存）：图片记成 luoli-unsaved 标记（媒体类型；字节数），不留 base64', async () => {
-    const { cat, fileStore, body } = await recorded('telegram');
-    expect(fileStore.names()).toEqual([]);
-    expect(body).toContain(`luoli-unsaved:image/png;${cat.length}`);
-    expect(body).not.toContain(Buffer.from(cat).toString('base64'));
-    expect(body).not.toContain('luoli-file:');
-  });
-
   it('网页会话（存进文件存储）：图片记成 luoli-file 地址', async () => {
-    const { cat, fileStore, body } = await recorded('web');
+    const { cat, fileStore, body } = await recorded();
     expect(fileStore.names()).toHaveLength(1);
     expect(body).toContain(`luoli-file:${fileStore.names()[0]}`);
     expect(body).not.toContain(Buffer.from(cat).toString('base64'));

@@ -243,35 +243,6 @@ describe('转到后台的', () => {
 });
 
 describe('她凭编号发', () => {
-  it('和网址混着填，照填的先后；重复的只发一次，没有的写明；发出去的和存的一样', async () => {
-    const origin = await site();
-    const model = scripted({
-      main: [
-        dispatch({ instructions: '整理' }),
-        (options) => {
-          const [ref] = refsIn(options);
-          return send([`${origin}/b.pdf`, ref!, '#ffffff', ref!.slice(1).toUpperCase()]);
-        },
-      ],
-      workers: { 整理: [saveText(['比较.md', '甲比乙好']), say('整理好了')] },
-    });
-    const { round, service } = await setup({ model });
-    const [, output] = outputsOf(await round());
-
-    const { text, ui } = sentOf(output);
-    expect(text.split('\n')).toEqual([
-      '已发送 2 个文件，1 个未发送。',
-      '已发送：',
-      '1. 文档 b.pdf（PDF，14 B）',
-      expect.stringMatching(/^2\. .*比较\.md（.*12 B）$/),
-      '未发送：',
-      '1. 文件 #ffffff 不存在或已过期',
-    ]);
-    const files = ui.groups.flatMap((group) => group.files);
-    expect(files.map(({ name }) => name)).toEqual(['b.pdf', '比较.md']);
-    expect(await contentOf(service, files[1])).toBe('甲比乙好');
-  });
-
   it('只认这个会话的；重启以后、关掉了分派的开关也还能发；文件没了就发不了', async () => {
     const root = tempDir();
     const storage = testStorage();

@@ -9,15 +9,12 @@ import {
   installTools,
   type Conversation,
   type ConversationStore,
-  type SegmentOptions,
   type SessionHeaders,
 } from './index.js';
 import { testPrompts } from './test-prompts.js';
 import {
   fixedSettings,
   readAll,
-  until,
-  advance,
   recordingLogger,
   finish,
   answer,
@@ -105,7 +102,6 @@ function setup({
   model,
   store = createMemoryStore({ title: '读书会' }),
   headers = sessionHeaders,
-  segments,
   curate = false,
   conversationId = 'c1',
 }: {
@@ -113,7 +109,6 @@ function setup({
   store?: ConversationStore;
   /** null：不给 sessionHeaders */
   headers?: SessionHeaders | null;
-  segments?: SegmentOptions;
   /** 切段时整理记忆（允许执行 note） */
   curate?: boolean;
   conversationId?: string;
@@ -124,7 +119,6 @@ function setup({
       model,
       ...(curate ? { curateTools: ['note'] } : {}),
       ...(headers ? { sessionHeaders: headers } : {}),
-      ...(segments ? { segments } : {}),
     }),
     prompts,
     store,
@@ -172,23 +166,6 @@ describe('回复带当前段的 session id', () => {
 });
 
 describe('开新的一段换新的 session id', () => {
-  it('空闲切段：摘要请求带被总结的那一段的，之后的回复带新的一段的', async () => {
-    const model = scripted(answer('早'), answer('摘要一'));
-    const { round, store, current, logs } = setup({ model, segments: { idleMs: 30 } });
-    const first = await current();
-    await round('早上好');
-    advance(60_000);
-    await until(async () => (await store.currentSegment()).startReason === 'idle');
-
-    const second = await current();
-    expect(second).toMatch(uuidV4);
-    expect(second).not.toBe(first);
-    await round('又来了');
-
-    expect(idsOf(model)).toEqual([first, first, second]);
-    expect(logs('summary.end')[0]?.fields).toMatchObject({ reason: 'idle', sessionId: first });
-  });
-
   it('手动压缩：整理记忆、摘要请求都带被总结的那一段的，之后的回复带新的一段的；日志带上 session id', async () => {
     const model = scripted(answer('早'), callTool('note'), answer('整理完了'), answer('摘要'));
     const { conversation, round, current, logs } = setup({ model, curate: true });

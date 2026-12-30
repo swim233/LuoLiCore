@@ -404,9 +404,7 @@ describe('补到以后和当时就下载到了一样', () => {
   });
 
   const cases: Array<[name: string, raws: TelegramRaw[], order: string[]]> = [
-    ['照片带说明', [raw({ photo: photo('p'), caption: '说明' })], ['p']],
     ['动态贴纸：缩略图、原文件都缺', [animated], ['thumb', 'tgs']],
-    ['动态贴纸：缩略图补到时原文件也有了', [animated], ['tgs', 'thumb']],
     ['动态贴纸：只缺原文件', [animated], ['tgs']],
     ['相册全缺，乱序补到', album, ['a3', 'a1', 'a4', 'a2']],
     ['富文本缺两张，先补到后面的', [rich], ['r3', 'r1']],

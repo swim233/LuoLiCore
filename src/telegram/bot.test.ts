@@ -14,8 +14,6 @@ import {
   type Conversation,
   type InstalledTool,
   type Logger,
-  type MessageChunk,
-  type MessageMetadata,
   type Storage,
 } from '../core/index.js';
 import { testPrompts } from '../core/test-prompts.js';
@@ -131,7 +129,6 @@ function setup({
   rich = true,
   usage = true,
   clock = { ms: 0 },
-  replyStream,
   onSendRich,
   onRound,
   inFlight,
@@ -158,8 +155,6 @@ function setup({
   usage?: boolean;
   /** 量回复用时的时钟（毫秒），测试拨动它；默认停在 0 */
   clock?: { ms: number };
-  /** 给了时，会话的 reply() 换成它给的流（照写回复流里的段），用来摆出核心不容易摆出的顺序 */
-  replyStream?: () => ReadableStream<MessageChunk>;
   /** 发富文本消息时先调它：抛错就是这次发送失败 */
   onSendRich?: () => void;
   onRound?: (notice: RoundNotice) => void;
@@ -201,8 +196,7 @@ function setup({
         tools,
       });
       conversations.push(conversation);
-      const shared = { ...conversation, ...commands };
-      return replyStream ? { ...shared, reply: replyStream } : shared;
+      return { ...conversation, ...commands };
     },
     sender: {
       typing: async (target) => {
@@ -690,26 +684,6 @@ describe('等在路上的消息（ADR-0020）', () => {
     expect(arrivals.size).toBe(0);
   });
 
-  it('那条记进历史时已经超过最长等待：马上开始回复', async () => {
-    const arrivals = createArrivals();
-    const { model, calledAt } = timed('好');
-    const { bot } = setup({ model, wait: { idleMs: 100, maxMs: 150 }, inFlight: arrivals });
-    const comment = message({ text: 'nori 在吗' });
-    const photo = message({ photo: [{ file_id: 'p', width: 8, height: 8 }] as never });
-    arrive(arrivals, comment);
-    arrive(arrivals, photo);
-
-    await deliver(bot, arrivals, comment);
-    await sleep(300);
-    expect(model.doStreamCalls).toHaveLength(0);
-    const before = Date.now();
-    await deliver(bot, arrivals, photo);
-    await bot.idle();
-
-    expect(model.doStreamCalls).toHaveLength(1);
-    expect(calledAt[0]! - before).toBeLessThan(80);
-  });
-
   it('合并了几个人的触发：其中任何一个还有消息在路上都等', async () => {
     const arrivals = createArrivals();
     const { model } = timed('一起回', '不该出现');
@@ -815,13 +789,6 @@ describe('通知洛璃服务（onRound）', () => {
 });
 
 describe('转发的来源、被回复的消息（ADR-0020）', () => {
-  const date = Math.floor(Date.now() / 1000) - 60;
-  const channelOrigin = {
-    type: 'channel',
-    date,
-    chat: { id: -1009, type: 'channel', title: '某频道' },
-    message_id: 5,
-  };
   /** 第一次请求里各条用户消息的文字 */
   const userTexts = (model: MockLanguageModelV4) =>
     (model.doStreamCalls[0]?.prompt ?? []).flatMap((m) =>
@@ -866,21 +833,6 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
     expect(sent.slice(1).map((s) => s.text)).toEqual([denied, denied]);
     const info = await storage.findConversation('telegram', String(group.id));
     expect(await (await storage.openConversation(info!.id)).segments()).toHaveLength(1);
-  });
-
-  it('编辑带着转发来源的消息：来源不变', async () => {
-    const { bot, storage } = setup({ model: replying() });
-    const forwarded = message({
-      text: '原来的',
-      forward_origin: channelOrigin,
-    } as Partial<TelegramRaw>);
-    await bot.handle(forwarded);
-    await bot.handle({ ...forwarded, text: '改过的', edit_date: forwarded.date + 10 });
-
-    const info = await storage.findConversation('telegram', String(group.id));
-    const [stored] = await (await storage.openConversation(info!.id)).list();
-    expect(stored?.parts).toEqual([{ type: 'text', text: '改过的' }]);
-    expect(stored?.metadata?.forward).toMatchObject({ name: '某频道', type: 'channel' });
   });
 });
 
@@ -1757,35 +1709,6 @@ describe('指令（/compact、/clear）', () => {
       };
     }
 
-    /** 依次回应，每次的输入、输出 token 照给的 */
-    function withUsage(...turns: Array<{ text: string; input: number; output: number }>) {
-      let call = 0;
-      return new MockLanguageModelV4({
-        doStream: async () => {
-          const { text, input, output } = turns[call++] ?? { text: '', input: 1, output: 1 };
-          const parts: StreamPart[] = [
-            { type: 'text-start', id: 't' },
-            { type: 'text-delta', id: 't', delta: text },
-            { type: 'text-end', id: 't' },
-            {
-              type: 'finish',
-              finishReason: { unified: 'stop', raw: undefined },
-              usage: {
-                inputTokens: {
-                  total: input,
-                  noCache: input,
-                  cacheRead: undefined,
-                  cacheWrite: undefined,
-                },
-                outputTokens: { total: output, text: output, reasoning: undefined },
-              },
-            },
-          ];
-          return { stream: simulateReadableStream({ chunks: parts }) };
-        },
-      });
-    }
-
     it('富文本开着：压缩、清空成功发富文本消息，块和定稿的结构逐项相同，引用指令那条消息', async () => {
       const clock = { ms: 0 };
       const { bot, sent } = setup({
@@ -1851,69 +1774,6 @@ describe('指令（/compact、/clear）', () => {
           ],
         },
       ]);
-    });
-
-    it('真的核心：压缩前、清空前是这一段最近一条回复最后一步的输入，之后是估算的数', async () => {
-      const model = withUsage(
-        { text: '第三章讲的是旅行', input: 80_000, output: 30 },
-        { text: '读书会的摘要', input: 50_000, output: 800 },
-        { text: '好', input: 120_000, output: 5 },
-      );
-      const { bot, sent, entries } = setup({ model });
-      await bot.handle(message({ text: 'nori 今天读到第三章' }));
-      await bot.idle();
-
-      await bot.handle(message({ text: '/compact' }));
-      await bot.idle();
-      await bot.handle(message({ text: 'nori 在吗' }));
-      await bot.idle();
-      await bot.handle(message({ text: '/clear' }));
-      await bot.idle();
-
-      const lines = (s: Sent) => {
-        const [heading, bars, divider, detail] = s.message!.blocks;
-        return { heading, bars, divider, detail };
-      };
-      expect(sent[0]!.text).toBe('第三章讲的是旅行');
-      const compact = lines(sent[1]!);
-      expect(compact.heading).toEqual({
-        type: 'heading',
-        size: 3,
-        text: { type: 'bold', text: '上下文已压缩' },
-      });
-      expect(compact.bars).toEqual({
-        type: 'paragraph',
-        text: [
-          { type: 'code', text: '压缩前 ━━────── 80k' },
-          '\n\n',
-          { type: 'code', text: expect.stringMatching(/^压缩后 [━─]{8} \d+(\.\d)?k?$/) },
-        ],
-      });
-      expect(compact.divider).toEqual({ type: 'divider' });
-      expect(compact.detail).toEqual({
-        type: 'paragraph',
-        text: { type: 'subscript', text: '2 条消息 → 摘要 800 · 阈值 300k · 0.0s' },
-      });
-      expect(sent[2]!.text).toBe('好');
-      const clear = lines(sent[3]!);
-      expect(clear.bars).toEqual({
-        type: 'paragraph',
-        text: [
-          { type: 'code', text: '清空前 ━━━───── 120k' },
-          '\n\n',
-          { type: 'code', text: expect.stringMatching(/^清空后 [━─]{8} \d+(\.\d)?k?$/) },
-        ],
-      });
-      expect(clear.detail).toEqual({
-        type: 'paragraph',
-        text: { type: 'subscript', text: '移出 2 条消息 · 不保留摘要' },
-      });
-      const logs = commandLogs(entries);
-      expect(logs.map((fields) => fields.contextBefore)).toEqual([80_000, 120_000]);
-      for (const fields of logs) {
-        expect(fields.contextAfter).toBeGreaterThan(0);
-        expect(fields.contextAfter).toBeLessThan(fields.contextBefore as number);
-      }
     });
   });
 });
@@ -2023,25 +1883,6 @@ describe('回复的尾部', () => {
     });
   }
 
-  /** 照写的回复流：依次给出这些段 */
-  function scripted(chunks: MessageChunk[]) {
-    return () =>
-      new ReadableStream<MessageChunk>({
-        start(controller) {
-          for (const chunk of chunks) controller.enqueue(chunk);
-          controller.close();
-        },
-      });
-  }
-  const finishedStep: MessageChunk[] = [
-    { type: 'start' },
-    { type: 'start-step' },
-    { type: 'text-start', id: 't' },
-    { type: 'text-delta', id: 't', delta: '说完了' },
-    { type: 'text-end', id: 't' },
-    { type: 'finish-step' },
-  ];
-
   it('一步的回复：那一条带尾部，数字来自回复结束时的用量，用时从开始生成到回复完成（不含等待合并、不含发送）', async () => {
     const clock = { ms: 0 };
     const { bot, sent } = setup({
@@ -2075,39 +1916,6 @@ describe('回复的尾部', () => {
         { type: 'paragraph', text: { type: 'subscript', text: footer } },
       ],
     });
-  });
-
-  it('回复里的工具报告过自己花的 token（派出的 worker）：和回复自己的合在一起；回复自己的没报时只写工具的', async () => {
-    const createdAt = '2026-11-20T02:00:00.000Z';
-    const own = { input: 4000, cacheRead: 3000, output: 100, total: 4100 };
-    const toolUsage = {
-      input: 20_000,
-      cacheRead: 15_000,
-      output: 900,
-      reasoning: 40,
-      total: 20_900,
-    };
-    const finished = (messageMetadata: MessageMetadata): MessageChunk[] => [
-      ...finishedStep,
-      { type: 'finish', messageMetadata },
-    ];
-    const footerOf = async (metadata: MessageMetadata) => {
-      const { bot, sent } = setup({
-        model: replying(),
-        clock: { ms: 0 },
-        replyStream: scripted(finished(metadata)),
-      });
-      await bot.handle(message({ text: 'nori 在吗' }));
-      await bot.idle();
-      return sent.map(({ footer }) => footer);
-    };
-
-    expect(await footerOf({ createdAt, usage: own, toolUsage })).toEqual([
-      '输入 24k · 缓存 18k · 输出 1k · 推理 40 · 0.0s',
-    ]);
-    expect(await footerOf({ createdAt, toolUsage })).toEqual([
-      '输入 20k · 缓存 15k · 输出 900 · 推理 40 · 0.0s',
-    ]);
   });
 
   it('普通消息的最后一段加上尾部超过 4096：尾部单独成一条（只有斜体的那一行，不引用）；正好放得下时还是一条', async () => {

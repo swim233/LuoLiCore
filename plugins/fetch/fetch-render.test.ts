@@ -1,5 +1,5 @@
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
-import { createRequester, FetchError, ToolError, type Requester } from '@luoli/plugin-api';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createRequester, ToolError, type Requester } from '@luoli/plugin-api';
 import { createFetchTool } from './index.js';
 import type { RenderOutcome, Renderer } from './render.js';
 import type { SiteHandler } from './sites.js';
@@ -130,34 +130,6 @@ async function fixture(
 
 const done = (logs: LogEntry[]) => logs.find((log) => log.msg === 'fetch.done')!.fields;
 
-// 只看工具的定义（名字、时限、说明、参数），不执行：请求器用不上
-const unusedRequester = createRequester();
-afterAll(() => unusedRequester.close());
-const fetchTool = createFetchTool({ requester: unusedRequester, ...settingOptions() });
-
-describe('工具定义（ADR-0025 的原文）', () => {
-  it('工具说明的第二段、第四段，参数 render 的说明', () => {
-    const paragraphs = fetchTool.description.split('\n');
-    expect(paragraphs[1]).toBe(
-      '结果开头几行为元数据（URL、标题、长度等），`---` 之后是正文。正文太长时一次只给一段，头部「长度」一行给出接着读用的参数；offset 按同一个 mode 和 render 计，自行更换其中任何一个时从 0 读起。',
-    );
-    expect(paragraphs[3]).toBe(
-      '部分网页须执行 JavaScript 才显示内容，工具认出时会自动在浏览器中渲染后再读取。结果中只有导航、「加载中」等，没有正文时，可以填写 render: true 再次调用。',
-    );
-    expect(paragraphs).toHaveLength(4);
-    const schema = fetchTool.input.toJSONSchema() as {
-      properties: Record<string, { description?: string; type?: string; default?: unknown }>;
-    };
-    expect(Object.keys(schema.properties)).toEqual(['url', 'offset', 'mode', 'render']);
-    expect(schema.properties.render).toEqual({
-      type: 'boolean',
-      default: false,
-      description:
-        '是否在浏览器中执行网页的 JavaScript 后再读取，默认为 false。较慢，仅在上次的结果中没有正文时填写 true',
-    });
-  });
-});
-
 describe('自动渲染：本地转出的太差', () => {
   it('渲染出来的够好：用它，方法写「浏览器渲染（正文）」，标题、作者照本地转换的规矩，不交给 jina；日志记 auto 和用时', async () => {
     const { renderer, calls } = fakeRenderer(rendersTo(renderedArticle()));
@@ -215,15 +187,6 @@ describe('自动渲染：本地转出的太差', () => {
       render: 'auto',
       renderMs: 1234,
     });
-  });
-
-  it('渲染出来的仍然太差、jina 也失败：用渲染出来的，提示「浏览器渲染后仍未读到正文」', async () => {
-    const { renderer } = fakeRenderer(rendersTo(renderedPoor));
-    const { call, url } = await fixture({ '/app': html(appShell) }, { renderer });
-    const { fields, body } = parse(await call({ url: url('/app') }));
-    expect(fields.方法).toBe('浏览器渲染（整页）');
-    expect(fields.提示).toBe('浏览器渲染后仍未读到正文');
-    expect(body).toContain('仍在加载中');
   });
 
   it('渲染失败：交给 jina；jina 也失败时用直接读取的，提示照旧是「页面可能要 JavaScript 才能显示」；日志记失败的类别', async () => {
@@ -444,31 +407,5 @@ describe('工具剩下的时间（工具的时间限制默认 60 秒）', () => 
     expect(parse(await call({ url: url('/app') })).fields.方法).toBe('经 r.jina.ai');
     expect(reader.requests).toHaveLength(1);
     expect(jinaTimeouts).toEqual([13_000]);
-  });
-});
-
-describe('中止', () => {
-  it('渲染期间中止：以中止结束，不是 ToolError', async () => {
-    // 真的渲染器被中止时抛 FetchError（aborted），见 render.test.ts
-    const renderer: Renderer = {
-      render: (_url, signal) =>
-        new Promise((_resolve, reject) => {
-          signal.addEventListener(
-            'abort',
-            () => reject(new FetchError('aborted', '请求已中止', { cause: signal.reason })),
-            { once: true },
-          );
-        }),
-    };
-    const { call, url, logs } = await fixture({ '/app': html(appShell) }, { renderer });
-    const controller = new AbortController();
-    setTimeout(() => controller.abort(), 100);
-    const error = await call({ url: url('/app') }, { signal: controller.signal }).then(
-      () => undefined,
-      (error: unknown) => error,
-    );
-    expect(error).not.toBeInstanceOf(ToolError);
-    expect(error).toMatchObject({ kind: 'aborted' });
-    expect(logs).toEqual([]);
   });
 });

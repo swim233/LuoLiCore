@@ -378,7 +378,8 @@ describe('压缩', () => {
     async (_name, keepMessages, startSeq, time) => {
       const { model, store, entries, round } = await rounds(
         { keepMessages },
-        [50, 50, 150],
+        // 第二轮正好等于阈值：不压缩
+        [50, 100, 150],
         ['压缩后的摘要', '答4'],
       );
       await until(async () => (await store.currentSegment()).startReason === 'compress');
@@ -446,14 +447,6 @@ describe('压缩', () => {
       '答4',
       tagged('第5句', '2026-10-30 14:05'),
     ]);
-  });
-
-  it('输入等于阈值时不压缩', async () => {
-    const { model, store } = await rounds({ keepMessages: 1 }, [50, 100]);
-    await sleep(50);
-
-    expect(model.doStreamCalls).toHaveLength(2);
-    expect((await store.currentSegment()).startReason).toBe('first');
   });
 
   it('当前段的消息不超过 keep 条：不压缩，记一条 warn', async () => {

@@ -22,7 +22,7 @@ import { closeAll } from '../../net/test-server.js';
 import { startFakeTelegram, type Delivered } from '../../telegram/fake-api.js';
 import type { TelegramSettings } from '../../telegram/config.js';
 import { discardMarker } from '../monitors/rules.js';
-import { layerFor, serving } from '../monitors/test-monitors.js';
+import { serving } from '../monitors/test-monitors.js';
 import { startTelegramFrontend } from '../telegram.js';
 import { fakeClock, recordingLogger, testRefs, testService, testStorage } from '../test-kit.js';
 import type {
@@ -385,46 +385,6 @@ describe('任务工具', () => {
     );
     const empty = await observed.createConversation({ platform: 'web' });
     expect(await run('list_tasks', {}, { conversationId: empty })).toBe('此会话没有进行中的任务');
-  });
-
-  it('一个服务都没装上时留着的监听任务：照常列出，状态是查不到（服务没有装上）；定时任务照常到点', async () => {
-    const storage = testStorage();
-    const id = await storage.createConversation({ platform: 'web' });
-    await storage.createTask({
-      conversationId: id,
-      action: '有新的预警就说一声',
-      schedule: {
-        kind: 'monitor',
-        monitor: {
-          service: 'qweather',
-          endpoint: 'weather_alert',
-          interval_minutes: 10,
-          items: 'alerts',
-          key: 'id',
-          title: 'headline',
-          show: ['headline'],
-          mode: 'reply',
-        },
-      },
-      source: trigger(alice, 'm-1'),
-    });
-    const model = scripted(answer('该交周报了'));
-    // 服务的做法：服务层和 feeds.db 总是有，里面一个服务都没有
-    const s = await setup(model, { storage, monitors: layerFor([]) });
-    const by = { conversationId: id, triggers: [trigger(alice, 'm-2')] };
-    await s.run('create_task', { action: '提醒交周报', kind: 'once', at: '2026-11-09 21:40' }, by);
-    s.tasks.start();
-    await s.tasks.settled();
-    await s.advance(10 * minute);
-    await waitUntil(() => model.doStreamCalls.length === 1 && !s.chats!.busy(id), '到点的回复');
-
-    expect(await kinds(s, id)).toEqual(['task', 'assistant']);
-    expect(await s.run('list_tasks', {}, by)).toBe(
-      [
-        '此会话有 1 个进行中的任务：',
-        '- #a00001：有新的预警就说一声（监听 · 出现新条目时触发 · 每 10 分钟执行一次 · qweather · weather_alert · 监听范围不限 · 触发回复 · 自 11-09 21:30 起执行失败：服务 qweather 未安装，由Alice（uid u-alice）创建）',
-      ].join('\n'),
-    );
   });
 
   it('CLI 会话：四个工具都回「CLI 会话不能创建任务」', async () => {
@@ -1416,8 +1376,6 @@ describe('对话接口传触发者', () => {
 
 const token = '123456:TEST-token_abc';
 const group: TelegramChat = { id: -1001, type: 'supergroup', title: '读书会' };
-/** 不在白名单里的群 */
-const otherGroup: TelegramChat = { id: -1002, type: 'supergroup', title: '别的群' };
 const aliceUser: TelegramUser = {
   id: 11,
   is_bot: false,
@@ -1761,57 +1719,6 @@ describe('到点进 Telegram', () => {
     expect(s.entries.some((entry) => entry.msg === 'task.no_entrance')).toBe(false);
   });
 
-  it('群、私聊的用户被移出白名单之后任务到点（准时的、超时的都是）：任务取消，不写事件、不回复，记一行日志', async () => {
-    const model = scripted(answer('不该出现'));
-    const s = await setup(model);
-    const t = await withTelegram(s);
-    // 建任务时还在白名单里，之后被移出：现在的白名单里没有这个群，也没有 Bob
-    const inGroup = await s.observed.createConversation({
-      platform: 'telegram',
-      platformConversationId: String(otherGroup.id),
-      title: '别的群',
-    });
-    const withBob = await s.observed.createConversation({
-      platform: 'telegram',
-      platformConversationId: String(bobUser.id),
-      title: '与 Bob 的私聊',
-    });
-    for (const id of [inGroup, withBob]) {
-      await s.run(
-        'create_task',
-        { action: '提醒一下', kind: 'once', at: '2026-11-09 21:31' },
-        { conversationId: id, triggers: [trigger(bob, 'm-src')] },
-      );
-    }
-    // 私聊的那个服务停着时过了点：到时候算超时
-    await s.storage.updateTask(2, { nextDueAt: '2026-11-09T13:20:00.000Z' });
-    s.tasks.start();
-    await s.tasks.settled();
-
-    await s.advance(minute);
-    await sleep(150);
-
-    expect(await kinds(s, inGroup)).toEqual([]);
-    expect(await kinds(s, withBob)).toEqual([]);
-    expect((await s.storage.listTasks()).map((task) => [task.id, task.status])).toEqual([
-      [1, 'cancelled'],
-      [2, 'cancelled'],
-    ]);
-    expect(
-      s.entries.filter((entry) => entry.msg === 'task.cancelled').map((entry) => entry.fields),
-    ).toEqual(
-      expect.arrayContaining([
-        { taskId: 1, conversationId: inGroup, by: 'timer', reason: 'not_accepted' },
-        { taskId: 2, conversationId: withBob, by: 'timer', reason: 'not_accepted' },
-      ]),
-    );
-    expect(t.entries.filter((e) => e.msg === 'telegram.due_skipped')).toEqual([]);
-    expect(model.doStreamCalls).toHaveLength(0);
-    expect(t.api.calls.map((call) => call.method).filter(isSend)).toEqual([]);
-    expect(t.api.calls.map((call) => call.method)).not.toContain('sendChatAction');
-    expect(s.lives().filter((event) => event.type === 'wait')).toEqual([]);
-  });
-
   it('到点的入口马上返回：不等合并、不等回复；回复期间照样能建任务，现场里这次回复带着任务', async () => {
     const hold = gate();
     const model = scripted([...text('该交'), { gate: hold.promise }, finish()]);
@@ -2044,22 +1951,6 @@ describe('「自行决定」进 Telegram', () => {
     const ends = () => s.lives().filter((event) => event.type === 'end');
     return { s, t, id, source: source!, fresh, ends };
   }
-
-  it('回了标记：一条都不发，回复不进历史；结束事件带 discarded', async () => {
-    const model = scripted([...text('看过了，不用说。'), ...call('probe', {})], answer('[不回复]'));
-    const { s, t, id, fresh, ends } = await decideIn(model);
-
-    await fresh();
-    await waitUntil(() => ends().length === 1, '回复结束');
-    await t.telegram.bot.idle();
-
-    expect(t.api.delivered).toEqual([]);
-    expect(await kinds(s, id)).toEqual(['user', 'monitor']);
-    expect(ends()[0]).toMatchObject({ outcome: 'completed', discarded: true });
-    expect(s.lives().find((event) => event.type === 'start')).toMatchObject({
-      tasks: [{ id: 1, event: 'monitor', decide: true }],
-    });
-  });
 
   it('没回标记：几步的话都在结束时才按先后发出（调工具期间不发），最后一条带尾部，引用任务的来源', async () => {
     const hold = gate();

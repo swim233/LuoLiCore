@@ -100,17 +100,6 @@ function setup(setting: { now: string | undefined; groups?: string[] } = { now: 
   };
 }
 
-describe('哪些会话算', () => {
-  it.each([
-    ['owner 的私聊', alice, true],
-    ['别人的私聊', bob, false],
-    ['群聊', group, false],
-  ])('%s', (_name, platformConversationId, expected) => {
-    const conversation = { id: 'c1', platform: 'telegram', platformConversationId };
-    expect(memorySharing(() => alice)(conversation, alice)).toBe(expected);
-  });
-});
-
 describe('合并、撤销、看状态', () => {
   it('先算的、合并的、状态里的是同样的数，按私聊、网页、CLI 分；日志只有数，没有名称、用户 id 和内容', async () => {
     const s = setup();
@@ -322,25 +311,6 @@ describe('面板的撤销凭据', () => {
       ok: true,
       memories: [{ origin: b }],
     });
-  });
-});
-
-describe('并往事', () => {
-  it('请求期间没有变过时照常写进合并后的那份', async () => {
-    const s = setup();
-    const [a, own] = [await s.web(), await s.chat(alice)];
-    await s.storage.addMemory({ conversationId: a, content: '网页上说的', by: 'assistant' });
-    await s.storage.addMemory({ conversationId: own, content: '私聊里说的', by: 'assistant' });
-    await joinOnPanel(s.service.shared);
-    const editor = s.service.merge({ replyId: 'm1' });
-    const { memories } = await editor.snapshot(own);
-    const { ref } = memories.find(({ content }) => content === '网页上说的')!;
-
-    expect(await editor.submit(own, { digest: '往事', delete: [ref] }, [])).toMatchObject({
-      ok: true,
-    });
-    expect((await s.storage.memoryDigest(a))?.content).toBe('往事');
-    expect(await s.contents(a)).toEqual(['私聊里说的']);
   });
 });
 

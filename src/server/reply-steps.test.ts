@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
   createConversation,
@@ -22,25 +22,21 @@ import {
   goesOn,
   inTurn,
   parts,
-  pass,
   reports,
   says,
   startSource,
   timeouts,
   unreadableOnce,
-  useClock,
   type Received,
   type Respond,
   type Started,
 } from './test-sources.js';
 
-// 说到一半重来、换来源时，只有作废的那半截收回：做完的步、重来以后说完的都留在历史里，前端也看得到，下一轮照样发给模型。
-// 有两家来源时，第一家失败，用到第二家
+// 说到一半重来时，只有作废的那半截收回：做完的步、重来以后说完的都留在历史里，前端也看得到，下一轮照样发给模型
 
 afterAll(closeAll);
 
 const alice = { id: 'u1', name: 'Alice' };
-const names = ['主网关', '备用'];
 const overloaded = { message: 'Overloaded', code: 529 };
 
 /** 说一句话，再调一次工具 */
@@ -53,25 +49,16 @@ const silent: Respond = (response) => {
   response.writeHead(200, { 'content-type': 'text/event-stream' });
   response.write(': keep-alive\n\n');
 };
-/** 同上，拨过等第一段的时限 */
-const silentTooLong: Respond = (response, send) => {
-  silent(response, send);
-  return pass(timeouts.firstChunkMs);
-};
-/** 起 answers.length 家来源，各自依次照给的回；ended 以后都回「在」 */
-async function start(answers: readonly (readonly Respond[])[]) {
+/** 起一家来源，依次照给的回；end 以后都回「在」 */
+async function start(answers: readonly Respond[]) {
   let ended = false;
-  const started = await Promise.all(
-    answers.map((each, at) => {
-      const next = inTurn(...each);
-      return startSource(names[at]!, () => (ended ? says('在') : next()));
-    }),
-  );
-  return { started, end: () => void (ended = true) };
+  const next = inTurn(...answers);
+  const only = await startSource('主网关', () => (ended ? says('在') : next()));
+  return { only, end: () => void (ended = true) };
 }
 
-function open(started: readonly Started[]) {
-  const { sources, model, tools, rings } = parts(started);
+function open(only: Started) {
+  const { sources, model, tools, rings } = parts([only]);
   const store = createMemoryStore();
   const conversation = createConversation({
     settings: fixedSettings({ model, sources, maxRetries: 2, timeouts, curateTools: ['ring'] }),
@@ -120,56 +107,40 @@ const sent = ({ messages }: Received) =>
     ...(message.role === 'tool' ? [`工具：${message.content}`] : []),
   ]);
 
-describe.each<[failure: string, count: number, endings: string[]]>([
-  // 只有一家时，等不到第一段输出不重来，直接失败
-  ['流里报错', 1, ['被中止', '也等不到输出']],
-  ['流里报错', 2, ['被中止']],
-  ['一直不出字', 2, ['被中止', '也等不到输出']],
-])('做完的步留着：第 2 步一个字没有就%s，共 %i 家', (failure, count, endings) => {
-  beforeEach(useClock);
+it('做完的步留着：第 2 步一个字没有就流里报错，重来的那次被中止', async () => {
+  const { only, end } = await start([speaksAndCalls, reports(overloaded), silent]);
+  const { conversation, ask, rings } = open(only);
+  const { received } = only;
+  const controller = new AbortController();
+  const reply = ask('摇一下铃', controller.signal);
+  await until(() => received.length === 3, 10_000);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  controller.abort();
+  const chunks = await reply;
 
-  it.each(endings)('重来的那次%s', async (ending) => {
-    const first = [speaksAndCalls, failure === '一直不出字' ? silentTooLong : reports(overloaded)];
-    const last = ending === '被中止' ? silent : silentTooLong;
-    const { started, end } = await start(count === 1 ? [[...first, last]] : [first, [last]]);
-    const { conversation, ask, rings } = open(started);
-    const controller = new AbortController();
-    const reply = ask('摇一下铃', controller.signal);
-    if (ending === '被中止') {
-      const { received } = started.at(-1)!;
-      await until(() => received.length === (count === 1 ? 3 : 1), 10_000);
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      controller.abort();
-    }
-    const chunks = await reply;
+  const done = ['先摇铃', '工具：响了 1 次'];
+  expect(saved(await conversation.messages())).toEqual([done]);
+  expect(shown(chunks)).toEqual(done);
+  // 重来照样提示
+  expect(chunks.filter(({ type }) => type === 'data-retry')).toHaveLength(1);
 
-    const done = ['先摇铃', '工具：响了 1 次'];
-    expect(saved(await conversation.messages())).toEqual([done]);
-    expect(shown(chunks)).toEqual(done);
-    // 重来、换来源照样提示
-    const notices = chunks.filter(({ type }) => type === 'data-retry' || type === 'data-switch');
-    const retries = failure === '一直不出字' ? 0 : 2;
-    expect(notices).toHaveLength(count === 1 ? 1 : retries + 1);
-
-    end();
-    await ask('再说一句');
-    expect(sent(started[0]!.received.at(-1)!)).toEqual([
-      '先摇铃',
-      '调用',
-      done[1],
-      ending === '被中止' ? '（回复被中止）' : '（回复出错中断）',
-    ]);
-    expect(rings()).toBe(1);
-  });
+  end();
+  await ask('再说一句');
+  expect(sent(received.at(-1)!)).toEqual(['先摇铃', '调用', done[1], '（回复被中止）']);
+  expect(rings()).toBe(1);
 });
 
 describe('流里报错、后面还有字，共 1 家', () => {
   it('重来以后说完的留着，工具只执行一次', async () => {
     // 重来两次才说完第 1 步，第 2 步重来一次
-    const { started, end } = await start([
-      [errorThenMore, errorThenMore, speaksAndCalls, errorThenMore, says('铃响了')],
+    const { only, end } = await start([
+      errorThenMore,
+      errorThenMore,
+      speaksAndCalls,
+      errorThenMore,
+      says('铃响了'),
     ]);
-    const { conversation, ask, rings } = open(started);
+    const { conversation, ask, rings } = open(only);
     const chunks = await ask('摇一下铃');
 
     const done = ['先摇铃', '工具：响了 1 次', '铃响了'];
@@ -179,7 +150,7 @@ describe('流里报错、后面还有字，共 1 家', () => {
 
     end();
     await ask('再说一句');
-    expect(sent(started[0]!.received.at(-1)!)).toEqual(['先摇铃', '调用', done[1], '铃响了']);
+    expect(sent(only.received.at(-1)!)).toEqual(['先摇铃', '调用', done[1], '铃响了']);
     expect(rings()).toBe(1);
   });
 });
@@ -189,22 +160,21 @@ describe.concurrent('流里报了错、不再重来：就此停下，共 1 家',
     '%s：回复马上失败，工具不执行、不走下一步；做完的步在历史里，下一次带着',
     async (name) => {
       const { broken, message } = goesOn[name]!;
-      const { started } = await start([[speaksAndCalls, broken, broken, broken, says('在')]]);
-      const [only] = started;
-      const { conversation, store, ask, rings } = open(started);
+      const { only } = await start([speaksAndCalls, broken, broken, broken, says('在')]);
+      const { conversation, store, ask, rings } = open(only);
       const chunks = await ask('摇一下铃');
 
       expect(chunks).toContainEqual(expect.objectContaining({ type: 'error', errorText: message }));
-      expect(only!.received).toHaveLength(4);
+      expect(only.received).toHaveLength(4);
       const done = ['先摇铃', '工具：响了 1 次'];
       expect(saved(await conversation.messages())).toEqual([done]);
       const [call] = await store.calls();
       expect(call).toMatchObject({ outcome: 'failed', attempts: 4, steps: 2 });
       expect(call!.sources!.map(({ failure }) => failure)).toEqual(['interrupted']);
-      if (name === '不关连接') await until(() => only!.cut() === 3);
+      if (name === '不关连接') await until(() => only.cut() === 3);
 
       await ask('再说一句');
-      expect(sent(only!.received.at(-1)!)).toEqual(['先摇铃', '调用', done[1], '（回复出错中断）']);
+      expect(sent(only.received.at(-1)!)).toEqual(['先摇铃', '调用', done[1], '（回复出错中断）']);
       expect(rings()).toBe(1);
     },
   );

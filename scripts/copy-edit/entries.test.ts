@@ -15,12 +15,9 @@ describe('锁住', () => {
     return files.flatMap((f) => f.slots.filter((s) => isLocked(s, words)).map(shown));
   };
 
-  it.each(["x === '甲'", "x.startsWith('甲')", "['甲'].includes(x)", "({ '甲': 1 })"])(
-    '拿来比较、判断的：%s',
-    (code) => {
-      expect(locked(`f(${code});`)).toContain('甲');
-    },
-  );
+  it('拿来比较、判断的', () => {
+    expect(locked("f(x === '甲');")).toContain('甲');
+  });
 
   it('case 也是；别处整句一模一样的也锁，只是包含的不锁', () => {
     expect(

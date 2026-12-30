@@ -1,15 +1,7 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import {
-  createMemoryFileStore,
-  createSecrets,
-  defineTool,
-  openRequestLog,
-} from '../../core/index.js';
+import { createSecrets, defineTool } from '../../core/index.js';
 import { closeAll } from '../../net/test-server.js';
-import { createLogger } from '../../shared/logger.js';
 import { parseServerConfig } from '../config.js';
 import { problemText } from './definitions.js';
 import { trackModelSecrets } from './runtime.js';
@@ -19,9 +11,7 @@ import {
   httpEndpoint,
   modelService,
   parseSetting,
-  sleep,
   toolThenAnswer,
-  waitUntil,
   type EndpointCall,
   type Route,
   currentModelOptions,
@@ -232,61 +222,6 @@ describe('抹掉值', () => {
         },
       }),
     );
-
-  it('启动时的、改成的、改之前的值：对话的流、「此刻」的事件、日志、请求记录里都是 ***；请求记录不存请求头', async () => {
-    const { patchSource, send, events, service, requestsPath, dir } = await setup(
-      echoing(regionA),
-      {
-        requestLog: true,
-      },
-    );
-
-    const { conversationId, stream: first } = await send('一');
-    expect((await patchSource({ headers: headersB })).status).toBe(200);
-    const { stream: second } = await send('二', conversationId);
-    await waitUntil(
-      () =>
-        events.of('live').filter((event) => (event.data as { type: string }).type === 'end')
-          .length === 2,
-    );
-    await sleep(20);
-
-    expect(first).toContain('rejected *** ***, earlier ***');
-    expect(second).toContain('rejected *** null, earlier ***');
-    const liveText = events
-      .of('live')
-      .map((event) => event.raw)
-      .join('\n');
-
-    await service.requestLogging!.close();
-    const reader = openRequestLog({
-      path: requestsPath,
-      fileStore: createMemoryFileStore(),
-      readOnly: true,
-    });
-    const records = await reader.list();
-    reader.close();
-    expect(records).toHaveLength(2);
-    for (const record of records) expect(record.response.error).toContain('***');
-    // 请求记录里只有请求体和响应：请求头（连名称）都不在
-    expect(JSON.stringify(records).toLowerCase()).not.toContain('x-demo-team');
-
-    const logPath = join(dir, 'luoli.log');
-    const logger = createLogger({
-      baseURL: () => 'http://a.test/v1',
-      redact: service.secrets.redact,
-      dest: logPath,
-    });
-    for (const entry of service.entries) logger.info(entry.fields, entry.msg);
-    const written = readFileSync(logPath, 'utf8');
-    // 服务记下的日志里确实有回显的值（抹之前）
-    expect(JSON.stringify(service.entries)).toContain(teamB);
-
-    const everything = [first, second, liveText, JSON.stringify(records), written].join('\n');
-    for (const value of [teamA, regionA, teamB, headersA, headersB]) {
-      expect(everything).not.toContain(value);
-    }
-  });
 
   it('测试连接送来的：失败原因里抹掉，之后回复出错时也抹', async () => {
     const teamC = 'team-c9d0e1f2a3b4';

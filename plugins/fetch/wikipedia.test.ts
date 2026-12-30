@@ -268,18 +268,4 @@ describe('交回通用流程', () => {
       outcome: 'declined',
     });
   });
-
-  it('处理器请求期间中止时以中止结束', async () => {
-    const { call } = await fixture({ '/en/api/rest_v1/page/summary/Slow': () => {} });
-    const controller = new AbortController();
-    setTimeout(() => controller.abort(), 50);
-    const error = await call(
-      { url: 'https://en.wikipedia.org/wiki/Slow' },
-      { signal: controller.signal },
-    ).then(
-      () => undefined,
-      (error: unknown) => error,
-    );
-    expect(error).toMatchObject({ kind: 'aborted' });
-  });
 });

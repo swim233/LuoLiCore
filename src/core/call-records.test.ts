@@ -203,7 +203,7 @@ describe('工具调用表', () => {
       `${a.step}${a.tool}${a.outcome}`.localeCompare(`${b.step}${b.tool}${b.outcome}`),
     );
 
-  it('completed、failed、timeout、aborted、参数不合结构、不存在的工具各一行，字段与 tool.end 一致；不存参数、结果与错误消息', async () => {
+  it('completed、failed、timeout、aborted、参数不合结构、不存在的工具各一行，字段与 tool.end 一致；不存参数、结果与错误消息，日志里也没有', async () => {
     const { store, entries, replyId } = await everyOutcome(createMemoryStore());
 
     const rows = await store.toolCalls();
@@ -253,6 +253,7 @@ describe('工具调用表', () => {
       })),
     );
     expect(JSON.stringify(rows)).not.toContain('机密');
+    expect(JSON.stringify(entries)).not.toContain('机密');
   });
 
   it('写入出错：工具调用与回复照常，记一条 tool_call.record_failed', async () => {

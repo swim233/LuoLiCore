@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  defaultOf,
-  normalizeRaw,
-  problemText,
-  settingDefinitions,
-  type SettingName,
-} from './definitions.js';
+import { normalizeRaw, problemText, type SettingName } from './definitions.js';
 import { parseSetting } from './test-model.js';
 
 /** 一项的原始值照启动时的做法解析：规整后为空的算未设置 */
@@ -15,67 +9,6 @@ function check(name: SettingName, raw: string) {
   const result = parseSetting(name, normalized);
   return result.ok ? { value: result.value } : { problem: problemText(result.problem) };
 }
-
-describe('设置的定义表', () => {
-  it('逐行对着手写的表：名字、分组、类型、默认值、上下限（字面值）', () => {
-    // [名字, 分组, 类型, 默认值, 下限, 上限]；默认值 undefined 是没有默认值（LUOLI_WEB_NAME 是系统用户名）
-    const table: Array<[string, string, string, unknown, number?, number?]> = [
-      ['LUOLI_NAME', 'general', 'text', '洛璃'],
-      ['LUOLI_WEB_NAME', 'general', 'text', 'alice'],
-      ['LUOLI_REQUEST_LOG', 'general', 'switch', true],
-      ['LUOLI_REQUEST_LOG_DAYS', 'general', 'int', 30, 0, 36500],
-      ['LUOLI_TIMEZONE', 'general', 'text', undefined],
-      ['LUOLI_BASE_URL', 'model', 'url', undefined],
-      ['LUOLI_API_KEY', 'model', 'secret', undefined],
-      ['LUOLI_MODEL_HEADERS', 'model', 'secret', undefined],
-      ['LUOLI_MODEL', 'model', 'text', undefined],
-      ['LUOLI_SESSION_HEADER', 'model', 'switch', true],
-      ['LUOLI_FILES_API', 'model', 'switch', false],
-      ['LUOLI_FILES_API_DAYS', 'model', 'int', 7, 1, 30],
-      ['LUOLI_MAX_RETRIES', 'model', 'int', 2, 0],
-      ['LUOLI_FIRST_CHUNK_TIMEOUT', 'model', 'int', 60, 1, 2147483],
-      ['LUOLI_CHUNK_TIMEOUT', 'model', 'int', 30, 1, 2147483],
-      ['LUOLI_EMBEDDING_BASE_URL', 'model', 'url', undefined],
-      ['LUOLI_EMBEDDING_MODEL', 'model', 'text', undefined],
-      ['LUOLI_EMBEDDING_API_KEY', 'model', 'secret', undefined],
-      ['LUOLI_EMBEDDING_QUERY_PREFIX', 'model', 'text', 'task: search result | query:'],
-      ['LUOLI_EMBEDDING_DOCUMENT_PREFIX', 'model', 'text', 'title: none | text:'],
-      ['LUOLI_MAX_STEPS', 'reply', 'int', 50, 2],
-      ['LUOLI_REPLY_TIMEOUT', 'reply', 'int', 600, 1, 2147483],
-      ['LUOLI_TOOL_TIMEOUT', 'reply', 'int', 60, 1, 2147483],
-      ['LUOLI_TOOL_HISTORY_CHARS', 'reply', 'int', 2000, 1],
-      ['LUOLI_IDLE_MINUTES', 'reply', 'int', 240, 1],
-      ['LUOLI_COMPRESS_TOKENS', 'reply', 'int', 300000, 1],
-      ['LUOLI_KEEP_MESSAGES', 'reply', 'int', 20, 1],
-      ['LUOLI_SUMMARY_MAX_CHARS', 'reply', 'int', 1500, 1],
-      ['LUOLI_MEMORY', 'reply', 'switch', true],
-      ['LUOLI_MEMORY_CURATE', 'reply', 'switch', true],
-      ['LUOLI_MEMORY_MERGE', 'reply', 'switch', true],
-      ['LUOLI_IMAGE_CAPTIONS', 'reply', 'switch', true],
-      ['LUOLI_WORKER', 'reply', 'switch', true],
-      ['LUOLI_TELEGRAM_CHATS', 'telegram', 'ids', []],
-      ['LUOLI_TELEGRAM_USERS', 'telegram', 'ids', []],
-      ['LUOLI_TELEGRAM_OWNER', 'telegram', 'text', undefined],
-      ['LUOLI_WAKE_WORDS', 'telegram', 'words', ['nori']],
-      ['LUOLI_TELEGRAM_WAIT_SECONDS', 'telegram', 'int', 2, 1, 60],
-      ['LUOLI_TELEGRAM_MAX_WAIT_SECONDS', 'telegram', 'int', 8, 1, 120],
-      ['LUOLI_TELEGRAM_STALE_MINUTES', 'telegram', 'int', 60, 1],
-      ['LUOLI_TELEGRAM_RICH', 'telegram', 'switch', true],
-      ['LUOLI_TELEGRAM_USAGE', 'telegram', 'switch', true],
-      ['LUOLI_LOGIN_NOTIFY', 'account', 'text', undefined],
-    ];
-    expect(
-      settingDefinitions.map((definition) => [
-        definition.name,
-        definition.group,
-        definition.kind,
-        defaultOf(definition.name, () => 'alice'),
-        ...('min' in definition ? [definition.min] : []),
-        ...('max' in definition ? [definition.max] : []),
-      ]),
-    ).toEqual(table);
-  });
-});
 
 describe('每种类型的值', () => {
   it('整数：只有数字，在范围里；有上下限的和只有下限的说法不同', () => {

@@ -10,7 +10,7 @@ import {
   type MessageChunk,
   type Storage,
 } from '../core/index.js';
-import { testPrompts } from '../core/test-prompts.js';
+import { fixture, testPrompts } from '../core/test-prompts.js';
 import {
   createSessions,
   type ReplyReach,
@@ -227,6 +227,27 @@ describe('会话管理', () => {
     expect(await historyOf(storage, id)).toEqual([
       { role: 'user', text: '在吗', aborted: undefined },
       { role: 'assistant', text: '你好呀', aborted: undefined },
+    ]);
+  });
+
+  it('排版说明按会话的平台给', async () => {
+    const model = replying('好', '好');
+    const { sessions, storage } = setup(model, {
+      replyFormat: (platform) => (platform === 'web' ? 'markdown' : 'plain'),
+    });
+    for (const platform of ['web', 'cli']) {
+      const conversation = await sessions.open(await storage.createConversation({ platform }));
+      await conversation.append({ author, text: '在吗' });
+      await readAll(conversation.reply());
+    }
+
+    const systems = model.doStreamCalls.map(({ prompt }) => JSON.stringify(prompt[0]));
+    const formats = ['reply-format-markdown.md', 'reply-format-plain.md'].map((file) =>
+      JSON.stringify(fixture(file)).slice(1, -1),
+    );
+    expect(systems.map((system) => formats.map((text) => system.includes(text)))).toEqual([
+      [true, false],
+      [false, true],
     ]);
   });
 

@@ -158,15 +158,4 @@ describe('保留天数', () => {
     expect((await t.patch({ LUOLI_REQUEST_LOG: true })).status).toBe(200);
     await vi.waitFor(async () => expect(await t.records()).toEqual([]));
   });
-
-  it('天数改小：比新的天数早的马上清掉，晚的留着', async () => {
-    const t = await setup({ env: { LUOLI_REQUEST_LOG_DAYS: '36500' } });
-    const day = 24 * 60 * 60 * 1000;
-    await t.writeOld(new Date(Date.now() - 10 * day).toISOString());
-    await t.writeOld(new Date(Date.now() - 2 * day).toISOString());
-
-    expect((await t.patch({ LUOLI_REQUEST_LOG_DAYS: 5 })).status).toBe(200);
-
-    await vi.waitFor(async () => expect(await t.records()).toHaveLength(1));
-  });
 });

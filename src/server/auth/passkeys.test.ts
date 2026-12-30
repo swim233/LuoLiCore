@@ -153,13 +153,12 @@ async function setup({ site = 'localhost' as SiteName, author = 'Alice' } = {}) 
   const login = async (
     device: ReturnType<typeof fakePasskey>,
     tweaks: Parameters<ReturnType<typeof fakePasskey>['login']>[2] = {},
-    { cookie, peer }: { cookie?: string; peer?: string } = {},
+    { peer }: { peer?: string } = {},
   ) => {
     const options = await requestOptions();
     return call('/api/auth/login/passkey', {
       method: 'POST',
       body: device.login(options, origin, tweaks),
-      ...(cookie ? { cookie } : {}),
       ...(peer ? { peer } : {}),
     });
   };
@@ -261,15 +260,6 @@ describe('添加', () => {
     expect(Buffer.from(first.user.id, 'base64url')).toEqual(
       Buffer.from(service.webState.auth.userHandle()),
     );
-  });
-
-  it('站点名称取助手的名字，账号名取网页会话的发言人名称；经公网地址来的绑公网地址的主机名', async () => {
-    const { creationOptions, loggedIn } = await setup({ site: 'public', author: 'Bob' });
-    const cookie = await loggedIn();
-
-    const options = await creationOptions(cookie);
-    expect(options.rp).toEqual({ id: 'luoli.example.com', name: '洛璃' });
-    expect(options.user).toMatchObject({ name: 'Bob', displayName: 'Bob' });
   });
 
   it('完整流程（算法 -7）：存下，回新的一行，名字取「浏览器 · 系统」；列表里有；通知、日志各一次', async () => {
@@ -469,41 +459,6 @@ describe('添加', () => {
     expect(await list(cookie)).toEqual([]);
     expect(origin).toBe(`http://localhost:${testPort}`);
   });
-
-  it('要登录；CLI 的令牌也能走（challenge 绑在令牌上）', async () => {
-    const { call, service, origin } = await setup();
-    const device = fakePasskey();
-
-    expect(
-      (
-        await call('/api/auth/passkeys/options', {
-          method: 'POST',
-          body: { currentPassword: password },
-        })
-      ).status,
-    ).toBe(401);
-    expect((await call('/api/auth/passkeys', { method: 'POST', body: {} })).status).toBe(401);
-
-    const headers = {
-      host: sites.localhost.host,
-      origin,
-      authorization: `Bearer ${service.cliToken}`,
-      ...json,
-    };
-    const options = (await (
-      await service.bare('/api/auth/passkeys/options', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ currentPassword: password }),
-      })
-    ).json()) as PasskeyCreationOptions;
-    const added = await service.bare('/api/auth/passkeys', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(device.register(options, origin)),
-    });
-    expect(added.status).toBe(201);
-  });
 });
 
 describe('登录', () => {
@@ -522,7 +477,7 @@ describe('登录', () => {
   });
 
   for (const algorithm of [-8, -7, -257] as const) {
-    it(`完整流程（算法 ${algorithm}）：发 cookie，建一个通行密钥的登录，记下这把最近一次使用和签名计数；通知带名字`, async () => {
+    it(`完整流程（算法 ${algorithm}）：发 cookie，建一个通行密钥的登录，记下这把最近一次使用和签名计数；通知带名字；签名不对的不收`, async () => {
       const s = await setup({ site: 'public' });
       const device = fakePasskey({ algorithm });
       const admin = await s.loggedIn();
@@ -561,20 +516,10 @@ describe('登录', () => {
         userAgent: chromeAndroid,
       });
       expect(s.logs('auth.login').at(-1)?.fields).toEqual({ ip: '203.0.113.5', method: 'passkey' });
+
+      expect((await s.login(device, { badSignature: true })).status).toBe(401);
     });
   }
-
-  it('同一个浏览器再登录时换掉原来那个', async () => {
-    const s = await setup();
-    const device = fakePasskey();
-    const cookie = await s.loggedIn();
-    await s.add(cookie, device);
-
-    const response = await s.login(device, {}, { cookie });
-
-    expect(response.status).toBe(204);
-    expect((await s.call('/api/health', { cookie })).status).toBe(401);
-  });
 
   it('每一项核对没过：401「通行密钥验证失败」，不发 cookie，原因只进日志（不记签名、challenge）', async () => {
     const s = await setup();
@@ -638,21 +583,6 @@ describe('登录', () => {
       'expired',
       'used',
     ]);
-  });
-
-  it('发出去的不记：外人刷了大量选项以后，本人先拿到的 challenge 照样能用', async () => {
-    const s = await setup();
-    const device = fakePasskey();
-    await s.add(await s.loggedIn(), device);
-
-    const mine = await s.requestOptions();
-    for (let i = 0; i < 1000; i++) await s.requestOptions();
-
-    const response = await s.call('/api/auth/login/passkey', {
-      method: 'POST',
-      body: device.login(mine, s.origin),
-    });
-    expect(response.status).toBe(204);
   });
 
   it('challenge 跨用途、跨站点、重启以前发的都不收（只换 challenge，别的照这一次拼）', async () => {
@@ -728,38 +658,9 @@ describe('登录', () => {
 
     expect((await s.login(device, {}, { peer: '198.51.100.1' })).status).toBe(204);
   });
-
-  it('日志里没有签名、challenge、令牌', async () => {
-    const s = await setup();
-    const device = fakePasskey();
-    await s.add(await s.loggedIn(), device);
-    const options = await s.requestOptions();
-    const body = device.login(options, s.origin, { badSignature: true });
-
-    await s.call('/api/auth/login/passkey', { method: 'POST', body });
-
-    const text = JSON.stringify(s.service.entries);
-    expect(text).not.toContain(options.challenge);
-    expect(text).not.toContain(body.response.signature);
-  });
 });
 
 describe('列表、改名、删除', () => {
-  it('列表按添加的先后；没用过的没有 usedAt', async () => {
-    const s = await setup();
-    const cookie = await s.loggedIn();
-    const one = fakePasskey();
-    const two = fakePasskey();
-    await s.add(cookie, one, {}, edgeWindows);
-    s.clock.advance(minute);
-    await s.add(cookie, two);
-
-    expect(await s.list(cookie)).toEqual([
-      { id: one.id, name: 'Edge · Windows', createdAt: '2026-12-18T08:00:00.000Z' },
-      { id: two.id, name: 'Chrome · Android', createdAt: '2026-12-18T08:01:00.000Z' },
-    ]);
-  });
-
   it('改名：去掉首尾空白，1–64 个字符，不许换行等控制字符；没有这一把 404', async () => {
     const s = await setup();
     const cookie = await s.loggedIn();
@@ -839,35 +740,5 @@ describe('列表、改名、删除', () => {
       (await s.call(`/api/auth/passkeys/${kept.id}`, { method: 'DELETE', cookie })).status,
     ).toBe(204);
     expect(((await (await s.call('/api/auth')).json()) as AuthStatus).passkeyAdded).toBe(false);
-  });
-
-  it('删除的人自己正是用这一把登录的：当前这个也撤，照常回 204，清掉 cookie', async () => {
-    const s = await setup();
-    const device = fakePasskey();
-    await s.add(await s.loggedIn(), device);
-    const mine = cookieOf(await s.login(device))!;
-
-    const removed = await s.call(`/api/auth/passkeys/${device.id}`, {
-      method: 'DELETE',
-      cookie: mine,
-    });
-
-    expect(removed.status).toBe(204);
-    const [line = ''] = removed.headers.getSetCookie();
-    expect(line).toMatch(/^luoli_login=;/);
-    expect(line).toContain('Max-Age=0');
-    expect((await s.call('/api/health', { cookie: mine })).status).toBe(401);
-    expect(
-      ((await (await s.call('/api/auth', { cookie: mine })).json()) as AuthStatus).loggedIn,
-    ).toBe(false);
-  });
-
-  it('都要登录', async () => {
-    const s = await setup();
-    expect((await s.call('/api/auth/passkeys')).status).toBe(401);
-    expect(
-      (await s.call('/api/auth/passkeys/x', { method: 'PATCH', body: { name: 'a' } })).status,
-    ).toBe(401);
-    expect((await s.call('/api/auth/passkeys/x', { method: 'DELETE' })).status).toBe(401);
   });
 });

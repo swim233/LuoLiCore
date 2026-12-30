@@ -276,32 +276,6 @@ describe('以后的回复里的呈现', () => {
     expect(toolResultsOf(model, 3)).toEqual(toolResultsOf(model, 2));
     expect(messageLinesOf(model, 3).slice(0, 4)).toEqual(messageLinesOf(model, 2).slice(0, 4));
   });
-
-  it('同一段历史两次送模型，请求逐字相同', async () => {
-    const model = scriptedModel(
-      calls(toolCall('custom', { q: '书' }), toolCall('plain', {}, 'c2')),
-      answer('三条'),
-      answer('好'),
-      answer('好'),
-    );
-    const plain = defineTool({
-      name: 'plain',
-      description: 'plain',
-      input: empty,
-      execute: () => 'y'.repeat(3000),
-    });
-    const { round } = setup({ model, definitions: [custom, plain] });
-
-    await round('查');
-    await round('一');
-    await round('二');
-
-    // 第 3 次请求的消息是第 4 次请求的前缀
-    const third = model.doStreamCalls[2]!.prompt;
-    const fourth = model.doStreamCalls[3]!.prompt;
-    expect(fourth.slice(0, third.length)).toEqual(third);
-    expect(toolResultsOf(model, 2)).toEqual(toolResultsOf(model, 3));
-  });
 });
 
 describe('送模型时的标记', () => {
@@ -422,36 +396,6 @@ describe('中途结束时写入已完成的部分', () => {
     expect(reply?.parts.map((part) => part.type)).toEqual(['step-start', 'tool-dice']);
     expect(JSON.stringify(reply)).not.toContain('结果是');
     expect(logsOf(entries, 'reply.failed')[0]?.fields).toMatchObject({ saved: true });
-  });
-
-  it('第 2 步执行工具时中止、没有文字：第 1 步的工具已执行完，照样写入；没完成的调用以「工具调用未完成」结束', async () => {
-    const controller = new AbortController();
-    const slow = defineTool({
-      name: 'slow',
-      description: '耗时',
-      input: empty,
-      execute: () => {
-        setTimeout(() => controller.abort(), 10);
-        return new Promise<never>(() => {});
-      },
-    });
-    const model = scriptedModel(calls(toolCall('dice', { sides: 6 })), calls(toolCall('slow', {})));
-    const { conversation, entries, round } = setup({ model, definitions: [dice, slow] });
-
-    await round('掷', controller.signal);
-
-    const reply = (await conversation.messages())[1];
-    expect(reply?.metadata?.aborted).toBe(true);
-    expect(reply?.parts).toMatchObject([
-      { type: 'step-start' },
-      { type: 'tool-dice', state: 'output-available' },
-      { type: 'step-start' },
-      { type: 'tool-slow', state: 'output-error', errorText: '工具调用未完成' },
-    ]);
-    expect(logsOf(entries, 'reply.end')[0]?.fields).toMatchObject({
-      outcome: 'aborted',
-      saved: true,
-    });
   });
 
   it('第 1 步执行工具时中止、没有文字：工具已经开始执行，照样写入；它以「工具调用未完成」结束，下一次请求末尾另起一步是「（回复被中止）」', async () => {

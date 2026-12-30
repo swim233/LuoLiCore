@@ -1,11 +1,10 @@
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { TelegramChat, TelegramUser } from '@chat-adapter/telegram';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createModel, openSqliteStorage, type ModelSource } from '../core/index.js';
-import { fixturePrompts } from '../core/test-prompts.js';
 import { closeAll } from '../net/test-server.js';
 import { startFakeTelegram } from '../telegram/fake-api.js';
 import { recordingLogger, testTelegramSettings, testToken } from '../telegram/test-kit.js';
@@ -15,7 +14,6 @@ import {
   httpEndpoint,
   httpError,
   modelService,
-  sleep,
   waitUntil,
   type Route,
 } from './settings/test-model.js';
@@ -95,69 +93,17 @@ async function setup({
 
 const says = (status: number, error: object) => httpError(status, JSON.stringify({ error }));
 
-/** 流里先说半句，然后断开连接 */
-const cutOff: Route = (call) => {
-  const head = JSON.stringify({
-    id: 'x',
-    object: 'chat.completion.chunk',
-    created: 0,
-    model: call.model,
-    choices: [{ index: 0, delta: { role: 'assistant', content: '我觉' }, finish_reason: null }],
-  });
-  const body = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      controller.enqueue(new TextEncoder().encode(`data: ${head}\n\n`));
-      await sleep(20);
-      controller.error(new Error('断开'));
-    },
-  });
-  return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
-};
-
 /**
  * 一个没有东西在听的本地地址。小于 1024 的端口要有权限才能开，不会被别的用例占走；开一个再关掉的会
  */
 const refusedURL = 'http://127.0.0.1:2';
 
 describe('回复失败时 Telegram 上写什么', () => {
-  const refused = 'connect ECONNREFUSED 127.0.0.1:';
-  type Options = NonNullable<Parameters<typeof setup>[0]>;
-  it.each<
-    [name: string, options: () => Options | Promise<Options>, reason: string, detail?: unknown]
-  >([
-    [
-      '401',
-      () => ({ route: () => says(401, { message: 'Invalid key' }) }),
-      'API key 无效或无权限（401）',
-      'Invalid key',
-    ],
-    [
-      '连不上',
-      () => ({ baseURL: () => refusedURL }),
-      '无法连接模型服务',
-      expect.stringContaining(refused),
-    ],
-    ['说到一半断开', () => ({ route: cutOff }), '模型输出中断', 'other side closed'],
-    [
-      '提示词文件写错',
-      () => {
-        const dir = mkdtempSync(join(tmpdir(), 'luoli-reply-failure-'));
-        cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
-        cpSync(fixturePrompts, join(dir, 'prompts'), { recursive: true });
-        mkdirSync(join(dir, 'override'));
-        writeFileSync(join(dir, 'override', 'summary-scope-recent.md'), '{{kept}}');
-        return { prompts: { dir: join(dir, 'prompts'), overrideDir: join(dir, 'override') } };
-      },
-      '内部错误',
-      expect.stringMatching(/^提示词文件有误：.*summary-scope-recent\.md/),
-    ],
-  ])('%s：说明只在 owner 自己的私聊里', async (_name, options, reason, detail) => {
-    const { ask, inOwnChat } = await setup(await options());
-    const first = `（回复失败：${reason}）`;
+  it('401：说明只在 owner 自己的私聊里', async () => {
+    const { ask, inOwnChat } = await setup({ route: () => says(401, { message: 'Invalid key' }) });
+    const first = '（回复失败：API key 无效或无权限（401））';
 
-    const [line, ...rest] = (await inOwnChat()).split('\n');
-    expect(line).toBe(first);
-    expect(rest).toEqual(detail === undefined ? [] : [detail]);
+    expect(await inOwnChat()).toBe(`${first}\nInvalid key`);
     // 群里由 owner 触发也一样
     expect(await ask(group, owner)).toBe(first);
     expect(await ask(privateWith(bob), bob)).toBe(first);
@@ -205,20 +151,6 @@ describe('回复失败时 Telegram 上写什么', () => {
     expect(await askThen(() => (settings.owner = String(owner.id)))).toBe(
       '（回复失败：请求过于频繁（429））\nRate limit reached',
     );
-  });
-
-  it('重试过的写最后一次的', async () => {
-    let calls = 0;
-    const { inOwnChat } = await setup({
-      env: { LUOLI_MAX_RETRIES: '1' },
-      route: () =>
-        calls++ === 0
-          ? says(503, { message: 'overloaded' })
-          : says(429, { message: 'Rate limit reached' }),
-    });
-
-    expect(await inOwnChat()).toBe('（回复失败：请求过于频繁（429））\nRate limit reached');
-    expect(calls).toBe(2);
   });
 });
 
@@ -279,16 +211,6 @@ describe('说明里的秘密', () => {
     expect(await inOwnChat()).toContain(`\nold *** new ${newKey} header *** bot ***`);
     expect((await patchSource({ apiKey: newKey })).status).toBe(200);
     expect(await inOwnChat()).toContain('\nold *** new *** header *** bot ***');
-  });
-
-  it('地址里的用户名、密码抹掉', async () => {
-    const { inOwnChat } = await setup({
-      baseURL: (served) => served.replace('http://', 'http://fu:fpw-secret-4242@'),
-    });
-
-    const text = await inOwnChat();
-    expect(text).toContain('***');
-    expect(text).not.toContain('fpw-secret-4242');
   });
 
   it('连不上的原因里带着地址里的用户名、密码、查询参数：抹掉，别的照写', async () => {

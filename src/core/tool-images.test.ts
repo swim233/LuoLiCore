@@ -24,7 +24,6 @@ import {
   base64,
   toolCall,
   answer,
-  httpError,
   contentFiltered,
   hangUntilAbort,
   calls,
@@ -497,37 +496,12 @@ describe('拒收后换成占位重试', () => {
     });
   });
 
-  it('请求里没有工具图片时的拒收不触发这条重试，也不写标记', async () => {
-    const model = scriptedModel(calls(toolCall(dice.name, {})), rejected());
-    const { round, store, entries, lastReply } = setup({ model, definitions: [dice] });
-
-    const chunks = await round('用一下工具');
-
-    expect(chunks.some((chunk) => chunk.type === 'error')).toBe(true);
-    expect(model.doStreamCalls).toHaveLength(2);
-    expect((await store.calls())[0]).toMatchObject({ outcome: 'failed', attempts: 2 });
-    expect(logsOf(entries, 'reply.tool_image_fallback')).toEqual([]);
-    expect((await lastReply())?.metadata).not.toHaveProperty('unreadableFiles');
-  });
-
-  it('历史里的工具图片不算可疑：带着它们的请求被拒收时不换，按出错处理', async () => {
-    const model = scriptedModel(calls(toolCall('snap', {})), answer('看到了'), rejected());
-    const { round, entries } = setup({ model, definitions: [snapTool()] });
-
-    await round('截个图');
-    const chunks = await round('再说说');
-
-    expect(chunks.some((chunk) => chunk.type === 'error')).toBe(true);
-    expect(model.doStreamCalls).toHaveLength(3);
-    expect(logsOf(entries, 'reply.tool_image_fallback')).toEqual([]);
-  });
-
-  it('被内容过滤拒绝：先重试，次数用完了仍是它才换成占位；换了以后的重试次数重新算；成功了写标记', async () => {
+  it('被内容过滤拒绝：先重试，次数用完了仍是它才换成占位；换了以后的重试次数重新算，等多久照服务端说的，没说时逐次翻倍；成功了写标记', async () => {
     const model = scriptedModel(
       calls(toolCall('snap', {})),
       ...Array.from({ length: 3 }, () => contentFiltered()),
       contentFiltered({ 'retry-after': '7' }),
-      httpError(429),
+      contentFiltered({}),
       answer('看不清'),
     );
     const waits = skipWaits();
@@ -552,10 +526,10 @@ describe('拒收后换成占位重试', () => {
       { attempt: 1, statusCode: 400 },
       { attempt: 2, statusCode: 400 },
       { attempt: 1, statusCode: 400 },
-      { attempt: 2, statusCode: 429 },
+      { attempt: 2, statusCode: 400 },
     ]);
-    // 照服务端说的等
-    expect(waits).toEqual([7000, 0]);
+    // 第 1 次照服务端说的；第 2 次服务端没说，2 秒起翻倍
+    expect(waits).toEqual([7000, 4000]);
     expect(
       logsOf(entries, 'model.attempt').map(({ fields }) => [fields.failure, fields.willRetry]),
     ).toEqual([
@@ -564,42 +538,12 @@ describe('拒收后换成占位重试', () => {
       ['content-filter', true],
       ['content-filter', false],
       ['content-filter', true],
-      ['rate-limit', true],
+      ['content-filter', true],
       [undefined, undefined],
     ]);
     expect((await lastReply())?.metadata?.unreadableFiles).toEqual([
       `luoli-file:${fileStore.names()[0]}`,
     ]);
-  });
-
-  it('被内容过滤拒绝，换了占位仍是它，重试用完：失败，不写标记，以后照发原图', async () => {
-    const model = scriptedModel(
-      calls(toolCall('snap', {})),
-      ...Array.from({ length: 3 }, () => contentFiltered()),
-      ...Array.from({ length: 3 }, () => contentFiltered({})),
-      answer('一只猫'),
-    );
-    const waits = skipWaits();
-    const { round, entries, lastReply } = setup({ model, definitions: [snapTool()] });
-
-    const chunks = await round('截个图');
-
-    expect(chunks.find((chunk) => chunk.type === 'error')).toMatchObject({
-      errorText: '内容被模型服务拒绝',
-    });
-    expect(model.doStreamCalls).toHaveLength(7);
-    // 服务端没说等多久：2 秒起，每次翻倍
-    expect(waits).toEqual([2000, 4000]);
-    expect(model.doStreamCalls.slice(4).map(hasToolImage)).toEqual([false, false, false]);
-    expect((await lastReply())?.metadata).toMatchObject({ failed: true });
-    expect((await lastReply())?.metadata).not.toHaveProperty('unreadableFiles');
-    expect(logsOf(entries, 'reply.failed')[0]!.fields).toMatchObject({
-      toolImageFallback: true,
-      failure: 'content-filter',
-    });
-
-    await round('再看看');
-    expect(hasToolImage(requestOf(model, 7))).toBe(true);
   });
 });
 

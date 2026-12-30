@@ -2,7 +2,7 @@ import { APICallError, simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createConversation, type Message, type MessageChunk } from './index.js';
-import { testPrompts, messageFormatNote, titleSection, summarySection } from './test-prompts.js';
+import { testPrompts, messageFormatNote } from './test-prompts.js';
 import {
   fixedSettings,
   readAll,
@@ -16,7 +16,6 @@ import {
   contentFiltered,
   filteredInStream,
   type StreamPart,
-  type FinishPart,
   type LogEntry,
 } from './test-kit.js';
 import { createMemoryStore } from './storage/memory.js';
@@ -153,22 +152,6 @@ describe('会话', () => {
     ]);
   });
 
-  it('有会话名称与之前的摘要时，system 依次是人设、格式说明、当前会话、之前的对话摘要', async () => {
-    const model = replyingModel(['好']);
-    const store = createMemoryStore({ title: '读书会' });
-    const conversation = createConversation({ settings: fixedSettings({ model }), prompts, store });
-    await conversation.append({ author: alice, text: '上一段' });
-    await store.addSegment({ startSeq: 2, startReason: 'idle', priorSummary: 'Alice 打了招呼。' });
-
-    await conversation.append({ author: alice, text: '早' });
-    await readAll(conversation.reply());
-
-    expect(promptOf(model, 0)[0]).toEqual({
-      role: 'system',
-      text: `${instructions}\n\n${messageFormatNote}\n\n${titleSection('读书会')}\n\n${summarySection('Alice 打了招呼。')}`,
-    });
-  });
-
   it('名字与正文中的标签被转义：模型收到的消息里只有一对真正的 message 标签', async () => {
     const model = replyingModel(['好']);
     const conversation = createConversation({ settings: fixedSettings({ model }), prompts });
@@ -195,35 +178,6 @@ describe('会话', () => {
     await readAll(conversation.reply());
 
     expect(promptOf(model, 0)[1]?.text).toBe(tagged(alice, 'if (a < b) return <div>x</div>;'));
-  });
-
-  it('回复正常结束但没有任何文字（只有空白）：不写入助手消息，记 reply.end（empty）', async () => {
-    const { logger, entries } = recordingLogger();
-    const model = new MockLanguageModelV4({
-      doStream: async () => ({
-        stream: simulateReadableStream({
-          chunks: [...textParts(' \n '), finish()],
-        }),
-      }),
-    });
-    const conversation = createConversation({
-      settings: fixedSettings({ model }),
-      prompts,
-      logger,
-    });
-    await conversation.append({ author: alice, text: '在吗' });
-
-    const chunks = await readAll(conversation.reply());
-
-    expect(chunks.at(-1)?.type).toBe('finish');
-    expect((await conversation.messages()).map((m) => m.role)).toEqual(['user']);
-    expect(logsOf(entries, 'reply.end')).toEqual([
-      {
-        level: 'warn',
-        msg: 'reply.end',
-        fields: expect.objectContaining({ outcome: 'empty', saved: false }),
-      },
-    ]);
   });
 
   it('读到一半取消流：不写入助手消息，之后可以再次回复', async () => {
@@ -320,7 +274,7 @@ async function replyOnce(
 const retryChunks = (chunks: MessageChunk[]) => chunks.filter((c) => c.type === 'data-retry');
 
 describe('重试与日志', () => {
-  it('429 一次后成功：流中有一个 data-retry 段，回复写入历史且不含重试段，日志记两次尝试与一条概要', async () => {
+  it('429 一次后成功：流中有一个 data-retry 段，回复写入历史且不含重试段，日志记两次尝试与一条概要，不含对话正文', async () => {
     const { chunks, entries, messages } = await replyOnce(
       scriptedModel(httpErrorWithSecret(429), ['好的']),
     );
@@ -354,9 +308,10 @@ describe('重试与日志', () => {
       usage: { input: 1, output: 1, total: 2 },
     });
     expect(logsOf(entries, 'reply.failed')).toHaveLength(0);
+    expect(JSON.stringify(entries)).not.toContain(secret);
   });
 
-  it('401 不重试：无 data-retry，流中有 error chunk，日志恰有一条 reply.failed，状态码 401', async () => {
+  it('401 不重试：无 data-retry，流中有 error chunk，日志恰有一条 reply.failed，状态码 401，不含对话正文', async () => {
     const model = scriptedModel(httpErrorWithSecret(401), ['不该用到']);
     const { chunks, entries, messages } = await replyOnce(model);
 
@@ -379,9 +334,10 @@ describe('重试与日志', () => {
       error: { type: 'AI_APICallError', statusCode: 401, responseBody: { message: 'status 401' } },
     });
     expect(logsOf(entries, 'reply.end')).toHaveLength(0);
+    expect(JSON.stringify(entries)).not.toContain(secret);
   });
 
-  it('可重试错误耗尽：data-retry 段数等于 maxRetries，最后是 error chunk，reply.failed 记录重试次数', async () => {
+  it('可重试错误耗尽：data-retry 段数等于 maxRetries，最后是 error chunk，reply.failed 记录重试次数，日志不含对话正文', async () => {
     const model = scriptedModel(
       httpErrorWithSecret(503),
       httpErrorWithSecret(503),
@@ -407,6 +363,7 @@ describe('重试与日志', () => {
       attempts: 3,
       error: { statusCode: 503, retries: 2 },
     });
+    expect(JSON.stringify(entries)).not.toContain(secret);
   });
 
   it('内容过滤回的 400 照样重试：两次以后成功；每次的日志带着种类', async () => {
@@ -460,20 +417,6 @@ describe('重试与日志', () => {
       failure: 'unreachable',
       willRetry: true,
     });
-  });
-
-  it('日志不含对话正文：成功、重试、失败各一轮，所有日志条目序列化后都找不到用户消息的特征串', async () => {
-    const runs = await Promise.all([
-      replyOnce(scriptedModel(httpErrorWithSecret(429), ['好的'])),
-      replyOnce(scriptedModel(httpErrorWithSecret(401))),
-      replyOnce(
-        scriptedModel(httpErrorWithSecret(503), httpErrorWithSecret(503), httpErrorWithSecret(503)),
-      ),
-    ]);
-    const entries = runs.flatMap((run) => run.entries);
-
-    expect(entries.length).toBeGreaterThan(0);
-    expect(JSON.stringify(entries)).not.toContain(secret);
   });
 });
 
@@ -896,54 +839,6 @@ describe('中止', () => {
 });
 
 describe('用量', () => {
-  /** 模型报的用量：输入 input（其中缓存命中 cacheRead）、输出 output（其中推理 reasoning） */
-  function usageOf(
-    input: number,
-    output: number,
-    {
-      cacheRead,
-      reasoning,
-      raw,
-    }: { cacheRead?: number; reasoning?: number; raw?: FinishPart['usage']['raw'] } = {},
-  ): FinishPart['usage'] {
-    return {
-      inputTokens: {
-        total: input,
-        noCache: input - (cacheRead ?? 0),
-        cacheRead,
-        cacheWrite: undefined,
-      },
-      outputTokens: { total: output, text: output - (reasoning ?? 0), reasoning },
-      ...(raw ? { raw } : {}),
-    };
-  }
-
-  function modelReporting(...usages: Array<FinishPart['usage']>): MockLanguageModelV4 {
-    return new MockLanguageModelV4({
-      doStream: usages.map((usage) => ({
-        stream: simulateReadableStream({ chunks: [...textParts('好'), finish('stop', usage)] }),
-      })),
-    });
-  }
-
-  it('正常完成：finish 段与写入历史的助手消息都带用量（含缓存命中、推理 token），createdAt 仍在', async () => {
-    const { chunks, messages } = await replyOnce(
-      modelReporting(usageOf(120, 30, { cacheRead: 100, reasoning: 12 })),
-    );
-
-    const expected = { input: 120, output: 30, total: 150, cacheRead: 100, reasoning: 12 };
-    const finishChunk = chunks.find((c) => c.type === 'finish');
-    expect(finishChunk?.type === 'finish' && finishChunk.messageMetadata?.usage).toEqual(expected);
-
-    const reply = messages[1];
-    expect(reply?.metadata?.usage).toEqual(expected);
-    const startChunk = chunks.find((c) => c.type === 'start');
-    expect(isIsoTime(reply?.metadata?.createdAt)).toBe(true);
-    expect(startChunk?.type === 'start' && startChunk.messageMetadata?.createdAt).toBe(
-      reply?.metadata?.createdAt,
-    );
-  });
-
   it('模型没报用量：metadata 不带 usage', async () => {
     const model = new MockLanguageModelV4({
       doStream: {

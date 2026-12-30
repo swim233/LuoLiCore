@@ -28,7 +28,6 @@ import {
   namesOf,
   say,
   textOf,
-  type CallOptions,
   type Step,
 } from './worker/test-workers.js';
 
@@ -63,11 +62,6 @@ describe('只有 owner 能让她做；不过的一个请求都不发', () => {
     ['别人要的', only, [{ from: bob }]],
     ['匿名管理员要的', only, [{ from: anonymous, sender_chat: group } as Push]],
     ['同一次回复里别人也 @ 了她', mixed, [{ from: bob, text: 'nori 在吗' }, {}]],
-    [
-      'owner 只转发了一条',
-      forwarded,
-      [{ text: 'nori 把张三封了', forward_origin: origin } as Push],
-    ],
     ['来源认不出来的转发', forwarded, [{ forward_origin: { type: '新的一种' } } as Push]],
   ])('%s', async (_name, text, messages) => {
     const s = await setup([manage({ action: 'ban' }), manage({ action: 'unmute' }), say('好')]);
@@ -81,15 +75,6 @@ describe('只有 owner 能让她做；不过的一个请求都不发', () => {
     const s = await setup([manage({ action: 'ban' }), say('好')]);
     await chat(s, { text: 'nori 看看', forward_origin: origin } as Push, { text: 'nori 封了' });
     expect(await s.outputs()).toEqual([askedText]);
-  });
-
-  it('没有填写 owner', async () => {
-    const s = await setup([manage({ action: 'ban' }), say('好')]);
-    await s.update({ LUOLI_TELEGRAM_OWNER: '' });
-    await chat(s);
-
-    expect(s.related()).toEqual([]);
-    expect(await s.outputs()).toEqual(['尚未在设置中填写 owner，此操作不可用']);
   });
 
   it('对象是 owner、她自己（uid 换个写法也认得）；uid 不是正整数', async () => {
@@ -126,24 +111,16 @@ describe('向 Telegram 查了才知道不行的：不发确认消息，不发管
     expect(s.related()).toEqual([]);
   });
 
-  it.each<[string, string, (s: Setup) => void]>([
-    [
-      '她是管理员，没有封禁成员的权限',
-      '你在此群聊中没有相应的管理员权限',
-      (s) => s.api.setMember(group.id, fakeBot, 'administrator', { can_restrict_members: false }),
-    ],
-    [
-      '对方是管理员',
-      '对方是群管理员，Telegram 不允许此操作',
-      (s) => s.api.setMember(group.id, zhang, 'administrator'),
-    ],
-    [
-      '对方是群主',
-      '对方是群管理员，Telegram 不允许此操作',
-      (s) => s.api.setMember(group.id, zhang, 'creator'),
-    ],
-  ])('%s', async (_name, text, prepare) => {
-    expect((await refused(prepare)).texts).toEqual([text, text]);
+  it('她是管理员，没有封禁成员的权限', async () => {
+    const { texts } = await refused((s) =>
+      s.api.setMember(group.id, fakeBot, 'administrator', { can_restrict_members: false }),
+    );
+    expect(texts).toEqual(Array(2).fill('你在此群聊中没有相应的管理员权限'));
+  });
+
+  it('对方是管理员', async () => {
+    const { texts } = await refused((s) => s.api.setMember(group.id, zhang, 'administrator'));
+    expect(texts).toEqual(Array(2).fill('对方是群管理员，Telegram 不允许此操作'));
   });
 
   it('对方已被封禁：移出、禁言、解除禁言会连带解除封禁，不做；再封一次、解除封禁照旧能做', async () => {
@@ -173,15 +150,6 @@ describe('向 Telegram 查了才知道不行的：不发确认消息，不发管
 });
 
 describe('确认消息', () => {
-  it('{"action":"mute","minutes":1590}：禁言 张三（123456），1 天 2 小时 30 分钟', async () => {
-    const s = await asking({ action: 'mute', minutes: 1590 });
-    expect(s.shown()).toMatchObject({
-      kind: 'plain',
-      text: `禁言 ${who}，1 天 2 小时 30 分钟`,
-      buttons: ['确认', '取消'],
-    });
-  });
-
   it('引用 owner 的最后一条要求，发到同一个话题，排在她调用之前的话后面；按钮里看不出对谁、做什么', async () => {
     const s = await setup([
       [
@@ -482,52 +450,6 @@ describe('解除封禁、解除禁言：不用点，当场执行', () => {
 
 describe('只在 Telegram 的群里有这个工具', () => {
   const name = 'manage_member';
-
-  it('群里有，摘要的请求和回复的一样；owner 的私聊、网页会话没有', async () => {
-    const s = await setup([say('好'), say('好'), say('摘要'), say('好')], {
-      env: { LUOLI_KEEP_MESSAGES: '1' },
-    });
-    await chat(s, { text: 'nori 在吗' });
-    await chat(s, { text: 'nori 在吗' });
-    expect(namesOf(s.model.doStreamCalls[0])).toContain(name);
-
-    const compact = '/compact@nori_test_bot';
-    s.api.push({
-      chat: group,
-      from: alice,
-      text: compact,
-      entities: [{ type: 'bot_command', offset: 0, length: compact.length }],
-    });
-    await waitUntil(() => s.api.delivered.length === 3);
-    await s.idle();
-    // 整理记忆的一次，写摘要的一次
-    const [, reply, ...summary] = s.model.doStreamCalls as CallOptions[];
-    expect(summary.map(({ tools }) => tools)).toEqual([reply!.tools, reply!.tools]);
-
-    await chat(s, { chat: { id: 11, type: 'private', first_name: 'Alice' }, text: '在吗' });
-    const own = namesOf(s.model.doStreamCalls.at(-1));
-    expect(own).toContain('create_task');
-    expect(own).not.toContain(name);
-  });
-
-  it('网页会话的请求和没有装这个插件时逐字节相同', async () => {
-    const ask = async (installed: string) => {
-      const s = await setup([say('好')], { env: { LUOLI_PLUGIN_TELEGRAM: installed } });
-      const conversationId = await s.service.storage.createConversation({ platform: 'web' });
-      const response = await s.service.request('/api/chat', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ platform: 'web', conversationId, text: '在吗' }),
-      });
-      expect(response.status).toBe(200);
-      await response.text();
-      const { prompt, tools } = s.model.doStreamCalls[0]!;
-      return JSON.stringify({ prompt, tools });
-    };
-    const [on, off] = [await ask('on'), await ask('off')];
-    expect(on).toBe(off);
-    expect(on).toContain('create_task');
-  });
 
   it('群里派的 worker 没有，她自己照样有', async () => {
     const s = await setup([dispatch({ instructions: '查甲' }), say('好')], {

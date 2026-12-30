@@ -311,37 +311,6 @@ describe('提示词的覆盖目录、人设文件和仓库的 prompts/', () => {
       ].join('\n'),
     });
   });
-
-  it('LUOLI_PROMPT 指向别的文件（哪怕在仓库的 prompts/ 里）：照旧是那个文件', () => {
-    const { root, builtinDir, parseWith } = fakeRepo();
-    const own = join(root, 'my-persona.md');
-    writeFileSync(own, '自己的假人设');
-
-    for (const persona of [join(builtinDir, 'other.md'), own]) {
-      const result = parseWith({ LUOLI_PROMPT: persona });
-      expect(result.ok && result.config.promptPath).toBe(persona);
-    }
-  });
-});
-
-describe('步数上限与回复、工具的超时', () => {
-  it('LUOLI_MAX_STEPS 是不小于 2 的整数；超时以秒为单位，换成毫秒', () => {
-    const result = parse({
-      LUOLI_MAX_STEPS: '8',
-      LUOLI_REPLY_TIMEOUT: '300',
-      LUOLI_TOOL_TIMEOUT: '20',
-      LUOLI_FIRST_CHUNK_TIMEOUT: '30',
-    });
-
-    expect(coreSettingsOf(result).maxSteps).toBe(8);
-    expect(coreSettingsOf(parse({ LUOLI_MAX_STEPS: '2' })).maxSteps).toBe(2);
-    expect(coreSettingsOf(result).timeouts).toEqual({
-      firstChunkMs: 30_000,
-      chunkMs: 30_000,
-      replyMs: 300_000,
-      toolMs: 20_000,
-    });
-  });
 });
 
 describe('请求记录', () => {

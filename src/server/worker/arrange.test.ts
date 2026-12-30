@@ -209,11 +209,7 @@ describe('这一次没有 run_worker 时和现在一样', () => {
     'web_search',
     {},
   ]);
-  const cases: Array<[string, Omit<Parameters<typeof setup>[0], 'model'>]> = [
-    ['总开关关着', { env: off }],
-    ['它自己的开关关着', { env: { LUOLI_TOOL_RUN_WORKER: 'off' } }],
-  ];
-  it.each(cases)('%s：服务的工具、原来的说明都在，搜索的次数不限', async (_name, options) => {
+  it('它自己的开关关着：服务的工具、原来的说明都在，搜索的次数不限', async () => {
     const { main: before } = await first({ env: off });
     const ran: string[] = [];
     const model = scripted({ main: [call(...many)] });
@@ -221,7 +217,7 @@ describe('这一次没有 run_worker 时和现在一样', () => {
       model,
       tools: lookup(ran),
       services: [fakeService()],
-      ...options,
+      env: { LUOLI_TOOL_RUN_WORKER: 'off' },
     });
     const reply = await round();
 

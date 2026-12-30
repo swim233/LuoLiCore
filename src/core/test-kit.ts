@@ -133,12 +133,6 @@ export function contentFiltered(
   });
 }
 
-/** 余额不足，回的是 statusCode */
-export const outOfQuota = (statusCode: number): APICallError =>
-  httpError(statusCode, {
-    body: JSON.stringify({ error: { message: 'no quota left', code: 'insufficient_quota' } }),
-  });
-
 /** 开始返回以后在流里报的内容过滤 */
 export const filteredInStream: StreamPart = {
   type: 'error',

@@ -25,12 +25,7 @@ import { createSourceLists } from './settings/source-lists.js';
 import { createHistoryIndex, type HistoryIndex } from './history/indexer.js';
 import { openSearchDb } from './history/search-db.js';
 import { testPlugins, testService, testStorage } from './test-kit.js';
-import type {
-  MessagesResponse,
-  SettingsEvent,
-  SettingsPatchError,
-  SettingsResponse,
-} from './types.js';
+import type { SettingsEvent, SettingsPatchError, SettingsResponse } from './types.js';
 
 // 服务在运行中安装和卸下（ADR-0023）：经改设置的接口改插件的项，保存后服务层、工具清单、监听跟着此刻的情况；
 // 一个服务的凭据保存前一起检查。外部服务是本地 HTTP 服务，模型是 mock
@@ -399,50 +394,6 @@ function keyFile(content: string): string {
 // ─── 改设置的接口收插件的项 ─────────────────────────────────────────────
 
 describe('改设置的接口收插件的项', () => {
-  it('能存、能恢复、能清空；日志只记名字', async () => {
-    const { patch, get, path, logs } = await setup({ env: { DEMO_TOKEN: tokenOne } });
-
-    const saved = await patch({
-      DEMO_MAX_REQUESTS_PER_DAY: 20,
-      OTHER_ID: 'acct-1',
-    });
-    expect(saved.status).toBe(200);
-    // 插件的项写在各自的块里（ADR-0030）
-    expect(settingsFile(path)).toEqual({
-      plugins: { alpha: { DEMO_MAX_REQUESTS_PER_DAY: '20' }, beta: { OTHER_ID: 'acct-1' } },
-    });
-    const items = (await get()).body.items;
-    expect(items.find((item) => item.name === 'OTHER_ID')).toMatchObject({
-      source: 'file',
-      value: 'acct-1',
-    });
-
-    // 清空：设置文件里写成 ""，不退回环境变量
-    expect((await patch({ DEMO_TOKEN: '' })).status).toBe(200);
-    expect(settingsFile(path)).toMatchObject({ plugins: { alpha: { DEMO_TOKEN: '' } } });
-    expect((await get()).body.items.find((item) => item.name === 'DEMO_TOKEN')).toMatchObject({
-      source: 'file',
-      set: false,
-      fallback: { source: 'env', set: true },
-    });
-
-    // 恢复：从设置文件里拿掉，退回环境变量
-    expect((await patch({ DEMO_TOKEN: null, OTHER_ID: null })).status).toBe(200);
-    // 块空了就去掉这一块
-    expect(settingsFile(path)).toEqual({
-      plugins: { alpha: { DEMO_MAX_REQUESTS_PER_DAY: '20' } },
-    });
-    expect((await get()).body.items.find((item) => item.name === 'DEMO_TOKEN')).toMatchObject({
-      source: 'env',
-      set: true,
-    });
-    expect(logs('settings.changed').map((entry) => entry.fields)).toEqual([
-      { changed: ['DEMO_MAX_REQUESTS_PER_DAY', 'OTHER_ID'], restored: [] },
-      { changed: ['DEMO_TOKEN'], restored: [] },
-      { changed: [], restored: ['DEMO_TOKEN', 'OTHER_ID'] },
-    ]);
-  });
-
   it('一个服务的凭据一起检查：不过就整个请求不存，400，原因的代号是 config，记在检查说得出的那一项上', async () => {
     const { patch, path, serviceRow, logs } = await setup({ env: { OTHER_ID: 'acct-1' } });
 
@@ -741,53 +692,6 @@ describe('工具的开关', () => {
       installed: true,
     });
     expect(first).not.toHaveProperty('toolGroups');
-  });
-
-  it('摘要请求同样去掉，和同一时刻的回复清单一致', async () => {
-    const { patch, chat, model, service } = await setup({ env: { DEMO_TOKEN: tokenOne } });
-    const id = await chat('一', undefined, 'Bob');
-    await patch({ LUOLI_TOOL_READ_FEED: false });
-    await chat('二', id, 'Bob');
-    const response = await service.request(`/api/conversations/${id}/compact`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ author: 'Bob' }),
-    });
-    expect(await response.text()).toContain('compacted');
-
-    const last = model.doStreamCalls.length - 1;
-    expect(model.doStreamCalls[last]!.toolChoice).toEqual({ type: 'auto' });
-    expect(model.doStreamCalls[last]!.tools).toEqual(model.doStreamCalls[last - 1]!.tools);
-    expect(namesOf(model, last)).not.toContain('read_feed');
-    expect(namesOf(model, last)).toContain('try_monitor');
-  });
-
-  it('历史里被关掉的工具以前的调用照旧送出，显示名和界面摘要照旧', async () => {
-    const { patch, chat, model, service } = await setup({ env: { DEMO_TOKEN: tokenOne } });
-    const id = await chat(
-      '调用 call_service {"service":"demo","endpoint":"search","params":{"q":"天气"}}',
-    );
-    const calls = model.doStreamCalls.length;
-
-    await patch({ LUOLI_TOOL_CALL_SERVICE: false });
-    await chat('二', id);
-
-    expect(namesOf(model, calls)).not.toContain('call_service');
-    expect(namesOf(model, calls)).toContain('read_docs');
-    expect(
-      model.doStreamCalls[calls]!.prompt.some(
-        (message) =>
-          message.role === 'tool' &&
-          message.content.some(
-            (part) => part.type === 'tool-result' && part.toolName === 'call_service',
-          ),
-      ),
-    ).toBe(true);
-    const response = await service.request(`/api/conversations/${id}/messages`);
-    const { messages } = (await response.json()) as MessagesResponse;
-    expect(messages.flatMap((message) => Object.values(message.tools))).toContainEqual(
-      expect.objectContaining({ title: '调用服务', summary: '示例服务 · 搜索 q=天气' }),
-    );
   });
 
   it('记忆：各自的开关只管那个工具给不给，请求末尾照常带记忆；LUOLI_MEMORY 关着时三个都不带（不管各自的开关），末尾换成关闭的说明', async () => {

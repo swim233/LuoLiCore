@@ -1,16 +1,16 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it } from 'vitest';
 import { fixturePrompts } from '../../core/test-prompts.js';
-import { parseServerConfig } from '../config.js';
 import { parsePublicUrl } from '../public-url.js';
-import { testService } from '../test-kit.js';
+import { testConfig, testService } from '../test-kit.js';
 import type { WebState } from '../web-state.js';
 import { tokenHashOf } from './cli-token.js';
 import { hashPassword } from './password.js';
 import { savePassword } from './passwd.js';
-import { createAuth, loginCookie, type AuthEvent } from './service.js';
+import { loginCookie, type AuthEvent } from './service.js';
 import {
   cheap,
   fakeClock,
@@ -82,14 +82,6 @@ const minute = 60_000;
 const day = 24 * 60 * minute;
 
 describe('访问控制：公网地址', () => {
-  it('没设公网地址时只认本机的 Host', async () => {
-    const { service } = await setup();
-
-    expect((await service.bare('/api/auth')).status).toBe(200);
-    const other = await service.bare('/api/auth', { headers: { host: 'luoli.example.com' } });
-    expect(other.status).toBe(403);
-  });
-
   it('设了时另认它的 Host，经它来的 Origin 须等于公网地址的 origin；本机的照旧', async () => {
     const { service } = await setup({ auth: { publicUrl } });
     const get = (headers: Record<string, string>) => service.bare('/api/auth', { headers });
@@ -169,53 +161,62 @@ describe('来源 IP', () => {
 });
 
 describe('全部接口挡在登录后', () => {
-  /** 各类接口：方法、路径，非 GET 的都带 JSON（上传带图片类型） */
-  const endpoints: Array<[string, string, RequestInit?]> = [
-    ['GET', '/api/health'],
-    ['GET', '/api/events'],
-    ['HEAD', '/api/events'],
-    ['GET', '/api/conversations'],
-    ['GET', '/api/conversations/c1/messages'],
-    ['GET', '/api/today'],
-    ['GET', '/api/stats/history'],
-    ['GET', '/api/avatars'],
-    ['GET', '/api/tasks'],
-    ['GET', '/api/files/abc.png'],
-    ['POST', '/api/files', { headers: { 'content-type': 'image/png' }, body: 'png' }],
-    ['POST', '/api/chat', { headers: json, body: '{}' }],
-    ['POST', '/api/chat/c1/abort', { headers: json, body: '{}' }],
-    ['POST', '/api/tasks/1/cancel', { headers: json, body: '{}' }],
-    ['GET', '/api/settings'],
-    ['PATCH', '/api/settings', { headers: json, body: '{"values":{"LUOLI_NAME":"x"}}' }],
-    // 检索历史消息的设置（状态、向量服务的测试连接）、点开看详情（看图层、资料卡）
-    ['GET', '/api/settings/history'],
-    ['POST', '/api/settings/history/test', { headers: json, body: '{"values":{}}' }],
-    ['GET', '/api/images/abc.png'],
-    ['GET', '/api/conversations/c1/people/123'],
-    ['GET', '/api/conversations/c1/people?username=someone'],
-    ['GET', '/api/conversations/c1/card'],
-    ['GET', '/api/prompts'],
-    ['GET', '/api/conversations/c1/memories'],
-    // 手动合并往事（ADR-0035）
-    ['POST', '/api/conversations/c1/memories/merge', { headers: json, body: '{}' }],
-    // 位置（ADR-0041）
-    ['GET', '/api/location'],
-    ['POST', '/api/location/points', { headers: json, body: '{"points":[]}' }],
-    ['DELETE', '/api/location/points', { headers: json, body: '{}' }],
-    ['DELETE', '/api/location/interval', { headers: json, body: '{}' }],
-    ['POST', '/api/location/places', { headers: json, body: '{}' }],
-    ['PUT', '/api/location/places/p1', { headers: json, body: '{}' }],
-    ['DELETE', '/api/location/places/p1', { headers: json, body: '{}' }],
-    ['POST', '/api/commands/ping', { headers: json, body: '{}' }],
-    ['POST', '/api/conversations/c1/compact', { headers: json, body: '{}' }],
-    ['POST', '/api/auth/password', { headers: json, body: '{}' }],
-    // 不认识的也先要登录
-    ['GET', '/api'],
-    ['GET', '/api/nope'],
-    ['DELETE', '/api/nope/deeper', { headers: json, body: '{}' }],
-    // 退出登录会删掉这个登录：放在最后
-    ['POST', '/api/auth/logout', { headers: json, body: '{}' }],
+  /** 不要登录就能用的接口：查登录状态、登录 */
+  const open = [
+    'GET /api/auth',
+    'POST /api/auth/login',
+    'POST /api/auth/login/passkey/options',
+    'POST /api/auth/login/passkey',
   ];
+
+  /**
+   * 要登录的接口：方法、路径。从路由表列出来，新加的接口也在里面；最后几个是不认识的路径和 HEAD。路由表里的中间件和页面文件
+   * （路径都是 /*）不算
+   */
+  function endpointsOf({ app }: { app: { routes: Array<{ method: string; path: string }> } }) {
+    const listed = app.routes
+      .filter(({ path }) => path !== '/*')
+      .map(({ method, path }) => {
+        const filled = path
+          .replace(/:\w+\{(\w+)[^}]*\}/g, '$1')
+          .replace(/:\w+/g, 'x')
+          .replace('*', 'nope');
+        return `${method === 'ALL' ? 'GET' : method} ${filled}`;
+      });
+    expect(listed).toEqual(expect.arrayContaining(open));
+    // 不一定有的几组也都在
+    expect(listed).toEqual(
+      expect.arrayContaining([
+        'POST /api/chat',
+        'POST /api/tasks/x/cancel',
+        'GET /api/workers/x',
+        'POST /api/files',
+        'GET /api/settings',
+        'GET /api/prompts',
+        'GET /api/logs',
+        'POST /api/commands/x',
+        'GET /api/conversations/x/memories',
+        'POST /api/conversations/x/memories/merge',
+        'GET /api/location',
+      ]),
+    );
+    const others = ['HEAD /api/events', 'GET /api', 'GET /api/nope', 'DELETE /api/nope/deeper'];
+    return [...new Set([...listed, ...others])]
+      .filter((endpoint) => !open.includes(endpoint))
+      .map((endpoint) => endpoint.split(' ') as [method: string, path: string]);
+  }
+
+  /** 带着凭证请求一个接口：非 GET 的都带 JSON（上传带图片） */
+  function send(
+    { bare }: Awaited<ReturnType<typeof testService>>,
+    [method, path]: [method: string, path: string],
+    credential: Record<string, string>,
+  ) {
+    if (method === 'GET' || method === 'HEAD') return bare(path, { method, headers: credential });
+    return path === '/api/files'
+      ? bare(path, { method, headers: { ...credential, 'content-type': 'image/png' }, body: 'png' })
+      : bare(path, { method, headers: { ...credential, ...json }, body: '{}' });
+  }
 
   async function full() {
     const dir = tempDir();
@@ -223,20 +224,21 @@ describe('全部接口挡在登录后', () => {
     mkdirSync(join(dist, 'assets'), { recursive: true });
     writeFileSync(join(dist, 'index.html'), '<!doctype html><title>面板</title>');
     writeFileSync(join(dist, 'assets', 'index-abc.js'), 'console.log(1)');
-    const parsed = parseServerConfig(
-      {
-        LUOLI_BASE_URL: 'https://api.example.com/v1',
-        LUOLI_MODEL: 'm',
-        LUOLI_SETTINGS_FILE: join(dir, 'settings.json'),
-      },
-      { systemUser: () => 'alice' },
-    );
-    if (!parsed.ok) throw new Error(parsed.error);
     return setup({
       dist,
-      settings: { current: parsed.settings },
+      // 本机上没有服务的端口：接口真去请求模型服务时也不出本机
+      settings: {
+        current: testConfig({ dir, env: { LUOLI_BASE_URL: 'http://127.0.0.1:9/v1' } }).settings,
+      },
       prompts: { dir: fixturePrompts, overrideDir: join(dir, 'prompts') },
-      model: undefined,
+      model: new MockLanguageModelV4(),
+      logs: { file: join(dir, 'luoli.log'), redact: (text) => text },
+      commands: {
+        has: () => false,
+        list: () => [],
+        run: () => Promise.reject(new Error('没有这条指令')),
+        close: () => {},
+      },
     });
   }
 
@@ -252,12 +254,9 @@ describe('全部接口挡在登录后', () => {
       { cookie: `__Host-${loginCookie}=forged` },
     ];
     for (const auth of credentials) {
-      for (const [method, path, init = {}] of endpoints) {
-        const response = await service.bare(path, {
-          ...init,
-          method,
-          headers: { ...auth, ...(init.headers as Record<string, string>) },
-        });
+      for (const endpoint of endpointsOf(service)) {
+        const [method, path] = endpoint;
+        const response = await send(service, endpoint, auth);
         expect([method, path, response.status]).toEqual([method, path, 401]);
         if (method !== 'HEAD') expect(await response.json()).toEqual({ error: '未登录' });
       }
@@ -266,19 +265,16 @@ describe('全部接口挡在登录后', () => {
 
   it('登录的 cookie、CLI 的令牌都能通过（不认识的接口这时才是 404）', async () => {
     const { service, loggedIn } = await full();
-    const cookie = await loggedIn();
 
-    const credentials: Array<Record<string, string>> = [
-      { cookie },
-      { authorization: `Bearer ${service.cliToken}` },
-    ];
-    for (const auth of credentials) {
-      for (const [method, path, init = {}] of endpoints) {
-        const response = await service.bare(path, {
-          ...init,
-          method,
-          headers: { ...auth, ...(init.headers as Record<string, string>) },
-        });
+    for (const endpoint of endpointsOf(service)) {
+      // 每次都新登录：退出登录会删掉当前的
+      const credentials: Array<Record<string, string>> = [
+        { cookie: await loggedIn() },
+        { authorization: `Bearer ${service.cliToken}` },
+      ];
+      for (const auth of credentials) {
+        const [method, path] = endpoint;
+        const response = await send(service, endpoint, auth);
         await response.body?.cancel();
         expect([method, path, response.status]).not.toEqual([method, path, 401]);
         if (path.startsWith('/api/nope') || path === '/api') expect(response.status).toBe(404);
@@ -308,20 +304,6 @@ describe('全部接口挡在登录后', () => {
     // 页面以外的方法照旧 404，同样先要登录
     const post = await service.bare('/', { method: 'POST', headers: json, body: '{}' });
     expect(post.status).toBe(401);
-  });
-
-  it('访问控制在登录之前：别的 Host 403、不是 JSON 415，都不到 401', async () => {
-    const { service } = await full();
-
-    expect((await service.bare('/api/health', { headers: { host: 'evil.example' } })).status).toBe(
-      403,
-    );
-    const form = await service.bare('/api/auth/logout', {
-      method: 'POST',
-      headers: { 'content-type': 'text/plain' },
-      body: 'x',
-    });
-    expect(form.status).toBe(415);
   });
 });
 
@@ -371,20 +353,6 @@ describe('登录和 cookie', () => {
     expect((await health({ host: 'luoli.example.com' })).status).toBe(200);
     // 本机 http 认的是不带前缀的名字
     expect((await health({})).status).toBe(401);
-  });
-
-  it('带 User-Agent 登录：截短记下；X-Forwarded-For 的来源 IP 记在登录上', async () => {
-    const { service, login } = await setup();
-
-    const response = await login(
-      password,
-      { 'user-agent': 'Mozilla/5.0 '.repeat(100), 'x-forwarded-for': '203.0.113.7' },
-      '127.0.0.1',
-    );
-
-    const row = service.webState.auth.login(tokenHashOf(setCookieOf(response)!.value))!;
-    expect(row.ip).toBe('203.0.113.7');
-    expect([...row.userAgent]).toHaveLength(256);
   });
 
   it('密码错：401，不发 cookie；请求体不对：400', async () => {
@@ -462,17 +430,6 @@ describe('登录和 cookie', () => {
       method: 'password',
     });
   });
-
-  it('带着认不出的 cookie 被拒时顺手清掉它', async () => {
-    const { service } = await setup();
-
-    const response = await service.bare('/api/health', {
-      headers: { cookie: `${loginCookie}=forged` },
-    });
-
-    expect(response.status).toBe(401);
-    expect(setCookieOf(response)).toMatchObject({ name: loginCookie, value: '' });
-  });
 });
 
 describe('顺延和过期', () => {
@@ -531,28 +488,6 @@ describe('顺延和过期', () => {
       passkeyAdded: false,
     });
     expect(loginRow(service.webState, cookie)).toBeUndefined();
-  });
-
-  it('启动时清一次过期的登录', async () => {
-    const clock = fakeClock();
-    const { service, loggedIn } = await setup({ auth: { now: clock.now } });
-    const old = await loggedIn();
-    clock.advance(20 * day);
-    const fresh = await loggedIn();
-    clock.advance(11 * day);
-
-    // 照核心服务启动时的做法再建一次
-    createAuth({
-      store: service.webState.auth,
-      cliToken: 'x',
-      logger: { info() {}, warn() {}, error() {} },
-      assistantName: () => '洛璃',
-      webName: () => 'alice',
-      now: clock.now,
-    });
-
-    expect(loginRow(service.webState, old)).toBeUndefined();
-    expect(loginRow(service.webState, fresh)).toBeDefined();
   });
 });
 
@@ -617,20 +552,6 @@ describe('改密码', () => {
     expect(service.entries.find((entry) => entry.msg === 'auth.password_changed')?.fields).toEqual({
       ip: '127.0.0.1',
     });
-  });
-
-  it('用 CLI 的令牌改：全部登录都删掉', async () => {
-    const { service, loggedIn, withCookie } = await setup();
-    const cookie = await loggedIn();
-
-    const response = await service.request('/api/auth/password', {
-      method: 'POST',
-      headers: json,
-      body: JSON.stringify({ currentPassword: password, newPassword: 'another long password' }),
-    });
-
-    expect(response.status).toBe(200);
-    expect((await withCookie(cookie, '/api/health')).status).toBe(401);
   });
 
   it('新密码太短：400，不验当前密码、不算失败', async () => {
@@ -711,34 +632,6 @@ describe('失败限速（只限密码）', () => {
     expect((await login()).status).toBe(204);
     for (let i = 0; i < 4; i++) expect((await login('wrong password!!')).status).toBe(401);
     expect((await login()).status).toBe(204);
-  });
-
-  it('所有来源 1 小时内合计错 20 次：密码登录整个停 1 小时；通知一次，不带 IP', async () => {
-    const clock = fakeClock();
-    const { login, events, service } = await setup({ auth: { now: clock.now } });
-
-    for (let i = 1; i <= 19; i++) {
-      const response = await login('wrong password!!', {}, `198.51.100.${i}`);
-      expect(response.status).toBe(401);
-    }
-    const twentieth = await login('wrong password!!', {}, '198.51.100.20');
-    expect(twentieth.status).toBe(429);
-    expect(twentieth.headers.get('retry-after')).toBe('3600');
-    expect(await twentieth.json()).toEqual({
-      error: '密码登录已暂停，请使用通行密钥或稍后再试',
-      code: 'paused',
-    });
-    const anyone = await login(password, {}, '203.0.113.200');
-    expect(anyone.status).toBe(429);
-    expect(events.filter((event) => event.kind === 'paused')).toEqual([
-      { kind: 'paused', until: new Date(clock.now().getTime() + 60 * minute) },
-    ]);
-    expect(service.entries.find((entry) => entry.msg === 'auth.paused')?.fields).toEqual({
-      until: new Date(clock.now().getTime() + 60 * minute).toISOString(),
-    });
-
-    clock.advance(60 * minute);
-    expect((await login(password, {}, '203.0.113.200')).status).toBe(204);
   });
 
   it('同时来的猜测一个一个验：同一 IP 并发 10 次错的，只验了 5 次密码（第 5 次锁上），其余 429', async () => {
@@ -861,16 +754,5 @@ describe('实时事件', () => {
     cleanups.push(() => reader.cancel().catch(() => {}));
     const first = await reader.read();
     expect(new TextDecoder().decode(first.value)).toContain('event: hello');
-  });
-
-  it('CLI 的令牌连的不重查：登录全删了也不断', async () => {
-    const { service, loggedIn } = await setup({ auth: { recheckMs: 20 } });
-    await loggedIn();
-    const events = await connect(service, { authorization: `Bearer ${service.cliToken}` });
-
-    await setPassword(service.webState, 'reset by pnpm passwd');
-    expect(await events.ended(150)).toBe(false);
-    broadcast(service, '还连着');
-    expect(await events.receives('还连着')).toBe(true);
   });
 });

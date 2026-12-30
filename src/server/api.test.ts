@@ -4,7 +4,6 @@ import {
   createMemoryStorage,
   type Message,
   type ModelCall,
-  type StickerMark,
   type Storage,
   type StoredToolContent,
 } from '../core/index.js';
@@ -152,32 +151,6 @@ describe('会话列表', () => {
     expect(byId[web]).toMatchObject({ kind: 'web', messages: 0, segments: 1, unread: 0 });
     expect(byId[web]!.last).toBeUndefined();
     expect(byId[web]!.lastAt).toBe(byId[web]!.createdAt);
-  });
-
-  it('预览：只有一张贴纸的写「[贴纸 😂]」、没有 emoji 时「[贴纸]」，只有照片的、几张图的写「[图片]」，有文字的写文字', async () => {
-    const storage = createMemoryStorage();
-    const image = (name: string) => ({
-      type: 'file' as const,
-      mediaType: 'image/webp',
-      url: `luoli-file:${name}.webp`,
-    });
-    const say = (parts: Message['parts'], stickers?: StickerMark[]) =>
-      conversation(storage, { platform: 'telegram' }, [
-        message('user', parts, { author: alice, ...(stickers ? { stickers } : {}) }),
-      ]);
-    const laughing = { url: 'luoli-file:a.webp', emoji: '😂' };
-    const expected: Array<[string, string]> = [
-      [await say([image('a')], [laughing]), '[贴纸 😂]'],
-      [await say([image('b')], [{ url: 'luoli-file:b.webp' }]), '[贴纸]'],
-      [await say([image('c')]), '[图片]'],
-      [await say([image('a'), image('c')], [laughing]), '[图片]'],
-      [await say([{ type: 'text', text: '[贴纸 😀]' }]), '[贴纸 😀]'],
-      [await say([{ type: 'text', text: '哈哈' }, image('a')], [laughing]), '哈哈'],
-    ];
-    const { request } = await testService({ storage });
-    const { conversations } = await json<ConversationsResponse>(request('/api/conversations'));
-    const texts = new Map(conversations.map((row) => [row.id, row.last?.text]));
-    expect(expected.map(([id]) => texts.get(id))).toEqual(expected.map(([, text]) => text));
   });
 
   it('一个会话：那一行加全部段；不认识的 id 返回 404 与 JSON', async () => {

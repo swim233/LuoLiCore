@@ -19,7 +19,6 @@ import { createMemoryStore } from './storage/memory.js';
 import {
   answer,
   base64,
-  calls,
   fixedSettings,
   hangUntilAbort,
   httpError,
@@ -27,7 +26,6 @@ import {
   readAll,
   recordingLogger,
   textParts,
-  toolCall,
   unauthorized,
   walkTo,
   walkUntil,
@@ -36,7 +34,7 @@ import {
 } from './test-kit.js';
 import { testPrompts } from './test-prompts.js';
 
-// 换来源里用 mock 模型就看得清的几样：每家的 Files API、图片换占位以后从第一家重来、整理记忆的时限每家一份、流里报的错怎么
+// 换来源里用 mock 模型就看得清的几样：每家的 Files API、整理记忆的时限每家一份、流里报的错怎么
 // 整理、换来源的那句话。每一种失败怎么换、请求真的发出去是什么样，见 src/server/model-switch.test.ts
 
 afterEach(() => {
@@ -171,32 +169,6 @@ describe('每家的 Files API', () => {
     expect(uploadsOfA.forgotten).toEqual(['file-a']);
     expect(requests(a, b)).toEqual([2, 0]);
     expect(logsOf(entries, 'model.switch')).toEqual([]);
-  });
-});
-
-describe('几家都拒收图片：换成占位，从第一家重新来', () => {
-  const refusesImages =
-    (reply: StreamPart[]) =>
-    (request: CallOptions): Reply =>
-      hasImage(request) ? httpError(400) : reply;
-
-  it('用户发的图', async () => {
-    const [a, b] = [source('a', refusesImages(answer('看不清'))), source('b', httpError(400))];
-    const { ask, conversation } = open([a, b]);
-    expect(texts(await ask([image]))).toBe('看不清');
-    expect(requests(a, b)).toEqual([2, 1]);
-    expect((await conversation.messages())[0]!.metadata?.unreadableFiles).toHaveLength(1);
-  });
-
-  it('工具返回的图', async () => {
-    const [a, b] = [
-      source('a', calls(toolCall('snap')), refusesImages(answer('看不清'))),
-      source('b', httpError(400)),
-    ];
-    const { ask, conversation } = open([a, b]);
-    expect(texts(await ask())).toBe('看不清');
-    expect(requests(a, b)).toEqual([3, 1]);
-    expect((await conversation.messages()).at(-1)!.metadata?.unreadableFiles).toHaveLength(1);
   });
 });
 

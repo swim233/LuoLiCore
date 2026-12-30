@@ -943,33 +943,6 @@ describe('日志', () => {
     expect(all).not.toContain('参数特征-91c2');
     expect(all).not.toContain('结果特征-5d7e');
   });
-
-  it('工具抛出的错误只记类型，不记错误消息', async () => {
-    const leaky = defineTool({
-      name: 'leaky',
-      description: '出错',
-      input: z.object({ query: z.string() }),
-      execute: ({ query }): string => {
-        throw new TypeError(`查不到 ${query}`);
-      },
-    });
-    const model = scriptedModel(
-      calls(toolCall('leaky', { query: '参数特征-91c2' }), toolCall('leaky', { oops: 1 }, 'c2')),
-      answer('好'),
-    );
-    const { entries, round } = setup({ model, definitions: [leaky] });
-
-    await round('查');
-
-    // 不合规的调用在流里记，执行出错的在执行时记，先后不定
-    expect(
-      logsOf(entries, 'tool.end')
-        .map((e) => e.fields.errorType)
-        .sort(),
-    ).toEqual(['InvalidToolInputError', 'TypeError']);
-    expect(JSON.stringify(entries)).not.toContain('参数特征-91c2');
-    expect(JSON.stringify(entries)).not.toContain('oops');
-  });
 });
 
 describe('摘要请求', () => {

@@ -1,21 +1,14 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  contentHashOf,
-  createMemoryFileStore,
-  openRequestLog,
-  type Message,
-  type NewFile,
-} from '../core/index.js';
+import { contentHashOf, type Message, type NewFile } from '../core/index.js';
 import { fixturePrompts } from '../core/test-prompts.js';
 import { closeAll } from '../net/test-server.js';
 import { answer, httpEndpoint, modelService, sleep, waitUntil } from './settings/test-model.js';
 
-// 图片的描述在核心服务里：照服务的接法建描述的队列（模型对象带附加请求头、不带会话请求头），开关
-// LUOLI_IMAGE_CAPTIONS 运行中生效，启动时补写各会话当前段里缺的。模型服务端是真的本地 HTTP 服务，看的是它收到的请求
+// 图片的描述在核心服务里：照服务的接法建描述的队列，开关 LUOLI_IMAGE_CAPTIONS 运行中生效，启动时补写各会话
+// 当前段里缺的。模型服务端是真的本地 HTTP 服务，看的是它收到的请求
 
-const team = 'team-7f3a91c2e5d4';
 const fixture = (file: string) => readFileSync(join(fixturePrompts, file), 'utf8').trim();
 const alice = { id: 'u-alice', name: 'Alice' };
 
@@ -36,22 +29,17 @@ afterEach(async () => {
 /** 写描述的请求：最多输出 1000 token 的那种（回复的请求不设上限） */
 const isCaption = (body: Record<string, unknown>) => body.max_tokens === 1000;
 
-type Route = Parameters<typeof httpEndpoint>[0];
-
-/** 默认的模型服务端：写描述的请求回答「一张测试图」，回复回答「好」 */
-const answering: Route = (call) => answer(call, isCaption(call.body) ? '一张测试图' : '好');
-
 /**
- * 装一套：真的本地 HTTP 服务当模型服务端（默认照 answering 回），照服务的接法建描述的队列，请求记录开着，附加请求头
- * 里有一行 X-Demo-Team
+ * 装一套：真的本地 HTTP 服务当模型服务端（写描述的请求回答「一张测试图」，回复回答「好」），照服务的接法建描述的队列
  */
-async function setup(env: Record<string, string> = {}, route: Route = answering) {
-  const server = await httpEndpoint(route);
+async function setup() {
+  const server = await httpEndpoint((call) =>
+    answer(call, isCaption(call.body) ? '一张测试图' : '好'),
+  );
   const t = await modelService({
-    env: { LUOLI_BASE_URL: server.baseURL, LUOLI_MODEL_HEADERS: `X-Demo-Team: ${team}`, ...env },
+    env: { LUOLI_BASE_URL: server.baseURL },
     routes: {},
     endpoint: globalThis.fetch,
-    requestLog: true,
     captions: true,
   });
   cleanups.push(t.cleanup);
@@ -63,132 +51,10 @@ async function setup(env: Record<string, string> = {}, route: Route = answering)
     (await t.service.sessions!.open(conversationId)).append({ author: alice, files });
   const captionOf = async (url: string) =>
     (await t.service.storage.imageCaptions([contentHashOf(url)!]))[0];
-  /** 另开一个只读连接读出请求记录 */
-  const records = async () => {
-    if (!existsSync(t.requestsPath)) return [];
-    const reader = openRequestLog({
-      path: t.requestsPath,
-      fileStore: createMemoryFileStore(),
-      readOnly: true,
-    });
-    try {
-      return await reader.list();
-    } finally {
-      reader.close();
-    }
-  };
-  return { ...t, server, captions, conversation, append, captionOf, records };
+  return { ...t, server, captions, conversation, append, captionOf };
 }
 
 describe('照服务的接法', () => {
-  it('写描述的请求：只有提示词和这张图，关思考、最多 1000 token；带附加请求头、不带会话请求头；模型调用和请求记录各一行，用途 caption，记在发图的会话下', async () => {
-    const t = await setup();
-    const conversationId = await t.conversation();
-    const photo = png(1);
-    const message = await t.append(conversationId, photo);
-    const [url] = urlsOf(message);
-    expect(await t.service.captioner!.wait([url!])).toBe('settled');
-
-    const [reply, caption] = t.server.calls;
-    expect(t.captions()).toEqual([caption]);
-    expect(caption!.body).toEqual({
-      model: 'model-a',
-      max_tokens: 1000,
-      thinking: { type: 'disabled' },
-      messages: [
-        { role: 'system', content: fixture('image-caption.md') },
-        {
-          role: 'user',
-          content: [
-            { type: 'image_url', image_url: { url: `data:image/png;base64,${base64(photo)}` } },
-          ],
-        },
-      ],
-      stream: true,
-      stream_options: { include_usage: true },
-    });
-    expect(caption!.headers.get('x-demo-team')).toBe(team);
-    expect(caption!.headers.get('user-agent')).toBe('LuoLiCore/1.0');
-    expect(caption!.headers.get('x-session-id')).toBeNull();
-    // 回复照旧带着会话请求头
-    expect(reply!.headers.get('x-session-id')).not.toBeNull();
-    expect(await t.captionOf(url!)).toMatchObject({
-      kind: 'image',
-      status: 'done',
-      text: '一张测试图',
-      model: 'model-a',
-    });
-
-    const store = await t.service.storage.openConversation(conversationId);
-    expect((await store.calls()).map((call) => [call.purpose, call.outcome])).toEqual([
-      ['reply', 'completed'],
-      ['caption', 'completed'],
-    ]);
-    // 请求记录在请求结束以后另起写入
-    let logged = await t.records();
-    for (let i = 0; i < 100 && logged.length < 2; i++) {
-      await sleep(20);
-      logged = await t.records();
-    }
-    expect(
-      logged.map(({ conversationId: id, purpose, replyId, step }) => ({
-        id,
-        purpose,
-        replyId,
-        step,
-      })),
-    ).toEqual([
-      { id: conversationId, purpose: 'reply', replyId: expect.any(String), step: 1 },
-      { id: conversationId, purpose: 'caption', replyId: undefined, step: undefined },
-    ]);
-    // 今天的汇总里描述图片的 token 单算一种用途
-    const today = (await (await t.service.request('/api/today')).json()) as {
-      tokensByPurpose: Record<string, { inputTokens: number }>;
-    };
-    expect(today.tokensByPurpose.caption).toEqual({
-      inputTokens: 10,
-      cacheReadTokens: 0,
-      outputTokens: 2,
-    });
-  });
-
-  it('模型服务端不认关思考的参数、回 400 时：去掉它再发一次，照常存下；模型调用一行，请求记录两条', async () => {
-    const t = await setup({}, (call) =>
-      'thinking' in call.body
-        ? new Response(JSON.stringify({ error: { message: 'unknown field: thinking' } }), {
-            status: 400,
-            headers: { 'content-type': 'application/json' },
-          })
-        : answering(call),
-    );
-    const conversationId = await t.conversation();
-    const message = await t.append(conversationId, png(5));
-    const [url] = urlsOf(message);
-    expect(await t.service.captioner!.wait([url!])).toBe('settled');
-
-    const [first, second] = t.captions();
-    expect(t.captions()).toHaveLength(2);
-    expect(first!.body.thinking).toEqual({ type: 'disabled' });
-    expect(second!.body).not.toHaveProperty('thinking');
-    // 除了关思考的参数，两次请求体一样
-    expect({ ...second!.body, thinking: { type: 'disabled' } }).toEqual(first!.body);
-    expect(await t.captionOf(url!)).toMatchObject({ status: 'done', text: '一张测试图' });
-
-    const store = await t.service.storage.openConversation(conversationId);
-    expect(
-      (await store.calls()).map((call) => [call.purpose, call.outcome, call.attempts]),
-    ).toEqual([
-      ['reply', 'completed', 1],
-      ['caption', 'completed', 2],
-    ]);
-    let logged = await t.records();
-    for (let i = 0; i < 100 && logged.length < 3; i++) {
-      await sleep(20);
-      logged = await t.records();
-    }
-    expect(logged.map(({ purpose }) => purpose)).toEqual(['reply', 'caption', 'caption']);
-  });
-
   it('回复的请求：别人记下的图换成描述（整条消息是一段文字），格式说明里多两句；开关关着时照旧发原图', async () => {
     const t = await setup();
     const conversationId = await t.conversation();

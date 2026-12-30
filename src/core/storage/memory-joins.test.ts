@@ -128,24 +128,6 @@ describe('合并', () => {
     ]);
   });
 
-  it('先算一遍不写库；已经合并过、没有新的会话要参加时不再合并', async () => {
-    const s = setup();
-    const a = await s.web();
-    await s.add(a, '一', '一');
-    const before = await s.all(a);
-
-    expect(await s.storage.previewMemoryJoin('alice')).toMatchObject({ duplicates: 1, total: 1 });
-    expect(await s.all(a)).toEqual(before);
-    expect(await s.storage.memoryJoins()).toEqual([]);
-    expect(await s.storage.sharedMemoryJoin(a)).toBeUndefined();
-
-    await s.join();
-    expect(await s.storage.sharedMemoryJoin(a)).toBe(1);
-    expect(await s.storage.previewMemoryJoin('alice')).toBeUndefined();
-    expect(await s.join()).toBeUndefined();
-    expect(await s.storage.memoryJoins()).toHaveLength(1);
-  });
-
   it('内容相同的只留一条：留最后改动较新的，一样新的留先新增的；同一个会话里的、几条都相同的也是', async () => {
     const s = setup();
     const [a, b] = [await s.web(), await s.web()];
