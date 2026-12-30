@@ -11,3 +11,9 @@ fun shownConversations(all: List<Conversation>, pinned: Set<String>, kind: Kind?
         .filter { word.isEmpty() || it.title.contains(word, ignoreCase = true) || it.preview?.text?.contains(word, ignoreCase = true) == true }
         .sortedByDescending { it.id in pinned }
 }
+
+/** 各类要显示的行。用到哪一类才挑哪一类，挑过的留着 */
+class KindRows(private val pick: (Kind?) -> List<RowContent>) {
+    private val picked = HashMap<Kind?, List<RowContent>>()
+    fun of(kind: Kind?) = picked.getOrPut(kind) { pick(kind) }
+}

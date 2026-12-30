@@ -18,6 +18,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +50,7 @@ import dev.luoli.app.core.LocalImages
 import dev.luoli.app.core.Permits
 import dev.luoli.app.core.Pictures
 import dev.luoli.app.core.MAX_PICTURES
+import dev.luoli.app.list.KindRows
 import dev.luoli.app.list.LIST_TOP
 import dev.luoli.app.list.ListScreen
 import dev.luoli.app.list.ListState
@@ -81,6 +83,7 @@ import java.time.ZoneId
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.toJavaInstant
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -134,11 +137,16 @@ private fun Screens(deps: AppDeps, repo: LuoliRepository, link: Link, stage: Sta
 
     val all by repo.conversations.collectAsState()
     val live by repo.live.collectAsState()
-    val list = remember { ListState() }
-    val rows = all?.let { conversations ->
-        val shown = shownConversations(conversations, deps.pinned, list.kind, list.query.text.toString())
-        val now = deps.clock.now()
-        shown.map { RowContent(it, live[it.id], it.id in deps.pinned, listTime(it.lastAt, now, zone)) }
+    val list = rememberSaveable(saver = remember { ListState.saver(scope) }) { ListState(scope) }
+    val word = list.query.text.toString()
+    val today = deps.clock.now().toJavaInstant().atZone(zone).toLocalDate()
+    val rows = remember(all, live, word, today) {
+        all?.let { conversations ->
+            val now = deps.clock.now()
+            KindRows { kind ->
+                shownConversations(conversations, deps.pinned, kind, word).map { RowContent(it, live[it.id], it.id in deps.pinned, listTime(it.lastAt, now, zone)) }
+            }
+        }
     }
 
     val statusBar = maxOf(with(density) { WindowInsets.statusBars.getTop(this).toDp() }, 8.dp).let { stage.statusBar?.dp ?: it }
@@ -171,11 +179,12 @@ private fun Screens(deps: AppDeps, repo: LuoliRepository, link: Link, stage: Sta
 
     // 这几个都写成 lambda，不写 ::函数名：函数引用按名字比，里面用到的列表、状态栏变了也当没变，拿到的一直是旧的。
     val anchor by rememberUpdatedState {
-        val at = rows?.indexOfFirst { it.conversation.id == chats.open?.id } ?: -1
+        val here = rows?.of(list.kind).orEmpty()
+        val at = here.indexOfFirst { it.conversation.id == chats.open?.id }
         if (at < 0) dockBox(width, height - bottomGap.value - 4f) else {
             val scroll = bringIntoView(list, style, at, height, bottomGap.value, density)
             val top = statusBar.value + LIST_TOP.value + at * style.pitch.value - scroll
-            list.away.watch(rows!![at].conversation.id, at, top * density.density)
+            list.away.watch(here[at].conversation.id, at, top * density.density)
             rowBox(style, width, top)
         }
     }
@@ -195,16 +204,17 @@ private fun Screens(deps: AppDeps, repo: LuoliRepository, link: Link, stage: Sta
         val px = density.density
         list.away.top(list.scroll, above = (clearing.top - style.height.value) * px, below = height * px) / px - row.top
     }
-    val at = rows?.indexOfFirst { it.conversation.id == chat?.id } ?: -1
+    val here = if (chat == null) null else rows?.of(list.kind)
+    val at = here?.indexOfFirst { it.conversation.id == chat?.id } ?: -1
     SideEffect { if (at >= 0) list.away.index = at }
     // 走到一半时转了屏，那一行挪了地方。停着时不用管，收回去的时候会重新算。
     LaunchedEffect(width, height, statusBar, bottomGap) { if (chats.open != null && !morph.resting) morph.place() }
 
-    // 收回去的途中就点了别的：等窗缩到和那一行差不多大就接着开，不等弹簧走完。
+    // 收回去的途中就点了别的会话、分类：等窗缩到和那一行差不多大就接着开，不等弹簧走完。
     var next by remember { mutableStateOf<(() -> Unit)?>(null) }
     LaunchedEffect(next) {
         val go = next ?: return@LaunchedEffect
-        snapshotFlow { chats.open == null || morph.opening || morph.p < .08f }.first { it }
+        snapshotFlow { chats.open == null || morph.opening || morph.landed }.first { it }
         if (chats.open == null || !morph.opening) {
             if (chats.open != null) closed()
             go()
@@ -212,14 +222,15 @@ private fun Screens(deps: AppDeps, repo: LuoliRepository, link: Link, stage: Sta
         next = null
     }
 
-    fun enter(state: ChatState, row: Conversation?) {
-        val go = {
-            focus.clearFocus()
-            state.enter(row, watched = front)
-            chats.open = state
-            morph.prepare()
-        }
+    fun soon(go: () -> Unit) {
         if (chats.open == null) go() else if (!morph.opening) next = go
+    }
+
+    fun enter(state: ChatState, row: Conversation?) = soon {
+        focus.clearFocus()
+        state.enter(row, watched = front)
+        chats.open = state
+        morph.prepare()
     }
 
     val open = { id: String -> all?.firstOrNull { it.id == id }?.let { enter(chats.of(id, it.kind, it.title), it) } ?: Unit }
@@ -245,10 +256,16 @@ private fun Screens(deps: AppDeps, repo: LuoliRepository, link: Link, stage: Sta
     var settings by remember { mutableStateOf(false) }
     val slide = remember { Morph(scope, start = dockBox(width, height), opened = false, anchor = { dockBox(width, height) }, onLeave = {}, onClosed = { settings = false }) }
 
+    // 快收好的时候就能横滑换分类。页一动，窗就当收完了，那一行还给列表自己画。
+    val swipes by remember { derivedStateOf { !settings && (chats.open == null || morph.landed) } }
+    LaunchedEffect(Unit) {
+        snapshotFlow { list.pager.isScrollInProgress && chats.open != null && morph.landed }.collect { if (it) closed() }
+    }
+
     ListScreen(
         list, rows, mood(link, live, all), style, away = chat?.id, awayAlpha = { if (morph.row.loose) 0f else Geometry.nearing(morph.p) },
-        statusBar, bottomGap, keyboard,
-        onOpen = open, onNew = { enter(chats.of(null, Kind.WEB, null), null) }, onSettings = { settings = true; slide.prepare() }, flight,
+        swipes, statusBar, bottomGap, keyboard,
+        onOpen = open, onKind = { kind -> soon { list.show(kind) } }, onNew = { enter(chats.of(null, Kind.WEB, null), null) }, onSettings = { settings = true; slide.prepare() }, flight,
         Modifier.graphicsLayer {
             val p = if (settings) slide.p else if (chats.open != null) morph.p else return@graphicsLayer
             alpha = Geometry.listAlpha(p)
@@ -260,7 +277,7 @@ private fun Screens(deps: AppDeps, repo: LuoliRepository, link: Link, stage: Sta
         key(shown) {
             val head = ChatHead(conversation?.title ?: shown.title ?: "新对话", conversation?.avatarUrl, moon = shown.id == null || shown.id in deps.pinned)
             ChatWindow(
-                shown, head, rows?.firstOrNull { it.conversation.id == shown.id }, live[shown.id], morph, style,
+                shown, head, here?.getOrNull(at), live[shown.id], morph, style,
                 width.dp, height.dp, statusBar, bottomGap, clearing, drift, keyboard,
                 onPicture = { album.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, onOpen = { cover { picture = it } },
                 holding = stage.hold != null,

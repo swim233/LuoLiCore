@@ -34,8 +34,8 @@ android {
         applicationId = "dev.luoli.app"
         minSdk = 36
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.2"
+        versionCode = 3
+        versionName = "0.3"
         testInstrumentationRunner = "dev.luoli.app.fake.FakeRunner"
     }
 

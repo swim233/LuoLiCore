@@ -12,7 +12,6 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
@@ -256,13 +255,11 @@ class ScreensTest : OnFakes() {
         val off = header().zip(whole).count { (a, b) -> abs(a - b) > .15f }
         assertTrue("标题栏差了 $off 个点，一共 ${whole.size}", off < whole.size / 200)
         assertTrue("头像藏在标题栏后面 ${top("face")}", top("face") + dp(48f) < status + dp(94f))
-        ui.onNodeWithText("私聊").performClick()
-        ui.mainClock.advanceTimeByFrame()
-        assertTrue("点的时候还没收完", shown("chat"))
-        assertEquals(true, ui.onNodeWithText("私聊").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Selected))
+        tab("私聊").performClick()
         ui.mainClock.autoAdvance = true
         ui.waitForIdle()
         assertTrue(!shown("chat"))
+        assertTrue(chosen("私聊"))
     }
 
     @Test fun 收回去的途中那一行挪到最上面_窗跟着挪_收完正好接上() {
@@ -286,10 +283,52 @@ class ScreensTest : OnFakes() {
         assertEquals("接上了", 0f, last, 1f)
     }
 
-    @Test fun 收回去的途中换了分类_列表里没有那一行了_窗停在它最后的地方() {
+    @Test fun 收回去的途中横着滑_窗快收好才换分类_都不点开手指下面的会话() {
+        show()
+        fun sideways(from: Float) {
+            open("ride")
+            ui.mainClock.autoAdvance = false
+            back()
+            do ui.mainClock.advanceTimeByFrame() while (progress() > from)
+            assertTrue("还没收完", shown("chat"))
+            ui.onRoot().performTouchInput { // 按在窗下面的一行上
+                down(Offset(width * .8f, dp(700f)))
+                repeat(5) { moveBy(Offset(-width * .12f, 0f)) }
+                up()
+            }
+            ui.mainClock.autoAdvance = true
+            ui.waitForIdle()
+            assertTrue("从 $from 开始滑，没有点开会话", !shown("chat"))
+        }
+        sideways(from = .4f)
+        assertTrue("窗还大，不换", chosen("全部"))
+        sideways(from = .06f)
+        assertTrue("快收好了，一下就换", chosen("群聊"))
+        row("ride").assertIsDisplayed()
+    }
+
+    @Test fun 收回去的途中点了分类_等窗接上那一行再换() {
+        show()
+        tab("群聊").performClick()
+        leaving("cat")
+        tab("网页").performClick()
+        val off = ArrayList<Float>()
+        while (shown("chat")) {
+            assertTrue("窗还没收回去就换了", chosen("群聊"))
+            off += astray("cat")
+            ui.mainClock.advanceTimeByFrame()
+        }
+        assertTrue("收回那一行 $off", off.all { abs(it) < 2 })
+        ui.mainClock.autoAdvance = true
+        ui.waitForIdle()
+        assertTrue("换过去了", chosen("网页"))
+        row("retry").assertIsDisplayed()
+    }
+
+    @Test fun 收回去的途中那一行没了_窗停在它最后的地方() {
         show()
         leaving("cat")
-        ui.onNodeWithText("私聊").performClick()
+        ui.runOnUiThread { repo.drop("cat") }
         val last = place("cat") + dp(11f)
         var face = Float.NaN
         while (shown("chat")) {
@@ -320,17 +359,18 @@ class ScreensTest : OnFakes() {
             ui.onRoot().performTouchInput { click(Offset(at.x, at.y - dp(up))) }
             ui.waitForIdle()
         }
-        touch(ui.onNodeWithText("私聊").fetchSemanticsNode().boundsInRoot.center, 22f)
-        assertEquals(true, ui.onNodeWithText("私聊").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Selected))
+        touch(tab("私聊").fetchSemanticsNode().boundsInRoot.center, 22f)
+        assertTrue(chosen("私聊"))
         open("xiaoman")
         touch(ui.onNodeWithContentDescription("返回").fetchSemanticsNode().boundsInRoot.center, 23.5f)
         assertTrue(!shown("chat"))
     }
 
-    @Test fun 进程被收走再打开_还在那个会话_草稿也在() {
+    @Test fun 进程被收走再打开_还在那个会话和分类_草稿也在() {
         val tester = StateRestorationTester(ui)
         tester.setContent { LuoliApp(deps()) }
         ui.waitForIdle()
+        tab("网页").performClick()
         open("retry")
         type("写了一半")
         // 在后台时又来了两条：没看过，回来要标在它们上面。
@@ -345,6 +385,7 @@ class ScreensTest : OnFakes() {
         leave()
         assertTrue(!shown("chat"))
         row("retry").assertIsDisplayed()
+        assertTrue("还在原来的分类", chosen("网页"))
     }
 
     @Test fun 往上翻着时_她接着说也不往下带() {
@@ -371,7 +412,7 @@ class ScreensTest : OnFakes() {
     @Test fun 一屏放得下时往下拖一下_她的回复长出一屏照样跟着() {
         prepare(pace = 1.0)
         show()
-        ui.onNodeWithText("网页").performClick()
+        tab("网页").performClick()
         open("menu")
         write("再加一天")
         ui.waitUntil(20_000) { repo.live.value.containsKey("menu") }

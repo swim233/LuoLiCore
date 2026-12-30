@@ -60,6 +60,9 @@ class Morph(
     /** 还在半路上：这时候点一下是反向，不是点里面的东西 */
     val midway get() = !resting && p < .93f
 
+    /** 收到和那一行差不多大了，剩下的一点尾巴看不出来：这时候碰列表，当它已经收完 */
+    val landed get() = !opening && p < .08f
+
     /** 摆好起点。真正开始走是在窗里的内容第一次排好以后（[start]），排它花的时间不吃掉动画的开头 */
     fun prepare() {
         row = anchor()

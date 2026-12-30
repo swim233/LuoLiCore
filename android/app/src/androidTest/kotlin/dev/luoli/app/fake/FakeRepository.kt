@@ -188,6 +188,12 @@ class FakeRepository(
         Box(counted(box.row, items), items, if (fresh) PAGE else box.shown + count, next = box.next + count)
     }
 
+    /** 在别处删掉了 */
+    fun drop(id: String) {
+        boxes.update { it - id }
+        publish()
+    }
+
     /** 来一行灰字 */
     fun note(id: String, text: String): Int = append(id) { ThreadItem.Note("$id-$it", it, clock.now(), text) }
 
