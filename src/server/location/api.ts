@@ -2,7 +2,7 @@ import { zValidator } from '@hono/zod-validator';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { invalid } from '../api.js';
-import { leaving, writeGuards } from '../memories/api.js';
+import { leaving, writeGuards } from '../api-guards.js';
 import type {
   ErrorResponse,
   LocationPlace,

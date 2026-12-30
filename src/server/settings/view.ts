@@ -11,9 +11,9 @@ import type { PluginStatuses } from '../plugin-host/declaration.js';
 import type { ToolCatalog } from '../toolbox.js';
 import type { CredentialSource } from '../credentials.js';
 import type { ServiceLimits } from '../services/install.js';
-import { monitorOf } from '../monitors/engine.js';
+import { monitorOf } from '../monitors/describe.js';
 import type { ServiceInfo } from '../services/layer.js';
-import { workerHas, workerToolName } from '../worker/service.js';
+import { workerHas, workerToolName } from '../tool-names.js';
 import type {
   ModelSourcesState,
   ModelSourcesStatus,

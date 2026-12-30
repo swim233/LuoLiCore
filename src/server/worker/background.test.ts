@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ToolContext, Trigger } from '../../core/index.js';
-import type { DueTask } from '../tasks/service.js';
+import type { DueTask } from '../tasks/due.js';
 import { fakeClock, readAll, stallingStorage, testStorage, waitUntil } from '../test-kit.js';
 import {
   alice,

@@ -20,25 +20,16 @@ import {
   type WorkerResult,
 } from '../../core/index.js';
 import type { Gists } from '../gists/service.js';
-import { locationToolNames } from '../location/tool.js';
+import { sendFileName, sendTextFileName, workerHas, workerToolName } from '../tool-names.js';
 import type { SavedFiles } from '../send-files/saved-files.js';
 import { createSaveFileTools } from '../send-files/save-tools.js';
 import { prepareTextFiles } from '../send-files/text-files.js';
-import {
-  canSendTo,
-  sendFileName,
-  sendFileToolNames,
-  sendTextFileName,
-  type SendFilesDeps,
-} from '../send-files/tools.js';
+import type { SendFilesDeps } from '../send-files/tools.js';
+import { canSendTo } from '../send-files/deliver.js';
 import type { ReplyListener } from '../sessions.js';
-import {
-  systemClock,
-  type Clock,
-  type DueTask,
-  type TaskService,
-  type WorkerEvent,
-} from '../tasks/service.js';
+import type { TaskService } from '../tasks/service.js';
+import type { DueTask, WorkerEvent } from '../tasks/due.js';
+import { systemClock, type Clock } from '../clock.js';
 import type { Summarize } from '../tool-summary.js';
 import type { LiveTask, WorkerRow } from '../types.js';
 import { createWorkerPanel, type WorkerPanel } from './panel.js';
@@ -72,9 +63,6 @@ import type { WorkerEnding, WorkerOrigin, WorkerRecord, WorkersDb } from './work
 // 重启以前没做完的、没说的：建好时只记下是哪些，到 start（网页服务开好了）才动。又起了一个、因为端口被占用马上退出的，走不到
 // 那里，不会动到正在运行的那个的记录；start 里现查又会把这次刚派出的算进去
 
-export const workerToolName = 'run_worker';
-export const stopWorkerToolName = 'stop_worker';
-
 /** 派出以后等多久（毫秒），没做完就转到后台 */
 export const workerWaitMs = 60_000;
 
@@ -84,17 +72,6 @@ export const workerTimeoutMs = 30 * 60_000;
 /** 结束以后的记录留多久，多久清一次（毫秒） */
 const keepMs = 30 * 24 * 3_600_000;
 const pruneIntervalMs = 24 * 3_600_000;
-
-/** worker 没有的工具：不能再派 worker、不能中止 worker；往会话里发东西归洛璃，它有的是保存（见 run）；用户的位置只给她 */
-const withheld: ReadonlySet<string> = new Set([
-  workerToolName,
-  stopWorkerToolName,
-  ...sendFileToolNames,
-  ...locationToolNames,
-]);
-
-/** 她的这个工具，worker 有没有（她这一次有的话） */
-export const workerHas = (tool: string) => !withheld.has(tool);
 
 /** 派一个 worker：谁派的（会话、回复、那次回复不带的工具）照工具上下文里的给，谁要求的照 originOf 给 */
 export type WorkerRequest = Pick<ToolContext, 'replyId' | 'toolCallId' | 'removedTools'> & {

@@ -39,27 +39,18 @@ import { createLive } from './live.js';
 import { qweatherCity } from './location/city.js';
 import { openLocationDb, type LocationDb } from './location/location-db.js';
 import { createLocationService } from './location/service.js';
-import { locationToolNames } from './location/tool.js';
+import { historyToolNames, locationToolNames } from './tool-names.js';
 import { openFeedsDb, type FeedsDb } from './feeds-db.js';
 import { createMemoryMerging, mergeNotifier, startMemoryMergeSchedule } from './memories/merge.js';
 import { startBackupPruning } from './memories/prune.js';
 import { createMemoryService } from './memories/service.js';
-import {
-  followMemoryOwner,
-  joinMemoriesAtStart,
-  memorySharing,
-  type ConversationPlace,
-} from './memories/shared.js';
+import { followMemoryOwner, joinMemoriesAtStart } from './memories/shared.js';
+import { memorySharing, type ConversationPlace } from './conversation-place.js';
 import { observeStorage } from './observed-storage.js';
 import { createViewedImages, type OriginalImageDeps } from './original-image.js';
 import { createEmbed, createEmbeddingTest, embeddingConfigOf } from './history/embedding.js';
 import { openHistoryIndex, type HistoryIndex } from './history/indexer.js';
-import {
-  createHistoryCalls,
-  historyToolNames,
-  markHistoryGroup,
-  type HistoryToolDeps,
-} from './history/tools.js';
+import { createHistoryCalls, markHistoryGroup, type HistoryToolDeps } from './history/tools.js';
 import { isBuilt, notBuiltText, webDist } from './pages.js';
 import { installPluginHooks, prepareDataPluginsDir } from './plugin-host/hooks.js';
 import type { CoreAccess, TelegramAccess } from './plugin-host/core-modules.js';

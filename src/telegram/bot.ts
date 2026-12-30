@@ -72,6 +72,7 @@ import { replyFailureText } from './reply-failure.js';
 import { richMessage, RichMessageError, type InputRichMessage } from './rich.js';
 import { splitMessage, splitRich, telegramMessageLimit, type RichPiece } from './split.js';
 import { isTriggered, type BotIdentity } from './trigger.js';
+import type { PluginSendFailure, RoundNotice } from './access.js';
 
 /** 往哪个聊天发：论坛群里回到触发消息所在的话题 */
 export type ChatTarget = { chatId: number; messageThreadId?: number };
@@ -199,15 +200,6 @@ type Incoming =
       quote?: number;
       seq: number | undefined;
     };
-
-/**
- * 一轮回复里只有 Telegram 前端知道的几件事，告诉洛璃服务（「此刻」显示用）：
- * - wait：被触发，进入等待合并；
- * - again：回复中又被触发，这次发出后再回复一次；
- * - end：这一轮结束（回复都发完了，或者等待被放弃、没有回复，如退出时）。
- * 回复本身的进展由洛璃服务从回复的流里旁听，不经这里
- */
-export type RoundNotice = { type: 'wait' | 'again' | 'end'; conversationId: string };
 
 /**
  * 一轮回复：从被触发进入等待，到最后一次回复发出。一轮之内「正在输入」一直在发
@@ -381,9 +373,6 @@ type Session = {
   /** 正在执行的那条指令结束时兑现 */
   running?: Promise<void>;
 };
-
-/** 插件经 ctx.telegram 发、编辑、删除没成的原因：正在关闭、不在白名单、Telegram 那边失败（ADR-0030） */
-export type PluginSendFailure = 'closing' | 'not-allowed' | 'failed';
 
 /** 插件的指令（ADR-0030，核心服务的插件宿主给；见 parsePluginCommand） */
 export type TelegramPluginCommands = {

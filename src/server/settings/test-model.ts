@@ -12,7 +12,7 @@ import {
 import { serve } from '../../net/test-server.js';
 import type { Env } from '../../shared/config.js';
 import { parseServerConfig } from '../config.js';
-import type { Clock } from '../tasks/service.js';
+import type { Clock } from '../clock.js';
 import { testService } from '../test-kit.js';
 import type { SettingsResponse, SettingsTestResponse } from '../types.js';
 import {

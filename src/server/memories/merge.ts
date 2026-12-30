@@ -10,7 +10,7 @@ import {
   type Storage,
 } from '../../core/index.js';
 import type { Events } from '../events.js';
-import { systemClock, type Clock } from '../tasks/service.js';
+import { systemClock, type Clock } from '../clock.js';
 import type { MemoryMergeResult } from '../types.js';
 import { createMergeTool } from './merge-tool.js';
 import { tidyStops, type MergeChanges, type MemoryService, type TidyStop } from './service.js';

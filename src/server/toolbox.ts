@@ -22,21 +22,25 @@ import { embeddingConfigOf } from './history/embedding.js';
 import {
   createHistoryTools,
   historyGroupId,
-  historyToolNames,
   withLiteralSearch,
   type HistoryToolDeps,
 } from './history/tools.js';
-import { createLocationTools, locationToolNames, type LocationToolDeps } from './location/tool.js';
+import {
+  historyToolNames,
+  locationToolNames,
+  originalImageToolName,
+  sendFileToolNames,
+  stopWorkerToolName,
+  tryMonitorName,
+  workerToolName,
+} from './tool-names.js';
+import { createLocationTools, type LocationToolDeps } from './location/tool.js';
 import { memoryToolNames } from './memories/rules.js';
 import type { MemoryService } from './memories/service.js';
-import type { ConversationPlace } from './memories/shared.js';
+import type { ConversationPlace } from './conversation-place.js';
 import { createMemoryTools } from './memories/tools.js';
 import { createMonitorDoc, monitorDocClash, type MonitorDoc } from './monitors/docs.js';
-import {
-  createOriginalImageTool,
-  originalImageToolName,
-  type OriginalImageDeps,
-} from './original-image.js';
+import { createOriginalImageTool, type OriginalImageDeps } from './original-image.js';
 import { createReadFeedTool, createTryMonitorTool } from './monitors/tools.js';
 import {
   declaredLimits,
@@ -63,18 +67,12 @@ import type {
 } from './settings/settings.js';
 import type { PluginToolExtras } from './plugin-tools.js';
 import { createSaveFileTools } from './send-files/save-tools.js';
-import {
-  canSendTo,
-  createSendFileTool,
-  createSendFileTools,
-  sendFileToolNames,
-  type SendFilesDeps,
-} from './send-files/tools.js';
+import { createSendFileTool, createSendFileTools, type SendFilesDeps } from './send-files/tools.js';
+import { canSendTo } from './send-files/deliver.js';
 import type { TaskService } from './tasks/service.js';
 import { createDispatchedTaskTools, createTaskTools } from './tasks/tools.js';
 import type { SettingsToolGroup } from './types.js';
 import { arrangeForDispatch } from './worker/arrange.js';
-import { stopWorkerToolName, workerToolName } from './worker/service.js';
 import { createRunWorkerTool, createStopWorkerTool, type WorkerTools } from './worker/tool.js';
 
 // 工具箱（ADR-0014、ADR-0023）：插件声明的服务和工具此刻装没装上、此刻的工具清单。
@@ -97,9 +95,6 @@ type Tasks = Pick<
 
 /** 工具的定义里要的服务层：服务的清单（说明里列的、结果里的名称）和三个口子 */
 type ServingLayer = Pick<ServiceLayer, 'services' | 'call' | 'check' | 'readDoc'>;
-
-/** 「测试监听」：它的开关关着时，任务工具里监听的部分一并去掉（ADR-0023） */
-const tryMonitorName = 'try_monitor';
 
 /** 一个服务没安装的原因：缺凭据、停用（开关关着）、配置检查没过（运行中才会有） */
 export type UninstalledReason = 'missing' | 'disabled' | 'config';

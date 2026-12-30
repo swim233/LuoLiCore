@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { transaction } from '../core/index.js';
+import type { RequestCounts } from './request-counts.js';
 
 // 洛璃服务自己的 SQLite 文件（默认数据库所在目录下的 feeds.db，LUOLI_FEEDS_DB；ADR-0014），
 // 不进核心的表：服务每天发了多少次请求；监听的来源、查到的动态、谁在盯哪个来源（条件成立的任务连同它的
@@ -160,14 +161,7 @@ export type Watcher = {
 
 const schemaVersion = migrations.length;
 
-export type FeedsDb = {
-  /** 这个服务在这一天已经发了几次请求 */
-  requestsOn(service: string, day: string): number;
-  /**
-   * 要发一次请求：这一天还没到 limit 次时记上一次，返回这是第几次；到了时不记，返回 undefined。
-   * 检查和记数是一步，几个请求同时要发也不会超过 limit
-   */
-  reserveRequest(service: string, day: string, limit: number): number | undefined;
+export type FeedsDb = RequestCounts & {
   /** 找来源（按 sourceIdentity），没有时建一个 */
   ensureSource(spec: SourceSpec, at: string): FeedSource;
   /** 找来源（按 sourceIdentity），没有时 undefined，不建 */

@@ -8,9 +8,9 @@ import {
   createTelegramBot,
   type ChatTarget,
   type OpenConversation,
-  type RoundNotice,
   type TelegramPluginCommands,
 } from './bot.js';
+import type { RoundNotice, TelegramLink } from './access.js';
 import type { TelegramConfig } from './config.js';
 import type { ConfirmApi, ConfirmDeps } from './confirm.js';
 import { contactEvents, type ContactReport } from './contacts.js';
@@ -24,16 +24,6 @@ import type { TelegramRaw } from './message.js';
 import { untilConnected, type StartRetry } from './start.js';
 import { openTelegramDb, type TelegramDb } from './telegram-db.js';
 import { createTelegramTransport, type TelegramTimeouts } from './transport.js';
-
-/** 和 Telegram 的连接（洛璃服务的状态里用） */
-export type TelegramLink = {
-  /** 连得上 Telegram：最近一次拉取更新成功 */
-  connected: boolean;
-  /** 最近一次拉取更新成功的时间；还没成功过时没有 */
-  lastOnlineAt?: Date;
-  /** bot 的用户名（不带 @）；还没拿到 bot 的身份（getMe 没成功过）时没有 */
-  username?: string;
-};
 
 /**
  * 启动 Telegram 前端：Chat SDK 轮询收消息（平台状态放内存），每条消息交给 bot 处理。

@@ -12,7 +12,7 @@ import {
   promptText,
   say,
 } from '../worker/test-workers.js';
-import { workerHas } from '../worker/service.js';
+import { workerHas } from '../tool-names.js';
 import { openLocationDb } from './location-db.js';
 import {
   adjust,

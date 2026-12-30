@@ -66,6 +66,10 @@ export type Deliveries = {
   deliver(platform: string, request: DeliveryRequest): Promise<FileOutcome[][]>;
 };
 
+/** 这个平台的会话发不发得了文件（CLI 不能）；worker 有没有保存工具、她的 run_worker 讲不讲文件照它 */
+export const canSendTo = (deliveries: Pick<Deliveries, 'has'>, platform: string | undefined) =>
+  platform !== undefined && deliveries.has(platform);
+
 export function createDeliveries(): Deliveries {
   const deliverers = new Map<string, { deliver: Deliverer; prepare?: Preparer }>();
   return {

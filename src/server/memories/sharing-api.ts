@@ -10,7 +10,8 @@ import type {
   MemorySharingResponse,
   MemorySharingUndoRequest,
 } from '../types.js';
-import { leaving, writeGuards, type MemoriesApi } from './api.js';
+import type { MemoriesApi } from './api.js';
+import { leaving, writeGuards } from '../api-guards.js';
 import { backupDays } from './rules.js';
 
 const errors: Record<MemorySharingErrorCode, string> = {

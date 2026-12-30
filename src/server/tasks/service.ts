@@ -14,18 +14,15 @@ import {
 import type { FeedsDb } from '../feeds-db.js';
 import {
   checkMonitor,
+  monitorOf,
+  monitorUntil,
   problemList,
   sourceSpec,
   triggerOf,
   type MonitorDescription,
 } from '../monitors/describe.js';
-import { systemClock, type Clock } from '../clock.js';
-import {
-  createMonitorEngine,
-  monitorOf,
-  monitorUntil,
-  type MonitorStatus,
-} from '../monitors/engine.js';
+import { maxWaitMs, systemClock, type Clock } from '../clock.js';
+import { createMonitorEngine, type MonitorStatus } from '../monitors/engine.js';
 import { feedText, type FeedLimits } from '../monitors/feed.js';
 import {
   matchStateText,
@@ -53,77 +50,17 @@ import {
   type ScheduleKind,
   type TaskMode,
 } from './schedule.js';
+import type { DueTask, TaskDue, WorkerEvent } from './due.js';
+import { creatorOf, fail, sourceOf, type Failure } from './people.js';
 
 /** 晚了不超过这么久算到点，再晚算错过（服务停着、电脑睡着的那段时间） */
 const lateLimitMs = 5 * 60_000;
-/** 定时器一次最多等这么久，到时候重新看一眼：电脑睡眠、系统改时间之后也能及时发现到点了 */
-export const maxWaitMs = 60_000;
 /** 每个会话最多几个进行中的任务 */
 export const maxActiveTasks = 20;
 /** 「做什么」最多几个字 */
 export const maxActionChars = 200;
 /** 周期任务错过的次数最多数到这么多（服务停了很久时不一直数下去） */
 const maxMissedCount = 10_000;
-
-// 时钟在 clock.ts；引用这里的几处还没改过去
-export { systemClock, type Clock };
-
-/**
- * 到点的一个任务：前端据此在「此刻」标出。platformMessageId 是任务来源消息在平台上的 id
- * （Telegram 的回复引用它）；来源没有时没有。event：监听任务写的是哪种事件（monitor 查到了新的东西，
- * monitor-failed 连续查不到）；定时任务没有。decide：处理方式是自行决定的任务触发了：监听任务查到了新的
- * 东西（event 为 monitor），或者定时任务到点（没有 event），或者派出这批 worker 的回复本来就是自行决定的；监听失败、
- * 插件写的事件不会有。一轮回复的触发全是这样的任务时，这一轮是「自行决定」的回复
- */
-export type DueTask = {
-  id: number;
-  /** 任务的编号，给模型、给人看的写法（`#a3f9c2`） */
-  ref: string;
-  action: string;
-  platformMessageId?: string;
-  /**
-   * plugin：不是任务，是插件写了一条事件、要她回一次（ADR-0030，见 pluginEvent）：id 是负数（这次运行里每条不同，
-   * 不会和任务的 id 撞），ref 是空的，action 是正文的开头（不带「来自插件 …：」）。
-   * worker、worker-voided：不是任务，是她派出的一批 worker 在后台做完了、核心服务重启而作废了，要她说一声（见
-   * workerEvents）：id 同样是负数，ref 是其中第一个 worker 的编号，action 是它的工作说明的开头
-   */
-  event?: 'monitor' | 'monitor-failed' | 'plugin' | 'worker' | 'worker-voided';
-  /** event 为 plugin 时：是哪个插件写的 */
-  plugin?: string;
-  decide?: true;
-};
-
-/**
- * worker 的一条事件（见 workerEvents）：id 是要写的那条消息的 id，由调用方先定好、记下；ref、action、platformMessageId、
- * decide 同 DueTask
- */
-export type WorkerEvent = {
-  id: string;
-  /** worker-stopped 只写进会话，不叫她说 */
-  type: 'worker' | 'worker-stopped' | 'worker-voided';
-  text: string;
-} & Pick<DueTask, 'ref' | 'action' | 'platformMessageId' | 'decide'>;
-
-/** 插件写的事件正文最多多少个字（按码点数） */
-export const maxPluginEventChars = 4000;
-
-/**
- * 交给前端的一次到点：这个会话有任务到点了，事件已经写进去，前端当作一次触发。同一个会话同时到点的
- * 几个任务合在一次里（各写各的事件，前端照合并的规矩只回复一次）
- */
-export type TaskDue = {
-  conversationId: string;
-  /** 按先后 */
-  tasks: DueTask[];
-  /** 这次写进去的第一条事件的序号；读不到时没有 */
-  fromSeq?: number;
-  /** 写了不止一条时，最后一条的序号；读不到时没有（见 lastSeqOf） */
-  toSeq?: number;
-};
-
-/** 这次写进去的最后一条事件的序号：比它大的回复读历史时，这几条都读到了。拿不准时没有 */
-export const lastSeqOf = ({ tasks, fromSeq, toSeq }: TaskDue): number | undefined =>
-  toSeq ?? (tasks.length === 1 ? fromSeq : undefined);
 
 /**
  * 前端的到点入口：按会话所在的平台登记。出错只记日志
@@ -197,9 +134,6 @@ const modeOnMonitor = 'mode 仅用于定时任务；监听任务的处理方式�
 
 /** 建任务时这个会话进行中的任务已经满了（建定时任务、监听任务，插件建都是这一句） */
 const tooManyTasks = '此会话的任务已达上限，请先取消几个';
-
-type Failure = { ok: false; error: string };
-const fail = (error: string): Failure => ({ ok: false, error });
 
 /**
  * 任务服务（ADR-0010）：任务工具与面板经它建、列出、改、取消任务；定时器在这里。
@@ -1513,76 +1447,6 @@ function shownTaskRef(text: unknown): string | undefined {
 export function typedTaskRef(text: unknown): string | undefined {
   if (typeof text !== 'string') return undefined;
   return shownTaskRef(text) ?? (text.trim() || undefined);
-}
-
-/** 发言人：名字，有 uid 时加上 */
-function personOf(author: Trigger['author']): string {
-  return author.id === undefined ? author.name : `${author.name}（uid ${author.id}）`;
-}
-
-/**
- * 任务是谁让建的，接在「由」后面：人是 personOf，插件建的（ADR-0030）是「插件 {插件名} 」（后面带一个空格，
- * 接「于」「创建」时和拉丁字母的插件名隔开）
- */
-export function creatorOf(task: Pick<Task, 'source' | 'plugin'>): string {
-  return task.plugin === undefined ? personOf(task.source.author) : `插件 ${task.plugin} `;
-}
-
-/**
- * 谁让建的：触发这次回复的消息里挑一条。只有一个人时就是他最后那条；几个人一起触发时看 requestedBy
- * （uid，没有 uid 时写名字），没写或对不上时说明怎么写
- */
-function sourceOf(
-  triggers: readonly Trigger[],
-  requestedBy: string | undefined,
-): { ok: true; trigger: Trigger } | Failure {
-  if (triggers.length === 0) {
-    return fail('只能在有人要求时创建任务：本次回复由任务触发之类的事件引起，不是某个人发来的消息');
-  }
-  const people = peopleOf(triggers);
-  if (people.size === 1) return { ok: true, trigger: triggers.at(-1)! };
-  if (!requestedBy?.trim()) {
-    return fail(
-      `本次回复由多人的消息共同触发（${listOf(people)}），请用 requested_by 写明是谁要求创建的：填 <message> 里的 uid，没有 uid 时填名字`,
-    );
-  }
-  const requested = requestedTriggers(triggers, requestedBy);
-  return requested.ok ? { ok: true, trigger: requested.triggers.at(-1)! } : requested;
-}
-
-/** 认是不是同一个人：有 uid 按 uid，没有时按名字 */
-export const personKey = ({ author }: Trigger) =>
-  author.id === undefined ? `name:${author.name}` : `id:${author.id}`;
-
-/** 触发这次回复的几个人，照第一次出现的先后 */
-const peopleOf = (triggers: readonly Trigger[]) =>
-  new Map(triggers.map((trigger) => [personKey(trigger), trigger.author]));
-
-const listOf = (people: ReadonlyMap<string, Trigger['author']>) =>
-  [...people.values()].map(personOf).join('、');
-
-/**
- * 触发这次回复的消息里 requestedBy（uid，没有 uid 时写名字）那个人的几条。没写、触发的只有一个人时是全部；没有人触发
- * 时写了、对不上、对上不止一个人时说明
- */
-export function requestedTriggers(
-  triggers: readonly Trigger[],
-  requestedBy: string | undefined,
-): { ok: true; triggers: readonly Trigger[] } | Failure {
-  const wanted = requestedBy?.trim();
-  if (!wanted) return { ok: true, triggers };
-  if (triggers.length === 0) {
-    return fail('本次回复由任务触发之类的事件引起，不是某个人发来的消息，请勿填写 requested_by');
-  }
-  const people = peopleOf(triggers);
-  if (people.size === 1) return { ok: true, triggers };
-  const byId = triggers.filter(({ author }) => author.id === wanted);
-  const matched = byId.length > 0 ? byId : triggers.filter(({ author }) => author.name === wanted);
-  if (matched.length === 0) return fail(`requested_by 与本次触发的人不匹配：${listOf(people)}`);
-  if (peopleOf(matched).size > 1) {
-    return fail(`requested_by 匹配到不止一个人，请改填 uid：${listOf(people)}`);
-  }
-  return { ok: true, triggers: matched };
 }
 
 /** 句末的标点去掉，接在别的话里 */

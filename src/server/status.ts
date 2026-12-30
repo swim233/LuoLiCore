@@ -1,4 +1,4 @@
-import type { TelegramLink } from '../telegram/app.js';
+import type { TelegramLink } from '../telegram/access.js';
 import type { LastReply, ServiceStatus } from './types.js';
 
 /**

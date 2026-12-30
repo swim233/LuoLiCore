@@ -16,17 +16,13 @@ import type { SavedFiles } from './saved-files.js';
 import { prepareTextFiles } from './text-files.js';
 import type { FailedUrl, PreparedFile } from './types.js';
 import type { SentFile, SentFileGroup, SentFilesUi } from './ui.js';
+import { sendFileName, sendTextFileName } from '../tool-names.js';
 
 // 发送文件的两个工具（ADR-0024）：send_file「发送文件」把网上的文件下载、检查后发到会话，send_text_file
 // 「发送文本文件」把她写的内容存成文本文件发到会话。由核心服务提供（工厂函数），接在记忆的工具后面，所有会话
 // 都有。检查的先后：会话的平台（CLI 不能发）、参数、准备文件（download.ts、text-files.ts）、分组、投递
 // （deliver.ts，按平台）。说明、参数说明、结果、报错的字是用户逐段审过的原文。send_file 另收 worker 存的文件的编号，
 // 只认本会话的；worker 那两个保存的工具在 save-tools.ts，参数、上限、报错、结果的写法共用这里的
-
-export const sendFileName = 'send_file';
-export const sendTextFileName = 'send_text_file';
-/** 两个工具的名字，照发给模型的次序 */
-export const sendFileToolNames: readonly string[] = [sendFileName, sendTextFileName];
 
 /** 一次最多几个网址、几个文件 */
 const maxItems = 10;
@@ -100,10 +96,6 @@ async function platformFor(
   if (!deps.deliveries.has(platform)) throw new Error(`没有登记 ${platform} 平台的投递方`);
   return { id, platform };
 }
-
-/** 这个平台的会话发不发得了文件（CLI 不能）；worker 有没有保存工具、她的 run_worker 讲不讲文件照它 */
-export const canSendTo = (deliveries: Pick<Deliveries, 'has'>, platform: string | undefined) =>
-  platform !== undefined && deliveries.has(platform);
 
 /** 说明文字：去掉首尾空白，是空的当作没填；超过 1024 个字符（UTF-16 的长度）时以错误结束 */
 function captionOf(caption: string | undefined): string | undefined {

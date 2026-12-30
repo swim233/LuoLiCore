@@ -3,7 +3,6 @@ import {
   defineTool,
   ToolError,
   type InstalledTool,
-  type PriorNotes,
   type Storage,
   type ToolContext,
   type ToolDefinition,
@@ -14,16 +13,13 @@ import { charsOf, headLine, lineOf, minuteOf, namerFor, resultChars, rowsText } 
 import type { HistoryIndex } from './indexer.js';
 import type { HistoryRow } from './rows.js';
 import type { AuthorFilter, HistoryReader, RowFilter } from './search-db.js';
+import { readHistoryName, searchHistoryName } from '../tool-names.js';
 
 // 检索历史消息的两个工具（docs/behavior/history.md）：search_history 按内容搜、read_history 按位置读，只查当前会话里
 // 当前段开始之前、进了检索表的消息（/clear 之前的也算）。由核心服务提供，所有会话都有；search.db 打不开时这次运行
 // 不给（设置来源的 disabledTools）。结果在以后的回复、摘要、整理记忆里不保留。检索分字面、语义两路，各取各的，
 // 分两类列出（语义这一路见 semantic.ts）。说明、参数说明、结果、报错的字是用户审过的
 // （.grill/history-search/final.md「用户审过的字」），一字不改
-
-export const searchHistoryName = 'search_history';
-export const readHistoryName = 'read_history';
-export const historyToolNames = [searchHistoryName, readHistoryName] as const;
 
 /** 「工具与服务」里这一组的 id（toolbox.ts） */
 export const historyGroupId = 'history';
@@ -40,28 +36,6 @@ export function markHistoryGroup<GROUP extends { id: string }>(
 
 /** 一次回复里两个工具合计最多调用几次（出错的也算） */
 export const callsPerReply = 8;
-
-/**
- * system 里「之前的对话」那一节的附注（核心的 PriorNotes）：接在摘要那一节的头一句、清空的那一句的句号之前。
- * 字是用户审过的（.grill/history-search/final.md「system 里加的半句」），一字不改
- */
-const historyPriorNotes: PriorNotes = {
-  summary: '，需要时用 search_history、read_history 检索',
-  cleared: '，原文仍可用 search_history、read_history 检索',
-};
-
-/**
- * 这一次给不给附注：两个工具这一次都会发给模型（在这次的工具清单里、不在 disabled 里）时给；只给其中一个时也不给
- * （字里提到了两个工具）。回复前问一次时插件去掉了它们，不在这里管
- */
-export function historyNotesFor(
-  tools: readonly InstalledTool[],
-  disabled: readonly string[],
-): PriorNotes | undefined {
-  const offered = (name: string) =>
-    !disabled.includes(name) && tools.some((tool) => tool.definition.name === name);
-  return historyToolNames.every(offered) ? historyPriorNotes : undefined;
-}
 
 /** search_history 的说明：semantic 是设置里配了语义检索时的，没有配时不讲语义、不让填整句话 */
 const searchDescription = (semantic: boolean) =>

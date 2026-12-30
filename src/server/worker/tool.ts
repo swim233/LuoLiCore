@@ -8,8 +8,9 @@ import {
 } from '../../core/index.js';
 import type { ServiceInfo } from '../services/layer.js';
 import { serviceList } from '../services/tools.js';
-import { requestedTriggers } from '../tasks/service.js';
-import { stopWorkerToolName, workerTimeoutMs, workerToolName, type Workers } from './service.js';
+import { requestedTriggers } from '../tasks/people.js';
+import { workerTimeoutMs, type Workers } from './service.js';
+import { stopWorkerToolName, workerToolName } from '../tool-names.js';
 import {
   backgroundText,
   excerptOf,

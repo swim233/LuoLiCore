@@ -1,7 +1,6 @@
 import type { InstalledTool, Logger } from '../../core/index.js';
 import type { Env } from '../../shared/config.js';
 import type { CredentialSecrets } from '../credentials.js';
-import type { FeedsDb } from '../feeds-db.js';
 import type { MemoryService } from '../memories/service.js';
 import type { MonitorDoc } from '../monitors/docs.js';
 import { createPluginToolExtras, type PluginToolExtras } from '../plugin-tools.js';
@@ -11,6 +10,7 @@ import type { Settings, SettingsCheck } from '../settings/settings.js';
 import { toolSummaries, type Summarize } from '../tool-summary.js';
 import { createToolBox, createToolCatalog, type ToolBox, type ToolCatalog } from '../toolbox.js';
 import type { PluginDeclaration } from './declaration.js';
+import type { RequestCounts } from '../request-counts.js';
 
 // 工具箱跟着插件变（ADR-0030）：工具箱（toolbox.ts）照一份不变的插件声明建；插件运行中会安装、卸载、按新的配置
 // 重新安装，每次变了这里就照宿主此刻的插件（host.plugins()）重新定 catalog、计数、工具箱，旧的那一份丢掉。
@@ -63,7 +63,7 @@ export function createToolkit({
   env: Env;
   layer: ServiceLayer;
   secrets: CredentialSecrets;
-  feeds: Pick<FeedsDb, 'requestsOn' | 'reserveRequest'>;
+  feeds: RequestCounts;
   logger: Logger;
   report: (line: string) => void;
   tasks: Parameters<typeof createToolCatalog>[0]['tasks'];

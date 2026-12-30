@@ -6,8 +6,13 @@ import {
   type Task,
   type ToolDefinition,
 } from '../../core/index.js';
-import { triggerOf, type MonitorDescription } from '../monitors/describe.js';
-import { monitorOf, monitorUntil, type MonitorStatus } from '../monitors/engine.js';
+import {
+  monitorOf,
+  monitorUntil,
+  triggerOf,
+  type MonitorDescription,
+} from '../monitors/describe.js';
+import type { MonitorStatus } from '../monitors/engine.js';
 import {
   conditionLines,
   conditionText,
@@ -36,11 +41,11 @@ import {
 import {
   maxActionChars,
   maxActiveTasks,
-  creatorOf,
   typedTaskRef,
   type Created,
   type TaskService,
 } from './service.js';
+import { creatorOf } from './people.js';
 
 // 任务工具（ADR-0010、ADR-0014）：建任务、列出任务、取消任务、改任务。由服务提供，接在插件的工具
 // 后面一起装配，所有会话共用；只看、只取消、只改本会话的任务。检查不过都以错误结果告诉模型。

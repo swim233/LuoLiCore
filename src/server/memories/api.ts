@@ -1,12 +1,10 @@
 import { zValidator } from '@hono/zod-validator';
-import { Hono, type Context, type MiddlewareHandler } from 'hono';
+import { Hono, type Context } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { z } from 'zod';
 import type { Memory } from '../../core/index.js';
 import { invalid } from '../api.js';
-import { limitBody } from '../body-limit.js';
 import type {
-  ErrorResponse,
   MemoriesResponse,
   MemoryClearResponse,
   MemoryContentRequest,
@@ -21,6 +19,7 @@ import type { MemoryMerging } from './merge.js';
 import { backupDays, countLimit, digestLimits, memoryLimits } from './rules.js';
 import type { PanelMemories, PanelProblem } from './service.js';
 import type { SharedMemories } from './shared.js';
+import { leaving, writeGuards } from '../api-guards.js';
 
 /** 记忆的接口要用的：面板的操作、合并往事、合并记忆、有没有这个会话、核心服务是不是正在退出 */
 export type MemoriesApi = {
@@ -47,19 +46,6 @@ function shown(memory: Memory): Memory {
   delete rest.ownVersion;
   return rest;
 }
-
-/** 记忆接口的请求体最多多少字节 */
-const maxMemoryBody = 16 * 1024;
-
-/** 写的那几个先过的两层：请求体太大时 413；正在退出时不读请求体，直接 503 */
-export const writeGuards = (closing: () => boolean, maxBody = maxMemoryBody) => ({
-  tooLarge: limitBody(maxBody, () =>
-    Response.json({ error: '请求体过大' } satisfies ErrorResponse, { status: 413 }),
-  ),
-  writable: (async (c, next) => (closing() ? leaving(c) : next())) as MiddlewareHandler,
-});
-
-export const leaving = (c: Context) => c.json<ErrorResponse>({ error: '核心服务正在退出' }, 503);
 
 export const emptyBody = z.object({});
 

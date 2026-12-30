@@ -1,3 +1,4 @@
+import type { Task } from '../../core/index.js';
 import type { SourceSpec } from '../feeds-db.js';
 import { minIntervalMinutes, ServiceError, type ServiceLayer } from '../services/layer.js';
 import {
@@ -361,4 +362,16 @@ function checkScalar(value: unknown, label: string, problem: (text: string) => v
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** 任务里的描述（建、改时检查过；核心只当它是数据） */
+export function monitorOf(task: Task): MonitorDescription | undefined {
+  return task.schedule.kind === 'monitor'
+    ? (task.schedule.monitor as unknown as MonitorDescription)
+    : undefined;
+}
+
+/** 监听任务的截止时刻（ISO，截止那天本地的 23:59:59.999）；没有截止日期、不是监听任务时没有 */
+export function monitorUntil(task: Task): string | undefined {
+  return task.schedule.kind === 'monitor' ? task.schedule.until : undefined;
 }

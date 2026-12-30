@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { ToolError, type Logger, type Storage } from '../../core/index.js';
-import { isOwnConversation, type ConversationPlace } from '../memories/shared.js';
+import { isOwnConversation, type ConversationPlace } from '../conversation-place.js';
 import { createReplyRecords } from '../reply-records.js';
 import type { ReplyListener } from '../sessions.js';
-import { maxWaitMs, systemClock, type Clock } from '../tasks/service.js';
+import { maxWaitMs, systemClock, type Clock } from '../clock.js';
 import type {
   LocationPlace,
   LocationPlaceErrorCode,

@@ -30,7 +30,8 @@ import type {
 import { startMemoryMergeSchedule } from './merge.js';
 import { memoryLimits } from './rules.js';
 import { createMemoryService } from './service.js';
-import { joinMemoriesAtStart, memorySharing, type SharedMemories } from './shared.js';
+import { joinMemoriesAtStart, type SharedMemories } from './shared.js';
+import { memorySharing } from '../conversation-place.js';
 
 // 几个会话的记忆合并成一份（ADR-0042）在核心服务这一层的规矩：哪些会话算、上限、面板的撤销凭据、并往事、事件、
 // owner 变了、附上群聊里和 owner 有关的几条。合并、撤销本身对不对在 src/core/storage/memory-joins.test.ts

@@ -32,16 +32,23 @@ import type {
   TelegramScope,
 } from '../../plugin-api.js';
 import type { MemoryService } from '../memories/service.js';
-import { problemText } from '../memories/tools.js';
+import { problemText } from '../memories/texts.js';
 import { messageText } from '../parts.js';
 import { definitionOf, isSettingName } from '../settings/definitions.js';
 import type { Settings } from '../settings/settings.js';
 import { describeSchedule } from '../tasks/schedule.js';
-import { creatorOf, maxPluginEventChars, type TaskService } from '../tasks/service.js';
-import type { PluginSendFailure } from '../../telegram/bot.js';
-import type { ConfirmKind, ConfirmOutcome, ConfirmRequest } from '../../telegram/confirm.js';
-import type { MemberOutcome, MemberRequest } from '../../telegram/members.js';
-import type { DeleteOutcome, DeleteRequest } from '../../telegram/messages.js';
+import type { TaskService } from '../tasks/service.js';
+import { creatorOf } from '../tasks/people.js';
+import type {
+  ConfirmKind,
+  ConfirmOutcome,
+  ConfirmRequest,
+  DeleteOutcome,
+  DeleteRequest,
+  MemberOutcome,
+  MemberRequest,
+  PluginSendFailure,
+} from '../../telegram/access.js';
 import { ownerRequestTexts, refuseUnlessOwner } from './owner-request.js';
 
 // 挂到 ctx 上的核心服务模块（ADR-0030）：八个模块各包一层薄的接口，底下调现有的模块（存储、任务服务、记忆的服务、
@@ -132,6 +139,9 @@ export type CoreModulesDeps = {
 /** 一次最多给多少条消息、默认给多少条 */
 const maxPluginMessages = 200;
 const defaultPluginMessages = 50;
+
+/** 插件写的事件正文最多多少个字（按码点数） */
+const maxPluginEventChars = 4000;
 
 /** 经 ctx.telegram 发出的消息，每个插件记最近这么多条（能编辑、删除的） */
 const maxTrackedMessages = 1000;

@@ -31,13 +31,6 @@ import {
 /** 查询位置的结果给界面的数据：只有是什么时候上报的，如「3 小时前上报」 */
 type LocatedUi = { type: 'luoli-location'; reported: string };
 
-/** 照发给模型的次序 */
-export const locationToolNames: readonly string[] = [
-  locateToolName,
-  intervalToolName,
-  historyToolName,
-];
-
 /** 调整以后持续多少小时 */
 const lasting = { min: 1, max: 24, default: 3 };
 

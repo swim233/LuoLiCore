@@ -8,6 +8,13 @@ import { commandDeniedText } from './command.js';
 import type { TelegramSettings } from './config.js';
 import { describeFailure } from './failure.js';
 import { displayName, isAllowedChat, isRecord } from './message.js';
+import type {
+  ConfirmKind,
+  ConfirmOutcome,
+  ConfirmRequest,
+  Failure,
+  SharedRefusal,
+} from './access.js';
 
 /* 执行之前的确认按钮（ADR-0048），管理成员（members.ts）和删除消息（messages.ts）各用一份：发按钮、认点击、把结果写回那条
    消息和会话。要做的事由它们给。
@@ -27,8 +34,6 @@ const maxDescriptionChars = 200;
 /** 消息底下的一个按钮：上面的字，点了以后 Telegram 带回来的数据 */
 export type Button = { text: string; data: string };
 
-/** 管哪一样：按钮的数据拿它开头，日志的名字拿它写（telegram.member_asked） */
-export type ConfirmKind = 'member' | 'message';
 const prefixes: Record<ConfirmKind, string> = { member: 'm', message: 'd' };
 
 /** 向 Telegram 发的几样（适配器实现，见 adapter.ts）；没成时抛错 */
@@ -43,22 +48,6 @@ export type ConfirmApi = {
   /** 换掉一条消息的文字，去掉按钮 */
   editText(chatId: string, messageId: number, text: string): Promise<void>;
   answer(queryId: string, text?: string): Promise<void>;
-};
-
-/** 核心服务交来的一次要求里，两样共有的几项：已经看过是 owner 在这个聊天里自己写了字要求的 */
-export type ConfirmRequest = {
-  conversationId: string;
-  /** 会话所在的聊天，不是工具的参数 */
-  chatId: string;
-  /** 提要求的人：要求时的 owner */
-  requester: string;
-  /** 这次工具调用的 id：等她在它之前的话发出去再发按钮 */
-  toolCallId?: string;
-  signal: AbortSignal;
-  /** 交来它的插件此刻还装着没有 */
-  installed: () => boolean;
-  /** 把结果作为事件写进会话，不叫她说话；写不进去由它自己记日志，不抛错 */
-  record: (text: string) => Promise<void>;
 };
 
 /** 点了「确认」以后要做的事 */
@@ -77,18 +66,6 @@ export type ConfirmAction = {
   /** 执行，不重试、不抛错。by 是点的人；note 接在「已…」后面，reason 是没成的原因 */
   run: (by: Author) => Promise<{ ok: true; note?: string } | { ok: false; reason: string }>;
 };
-
-/** 没做的原因。这几种的字由核心服务给（和它自己看的时候是同几句） */
-export type SharedRefusal = 'closing' | 'not-allowed' | 'not-owner';
-/** 交来的一次要求的结果，text、error 是给她看的字。Reason 是各自另有的原因 */
-export type ConfirmOutcome<Reason extends string = never> =
-  | { ok: true; text: string }
-  | { ok: false; reason: SharedRefusal }
-  | { ok: false; reason: Reason | 'not-sent'; error: string };
-
-/** Telegram 那边没成：她没有权限、别的拒绝（带说明）、没有得到答复（说不准做了没有） */
-export type Failure =
-  { kind: 'no-rights' } | { kind: 'refused'; description: string } | { kind: 'no-answer' };
 
 const askedText =
   '已发送确认按钮，5 分钟内有效。点击「确认」后才会执行，结果以事件告知。无需复述操作内容。';

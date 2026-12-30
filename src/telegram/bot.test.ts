@@ -18,7 +18,8 @@ import {
 } from '../core/index.js';
 import { testPrompts } from '../core/test-prompts.js';
 import { createArrivals, type Arrivals, type InFlight } from './arrivals.js';
-import { createTelegramBot, type ChatTarget, type RoundNotice } from './bot.js';
+import { createTelegramBot, type ChatTarget } from './bot.js';
+import type { RoundNotice } from './access.js';
 import { imageBytes, plainParts, richParts } from './fake-api.js';
 import type { MessageEntity } from './footer.js';
 import type { DownloadTiming } from './images.js';

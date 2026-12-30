@@ -1,6 +1,6 @@
 import type { Logger } from '../../core/index.js';
 import type { AddressResult } from '../../plugin-api.js';
-import type { Clock } from '../tasks/service.js';
+import type { Clock } from '../clock.js';
 import { joinNames, logCityFailure, roughOf, tidyName, type CitySource } from './city.js';
 import { metersBetween, type Coordinates } from './where.js';
 

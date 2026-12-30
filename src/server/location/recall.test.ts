@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readAll, sleep, waitUntil } from '../test-kit.js';
 import type { LocationPoint } from '../types.js';
 import { call, cleanUp, dispatch, namesOf, outputsOf, say } from '../worker/test-workers.js';
-import { workerHas } from '../worker/service.js';
+import { workerHas } from '../tool-names.js';
 import { historyDescription, historyErrors, historyQueriedText } from './history-texts.js';
 import { both, day, group, ownerChat, resultsIn, second, setup, web } from './test-location.js';
 

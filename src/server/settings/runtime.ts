@@ -12,11 +12,10 @@ import type {
 } from '../../core/index.js';
 import type { RequestLogging } from '../../shared/request-log.js';
 import type { TelegramSettings } from '../../telegram/config.js';
-import { historyNotesFor } from '../history/tools.js';
+import { historyNotesFor } from '../history/notes.js';
 import { memoryToolNames } from '../memories/rules.js';
-import type { ConversationPlace } from '../memories/shared.js';
-import { originalImageToolName } from '../original-image.js';
-import { stopWorkerToolName, workerToolName } from '../worker/service.js';
+import type { ConversationPlace } from '../conversation-place.js';
+import { originalImageToolName, stopWorkerToolName, workerToolName } from '../tool-names.js';
 import { workerEventNote } from '../worker/texts.js';
 import { coreCatalog, unitMs, type SettingName, type SettingValues } from './definitions.js';
 import { urlSecretsOf } from './mask-url.js';

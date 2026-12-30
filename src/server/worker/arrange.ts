@@ -1,7 +1,6 @@
 import type { InstalledTool, ToolDefinition } from '../../core/index.js';
-import { sendFileToolNames } from '../send-files/tools.js';
+import { sendFileToolNames, stopWorkerToolName, workerToolName } from '../tool-names.js';
 import { lookups, lookupsOver, lookupsPerReply, lookupsSpent } from './lookups.js';
-import { stopWorkerToolName, workerToolName } from './service.js';
 
 // 能分派 worker 时她自己的工具（交给核心的 arrangeTools）：这一次回复里真有 run_worker 才换——总开关、它自己的开关都
 // 开着，回复前的钩子也没去掉它；没有时只去掉中止的工具，别的原样，否则查服务的事两头都做不了。worker 的工具不经过这里（见 service.ts）

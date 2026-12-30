@@ -33,7 +33,7 @@ import type {
   TaskRow,
   TasksResponse,
 } from '../types.js';
-import { lastSeqOf, type TaskDue } from './service.js';
+import { lastSeqOf, type TaskDue } from './due.js';
 import { createTaskTools } from './tools.js';
 
 // 任务的工具、定时器、到点进网页会话、接口与 SSE。时间按上海（UTC+8）：结果里的时刻是确定的。

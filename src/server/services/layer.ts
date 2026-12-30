@@ -2,11 +2,11 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Logger } from '../../core/index.js';
 import { defaultUserAgents, FetchError, type Requester } from '../../net/index.js';
-import type { FeedsDb } from '../feeds-db.js';
 import { ServiceError } from './errors.js';
 import type { InstalledService } from './install.js';
 import { buildPath, pathParams } from './params.js';
 import { createServiceRedactor, normalizeJson } from './redact.js';
+import type { RequestCounts } from '../request-counts.js';
 
 export { ServiceError, type ServiceErrorKind } from './errors.js';
 
@@ -109,7 +109,7 @@ export function createServiceLayer({
   /** 一开始安装着的服务（之后经 install 换） */
   services?: readonly InstalledService[];
   /** 记每天的请求数 */
-  feeds: FeedsDb;
+  feeds: RequestCounts;
   /** 防内网的安全请求（src/net/）。由调用方建、调用方关 */
   requester: Requester;
   logger: Logger;

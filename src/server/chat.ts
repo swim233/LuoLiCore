@@ -14,7 +14,7 @@ import {
 import type { Live } from './live.js';
 import type { StorageChange } from './observed-storage.js';
 import type { ReplyReach, Sessions, SharedConversation } from './sessions.js';
-import { lastSeqOf, type TaskDue } from './tasks/service.js';
+import { lastSeqOf, type TaskDue } from './tasks/due.js';
 import { noSummaries, type Summarize } from './tool-summary.js';
 import { skippedLookup } from './worker/lookups.js';
 import type {

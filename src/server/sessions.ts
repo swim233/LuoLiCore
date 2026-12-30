@@ -20,7 +20,7 @@ import {
 } from '../core/index.js';
 import type { Bus } from './bus.js';
 import type { LocationService } from './location/service.js';
-import type { ConversationPlace } from './memories/shared.js';
+import type { ConversationPlace } from './conversation-place.js';
 import { endsWithMarker } from './monitors/rules.js';
 import type { LiveTask } from './types.js';
 import { within } from './within.js';

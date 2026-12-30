@@ -9,7 +9,8 @@ import type { Live } from './live.js';
 import { deliveryReasons, type Deliveries, type FileOutcome } from './send-files/deliver.js';
 import type { Sessions } from './sessions.js';
 import type { Status } from './status.js';
-import { lastSeqOf, type TaskService } from './tasks/service.js';
+import type { TaskService } from './tasks/service.js';
+import { lastSeqOf } from './tasks/due.js';
 
 /**
  * 在洛璃服务里启动 Telegram 前端，连上了才返回（连不上时一直重试，见 startTelegram；signal 中止）。下面说的都是连上

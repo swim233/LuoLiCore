@@ -1,5 +1,5 @@
 import { isSourceDown, type FailureKind, type Logger } from '../../core/index.js';
-import { systemClock, type Clock } from '../tasks/service.js';
+import { systemClock, type Clock } from '../clock.js';
 import type { StoredSource } from './model-sources.js';
 import type { Settings } from './settings.js';
 

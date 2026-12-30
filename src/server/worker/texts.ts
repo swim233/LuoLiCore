@@ -3,7 +3,7 @@ import { discardMarker } from '../monitors/rules.js';
 import { fileLine, textFileLine } from '../send-files/describe.js';
 import type { SavedFile } from '../send-files/types.js';
 import { formatShort } from '../tasks/schedule.js';
-import { personKey } from '../tasks/service.js';
+import { personKey } from '../tasks/people.js';
 import type { WorkerRecord } from './workers-db.js';
 
 // worker 转到后台以后发给她的字：没做完时工具的结果、做完和作废的事件、请求末尾的 <workers> 那一块、中止的结果和报错。都是

@@ -10,18 +10,13 @@ import {
   plainLine,
   type ConfirmApi,
   type ConfirmDeps,
-  type ConfirmOutcome,
-  type ConfirmRequest,
-  type Failure,
 } from './confirm.js';
+import type { DeleteOutcome, DeleteRequest } from './access.js';
 import {
   deletableMs,
   selectMessages,
-  type MessageSelect,
   type SelectedRecord,
   type Selection,
-  type SelectionRefusal,
-  type TriggerRef,
 } from './message-selection.js';
 
 /* 删除消息（ADR-0048）。是不是 owner 要求的由核心服务先看过（见 plugin-host/owner-request.ts）；删哪几条见
@@ -45,15 +40,6 @@ export type MessageApi = ConfirmApi & {
   /** 一次请求删几条，最多 100 条 */
   deleteMessages(chatId: string, ids: readonly number[]): Promise<void>;
 };
-
-/** 核心服务交来的一次要求 */
-export type DeleteRequest = ConfirmRequest & {
-  select: MessageSelect;
-  /** 引起这次回复的几条消息 */
-  triggers: readonly TriggerRef[];
-};
-
-export type DeleteOutcome = ConfirmOutcome<SelectionRefusal['reason'] | Failure['kind']>;
 
 export type Messages = ReturnType<typeof createMessages>;
 

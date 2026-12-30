@@ -16,7 +16,6 @@ import type {
   ToolProbeRun,
 } from '../../plugin-api.js';
 import type { Requester } from '../../net/index.js';
-import type { FeedsDb } from '../feeds-db.js';
 import { monitorDocClash } from '../monitors/docs.js';
 import { createToolQuota } from '../plugin-tools.js';
 import { checkPlugins } from '../plugins.js';
@@ -42,6 +41,7 @@ import {
   type Importer,
   type PluginModule,
 } from './modules.js';
+import type { RequestCounts } from '../request-counts.js';
 
 // 插件的宿主（ADR-0030）：核心服务起一个 cordis 的 Context，挂上给插件用的几样（工具、服务、计数、设置项的状态、指令），
 // 从仓库的 plugins/ 和数据目录的 plugins/ 按目录找插件（只读静态导出，不跑 apply），按每个插件的「已安装」安装、
@@ -263,7 +263,7 @@ export function createPluginHost({
   /** 当前的设置（建宿主时还没有：discover 不用它） */
   settings: () => Settings;
   /** 计数记在这里（同服务的请求数） */
-  feeds: () => Pick<FeedsDb, 'requestsOn' | 'reserveRequest'>;
+  feeds: () => RequestCounts;
   logger: Logger;
   /** 打到 stderr 的一行 */
   report: (line: string) => void;

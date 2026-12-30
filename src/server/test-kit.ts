@@ -23,7 +23,7 @@ import { createAuth, type AuthEvent } from './auth/service.js';
 import { createContacts } from './contacts/service.js';
 import { backfillCaptions, followCaptionSwitch } from './captions.js';
 import { createChats, type Chats } from './chat.js';
-import { systemClock } from './clock.js';
+import { systemClock, type Clock } from './clock.js';
 import type { Component } from './components/component.js';
 import { createComponentHost } from './components/host.js';
 import { componentList } from './components/index.js';
@@ -33,10 +33,10 @@ import type { HistoryIndex } from './history/indexer.js';
 import {
   createHistoryCalls,
   createHistoryTools,
-  historyToolNames,
   markHistoryGroup,
   type HistoryToolDeps,
 } from './history/tools.js';
+import { historyToolNames } from './tool-names.js';
 import { createMemoryMerging, mergeNotifier } from './memories/merge.js';
 import { createMemoryService, type MemoryService } from './memories/service.js';
 import { followMemoryOwner } from './memories/shared.js';
@@ -87,7 +87,7 @@ import {
   type Sessions,
 } from './sessions.js';
 import { createStatus } from './status.js';
-import { createTaskService, type Clock, type TaskService } from './tasks/service.js';
+import { createTaskService, type TaskService } from './tasks/service.js';
 import { createTaskTools } from './tasks/tools.js';
 import { toolSummaries } from './tool-summary.js';
 import { openRequestLogging, type RequestLogging } from '../shared/request-log.js';

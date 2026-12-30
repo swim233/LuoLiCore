@@ -8,8 +8,16 @@ import {
 } from '../feeds-db.js';
 import { stringifyJson, type JsonObject } from '../services/json.js';
 import type { ServiceLayer } from '../services/layer.js';
-import type { Clock, DueTask } from '../tasks/service.js';
-import { isMatchSource, sourceSpec, triggerOf, type MonitorDescription } from './describe.js';
+import type { DueTask } from '../tasks/due.js';
+import type { Clock } from '../clock.js';
+import {
+  isMatchSource,
+  monitorOf,
+  monitorUntil,
+  sourceSpec,
+  triggerOf,
+  type MonitorDescription,
+} from './describe.js';
 import { dataOf } from './feed.js';
 import { monitorEventText, monitorFailedText } from './format.js';
 import type { MonitorItem } from './items.js';
@@ -90,18 +98,6 @@ export type MonitorStatus = {
   /** 条件成立的任务的状态（ADR-0015）；新条目的任务、还没定下来时没有 */
   match?: MatchState;
 };
-
-/** 任务里的描述（建、改时检查过；核心只当它是数据） */
-export function monitorOf(task: Task): MonitorDescription | undefined {
-  return task.schedule.kind === 'monitor'
-    ? (task.schedule.monitor as unknown as MonitorDescription)
-    : undefined;
-}
-
-/** 监听任务的截止时刻（ISO，截止那天本地的 23:59:59.999）；没有截止日期、不是监听任务时没有 */
-export function monitorUntil(task: Task): string | undefined {
-  return task.schedule.kind === 'monitor' ? task.schedule.until : undefined;
-}
 
 /** 过了截止日期：现在晚于截止的时刻 */
 function expired(task: Task, now: number): boolean {

@@ -1,5 +1,5 @@
 import type { Logger, MessageChunk, RecentReply, Usage } from '../core/index.js';
-import type { RoundNotice } from '../telegram/bot.js';
+import type { RoundNotice } from '../telegram/access.js';
 import { shortLine, type ErrorLine } from './error-line.js';
 import type { ReplyWatcher } from './sessions.js';
 import { createStreamParts, runningTool, type PartChange } from './stream-parts.js';
