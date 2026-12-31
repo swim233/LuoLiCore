@@ -34,6 +34,10 @@ export const digestLimits = { maxChars: 1500 } as const;
  */
 export const tidyLimits = { deletes: 5, deletesPart: 2, contentPart: 2, digestPart: 2 } as const;
 
+/** 不合格的里面，被上面的界线拦下的：只有它们带着改之前的数 */
+export const tidyStops = <P extends object>(problems: readonly P[]) =>
+  problems.filter((problem): problem is Extract<P, { before: number }> => 'before' in problem);
+
 /** 合并往事的工具：只在合并的请求里有，不在回复的工具清单里 */
 export const mergeToolName = 'merge_memories';
 

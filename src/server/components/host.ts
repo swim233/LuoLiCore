@@ -55,8 +55,8 @@ export type ComponentHost = {
   /** 一个组件给出的东西；没启动好、停了时没有。给工具和还没迁成组件的模块用，组件之间写在 needs 里 */
   get<N extends keyof Offers>(name: N): Offers[N] | undefined;
   /**
-   * 等一个组件有结果，给出它此刻给出的东西（同 get，没启动时没有）；开始退出以后不再等。只给插件宿主用：插件在自己安装的时候
-   * 就会用到
+   * 等一个组件有结果，给出它此刻给出的东西（同 get，没启动时没有）；开始退出以后不再等。给插件宿主用：插件在自己安装的时候就
+   * 会用到；main.ts 安装插件之前也用它等记忆
    */
   outcome<N extends keyof Offers>(name: N): Promise<Offers[N] | undefined>;
   /** 占住端口了：各组件做 tools.run 登记的事；之后才启动好的，启动好就做 */

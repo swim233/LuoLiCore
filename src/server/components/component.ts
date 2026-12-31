@@ -46,17 +46,15 @@ export type Foundation = {
   /** 抹掉文字里的密钥 */
   redact: (text: string) => string;
 
-  // 下面几样现在还没有人用，是给第 2 批先备好的：那一批几个组件同时迁，都不用再改这里。谁用上了就去掉那一句「给…」
-
   /** 防内网的安全请求，服务层也用它 */
   requester: Requester;
   /** 各平台发送文件的投递方，网页会话的已经登记，Telegram 的连上以后登记 */
   deliveries: Deliveries;
   /** 写图片描述的开关、用哪几家模型来源、怎么重试，每次开始时取一份 */
   captionSettings: () => CaptionSettings;
-  /** 合并往事用哪几家模型来源、怎么重试、时限，每次开始时取一份。给记忆 */
+  /** 合并往事用哪几家模型来源、怎么重试、时限，每次开始时取一份 */
   mergeSettings: () => MemoryMergeSettings;
-  /** 推一个事件给面板；没有面板连着、关着网页服务时什么都不做。给记忆 */
+  /** 推一个事件给面板；没有面板连着、关着网页服务时什么都不做 */
   push: Push;
 };
 

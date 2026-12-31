@@ -13,7 +13,8 @@ import type { Push } from '../events.js';
 import { systemClock, type Clock } from '../clock.js';
 import type { MemoryMergeResult } from '../types.js';
 import { createMergeTool } from './merge-tool.js';
-import { tidyStops, type MergeChanges, type MemoryService, type TidyStop } from './service.js';
+import { tidyStops } from './rules.js';
+import type { MergeChanges, MemoryService, TidyStop } from './service.js';
 
 // 合并往事：每天 04:00（核心服务的时区）把各会话里 14 天前的事件合并成往事，面板也能对一个会话手动合并一次。
 // 请求怎么拼、怎么记账在核心（runMemoryMerge），检查和写在记忆的服务（merge），这里管：哪些会话够格、同一个会话同时

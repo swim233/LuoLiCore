@@ -88,13 +88,7 @@ import { startOfDay } from './today.js';
 import { createToolCatalog, type ToolCatalog } from './toolbox.js';
 import { createViews } from './views.js';
 import { lastSeqs, openWebState, type WebState } from './web-state.js';
-// 以下是还没迁成组件的各块自己用的，迁走一块就删它的那几行。第 2 批的几块分头迁，它们的几段不挨着，免得合并时冲突
-// 记忆
-import { createMemoryMerging, mergeNotifier, startMemoryMergeSchedule } from './memories/merge.js';
-import { startBackupPruning } from './memories/prune.js';
-import { createMemoryService } from './memories/service.js';
-import { followMemoryOwner, joinMemoriesAtStart } from './memories/shared.js';
-import { mergeEnabled } from './settings/runtime.js';
+// 以下是还没迁成组件的各块自己用的，迁走一块就删它的那几行
 // 监听的库、任务
 import { openFeedsDb } from './feeds-db.js';
 import { canDispatch } from './settings/runtime.js';
@@ -398,7 +392,7 @@ components.provide('deliveries', deliveries);
 let sessionsReady!: (sessions: Sessions) => void;
 const sessionsBuilt = new Promise<Sessions>((resolve) => (sessionsReady = resolve));
 
-// 下面三块要在插件安装之前就绪（ADR-0030）：插件的 apply 里就能经 ctx 读写会话、建任务、记记忆，不用等
+// 下面两块要在插件安装之前就绪（ADR-0030）：插件的 apply 里就能经 ctx 读写会话、建任务，不用等
 
 // ─── 监听的库 ───
 // feeds.db：每天的请求数，监听的来源、动态、谁在盯。总是有
@@ -446,56 +440,9 @@ const sessionsBuilt = new Promise<Sessions>((resolve) => (sessionsReady = resolv
   quiesce(() => service.stop());
 }
 
-// ─── 记忆 ───
-// 洛璃的三个工具和面板的接口都经过它（ADR-0019），规矩（上限、重复、留底、撤销）在它里面。写入经包过的存储，记忆变了推 memory 事件
-{
-  const { quiesce, run, defer } = components.toolsFor('memories');
-  const service = createMemoryService({
-    storage: observed,
-    logger,
-    active: replyActive,
-    owner,
-    groups: () => settings.values().LUOLI_TELEGRAM_CHATS,
-  });
-  // 合并往事：一个会话同时只有一次（定时的和面板的「合并往事」共用）。每次合并开始时取设置、读提示词；模型调用、工具调用记在那个
-  // 会话下（经包过的存储，推给面板）。开始、结束推 merge_start、merge_end（面板据此显示「合并中…」）。合并后的那份的整理
-  // （ADR-0042）也在这里，开始、结束推 memory_sharing
-  const merging = createMemoryMerging({
-    storage: observed,
-    service,
-    prompts,
-    settings: mergeSettings,
-    fileStore,
-    logger,
-    notify: mergeNotifier(push),
-    enabled: () => settings.values().LUOLI_MEMORY,
-  });
-  components.provide('memories', { ...service, merging });
-  defer(slots.relatedMemories.register(() => service.shared.fromGroups()));
-  // owner 清空、换了人时，原来的私聊不再用合并后的那份记忆；没有运行时改的，现在对一遍（插件、前端都还没有起来）
-  await followMemoryOwner({ settings, shared: service.shared, logger });
-  // 装上以后第一次启动：几个会话的记忆自动合并成一份（ADR-0042）。这时插件、接口、前端都没有起来，没有别的会动记忆
-  await joinMemoriesAtStart({ settings, shared: service.shared, logger });
-  run(() => {
-    // 留底满 30 天清掉：现在清一次，之后每 24 小时清一次；开关关着时照样清。退出时正在清的那一次做完
-    const pruning = startBackupPruning({ storage, logger });
-    quiesce(() => pruning.stop());
-    // 几个会话的记忆合并以后还没整理过的，请求一次模型整理重复的（ADR-0042），在后台做，不等
-    const tidied = merging.tidy().done;
-    // 定时合并往事：每天 04:00 一次；今天的 04:00 已过、今天还没做过时，启动以后补做一次（不挡启动），排在上面的整理后面。到点时
-    // 看记忆的总开关和定期合并的开关
-    const schedule = startMemoryMergeSchedule({
-      storage: observed,
-      merging,
-      enabled: mergeEnabled(settings),
-      logger,
-      after: tidied,
-    });
-    quiesce(() => schedule.stop());
-  });
-  // 进行中的合并、整理（定时的、手动的）中止
-  quiesce(() => merging.close());
-}
+// 记忆有了结果才往下走（最多 1 分钟，到时算启动失败）：插件安装时就会用 ctx.memories；几个会话的记忆自动合并成一份也要在插件、
+// 接口、前端都没有起来时做完。它要的底座都得在这之前交出，不然一直等下去
+await components.outcome('memories');
 
 // 插件经 ctx 用的存储、任务、记忆（ADR-0030）。web.db 里的标题在网页状态打开以后才有
 coreReady({

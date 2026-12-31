@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createMemoryStorage, silentLogger } from '../../core/index.js';
 import { closeAll } from '../../net/test-server.js';
 import { parseServerConfig } from '../config.js';
-import type { SettingValues } from '../settings/definitions.js';
 import { readSettingsFile } from '../settings/file.js';
 import {
   answer,
@@ -30,7 +29,7 @@ import type {
 import { startMemoryMergeSchedule } from './merge.js';
 import { memoryLimits } from './rules.js';
 import { createMemoryService } from './service.js';
-import { joinMemoriesAtStart, type SharedMemories } from './shared.js';
+import type { SharedMemories } from './shared.js';
 import { memorySharing } from '../conversation-place.js';
 
 // 几个会话的记忆合并成一份（ADR-0042）在核心服务这一层的规矩：哪些会话算、上限、面板的撤销凭据、并往事、事件、
@@ -163,33 +162,6 @@ describe('合并、撤销、看状态', () => {
     expect(await s.service.shared.undo(1)).toEqual({ ok: false, reason: 'none' });
     expect(await s.service.shared.state()).toEqual({ owner: { ...owner, joined: false } });
     expect(await s.contents(own)).toEqual(['私1', '私2', '私3']);
-  });
-});
-
-describe('启动时自动合并', () => {
-  const start = (s: ReturnType<typeof setup>, { memory = true } = {}) =>
-    joinMemoriesAtStart({
-      settings: { values: () => ({ LUOLI_MEMORY: memory }) as SettingValues },
-      shared: s.service.shared,
-      logger: s.logger,
-    });
-
-  it('从来没有合并过、总开关开着时合并一次；再启动不再合并，撤销以后再启动也不合并', async () => {
-    const s = setup();
-    const [a, own] = [await s.web(), await s.chat(alice)];
-    await s.seed(a, 1, '网');
-    await s.seed(own, 1, '私');
-
-    await start(s, { memory: false });
-    expect(await s.contents(a)).toEqual(['网1']);
-    await start(s);
-    expect(await s.contents(a)).toEqual(['网1', '私1']);
-    expect(s.entries).toMatchObject([{ msg: 'memory.joined', fields: { by: 'auto', total: 2 } }]);
-
-    await undoOnPanel(s.service.shared);
-    await start(s);
-    expect(await s.contents(a)).toEqual(['网1']);
-    expect(await s.storage.memoryJoins()).toHaveLength(1);
   });
 });
 
@@ -366,6 +338,8 @@ async function serviceSetup(model = decliningModel(), { worker = false } = {}) {
     LUOLI_MODEL: 'some-model',
     LUOLI_SETTINGS_FILE: path,
     LUOLI_WORKER: worker ? 'on' : 'off',
+    // 关着记忆启动，装好以后再打开：启动时不自动合并，各条用例都从没有合并过开始
+    LUOLI_MEMORY: 'off',
   };
   const prepared = testPlugins([]);
   const parsed = parseServerConfig(env, {
@@ -397,6 +371,7 @@ async function serviceSetup(model = decliningModel(), { worker = false } = {}) {
     });
     return { status: response.status, body: (await response.json()) as T };
   };
+  await call('PATCH', '/settings', { values: { LUOLI_MEMORY: true } });
 
   const reader = (await service.request('/api/events')).body!.getReader();
   cleanups.push(() => reader.cancel());

@@ -23,6 +23,7 @@ import {
   limitsPerReply,
   memoryLimits,
   tidyLimits,
+  tidyStops,
 } from './rules.js';
 import { createSharedMemories, forPanel, type SharedMemories } from './shared.js';
 import { ownerId } from '../conversation-place.js';
@@ -162,10 +163,6 @@ export type MergeProblem =
 export type TidyStop =
   | { code: 'too-many-deletes' | 'none-left' | 'digest-shortened'; before: number; after: number }
   | { code: 'shortened'; ref: string; before: number; after: number };
-
-/** 不合格的里面，被整理的界线拦下的 */
-export const tidyStops = (problems: readonly MergeProblem[]) =>
-  problems.filter((problem): problem is TidyStop => 'before' in problem);
 
 /** 合并的改动：往事变没变、更新了几条、删了几条（都是 0 时是「均未改动」） */
 export type MergeChanges = { digest: boolean; updated: number; deleted: number };

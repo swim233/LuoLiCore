@@ -30,6 +30,7 @@ import { createEvents, type Push } from './events.js';
 import type { FeedsDb } from './feeds-db.js';
 import type { HistoryIndex } from './history/indexer.js';
 import { createHistoryCalls, createHistoryTools } from './history/tools.js';
+import type { MemoryMerging } from './memories/merge.js';
 import { createMemoryTools } from './memories/tools.js';
 import { createReadFeedTool, createTryMonitorTool } from './monitors/tools.js';
 import { canSendTo, createDeliveries, createWebDeliverer } from './send-files/deliver.js';
@@ -130,11 +131,7 @@ import { parseServerConfig } from './config.js';
 import { openFeedsDb } from './feeds-db.js';
 import { recording } from './services/test-services.js';
 import { readSettingsFile } from './settings/file.js';
-// 以下是还没迁成组件的各块自己用的，迁走一块就删它的那几行。第 2 批的几块分头迁，它们的几段不挨着，免得合并时冲突
-// 记忆
-import { createMemoryMerging, mergeNotifier } from './memories/merge.js';
-import { createMemoryService } from './memories/service.js';
-import { followMemoryOwner } from './memories/shared.js';
+// 以下是还没迁成组件的各块自己用的，迁走一块就删它的那几行
 // 任务
 import { canDispatch } from './settings/runtime.js';
 import { createTaskService } from './tasks/service.js';
@@ -666,36 +663,6 @@ export async function testService({
     quiesce(() => service.stop());
   }
 
-  // ─── 记忆 ───
-  {
-    const { quiesce, defer } = components.toolsFor('memories');
-    const service = createMemoryService({
-      storage: observed,
-      logger,
-      now: nowOf,
-      active: replyActive,
-      owner,
-      groups: () => settings?.current.values().LUOLI_TELEGRAM_CHATS ?? [],
-    });
-    const merging = createMemoryMerging({
-      storage: observed,
-      service,
-      prompts: promptSource,
-      settings: mergeSettings,
-      fileStore,
-      logger,
-      notify: mergeNotifier(push),
-      now: nowOf,
-      enabled: () => settings?.current.values().LUOLI_MEMORY ?? true,
-    });
-    components.provide('memories', { ...service, merging });
-    defer(slots.relatedMemories.register(() => service.shared.fromGroups()));
-    if (settings) {
-      await followMemoryOwner({ settings: settings.current, shared: service.shared, logger });
-    }
-    quiesce(() => merging.close());
-  }
-
   // ─── 底座：工具箱 ───
   components.bus.on('task:event', ({ task, event }) => extensions?.()?.eventWritten(task, event));
   // 插件：照服务的接法由工具箱装
@@ -1099,7 +1066,7 @@ export async function testService({
                     reply: toolbox!.forReply({ platform: 'web' }),
                     installed: toolbox!.installed(),
                     catalog: toolbox!.catalog,
-                    ...((await components.get('memories')!.shared.state()).joined
+                    ...((await components.get('memories')?.shared.state())?.joined
                       ? { shared: toolbox!.catalog.sharedMemoryTools }
                       : {}),
                   }),
@@ -1209,10 +1176,10 @@ export async function testService({
     sessions,
     chats,
     tasks: components.get('tasks'),
-    /** 记忆的服务（经包过的存储） */
+    /** 记忆的服务（经包过的存储）；记忆启动失败的测试里没有，下面的合并往事也没有 */
     memories: components.get('memories')!,
     /** 合并往事（面板手动合并的接口用的那一个；测试结束时不用关） */
-    merging: components.get('memories')!.merging,
+    merging: components.get('memories')?.merging as MemoryMerging,
     /** 组件的宿主：停组件、看谁没启动 */
     components,
     /** 头像的服务（Telegram 前端经 startTelegramFrontend 的 avatars 接上）；头像启动失败的测试里没有 */

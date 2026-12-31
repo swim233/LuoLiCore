@@ -1,5 +1,4 @@
 import type { Logger, MemoryJoin, MemoryJoinCounts, Storage } from '../../core/index.js';
-import type { Settings } from '../settings/settings.js';
 import type {
   GroupMemory,
   MemorySharingJoinRequest,
@@ -27,7 +26,10 @@ export type SharedMemories = {
    * 已经不是他，joined 没有要合并的。出错时抛出，什么都没变
    */
   join(confirmed: MemorySharingJoinRequest): Promise<Outcome<'joined' | 'changed'>>;
-  /** 从来没有合并过时合并一次，不用核对；合并过的，撤销了也不再合并。出错时同上 */
+  /**
+   * 从来没有合并过时合并一次，不用核对；合并过的，撤销了也不再合并。装上以后第一次启动时自动做（ADR-0042，用户定的：不用点）。
+   * 出错时什么都没变，只记日志，下次启动再试
+   */
   joinFirst(): Promise<void>;
   /**
    * 撤销最近的、没有撤过的那一次（一个事务），id 是用户要撤的那一次。不成时什么都不做：none 没有能撤的，changed 最近的
@@ -36,7 +38,10 @@ export type SharedMemories = {
   undo(id: number): Promise<Outcome<'none' | 'changed' | 'expired'>>;
   /** 给面板看的状态。blocked 只看有没有要合并的，总开关由接口看 */
   state(): Promise<MemorySharingResponse>;
-  /** 照此刻设置里的 owner 对一遍：不再是 owner 的人的私聊改用自己的那份 */
+  /**
+   * 照此刻设置里的 owner 对一遍：清空、换了人时，原来的私聊改用自己的那份。换回原来的人也不自动加入，要再合并一次。出错只记
+   * 日志，下次启动再对
+   */
   ownerChanged(): Promise<void>;
   /**
    * 群聊的记忆里和 owner 有关的几条（见 from-groups.ts），附在合并后的那份后面，每次现取。他的私聊没有算在合并后的那份里
@@ -159,11 +164,15 @@ export function createSharedMemories({
       }),
 
     joinFirst: () =>
-      queue.alone(async () => {
-        if ((await storage.memoryJoins()).length === 0) {
-          await joinNow('auto', ownerId(owner()));
-        }
-      }),
+      queue
+        .alone(async () => {
+          if ((await storage.memoryJoins()).length === 0) {
+            await joinNow('auto', ownerId(owner()));
+          }
+        })
+        .catch((error: unknown) => {
+          logger.error({ error: errorText(error) }, 'memory.join_failed');
+        }),
 
     undo: (id) =>
       queue.alone(async () => {
@@ -222,7 +231,10 @@ export function createSharedMemories({
       };
     },
 
-    ownerChanged: () => queue.alone(leave),
+    ownerChanged: () =>
+      queue.alone(leave).catch((error: unknown) => {
+        logger.error({ error: errorText(error) }, 'memory.owner_check_failed');
+      }),
 
     async fromGroups() {
       const current = await ownerState(await activeJoins());
@@ -273,50 +285,6 @@ function summaryOf({
     ];
   });
   return { places, existing, duplicates, total };
-}
-
-/**
- * 盯着设置里的 owner：清空、换了人时，原来的私聊马上改用自己的那份；开始时先对一遍，核心服务没有运行时改的也算，对完了
- * 才返回。换回原来的人也不自动加入，要再合并一次。出错只记日志，下次启动再对
- */
-export async function followMemoryOwner({
-  settings,
-  shared,
-  logger,
-}: {
-  settings: Pick<Settings, 'subscribe'>;
-  shared: Pick<SharedMemories, 'ownerChanged'>;
-  logger: Logger;
-}): Promise<void> {
-  const check = () =>
-    shared.ownerChanged().catch((error: unknown) => {
-      logger.error({ error: errorText(error) }, 'memory.owner_check_failed');
-    });
-  settings.subscribe(({ changed, restored }) => {
-    if ([...changed, ...restored].includes('LUOLI_TELEGRAM_OWNER')) void check();
-  });
-  await check();
-}
-
-/**
- * 装上以后第一次启动时自动合并（ADR-0042，用户定的：不用点）：从来没有合并过、记忆的总开关开着时，合并一次。出错时什么都
- * 没变，只记日志，照常启动，下次启动再试
- */
-export async function joinMemoriesAtStart({
-  settings,
-  shared,
-  logger,
-}: {
-  settings: Pick<Settings, 'values'>;
-  shared: Pick<SharedMemories, 'joinFirst'>;
-  logger: Logger;
-}): Promise<void> {
-  if (!settings.values().LUOLI_MEMORY) return;
-  try {
-    await shared.joinFirst();
-  } catch (error) {
-    logger.error({ error: errorText(error) }, 'memory.join_failed');
-  }
 }
 
 const errorText = (error: unknown) =>

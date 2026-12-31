@@ -305,16 +305,6 @@ export function gistSource(
 }
 
 /**
- * 定时合并往事开没开（到点时看一次）：记忆的总开关（LUOLI_MEMORY）和定期合并（LUOLI_MEMORY_MERGE）都开着
- */
-export function mergeEnabled(settings: Pick<Settings, 'values'>): () => boolean {
-  return () => {
-    const values = settings.values();
-    return values.LUOLI_MEMORY && values.LUOLI_MEMORY_MERGE;
-  };
-}
-
-/**
  * 一个平台的会话用哪一种回复的排版说明（ADR-0020）：Telegram 会话在富文本开着时是 Markdown 与公式、
  * 关着时是纯文字；网页会话是 Markdown；CLI 会话是纯文字；别的平台不带。
  * 服务端不认识富文本接口、这次运行里退回普通消息时（自己搭的旧 Bot API 服务端）仍然照开关给

@@ -205,8 +205,14 @@ const componentTables = {
     },
     memories: {
       body: 'memories/service',
-      tools: ['memories/tools', 'memories/api', 'memories/sharing-api'],
-      pending: true,
+      tools: [
+        'memories/tools',
+        'memories/api',
+        'memories/sharing-api',
+        'memories/merge',
+        'memories/merge-tool',
+        'memories/prune',
+      ],
     },
     history: { body: 'history/indexer', tools: ['history/tools'] },
     'send-files': {
