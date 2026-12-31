@@ -1,5 +1,6 @@
 package dev.luoli.app
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -11,6 +12,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -75,5 +78,50 @@ class ToolsTest : OnFakes() {
         ui.waitForIdle()
         assertEquals("钮还在原处", place, ui.onNodeWithContentDescription("显示全部").fetchSemanticsNode().positionInRoot.y, 1f)
         assertEquals("藏回去一样多", short, tall(), 1f)
+    }
+
+    @Test fun 往左划不算点_抖一下算_往右拖能回列表() {
+        show()
+        open("pocket")
+        fun drag(summary: String, by: Float) {
+            tool(summary).performTouchInput {
+                down(Offset(width * .4f, centerY))
+                repeat(6) { moveBy(Offset(dp(by) / 6, 0f)) }
+                up()
+            }
+            ui.waitForIdle()
+        }
+        val steps = "思考了 2 秒 · 在线搜索 · 创建任务"
+        drag(steps, -60f)
+        assertTrue("往左划了一下", !opened(steps))
+        drag(steps, -4f)
+        assertTrue("手指抖了一下", opened(steps))
+        drag("东堤路 面馆", -60f)
+        assertTrue("往左划了一下", !opened("东堤路 面馆"))
+        drag("东堤路 面馆", 200f)
+        assertTrue("往右拖回了列表", !shown("chat"))
+    }
+
+    @Test fun 点下时那一行正好没了_以后停在底下照样跟着新的走() {
+        show()
+        open("retry")
+        runBlocking { repo.send("retry", "明天的天气，卡住", emptyList()) }
+        ui.waitUntil(10_000) { repo.live.value["retry"]?.steps?.size == 3 }
+        ui.onNodeWithText("在线搜索 · 望潮镇 船票 班次").performClick()
+        ui.waitForIdle()
+        scroll(dp(2000f))
+        calm()
+        val tap = tool("天气 逐小时预报").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        ui.runOnUiThread {
+            tap()
+            repo.live.update { all -> all.mapValues { (_, reply) -> reply.copy(steps = reply.steps.take(1)) } }
+        }
+        calm()
+        runBlocking { repo.abort("retry") }
+        answered("retry")
+        calm()
+        repo.arrive("retry", 12)
+        calm()
+        assertEquals(12, arrived().maxOf { it.second })
     }
 }

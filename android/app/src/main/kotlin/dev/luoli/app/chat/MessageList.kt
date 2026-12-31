@@ -228,8 +228,16 @@ private fun KeepPlace(scroll: LazyListState, rows: List<ChatRow>) {
 private fun Rest(chat: ChatState, scroll: LazyListState, morph: Morph, seqs: () -> Map<String, Int>) {
     val room = with(LocalDensity.current) { ROOM.toPx() }
     LaunchedEffect(chat, scroll) {
+        // 点下的那一刻那一行正好没了，就不会动起来：过几帧不再等，否则以后停在底下也不认。
+        launch {
+            snapshotFlow { chat.held }.collectLatest { held ->
+                if (!held) return@collectLatest
+                repeat(3) { withFrameNanos {} }
+                chat.held = false
+            }
+        }
         snapshotFlow {
-            if (chat.stick || chat.held || !chat.watched || chat.owed || !morph.resting || !morph.opening || scroll.isScrollInProgress) return@snapshotFlow false
+            if (chat.stick || chat.held || chat.folding > 0 || !chat.watched || chat.owed || !morph.resting || !morph.opening || scroll.isScrollInProgress) return@snapshotFlow false
             // 画着的是最新的：手上换了一批、还在往前取的时候，画着的是旧的，底下也是旧的底下。没有序号的是还在进行的回复、刚发出的，本来就在最后。
             val last = scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.let { seqs()[it.key] } ?: return@snapshotFlow false
             scroll.distanceToEnd() <= room && (last == 0 || last >= (chat.thread?.messages?.lastSeq() ?: 0))

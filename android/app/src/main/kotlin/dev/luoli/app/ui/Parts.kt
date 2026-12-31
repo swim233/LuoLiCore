@@ -78,6 +78,8 @@ import kotlin.math.sin
 /** 一层浮起来的面：底色加一圈细边，上缘亮、下缘暗，像被光照着 */
 fun Modifier.face(fill: Color, radius: Dp, lit: Color = Ink.lit, rim: Color = Ink.dim) = drawWithCache {
     val line = 1.dp.toPx()
+    // 收到放不下一道边时不画：大小减成负的，照样会画出一道黑线。
+    if (size.minDimension < line) return@drawWithCache onDrawBehind {}
     val r = radius.toPx().coerceAtMost(size.minDimension / 2)
     val edge = Brush.verticalGradient(0f to lit.compositeOver(rim), 1f to rim, endY = r.coerceAtLeast(line * 2))
     onDrawBehind {

@@ -1,9 +1,12 @@
 package dev.luoli.app.chat
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +41,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
@@ -73,6 +78,7 @@ import dev.luoli.data.Param
 import dev.luoli.data.Phase
 import dev.luoli.data.Step
 import dev.luoli.data.ToolDetail
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.time.Duration
 import kotlinx.coroutines.delay
@@ -131,7 +137,21 @@ private fun StepsLine(label: String, running: Boolean, open: Boolean, onClick: (
 
 @Composable
 private fun Modifier.unfolds(open: Boolean, onClick: () -> Unit) =
-    clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClick = onClick)
+    pointerInput(Unit) {
+        // 往左划过的不算点。只拦松手那一下，途中的都不接：往右拖回列表、竖着滚还要用。
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            var left = false
+            while (true) {
+                val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed && left) change.consume()
+                val (dx, dy) = change.position - down.position
+                if (-dx > viewConfiguration.touchSlop && -dx > abs(dy)) left = true
+                // 列表接走了的，松手也归它。
+                if (awaitPointerEvent(PointerEventPass.Final).changes.any { it.isConsumed } || !change.pressed) break
+            }
+        }
+    }.clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClick = onClick)
         .semantics { stateDescription = if (open) "已展开" else "已收起" }
 
 @Composable
@@ -202,7 +222,7 @@ private fun Tool(step: Step.Tool, key: String, chat: ChatState, onOpen: (Opened)
         onClosed = { chat.whole.remove(key) },
     ) {
         val whole = chat.whole[key] == true
-        val more = remember { More(whole) }
+        val more = remember { More(whole, came = step.ok != null) }
         LaunchedEffect(whole) { more.go(whole, chat) }
         val detail = step.detail
         Column(Modifier.fillMaxWidth().padding(start = 12.dp, top = 10.dp, end = 12.dp)) {
@@ -211,7 +231,7 @@ private fun Tool(step: Step.Tool, key: String, chat: ChatState, onOpen: (Opened)
             }
             // 摘要里已经写着的不再写一遍；那一行放不下、省略了一截的照写。
             if (detail.params.isNotEmpty() && (!detail.told || cut)) Params(detail.params, more)
-            Fold(step.ok != null, chat, fades = true, closed = { Text("正在调用…", PART, color = Ink.third, style = Type.second) }) {
+            Fold(step.ok != null, chat, fades = true, shown = more.came, closed = { Text("正在调用…", PART, color = Ink.third, style = Type.second) }) {
                 if (step.ok == true) Result(detail, more)
             }
             MoreButton(more, whole) {
@@ -263,13 +283,16 @@ private fun Result(detail: ToolDetail, more: More) {
 }
 
 /** 参数、结果共用的一个「显示全部」 */
-private class More(whole: Boolean) {
+private class More(whole: Boolean, came: Boolean) {
+    /** 结果、出错原因露出来多少：刚到的从 0 长到 1 */
+    val came = Animatable(if (came) 1f else 0f)
     /** 截住的那些露出来多少，0 到 1 */
     val shown = Animatable(if (whole) 1f else 0f)
     /** 两段各截掉多高（像素），没截的是 0。排字时才知道 */
     val params = mutableIntStateOf(0)
     val result = mutableIntStateOf(0)
-    val cut get() = params.intValue > 0 || result.intValue > 0
+    /** 钮露出来多少：参数截住了的一直在，只有结果截住的跟着结果一起出来 */
+    val button get() = if (params.intValue > 0) 1f else if (result.intValue > 0) came.value.coerceIn(0f, 1f) else 0f
     /** 收起时下面的不动，上面的落下来 */
     var stays = false
 
@@ -293,10 +316,13 @@ private class More(whole: Boolean) {
 @Composable
 private fun MoreButton(more: More, whole: Boolean, onClick: () -> Unit) = Box(
     // 上面几段先排，排到这里已经知道截没截住：不会晚一帧才冒出来。
-    Modifier.layout { measurable, constraints ->
-        if (!more.cut) return@layout layout(0, 0) {}
+    Modifier.graphicsLayer {
+        alpha = more.button
+        clip = alpha < 1f
+    }.layout { measurable, constraints ->
+        if (more.button == 0f) return@layout layout(0, 0) {}
         val placed = measurable.measure(constraints)
-        layout(placed.width, placed.height) { placed.place(0, 0) }
+        layout(placed.width, (placed.height * more.button).roundToInt()) { placed.place(0, 0) }
     }.then(PART),
 ) {
     val name = if (whole) "收起" else "显示全部"
@@ -335,14 +361,14 @@ private val ALL = spring(dampingRatio = 1f, stiffness = 300f, visibilityThreshol
 /**
  * 点开的一块。里面的字只在点的那一下排一次，之后每一帧只改这一块占多高，多出来的裁掉；下面的步骤、正文、
  * 列表里后面的行本来就挨着它排，所以跟它一起走，不会有先有后，贴着底收起时整块也是慢慢落下去的。
- * [closed] 是收着时露着的，和点开的在同一个位置换。[gap] 是点开以后下面留的空。
+ * [closed] 是收着时露着的，和点开的在同一个位置换。[gap] 是点开以后下面留的空。[shown] 是露出来多少，别的要跟着它走时从外面给。
  */
 @Composable
 private fun Fold(
     open: Boolean, chat: ChatState, modifier: Modifier = Modifier, gap: Dp = 0.dp, fades: Boolean = false,
+    shown: Animatable<Float, AnimationVector1D> = remember { Animatable(if (open) 1f else 0f) },
     closed: @Composable () -> Unit = {}, onClosed: () -> Unit = {}, content: @Composable () -> Unit,
 ) {
-    val shown = remember { Animatable(if (open) 1f else 0f) }
     LaunchedEffect(open) {
         val goal = if (open) 1f else 0f
         if (shown.value == goal) return@LaunchedEffect

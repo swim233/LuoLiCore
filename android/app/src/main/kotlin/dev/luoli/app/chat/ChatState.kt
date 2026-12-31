@@ -97,9 +97,8 @@ class ChatState(
     val whole = mutableStateMapOf<String, Boolean>()
     /** 展开时占住的上面那块空（像素），见 [hold]。回到最底下就不用了 */
     var spare by mutableIntStateOf(0)
-    /** 点了展开、收起，还没停稳。点下的那一刻就算，不等它动起来 */
+    /** 点了展开、收起，还没动起来。一直没动的由 Rest 去掉 */
     var held by mutableStateOf(false)
-        private set
     /** 正有几处在展开、收起 */
     var folding by mutableIntStateOf(0)
         private set
@@ -304,10 +303,11 @@ class ChatState(
     /** 展开、收起的途中：列表里后面的行挨着它走，不再各自滑一遍 */
     suspend fun fold(move: suspend () -> Unit) {
         folding++
+        held = false
         try {
             move()
         } finally {
-            if (--folding == 0) held = false
+            folding--
         }
     }
 
