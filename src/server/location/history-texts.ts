@@ -2,7 +2,7 @@ import { weekdayNames } from '../../core/index.js';
 import { formatLocal } from '../tasks/schedule.js';
 import type { DayPart } from './days.js';
 import type { Spot } from './names.js';
-import { defaultMinutes, locateToolName, oneLine } from './texts.js';
+import { locateToolName, oneLine } from './texts.js';
 
 // 历史位置给模型的字（ADR-0041）：工具的说明、结果、报错。都是用户审定的，原文在 .handoff/android/a6-history/texts.md
 
@@ -45,7 +45,7 @@ const noRecord = '无记录';
 
 const notes = {
   marked: '带引号的为用户标记的地点。',
-  about: `「约」表示时间依据手机定时上报的位置推算，并不准确；手机默认每 ${defaultMinutes} 分钟上报一次，因此可能相差 1 小时或更久。`,
+  updated: '用户位置默认情况下 1 小时更新一次。',
   none: `「${noRecord}」表示没有用户在此期间的位置记录：用户的手机未上报位置，或记录已被用户删除。`,
 };
 const unnamedText = (count: number) => `以上有 ${count} 处用户未标记的地点未能查到地名。`;
@@ -97,19 +97,21 @@ function merged(parts: PlacedDay['parts']): PlacedDay['parts'] {
 
 const clock = (at: string) => formatLocal(new Date(at)).slice(11);
 
-/** 一段的起止，如「至 08:10」「约 19:00–21:00」「21:40 起」 */
-function stayTime({ start, end, before, after, startExact, endExact }: StayPart): string {
+/** 一段的起止，如「至 08:10」「19:00–21:00」「21:40 起」。exact 是写出来的时刻都照进出的记录来的，没有推算的 */
+function stayTime({ start, end, before, after, startExact, endExact }: StayPart): {
+  time: string;
+  exact: boolean;
+} {
   const [first, last] = [clock(start), clock(end)];
-  const about = (exact: boolean) => (exact ? '' : '约 ');
   // 今天的到现在还没有完，不写到几点
-  if (before && after) return last === '00:00' ? '00:00–24:00' : '00:00 起';
-  if (after) return `${about(startExact)}${first} 起`;
+  if (before && after) return { time: last === '00:00' ? '00:00–24:00' : '00:00 起', exact: true };
+  if (after) return { time: `${first} 起`, exact: startExact };
   // 只有离开的记录时也这样写
   if (before || (start === end && endExact && !startExact)) {
-    return endExact ? `至 ${last}` : `至约 ${last}`;
+    return { time: `至 ${last}`, exact: endExact };
   }
-  if (first === last) return `${about(startExact || endExact)}${first}`;
-  return startExact ? `${first}–${about(endExact)}${last}` : `约 ${first}–${last}`;
+  if (first === last) return { time: first, exact: startExact || endExact };
+  return { time: `${first}–${last}`, exact: startExact && endExact };
 }
 
 /** 中间、头尾没有记录的一段；整天都没有的不走这里 */
@@ -138,8 +140,8 @@ export function historyText({
 
   function stayText(stay: StayPart): string {
     const { place, latitude, longitude } = stay;
-    const time = stayTime(stay);
-    if (time.includes('约')) used.add(notes.about);
+    const { time, exact } = stayTime(stay);
+    if (!exact) used.add(notes.updated);
     let name: string;
     if ('marked' in place) {
       used.add(notes.marked);
@@ -175,7 +177,7 @@ export function historyText({
   if (lines.some(({ text }) => text === noRecord)) used.add(notes.none);
 
   const [first, last] = [days[0]!.date, days.at(-1)!.date];
-  const explained = [notes.marked, notes.about, notes.none].filter((note) => used.has(note));
+  const explained = [notes.marked, notes.updated, notes.none].filter((note) => used.has(note));
   return [
     `用户在 ${first === last ? first : `${first} 至 ${last}`} 的位置记录：`,
     ...lines.map(
