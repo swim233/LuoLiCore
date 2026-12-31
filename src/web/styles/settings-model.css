@@ -1,7 +1,8 @@
 /* 设置 → 模型：来源的列表（拖着换先后）、来源详情的模型表、获取模型列表的弹出框 */
 
 /* ---------- 来源的列表 ---------- */
-.set-srcs[data-dragging] > .set-src {
+/* 拖着时旁边几行让位。松手以后怎么滑在 widgets/settings/sort-glide.ts */
+.set-srcs[data-dragging='held'] > .set-src {
   transition: top 0.26s cubic-bezier(0.3, 0.8, 0.3, 1);
 }
 /* 拖着的时候行间线、悬停的底都收起来 */
@@ -17,17 +18,17 @@
   cursor: grabbing;
   user-select: none;
 }
+/* top 要写着 0：从没写变到一个数，浏览器不做过渡。transition 要写着 none：不写的话，松手时让位的过渡会接着走，和滑到位的叠在一起 */
 .set-src {
   position: relative;
+  top: 0;
+  transition: none;
 }
 .set-src[data-dragging] {
   z-index: 8;
 }
 .set-srcs > .set-src[data-dragging='held'] {
   transition: none;
-}
-.set-srcs > .set-src[data-dragging='dropping'] {
-  transition-duration: 0.24s;
 }
 /* 拿起来的那一行垫一块浮着的底 */
 .set-src::before {
@@ -42,11 +43,9 @@
     inset 0 0 0 1px rgba(255, 255, 255, 0.08);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.24s;
 }
 .set-src[data-dragging='held']::before {
   opacity: 1;
-  transition: none;
 }
 .set-grip {
   width: 20px;

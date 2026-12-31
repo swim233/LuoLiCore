@@ -29,7 +29,7 @@ import { changedToast } from './changed-toast';
 import { ActionRow, Mark, Row, SecBlock, StatusSlot, useLate } from './parts';
 import { pickOf } from './pick';
 import type { SectionDef } from './schema';
-import { useGlide } from './sort-glide';
+import { DROP_MS, SortGlide } from './sort-glide';
 
 /* 「模型」的两节：「模型列表」（来源按顺序排，拖动或按 ↑ ↓ 调先后；一个来源一行，点进去看详情，右边换当前的模型）
    和「模型路由」（各用途用哪个模型）。数据和操作在 model/sources.ts。 */
@@ -51,6 +51,7 @@ export function SourceMark({ source, using }: { source: ModelSource; using: bool
 /* ---------- 模型列表 ---------- */
 
 interface Drag {
+  id: string;
   from: number;
   to: number;
   dy: number;
@@ -58,12 +59,9 @@ interface Drag {
   h: number;
   /** 开始拖时各来源的 id：别处改了来源时这次拖动作废 */
   ids: string;
-  /** 松手了，正滑进空出来的位置 */
+  /** 松手了，先后已经换好，正滑到位 */
   dropping?: boolean;
 }
-
-/** 松手以后滑到位（毫秒），和样式里 .set-src[data-dragging='dropping'] 的一样 */
-const DROP_MS = 240;
 
 const gripId = (id: string) => 'st-grip-' + id;
 
@@ -146,14 +144,16 @@ export function SourcesSection({ sec }: { sec: SectionDef }) {
   /** 拖着的时候怎么收场（卸载、别处改了来源时用） */
   const cancel = useRef<() => void>(() => {});
   const ids = state?.sources.map((s) => s.id).join() ?? '';
-  const { list, skip } = useGlide(ids);
+  const list = useRef<HTMLDivElement>(null);
   useEffect(() => () => cancel.current(), []);
   useEffect(() => {
-    if (drag && (drag.ids !== ids || down)) cancel.current();
+    if (drag && !drag.dropping && (drag.ids !== ids || down)) cancel.current();
   }, [drag, ids, down]);
   if (!state) return null;
   const all = state.sources;
   const first = usingSource(all);
+  const held = drag && !drag.dropping && drag.ids === ids && !down ? drag : null;
+  const phase = drag ? (held ? 'held' : 'dropping') : undefined;
 
   const grab = (e: ReactPointerEvent, from: number) => {
     if (e.button !== 0 || down || drag) return;
@@ -164,8 +164,7 @@ export function SourcesSection({ sec }: { sec: SectionDef }) {
     );
     const y = e.clientY;
     const pointer = e.pointerId;
-    let now: Drag = { from, to: from, dy: 0, h: rows[from].height, ids };
-    let timer = 0;
+    let now: Drag = { id: all[from].id, from, to: from, dy: 0, h: rows[from].height, ids };
     setDrag(now);
     const unhook = () => {
       window.removeEventListener('pointermove', onMove);
@@ -174,12 +173,15 @@ export function SourcesSection({ sec }: { sec: SectionDef }) {
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('blur', stop);
     };
-    const stop = () => {
-      window.clearTimeout(timer);
+    /* 松手就换好先后，各行从眼下的位置滑过去（sort-glide.ts）；放弃的滑回原处 */
+    const drop = (to: number) => {
       unhook();
       cancel.current = () => {};
-      setDrag(null);
+      setDrag({ ...now, dropping: true });
+      if (to !== from) move(from, to);
+      window.setTimeout(() => setDrag(null), motionOn() ? DROP_MS : 0);
     };
+    const stop = () => drop(from);
     const onMove = (ev: PointerEvent) => {
       if (ev.pointerId !== pointer) return;
       // 松开的那一下没收到（松在了别的窗口上）
@@ -187,25 +189,8 @@ export function SourcesSection({ sec }: { sec: SectionDef }) {
       now = { ...now, ...dragAt(rows, from, ev.clientY - y) };
       setDrag(now);
     };
-    /* 先滑进空出来的位置，到了再真的换：换的那一刻各行已经在原处，看不出来 */
     const onUp = (ev: PointerEvent) => {
-      if (ev.pointerId !== pointer) return;
-      unhook();
-      const { to } = now;
-      const land =
-        to > from ? rows[to].bottom - now.h - rows[from].top : rows[to].top - rows[from].top;
-      now = { ...now, dy: land, dropping: true };
-      setDrag(now);
-      timer = window.setTimeout(
-        () => {
-          cancel.current = () => {};
-          setDrag(null);
-          if (to === from) return;
-          skip.current = true;
-          move(from, to);
-        },
-        motionOn() ? DROP_MS : 0,
-      );
+      if (ev.pointerId === pointer) drop(now.to);
     };
     const onCancel = (ev: PointerEvent) => {
       if (ev.pointerId === pointer) stop();
@@ -235,30 +220,32 @@ export function SourcesSection({ sec }: { sec: SectionDef }) {
   };
 
   const offset = (i: number) => {
-    if (!drag || drag.ids !== ids) return 0;
-    if (i === drag.from) return drag.dy;
-    if (drag.from < i && i <= drag.to) return -drag.h;
-    if (drag.to <= i && i < drag.from) return drag.h;
+    if (!held) return 0;
+    if (i === held.from) return held.dy;
+    if (held.from < i && i <= held.to) return -held.h;
+    if (held.to <= i && i < held.from) return held.h;
     return 0;
   };
 
   return (
     <SecBlock title={sec.title} note={sec.note}>
-      <div className="set-srcs" ref={list} data-dragging={drag ? '' : undefined}>
-        {all.map((source, i) => (
-          <SourceRow
-            key={source.id}
-            source={source}
-            using={source.id === first}
-            movable={all.length > 1}
-            offset={offset(i)}
-            dragging={drag?.from === i ? (drag.dropping ? 'dropping' : 'held') : undefined}
-            disabled={down}
-            onGripDown={(e) => grab(e, i)}
-            onGripKey={(e) => key(e, i, source.id)}
-          />
-        ))}
-      </div>
+      <SortGlide box={list} ids={ids} held={held?.id}>
+        <div className="set-srcs" ref={list} data-dragging={phase}>
+          {all.map((source, i) => (
+            <SourceRow
+              key={source.id}
+              source={source}
+              using={source.id === first}
+              movable={all.length > 1}
+              offset={offset(i)}
+              dragging={drag?.id === source.id ? phase : undefined}
+              disabled={down}
+              onGripDown={(e) => grab(e, i)}
+              onGripKey={(e) => key(e, i, source.id)}
+            />
+          ))}
+        </div>
+      </SortGlide>
       <ActionRow
         tone="accent"
         lead={<IconPlus />}
