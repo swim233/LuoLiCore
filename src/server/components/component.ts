@@ -3,8 +3,8 @@ import type { Bus } from '../bus.js';
 import type { Clock } from '../clock.js';
 import type { GistQueue } from '../gists/queue.js';
 import type { Settings } from '../settings/settings.js';
+import type { Slots } from '../slots.js';
 import type { ToolDeclaration } from '../tool-declaration.js';
-import type { Views } from '../views.js';
 import type { WebState } from '../web-state.js';
 
 // 组件的写法（ADR-0049）。components/ 里一个组件一个文件，只写声明和接线，逻辑留在它自己的模块里；清单在 index.ts。
@@ -23,8 +23,8 @@ export type Foundation = {
   /** 网页面板自己的状态（web.db）；关着网页服务时没有 */
   webState: WebState;
   prompts: PromptSource;
-  /** 面板的数据：组件把自己的那一份登记上去；关着网页服务时没有 */
-  views: Views;
+  /** 登记的口子（见 ../slots.ts）：底座要用组件的东西时从这里取，组件写成 defer(slots.x.register(…)) */
+  slots: Slots;
   /** 概括用哪几家模型来源、怎么重试，每次开始时取一份 */
   gistSettings: () => GistSettings;
   /** 会话的标题、任务和 worker 的概括合用的一个队 */

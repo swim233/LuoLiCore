@@ -6,7 +6,7 @@ import type { AvatarEvent } from './types.js';
 import { fileScheme, type Views } from './views.js';
 
 /**
- * 把存储的写入通知转成 SSE 事件，推给连着的面板：
+ * 把存储的写入通知（总线的 storage:changed，见 bus.ts）转成 SSE 事件，推给连着的面板：
  * - conversation（会话新建、改名、切段）→ 这个会话的 conversation 事件；
  * - message → message 事件（新写入或编辑过的那条），再推这个会话的 conversation 事件
  *   （预览、条数、未读数变了）；
@@ -14,13 +14,14 @@ import { fileScheme, type Views } from './views.js';
  * - task → task 事件（这个任务此刻的样子）；
  * - memory → memory 事件（这个会话此刻有几条记忆，ADR-0019；合并后的那份变了时也只推一个，带 shared）；
  * - memory-sharing → 一个 memory_sharing 事件（哪些会话用合并后的那份记忆变了，ADR-0042）。
- * 总线（见 bus.ts）的两种另外接上：conversation:changed 同上面的 conversation；avatar:changed → avatar 事件，对得上某个
- * 会话（群自己、私聊的对方）时再推那个会话的 conversation 事件（行里的头像变了）。
- * 另有一张图离开了写描述的队列（onDescription，接在核心描述队列的 onSettled 上）→ image-description 事件，带着它
- * 此刻的描述（同 GET /api/images/:name；没有描述时不带，如失败了还不到 3 次、排着时开关关了、读不到文件）。
+ * 总线上另外几种：
+ * - conversation:changed、task:changed 同上面的 conversation、task；
+ * - avatar:changed → avatar 事件，对得上某个会话（群自己、私聊的对方）时再推那个会话的 conversation 事件（行里的头像变了）；
+ * - image:settled → image-description 事件，带着这张图此刻的描述（同 GET /api/images/:name；没有描述时不带，如失败了还
+ *   不到 3 次、排着时开关关了、读不到文件）。
  * 另有核心服务的时区改了（timeZoneChanged，ADR-0034）→ 一次 today 事件，再给任务列表（GET /api/tasks 的那些）里的
  * 每一个推一次 task 事件：「今天」、周期任务的下次到点、截止日期的说法跟着时区变。
- * 按写入的先后一个个处理，事件的顺序与写入的顺序相同；没有面板连着时不做事。
+ * 按收到的先后一个个处理，事件的顺序与写入的顺序相同；没有面板连着时不做事。
  * 出错只记日志（只有事件种类与会话 id）
  */
 export function relayChanges({
@@ -35,7 +36,6 @@ export function relayChanges({
   logger: Logger;
 }): {
   onChange: (change: StorageChange) => void;
-  onDescription: (url: string) => void;
   timeZoneChanged: () => void;
   settled: () => Promise<void>;
 } {
@@ -104,8 +104,22 @@ export function relayChanges({
     enqueue({ change: change.type, conversationId }, () => relay(change));
   }
 
+  bus.on('storage:changed', onChange);
   bus.on('conversation:changed', ({ conversationId }) =>
     onChange({ type: 'conversation', conversationId }),
+  );
+  bus.on('task:changed', ({ conversationId, taskId }) =>
+    onChange({ type: 'task', conversationId, taskId }),
+  );
+  bus.on('image:settled', ({ url }) =>
+    enqueue({ change: 'image-description' }, async () => {
+      if (events.size === 0) return;
+      const description = await views.description(url);
+      events.broadcast('image-description', {
+        name: url.slice(fileScheme.length),
+        ...(description ? { description } : {}),
+      });
+    }),
   );
   bus.on('avatar:changed', (update) =>
     enqueue({ change: 'avatar', platform: update.platform }, () => relayAvatar(update)),
@@ -118,16 +132,6 @@ export function relayChanges({
         if (events.size === 0) return;
         events.broadcast('today', await views.today());
         for (const task of await views.tasks()) events.broadcast('task', task);
-      });
-    },
-    onDescription(url) {
-      enqueue({ change: 'image-description' }, async () => {
-        if (events.size === 0) return;
-        const description = await views.description(url);
-        events.broadcast('image-description', {
-          name: url.slice(fileScheme.length),
-          ...(description ? { description } : {}),
-        });
       });
     },
     /** 已经收到的通知都处理完（测试、退出用） */

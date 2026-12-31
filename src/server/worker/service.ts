@@ -111,9 +111,11 @@ export type Workers = {
   ): { ok: true; stopped: WorkerRecord[] } | { ok: false; unknown: string[] };
   /** 一次回复是不是还没完：它在进行，或者它派的 worker 还没结束（一次回复的各种次数按它决定丢不丢） */
   active(replyId: string): boolean;
-  /** 会话管理要的（见 SessionWorkers） */
+  /** 会话管理要的（见 ../slots.ts 的 replyTail、replyUsage） */
   readonly session: {
+    /** 请求末尾说明此刻有哪些在后台执行的一块；这个会话没有、这一次不能分派（tools 里没有分派的工具）时没有 */
     tail(conversationId: string, tools: readonly string[]): string | undefined;
+    /** 触发这次回复的 worker 事件说的那几个一共花了多少 */
     usage(tasks: readonly LiveTask[] | undefined): Usage | undefined;
   };
   /** 给面板的（见 panel.ts），另有在面板上中止：编号写得不对、没有的是 missing，已经结束的是 ended */

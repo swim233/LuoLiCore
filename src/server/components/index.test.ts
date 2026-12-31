@@ -59,7 +59,7 @@ it.each(started.map((component) => [component.title, component] as const))(
   },
 );
 
-it('关着网页服务（没有 web.db、没有面板的数据）：靠它们的不启用，终端不告警', async () => {
+it('关着网页服务（没有 web.db）：靠它的不启用，终端不告警', async () => {
   const { logger, entries } = recordingLogger();
   const lines: string[] = [];
   const web = ['avatars', 'titles'];
@@ -85,11 +85,11 @@ it('关着网页服务（没有 web.db、没有面板的数据）：靠它们的
     'gistSettings',
     'replyActive',
     'redact',
+    'slots',
   ] as const) {
     host.provide(name, {} as never);
   }
   host.without('webState');
-  host.without('views');
   for (const name of pending) host.without(name as 'tasks');
   await host.settled();
   expect(await host.started()).toEqual([]);

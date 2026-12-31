@@ -221,3 +221,6 @@ export function createEvents({
 }
 
 export type Events = ReturnType<typeof createEvents>;
+
+/** 推一个事件给面板；关着网页服务时什么都不做 */
+export type Push = Events['broadcast'];

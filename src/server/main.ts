@@ -32,9 +32,9 @@ import { createComponentHost } from './components/host.js';
 import { componentList } from './components/index.js';
 import { loadServerConfig, migrateSettingsFile } from './config.js';
 import { createCredentialSecrets, trackCredentials } from './credentials.js';
-import { createEvents, type Events } from './events.js';
+import { createEvents, type Events, type Push } from './events.js';
 import { createGistQueue } from './gists/queue.js';
-import { createGists, type Gists } from './gists/service.js';
+import { createGists } from './gists/service.js';
 import { hostname, listen, type Listener } from './listen.js';
 import { createLive } from './live.js';
 import { qweatherCity } from './location/city.js';
@@ -62,6 +62,7 @@ import { canSendTo, createDeliveries, createWebDeliverer } from './send-files/de
 import { createSavedFiles } from './send-files/saved-files.js';
 import type { SendFilesDeps } from './send-files/tools.js';
 import { createServiceLayer, type ServiceLayer } from './services/layer.js';
+import { captionQueueOf, createSlots } from './slots.js';
 import { createSessions, type Sessions } from './sessions.js';
 import { announceSettings } from './settings/announce.js';
 import { toolSwitchDefinitions } from './settings/plugin-settings.js';
@@ -269,11 +270,18 @@ components.provide('clock', systemClock);
 components.provide('paths', { search: config.searchDbPath });
 components.provide('settings', settings);
 components.provide('redact', redact);
+// 登记的口子：还没迁成组件的模块在下面建好以后也照组件那样登记
+const slots = createSlots();
+components.provide('slots', slots);
+
+// 推给面板的实时事件：在下面建，只在开网页服务时有，没有时不推
+let events: Events | undefined;
+const push: Push = (event, data) => events?.broadcast(event, data);
+
 // 失败以后暂停着的模型来源（所有会话、各种用途共用）；变了就推给面板
 const sourcePauses = createSourcePauses({
   settings,
-  onChange: () =>
-    events?.broadcast('model-sources', modelSourcesStatus(settings.modelSources(), sourcePauses)),
+  onChange: () => push('model-sources', modelSourcesStatus(settings.modelSources(), sourcePauses)),
   logger,
 });
 
@@ -348,17 +356,13 @@ try {
 }
 saveSourceNames({ settings, storage, logger });
 
-// 网页面板自己的状态（下面打开）、把存储的写入推给面板的那一层（下面建）：都在插件安装以后才有。这之前的写入
-// 不推（还没有面板连着）
+// 网页面板自己的状态，下面打开，在插件安装以后才有
 let webState: WebState | undefined;
-const panel: { relay?: ReturnType<typeof relayChanges>; gists?: Gists } = {};
-// 包过一层的存储：写入以后经 relay 推给面板，经总线通知组件（检索历史消息的索引）；任务新建、改动时看要不要生成标题。Telegram
-// 前端、会话管理、任务、记忆都用这一份
-const observed = observeStorage(storage, (change) => {
-  panel.relay?.onChange(change);
-  components.bus.emit('storage:changed', change);
-  if (change.type === 'task') panel.gists?.taskChanged(change.taskId);
-});
+// 包过一层的存储：写入以后经总线通知，推给面板（relayChanges，在插件安装以后才建，这之前的写入不推，还没有面板连着）、更新
+// 检索历史消息的索引、看任务要不要生成标题都从那里来。Telegram 前端、会话管理、任务、记忆都用这一份
+const observed = observeStorage(storage, (change) =>
+  components.bus.emit('storage:changed', change),
+);
 components.provide('storage', observed);
 
 // 会话管理要等工具箱（插件装好以后）才建：任务服务写事件时等它
@@ -379,21 +383,18 @@ const taskService = createTaskService({
   monitors: {
     layer: services.layer,
     feeds: services.feeds,
-    notify: (task) =>
-      panel.relay?.onChange({
-        type: 'task',
-        conversationId: task.conversationId,
-        taskId: task.id,
-      }),
+    notify: ({ id, conversationId }) =>
+      components.bus.emit('task:changed', { conversationId, taskId: id }),
     dispatching: canDispatch(settings, () => components.get('workers') !== undefined),
   },
 });
 components.provide('tasks', taskService);
+slots.views.monitors.register(taskService);
 
 // 记忆（ADR-0019）：洛璃的三个工具和面板的接口都经过它，规矩（上限、重复、留底、撤销）在它里面。
 // 写入经包过的存储，记忆变了推 memory 事件
 // 一次回复改动几条、看几张原图、检索几次：连它派的 worker 一起算，都结束了才不再记（下面两处同）
-const replyActive = (replyId: string) => workers.active(replyId);
+const replyActive = (replyId: string) => slots.replyActive.current()?.(replyId) ?? false;
 components.provide('replyActive', replyActive);
 const memoryService = createMemoryService({
   storage: observed,
@@ -403,6 +404,7 @@ const memoryService = createMemoryService({
   groups: () => settings.values().LUOLI_TELEGRAM_CHATS,
 });
 components.provide('memories', memoryService);
+slots.relatedMemories.register(() => memoryService.shared.fromGroups());
 // owner 清空、换了人时，原来的私聊不再用合并后的那份记忆；没有运行时改的，现在对一遍（插件、前端都还没有起来）
 await followMemoryOwner({ settings, shared: memoryService.shared, logger });
 // 装上以后第一次启动：几个会话的记忆自动合并成一份（ADR-0042）。这时插件、接口、前端都没有起来，没有别的会动记忆
@@ -637,12 +639,12 @@ try {
 const { summarize } = toolkit;
 
 const live = createLive({
-  broadcast: (event) => events?.broadcast('live', event),
+  broadcast: (event) => push('live', event),
   logger,
   lastReply,
   redact,
   summarize,
-  titleOf: (task) => panel.gists?.titleOf(task),
+  titleOf: (task) => slots.views.gists.current()?.titleOf(task),
 });
 
 // 服务的状态：GET /api/health、SSE 的 hello 与 status 事件。两个名字、唤醒词运行中能改，每次取当时的
@@ -656,22 +658,22 @@ const status = createStatus({
 
 // 网页服务的数据与实时事件。写入经过包了一层的存储时，变化转成 SSE 事件推给面板；
 // 连上时先发状态与现场
-const events = config.web
-  ? createEvents({
-      hello: () => ({
-        ...status.status(),
-        live: live.snapshot(),
-        workers: workers.panel.running(),
-      }),
-      logger,
-    })
-  : undefined;
+if (config.web) {
+  events = createEvents({
+    hello: () => ({
+      ...status.status(),
+      live: live.snapshot(),
+      workers: slots.views.workers.current()?.running() ?? [],
+    }),
+    logger,
+  });
+}
 // 位置：收下手机上报的点，管标记的地点和上报的间隔，在用户自己的会话里告诉她用户在哪
 const location =
   locationDb &&
   createLocationService({
     db: locationDb,
-    notify: () => events?.broadcast('location', {}),
+    notify: () => push('location', {}),
     askPhone: (id) => events?.askLocation({ id }) ?? false,
     city: qweatherCity(services.layer),
     address: (at, signal) => host.extensions.address(at, signal),
@@ -679,8 +681,13 @@ const location =
     storage,
     logger,
   });
-if (location) components.provide('location', location);
-else components.without('location');
+if (location) {
+  components.provide('location', location);
+  slots.replyTail.location.register({
+    tail: ({ place }, tools) => place && location.tail(place, tools),
+    estimate: ({ place }, tools) => place && location.estimate(place, tools),
+  });
+} else components.without('location');
 // 白名单里 id 的名称：Telegram 会话的标题，用到时现读
 const names = () => telegramNames(storage, logger);
 // 设置改了，经总线通知组件
@@ -750,7 +757,7 @@ host.onChange(async () => {
         logger.error({ error: (error as Error).message }, 'monitor.services_changed_failed'),
       );
   }
-  events?.broadcast('settings', {
+  push('settings', {
     items: settingItems(settings, await names(), host.statuses),
     modelSources: modelSourcesView(settings.modelSources(), sourcePauses),
     tools: toolRows(),
@@ -766,31 +773,10 @@ const contacts =
     avatars: () => components.get('avatars'),
     logger,
   });
-const views =
-  webState &&
-  createViews({
-    storage,
-    fileStore,
-    webState,
-    summarize,
-    // 监听任务的描述、检查的状态（任务服务建好以后才用到）
-    monitorView: (task) => taskService.monitorView(task),
-    ...(contacts ? { contacts } : {}),
-    // 看图层的描述：描述的队列在下面建好，用到时才取
-    captions: { lookup: (urls) => captioner.lookup(urls) },
-    // 历史里分派 worker 的调用带着它派出的那个（worker 那一层在下面建好，用到时才取）
-    workersOf: (replyId) => workers.panel.ofReply(replyId),
-    gists: {
-      taskTitle: (task) => panel.gists?.taskTitle(task),
-      workerTitle: (ref) => panel.gists?.workerTitle(ref),
-    },
-    redact,
-  });
-if (views) components.provide('views', views);
-else components.without('views');
+if (contacts) slots.views.contacts.register(contacts);
+const views = webState && createViews({ storage, fileStore, webState, summarize, slots, redact });
 const relay =
   views && events ? relayChanges({ views, events, bus: components.bus, logger }) : undefined;
-panel.relay = relay;
 // 改了时区（ADR-0034）：修改生效时设进程的时区、记一行日志，再让任务服务在它那一串里重算周期任务的下次到点，之后推一次
 // 今天的汇总和任务
 followTimeZone({
@@ -824,8 +810,9 @@ const captioner = createCaptioner({
   settings: captionSource(settings, sourcesFor),
   logger,
   // 一张图离开了队列（写好、写不出，或没有结果）：推它此刻的描述给面板（看图层开着时当场换上）
-  onSettled: (url) => relay?.onDescription(url),
+  onSettled: (url) => components.bus.emit('image:settled', { url }),
 });
+slots.captionQueue.register(captioner);
 const backfill = (reason: 'startup' | 'switch') =>
   backfillCaptions({ storage: observed, captioner, logger, reason });
 // 图像描述生成从关拨到开：照启动时的做法补写一遍
@@ -839,7 +826,7 @@ const memoryMerging = createMemoryMerging({
   settings: mergeSource(settings, sourcesFor),
   fileStore,
   logger,
-  notify: mergeNotifier(events),
+  notify: mergeNotifier(push),
   enabled: () => settings.values().LUOLI_MEMORY,
 });
 const conversationSettings = conversationSource(settings, sourcesFor, (conversation) =>
@@ -861,11 +848,18 @@ const gists =
         settings: gistSettings,
         queue: gistQueue,
         logger,
-        notify: relay.onChange,
+        taskTitled: (task) => components.bus.emit('task:changed', task),
+        previewChanged: (conversationId) =>
+          components.bus.emit('conversation:changed', { conversationId }),
         workerChanged: (ref) => workers.panel.titled(ref),
       })
     : undefined;
-if (gists) panel.gists = gists;
+if (gists) {
+  slots.views.gists.register(gists);
+  components.bus.on('storage:changed', (change) => {
+    if (change.type === 'task') gists.taskChanged(change.taskId);
+  });
+}
 // worker：和会话用同一个设置来源（模型来源照 worker 的排）、提示词、文件存储；记账经包过的存储，推给面板。转到后台的记在 workers.db，做完经任务服务
 // 写事件、叫她来说。上次运行没做完的，网页服务开好以后才作废、叫她说一声（见下面的 workers.start）
 const workers = createWorkers({
@@ -875,17 +869,23 @@ const workers = createWorkers({
   prompts,
   settings: workerSource(conversationSettings, sourcesFor),
   fileStore,
-  captions: captioner,
+  captions: captionQueueOf(slots),
   saved: savedFiles,
   sendFiles: () => sendFiles,
   toolCatalog: toolkit.catalog,
   redact,
   summarize,
-  broadcast: (row) => events?.broadcast('worker', row),
+  broadcast: (row) => push('worker', row),
   gists,
   logger,
 });
 components.provide('workers', workers);
+slots.replyTail.workers.register({
+  tail: ({ conversationId }, tools) => workers.session.tail(conversationId, tools),
+});
+slots.replyUsage.register(workers.session.usage);
+slots.replyActive.register(workers.active);
+slots.views.workers.register(workers.panel);
 const sessions = createSessions({
   settings: conversationSettings,
   replyFormat: replyFormats(settings),
@@ -899,14 +899,7 @@ const sessions = createSessions({
   logger,
   // 回复前问插件，记了人发的消息、第一次打开会话时通知插件（ADR-0030）
   plugins: host.extensions,
-  // 请求末尾说明有哪些 worker 在后台执行；做完来说的那次回复把它们花的算进去
-  workers: workers.session,
-  // 各会话记下的图、工具结果里的图放进描述的队列
-  captions: captioner,
-  // owner 自己的会话附上群聊的记忆里和他有关的几条
-  relatedMemories: () => memoryService.shared.fromGroups(),
-  // 用户自己的会话附上手机最近一次上报的位置
-  location,
+  slots,
   bus: components.bus,
 });
 sessions.onReply(live.listener);
@@ -1089,7 +1082,7 @@ if (config.web && events && views && webState) {
     },
     prompts: {
       store: promptStore,
-      notify: (item) => events.broadcast('prompts', item),
+      notify: (item) => push('prompts', item),
       closing: () => stopping,
     },
     memories: {

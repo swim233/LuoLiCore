@@ -13,8 +13,12 @@ export type BusEvents = {
    * reach 是这次读到哪里、说没说成，没读历史就结束的没有
    */
   'reply:end': { conversationId: string; replyId?: string; reach?: ReplyReach };
-  /** 标题发：会话列表里的这一行变了，又不是经存储写入的（生成好的标题存在 web.db 里） */
+  /** 标题、标题摘要发：会话列表里的这一行变了，又不是经存储写入的（生成好的标题存在 web.db 里） */
   'conversation:changed': { conversationId: string };
+  /** 任务、标题摘要发：任务列表里的这一行变了，又不是经存储写入的（监听的检查状态在 feeds.db，标题在 web.db） */
+  'task:changed': { conversationId: string; taskId: number };
+  /** 图片描述发：一张图离开了写描述的队列（写好、写不出，或没有结果）。url 是它在文件存储里的地址 */
+  'image:settled': { url: string };
   /** 头像发：一个对象显示的头像变了（有了、换了、没了） */
   'avatar:changed': AvatarEvent;
   /** 底座发：主数据库写了东西（经包过一层的存储），写入成功以后 */

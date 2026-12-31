@@ -15,9 +15,11 @@ import {
   createSessions,
   type ReplyReach,
   type SessionOptions,
+  type SessionPlugins,
   type SessionReplyOptions,
 } from './sessions.js';
 import { fixedSettings } from '../core/test-kit.js';
+import { createSlots } from './slots.js';
 import {
   answer,
   finish,
@@ -111,11 +113,15 @@ function setup(
     replyFormat,
     maxRetries = 0,
     tools,
+    slots,
+    plugins,
   }: {
     storage?: Storage;
     replyFormat?: SessionOptions['replyFormat'];
     maxRetries?: number;
     tools?: SessionOptions['tools'];
+    slots?: SessionOptions['slots'];
+    plugins?: SessionOptions['plugins'];
   } = {},
 ) {
   const { logger, entries } = recordingLogger();
@@ -129,6 +135,8 @@ function setup(
     logger,
     replyFormat,
     ...(tools ? { tools } : {}),
+    slots,
+    plugins,
     bus: { emit: (name, event) => void emitted.push([name, event]) },
   });
   let closed = false;
@@ -320,6 +328,41 @@ describe('会话管理', () => {
       const later = await conversation.append({ author, text: '还在吗' });
       expect((await store.entry(later.id))!.seq).toBeGreaterThan(2);
     });
+  });
+
+  it('请求末尾的几块：先后固定（位置、worker、插件），不看谁先登记；会话打开以后才登记的，下一次回复就有，撤掉以后就没有', async () => {
+    const model = replying('一', '二', '三');
+    const slots = createSlots();
+    const plugins: SessionPlugins = {
+      beforeReply: async () => ({ tail: ['插件的'] }),
+      messageAdded: () => {},
+      conversationOpened: () => {},
+    };
+    const { sessions, storage } = setup(model, { slots, plugins });
+    const id = await newConversation(storage);
+    const conversation = await sessions.open(id);
+    /** 回复一次，返回这次的请求在她最后一次说话之后、触发的那条后面另加的几块 */
+    const tailOf = async (asked: string) => {
+      await conversation.append({ author, text: asked });
+      await readAll(conversation.reply());
+      const texts = model.doStreamCalls
+        .at(-1)!
+        .prompt.map(({ content }) =>
+          typeof content === 'string'
+            ? content
+            : content.map((part) => (part.type === 'text' ? part.text : '')).join(''),
+        );
+      return texts.slice(texts.findLastIndex((text) => text.includes(asked)) + 1);
+    };
+
+    expect(await tailOf('第一句')).toEqual(['插件的']);
+    const undo = slots.replyTail.workers.register({
+      tail: (at) => `${at.conversationId} 的 worker`,
+    });
+    slots.replyTail.location.register({ tail: ({ place }) => `在 ${place?.platform}` });
+    expect(await tailOf('第二句')).toEqual(['在 web', `${id} 的 worker`, '插件的']);
+    undo();
+    expect(await tailOf('第三句')).toEqual(['在 web', '插件的']);
   });
 
   it('还没开始就失败的回复：照样在总线上说结束了，没有回复 id、没有读到哪里', async () => {

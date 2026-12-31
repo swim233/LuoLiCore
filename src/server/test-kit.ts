@@ -74,6 +74,7 @@ import { createLocationService } from './location/service.js';
 import { observeStorage } from './observed-storage.js';
 import { createPromptStore } from './prompts.js';
 import { relayChanges } from './relay.js';
+import { captionQueueOf, createSlots } from './slots.js';
 import {
   createSessions,
   type SessionOptions,
@@ -480,7 +481,8 @@ export async function testService({
     saved: savedFiles,
   };
   // 查看原图：照服务的接法，一次回复看过几张记在这一份里
-  const replyActive = (replyId: string) => workers?.active(replyId) ?? false;
+  const slots = createSlots();
+  const replyActive = (replyId: string) => slots.replyActive.current()?.(replyId) ?? false;
   const imageDeps: OriginalImageDeps = {
     storage,
     fileStore,
@@ -526,6 +528,7 @@ export async function testService({
   components.provide('paths', { search: ':memory:' });
   components.provide('settings', settings?.current ?? noSettings);
   components.provide('redact', redact);
+  components.provide('slots', slots);
   components.provide('replyActive', replyActive);
   components.provide('sendFiles', sendFileDeps);
   components.provide('captions', { originals: imageDeps });
@@ -676,6 +679,7 @@ export async function testService({
     logger,
     ...(avatarClock ? { now: avatarClock } : {}),
   });
+  slots.views.contacts.register(contacts);
   const zone = typeof timeZone === 'string' ? () => timeZone : timeZone;
   const views = createViews({
     storage,
@@ -684,25 +688,16 @@ export async function testService({
     timeZone: zone,
     now,
     summarize,
-    monitorView: (task) => tasks?.monitorView(task),
-    contacts,
-    // 看图层的描述：照服务的接法，描述的队列在下面建（没建时都没有描述）
-    captions: { lookup: async (urls) => captioner?.lookup(urls) ?? new Map() },
-    workersOf: (replyId) => workers?.panel.ofReply(replyId) ?? new Map(),
-    gists: {
-      taskTitle: (task) => gists?.taskTitle(task),
-      workerTitle: (ref) => gists?.workerTitle(ref),
-    },
+    slots,
     redact,
   });
-  components.provide('views', views);
   // events 的 hello 要用 live，live 推事件要用 events：互相在用到时才取
   const lastReply = await storage.lastReply();
   const events = createEvents({
     hello: () => ({
       ...statusOf(),
       live: live.snapshot(),
-      workers: workers?.panel.running() ?? [],
+      workers: slots.views.workers.current()?.running() ?? [],
     }),
     logger,
     heartbeat,
@@ -715,7 +710,7 @@ export async function testService({
     delayMs,
     summarize,
     redact,
-    titleOf: (task) => gists?.titleOf(task),
+    titleOf: (task) => slots.views.gists.current()?.titleOf(task),
   });
   // 网页会话的发言人：给了设置时取它当时的值
   const webAuthor = settings ? () => settings.current.values().LUOLI_WEB_NAME : () => author;
@@ -743,12 +738,14 @@ export async function testService({
     clock,
   });
   components.provide('location', location);
-  const relay = relayChanges({ views, events, bus: components.bus, logger });
-  const observed = observeStorage(storage, (change) => {
-    relay.onChange(change);
-    components.bus.emit('storage:changed', change);
-    if (change.type === 'task') gists?.taskChanged(change.taskId);
+  slots.replyTail.location.register({
+    tail: ({ place }, tools) => place && location.tail(place, tools),
+    estimate: ({ place }, tools) => place && location.estimate(place, tools),
   });
+  const relay = relayChanges({ views, events, bus: components.bus, logger });
+  const observed = observeStorage(storage, (change) =>
+    components.bus.emit('storage:changed', change),
+  );
   components.provide('storage', observed);
   // 记忆的服务的「现在」：给了假时钟用它，没给时用 now（都没给时是真的时间）
   const memories = createMemoryService({
@@ -761,6 +758,7 @@ export async function testService({
   });
   memory.service = memories;
   components.provide('memories', memories);
+  slots.relatedMemories.register(() => memories.shared.fromGroups());
   if (settings) {
     await followMemoryOwner({ settings: settings.current, shared: memories.shared, logger });
   }
@@ -787,12 +785,8 @@ export async function testService({
         ? {
             monitors: {
               ...monitors,
-              notify: (task) =>
-                relay.onChange({
-                  type: 'task',
-                  conversationId: task.conversationId,
-                  taskId: task.id,
-                }),
+              notify: ({ id, conversationId }) =>
+                components.bus.emit('task:changed', { conversationId, taskId: id }),
               ...(settings
                 ? { dispatching: canDispatch(settings.current, () => workers !== undefined) }
                 : {}),
@@ -800,6 +794,7 @@ export async function testService({
           }
         : {}),
     });
+    slots.views.monitors.register(tasks);
     const shared = {
       prompts: promptSource,
       tools: installed,
@@ -832,14 +827,14 @@ export async function testService({
           ? captionSource(settings.current, sourcesFor!)
           : () => ({ enabled: true, model: fixed!, maxRetries }),
         logger,
-        onSettled: (url) => relay.onDescription(url),
+        onSettled: (url) => components.bus.emit('image:settled', { url }),
       });
+      slots.captionQueue.register(captioner);
       const backfill = (reason: 'startup' | 'switch') =>
         backfillCaptions({ storage: observed, captioner: captioner!, logger, reason });
       backfillAll = () => backfill('startup');
       if (settings) followCaptionSwitch(settings.current, () => backfill('switch'));
     }
-    const sharedWithCaptions = { ...shared, ...(captioner ? { captions: captioner } : {}) };
     const singleSource = settings
       ? conversationSource(
           settings.current,
@@ -867,9 +862,16 @@ export async function testService({
         settings: () => ({ model: gistModel, maxRetries: 0 }),
         queue: gistQueue,
         logger,
-        notify: relay.onChange,
+        taskTitled: (task) => components.bus.emit('task:changed', task),
+        previewChanged: (conversationId) =>
+          components.bus.emit('conversation:changed', { conversationId }),
         workerChanged: (ref) => workers!.panel.titled(ref),
         clock,
+      });
+      const titled = gists;
+      slots.views.gists.register(titled);
+      components.bus.on('storage:changed', (change) => {
+        if (change.type === 'task') titled.taskChanged(change.taskId);
       });
     }
     // worker：照服务的接法，和会话用同一个设置来源、提示词
@@ -880,7 +882,7 @@ export async function testService({
       prompts: shared.prompts,
       settings: sources ? conversationSettings : workerSettings,
       fileStore,
-      captions: captioner,
+      captions: captionQueueOf(slots),
       saved: savedFiles,
       sendFiles: () => sendFileDeps,
       toolCatalog,
@@ -891,12 +893,17 @@ export async function testService({
       logger,
       clock,
     });
+    const { session, active, panel } = workers;
+    slots.replyTail.workers.register({
+      tail: ({ conversationId }, tools) => session.tail(conversationId, tools),
+    });
+    slots.replyUsage.register(session.usage);
+    slots.replyActive.register(active);
+    slots.views.workers.register(panel);
     sessions = createSessions({
-      ...sharedWithCaptions,
+      ...shared,
       settings: conversationSettings,
-      workers: workers.session,
-      relatedMemories: () => memories.shared.fromGroups(),
-      location,
+      slots,
       bus: components.bus,
     });
     sessions.onReply(live.listener);
@@ -957,7 +964,7 @@ export async function testService({
           },
     fileStore,
     logger,
-    notify: mergeNotifier(events),
+    notify: mergeNotifier(events.broadcast),
     now: clock ? () => clock.now() : (now ?? (() => new Date())),
     enabled: () => settings?.current.values().LUOLI_MEMORY ?? true,
   });

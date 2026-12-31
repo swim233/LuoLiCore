@@ -12,8 +12,8 @@ export const avatars = defineComponent({
   name: 'avatars',
   title: '头像',
   affects: '面板中 Telegram 的群聊和联系人不显示头像',
-  needs: ['webState', 'fileStore', 'views', 'clock'],
-  start({ webState, fileStore, views, clock }, { bus, logger, quiesce, drain, defer }) {
+  needs: ['webState', 'fileStore', 'slots', 'clock'],
+  start({ webState, fileStore, slots, clock }, { bus, logger, quiesce, drain, defer }) {
     const service = createAvatars({
       webState,
       fileStore,
@@ -25,7 +25,7 @@ export const avatars = defineComponent({
     quiesce(() => service.close());
     // 正在取的那一个在 Telegram 关掉连接池时以出错结束、不记
     drain(() => service.settled());
-    defer(views.registerAvatars(service));
+    defer(slots.views.avatars.register(service));
     return service;
   },
 });
