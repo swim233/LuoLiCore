@@ -1,7 +1,8 @@
 import { historyToolName } from './location/history-texts.js';
+import { recordsToolName } from './location/records-texts.js';
 import { intervalToolName, locateToolName } from './location/texts.js';
 
-// 核心服务自己的工具里，别处要按名字认的几个。记忆的三个在 memories/rules.ts，位置的三个各在自己的说明旁边
+// 核心服务自己的工具里，别处要按名字认的几个。记忆的三个在 memories/rules.ts，位置的四个各在自己的说明旁边
 
 /** 核心服务自己的工具组的 id：插件名不能是它们（插件的组的 id 是插件名）。组件声明的组要先写在这里 */
 export const coreGroupIds = [
@@ -41,4 +42,5 @@ export const locationToolNames: readonly string[] = [
   locateToolName,
   intervalToolName,
   historyToolName,
+  recordsToolName,
 ];

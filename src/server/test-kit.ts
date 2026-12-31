@@ -776,6 +776,7 @@ export async function testService({
       city: monitors ? qweatherCity(monitors.layer) : () => undefined,
       address,
       owner,
+      toolEnabled: (tool) => toolbox?.toolEnabled(tool) ?? true,
       storage,
       logger,
       clock,

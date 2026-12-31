@@ -9,6 +9,14 @@ import {
   historyToolName,
   rangeText,
 } from './history-texts.js';
+import { recordsRange } from './records.js';
+import {
+  recordsDescription,
+  recordsParams,
+  recordsQueriedText,
+  recordsText,
+  recordsToolName,
+} from './records-texts.js';
 import { intervalMinutes, type LocationService } from './service.js';
 import {
   defaultMinutes,
@@ -25,8 +33,8 @@ import {
   restoredAt,
 } from './texts.js';
 
-// 位置的三个工具（ADR-0041）：查询用户的位置，调整手机上报位置的间隔，查询用户到过哪里。什么时候给见 service.ts 的 withheld；
-// 字见 texts.ts、history-texts.ts
+// 位置的四个工具（ADR-0041）：查询用户的位置，调整手机上报位置的间隔，查询用户到过哪里，逐条列出上报的点。什么时候给见 service.ts
+// 的 withheld；字见 texts.ts、history-texts.ts、records-texts.ts
 
 /** 查询位置的结果给界面的数据：只有是什么时候上报的，如「3 小时前上报」 */
 type LocatedUi = { type: 'luoli-location'; reported: string };
@@ -36,7 +44,7 @@ const lasting = { min: 1, max: 24, default: 3 };
 
 /** 位置那一层，执行时才取。没有开网页服务时没有：工具照样在清单里，只是哪个会话都不给 */
 export type LocationToolDeps = () =>
-  Pick<LocationService, 'locate' | 'adjustInterval' | 'recall'> | undefined;
+  Pick<LocationService, 'locate' | 'adjustInterval' | 'recall' | 'records'> | undefined;
 
 export function createLocationTools(location: LocationToolDeps): ToolDefinition[] {
   const service = () => {
@@ -107,7 +115,6 @@ export function createLocationTools(location: LocationToolDeps): ToolDefinition[
       input: z.object({
         from: z.string().describe(historyParams.from),
         to: z.string().optional().describe(historyParams.to),
-        coordinates: z.boolean().default(false).describe(historyParams.coordinates),
       }),
       history: 'full',
       summary: ({ input: { from, to = from } }) =>
@@ -120,6 +127,29 @@ export function createLocationTools(location: LocationToolDeps): ToolDefinition[
         );
         // 同查询位置：只在这一次回复里给她看，不存
         return new TextAndImages({ text: historyQueriedText, unsaved: historyText(found) });
+      },
+    }),
+    defineTool({
+      name: recordsToolName,
+      title: '查询原始位置记录',
+      description: recordsDescription(true),
+      describe: (tools) => recordsDescription(tools.has(historyToolName)),
+      input: z.object({
+        from: z.string().describe(recordsParams.from),
+        to: z.string().optional().describe(recordsParams.to),
+      }),
+      history: 'full',
+      summary: ({ input }) => {
+        const dates = recordsRange(input)?.dates;
+        return dates && rangeText(dates.from, dates.to);
+      },
+      async execute(query, { conversation, replyId, removedTools }) {
+        const found = await service().records(
+          { conversationId: conversation.id, replyId, removedTools },
+          query,
+        );
+        // 同查询位置：只在这一次回复里给她看，不存
+        return new TextAndImages({ text: recordsQueriedText, unsaved: recordsText(found) });
       },
     }),
   ];

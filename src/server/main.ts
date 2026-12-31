@@ -629,6 +629,7 @@ if (config.web) {
     city: qweatherCity(serviceLayer),
     address: (at, signal) => host.extensions.address(at, signal),
     owner,
+    toolEnabled: (tool) => toolkit.toolbox().toolEnabled(tool),
     storage,
     logger,
   });

@@ -2,8 +2,8 @@ import { formatLocal } from '../tasks/schedule.js';
 import type { LocationPlace, LocationResponse } from '../types.js';
 import type { StoredPoint } from './location-db.js';
 
-// 位置给模型的字（ADR-0041）：请求末尾的 <location>、查询位置和调整间隔两个工具的说明和结果（历史位置的在 history-texts.ts）。都是用户审定的，原文在
-// .handoff/android/a4-tell/texts.md
+// 位置给模型的字（ADR-0041）：请求末尾的 <location>、查询位置和调整间隔两个工具的说明和结果（历史位置的在 history-texts.ts，原始位置
+// 记录的在 records-texts.ts）。都是用户审定的，原文在 .handoff/android/a4-tell/texts.md
 
 export const locateToolName = 'get_user_location';
 export const intervalToolName = 'set_location_interval';
@@ -54,8 +54,10 @@ export function locationBlock(
   ].join('\n');
 }
 
-export const locateDescription =
-  '此工具用于查询用户的即时位置，查询结果包含坐标。回答用户的问题需要知道用户在哪里，而请求末尾 <location> 中的信息不够用时使用：需要用户的准确位置（如查找用户附近的店铺、规划路线），<location> 中的上报时间较早，或请求末尾没有 <location>。此时直接使用此工具查询，不要询问用户在哪里。用户的问题与用户的位置无关时，不要使用此工具。记忆和对话中提到的用户所在地，不代表用户当前位于该地。查询结果仅在此次回复中可见，之后的回复需要时重新查询。回复中不要写出坐标，也不要仅依据查询结果新增记忆。';
+/** 查位置的三个工具说明的最后一句 */
+export const timelyNote = '位置信息具有时效性，据此新增记忆时须写明日期。';
+
+export const locateDescription = `此工具用于查询用户的即时位置，查询结果包含坐标。回答用户的问题需要知道用户在哪里，而请求末尾 <location> 中的信息不够用时使用：需要用户的准确位置（如查找用户附近的店铺、规划路线），<location> 中的上报时间较早，或请求末尾没有 <location>。此时直接使用此工具查询，不要询问用户在哪里。用户的问题与用户的位置无关时，不要使用此工具。记忆和对话中提到的用户所在地，不代表用户当前位于该地。查询结果仅在此次回复中可见，之后的回复需要时重新查询。回复中不要写出坐标。${timelyNote}`;
 
 /** 存下来的结果，以后的回复、面板上看到的都是它 */
 export const locatedText = '已查询用户的位置，查询结果仅在当次回复中可见。';

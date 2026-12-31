@@ -19,7 +19,7 @@ export const location = declareComponent({
       {
         id: 'location',
         title: '位置',
-        desc: '查询用户的位置和历史位置，调整手机上报位置的间隔。',
+        desc: '查询用户的位置、历史位置和原始位置记录，调整手机上报位置的间隔。',
         tools: locationToolNames,
         worker: false,
       },

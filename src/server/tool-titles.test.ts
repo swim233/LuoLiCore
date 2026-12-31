@@ -16,8 +16,8 @@ const plugins = await repoPlugins();
 afterEach(closeAll);
 
 /**
- * 装配全部二十四个工具（assembleTools）：仓库里的插件（fetch、telegram；和风天气缺凭据不装）加一个装上了的假服务（名称、
- * 接口的名称照和风天气写），服务层、任务、试跑监听、查动态、记忆、发送文件、查看原图、分派 worker、位置的三个都有
+ * 装配全部二十五个工具（assembleTools）：仓库里的插件（fetch、telegram；和风天气缺凭据不装）加一个装上了的假服务（名称、
+ * 接口的名称照和风天气写），服务层、任务、试跑监听、查动态、记忆、发送文件、查看原图、分派 worker、位置的四个都有
  */
 function assembleAll(): InstalledTool[] {
   const weather = declarePlugin({
@@ -163,5 +163,11 @@ describe('工具的摘要', () => {
     expect(days('2026-12-21', '2026-12-24')).toBe('12-21 至 12-24');
     expect([days('2026-12-21'), days('2026-12-21', '2026-12-21')]).toEqual(['12-21', '12-21']);
     expect(days('上周三')).toBeUndefined();
+    // 查询原始位置记录：同上，写了几点的只写日期
+    const records = (from: string, to?: string) =>
+      summarize('get_raw_location_history', { from, to });
+    expect(records('2026-12-30 15:00', '2026-12-31')).toBe('12-30 至 12-31');
+    expect([records('2026-12-31 15:00'), records('2026-12-31')]).toEqual(['12-31', '12-31']);
+    expect(records('2026-12-31 25:00')).toBeUndefined();
   });
 });

@@ -115,19 +115,19 @@ describe('结果', () => {
     expect(second).not.toContain('更新一次');
   });
 
-  it('要坐标时每处后面写上，取精度最好的点的；地点改了名字照新的写，换行压成空格', async () => {
+  it('地点改了名字照新的写，换行压成空格；删掉的现查地名', async () => {
     const { address } = maps();
     const s = await lived({
       address,
-      main: [query({ from: '2026-11-28', coordinates: true }), say('好')],
+      main: [query({ from: '2026-11-28' }), say('好')],
     });
     await s.api('PUT', `/places/${s.work.id}`, { name: '新\n公司', ...north(5000) });
     await s.api('DELETE', `/places/${s.home.id}`);
     await s.round();
     const [text] = resultsIn(s.model.doStreamCalls.at(-1)) as string[];
-    expect(text).toContain('；「新 公司」（纬度 72.2959，经度 134.2500）08:35–18:05；');
-    expect(text).toContain('；9 公里路（纬度 72.3310，经度 134.2500）19:00–21:00；');
-    expect(text).toContain('；0 公里路（纬度 72.2500，经度 134.2500）07:30–08:10；');
+    expect(text).toContain('；「新 公司」08:35–18:05；');
+    expect(text).toContain('；9 公里路 19:00–21:00；');
+    expect(text).toContain('；0 公里路 07:30–08:10；');
   });
 });
 
@@ -170,11 +170,7 @@ describe('现查地名', () => {
     // 回复结束就都丢掉了，不等到下一次回复
     const { id: replyId } = (await store.list()).at(-1)!;
     const where = { conversationId, replyId };
-    await service.location.recall(
-      where,
-      { ...range, coordinates: false },
-      AbortSignal.timeout(5000),
-    );
+    await service.location.recall(where, range, AbortSignal.timeout(5000));
     expect(asked).toHaveLength(42);
   });
 
@@ -275,11 +271,10 @@ describe('参数、次数、隐私', () => {
       { from: '2026-11-30', to: '2026-11-29' },
       { from: '2026-11-30', to: '2026-12-02' },
       { from: '2026-10-31', to: '2026-12-01' },
-      { from: '2026-11-28', to: '2026-12-01', coordinates: true },
     ];
     const good = [
       { from: '2026-11-01', to: '2026-12-01' },
-      { from: '2026-11-29', to: '2026-12-01', coordinates: true },
+      { from: '2026-11-29' },
       { from: '2026-12-01' },
     ];
     const { round, store } = await lived({
@@ -291,16 +286,9 @@ describe('参数、次数、隐私', () => {
       ],
     });
     await round();
-    const { badDate, reversed, future, tooLong, tooLongWithCoordinates, tooMany } = historyErrors;
+    const { badDate, reversed, future, tooLong, tooMany } = historyErrors;
     const outputs = outputsOf((await store.list()).at(-1)!);
-    expect(outputs.slice(0, 6)).toEqual([
-      badDate,
-      badDate,
-      reversed,
-      future,
-      tooLong,
-      tooLongWithCoordinates,
-    ]);
+    expect(outputs.slice(0, 5)).toEqual([badDate, badDate, reversed, future, tooLong]);
     expect(outputs.at(-1)).toBe(tooMany);
     await round();
     expect(JSON.stringify(outputsOf((await store.list()).at(-1)!))).toContain(historyQueriedText);
@@ -310,10 +298,10 @@ describe('参数、次数、隐私', () => {
     const { address } = maps(() => ({ road: '秘密路' }));
     const { round, store, model, service, api } = await lived({
       address,
-      main: [query({ from: '2026-11-28', coordinates: true }), say('好'), say('好')],
+      main: [query({ from: '2026-11-28' }), say('好'), say('好')],
     });
     await round();
-    expect(resultsIn(model.doStreamCalls[1])[0]).toContain('秘密路（纬度 72.');
+    expect(resultsIn(model.doStreamCalls[1])[0]).toContain('秘密路 19:00');
     const later = await round();
     const stored = JSON.stringify(await store.list());
     for (const seenLater of [JSON.stringify(later.prompt), stored]) {

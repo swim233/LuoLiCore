@@ -40,8 +40,13 @@ const fileToolNames = ['send_file', 'send_text_file'];
 /** 接着是查看原图、分派 worker（开关默认关着，发给模型的里没有） */
 const imageToolNames = ['get_original_image'];
 const workerToolNames = ['run_worker', 'stop_worker'];
-/** 最后是位置的三个工具 */
-const locationToolNames = ['get_user_location', 'set_location_interval', 'get_location_history'];
+/** 最后是位置的四个工具 */
+const locationToolNames = [
+  'get_user_location',
+  'set_location_interval',
+  'get_location_history',
+  'get_raw_location_history',
+];
 
 /** 现生成一对 Ed25519 密钥：私钥的 PEM、公钥 */
 function ed25519(): { pem: string; publicKey: KeyObject } {

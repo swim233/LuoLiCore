@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { ToolError, type Logger, type Storage } from '../../core/index.js';
 import { isOwnConversation, type ConversationPlace } from '../conversation-place.js';
 import { createReplyRecords } from '../reply-records.js';
+import { locationToolNames } from '../tool-names.js';
 import { maxWaitMs, systemClock, type Clock } from '../clock.js';
 import type {
   LocationPlace,
@@ -22,6 +23,14 @@ import { createLocationHistory } from './history.js';
 import type { ChangedInterval, LocationDb } from './location-db.js';
 import { createSpotNames, maxRoadAccuracy, type AddressSource, type Spot } from './names.js';
 import { createPhone } from './phone.js';
+import { recordsRange } from './records.js';
+import {
+  recordsErrors,
+  recordsLimits,
+  recordsToolName,
+  type PlacedPoint,
+  type recordsText,
+} from './records-texts.js';
 import {
   defaultMinutes,
   intervalRefusedText,
@@ -39,8 +48,9 @@ import {
 export const intervalMinutes = { min: 5, max: 720 };
 /** 最多几个标记的地点：安卓一个 app 最多 100 个围栏 */
 export const maxPlaces = 100;
-/** 点留多久 */
-const keepMs = 30 * 24 * 3_600_000;
+/** 点留多少天 */
+const keepDays = 30;
+const keepMs = keepDays * 24 * 3_600_000;
 /** 多久清一次 */
 const pruneIntervalMs = 24 * 3_600_000;
 /** 最近一个点多久以前的就不告诉她了 */
@@ -104,10 +114,22 @@ export type LocationService = {
    */
   recall(
     where: { conversationId: string | undefined; replyId: string },
-    query: { from: string; to?: string; coordinates: boolean },
+    query: { from: string; to?: string | undefined },
     signal: AbortSignal,
   ): Promise<Parameters<typeof historyText>[0]>;
-  /** 这个会话的一次回复结束了：丢掉那次回复里查到的地名 */
+  /**
+   * 她用工具查上报的点：起止之间的全部，照取得的先后，原样给，不合并、不推算、不抽稀。已经不是用户自己的会话、起止不对、点太多、
+   * 这次回复查够了时抛 ToolError。removedTools 是这一次另外去掉的工具（见核心的 ToolContext）
+   */
+  records(
+    where: {
+      conversationId: string | undefined;
+      replyId: string;
+      removedTools?: readonly string[] | undefined;
+    },
+    query: { from: string; to?: string | undefined },
+  ): Promise<Parameters<typeof recordsText>[0]>;
+  /** 这个会话的一次回复结束了：丢掉那次回复里查了几次、查到的地名 */
   replyEnded(conversationId: string): void;
   /**
    * 她用工具改间隔：填的是默认的间隔时恢复，返回 undefined；否则改这么多小时，返回恢复的时间。已经不是用户自己的会话时抛
@@ -126,6 +148,7 @@ export function createLocationService({
   city: citySource,
   address,
   owner,
+  toolEnabled,
   storage,
   logger,
   clock = systemClock,
@@ -141,6 +164,8 @@ export function createLocationService({
   address: AddressSource;
   /** 此刻设置里的 owner */
   owner: () => string | undefined;
+  /** 这个工具的开关此刻开没开 */
+  toolEnabled: (tool: string) => boolean;
   /** 照会话 id 查它在哪里 */
   storage: Pick<Storage, 'overview'>;
   logger: Logger;
@@ -154,8 +179,8 @@ export function createLocationService({
   const now = () => clock.now().getTime();
   const history = createLocationHistory(db, () => clock.now());
   const spotNames = createSpotNames({ address, city: citySource, logger, clock });
-  /** 各次回复里查了几次历史、查到过哪几处的地名 */
-  const recalls = createReplyRecords(() => ({ count: 0, spots: [] as Spot[] }));
+  /** 各次回复里查了几次历史、查到过哪几处的地名，查了几次上报的点 */
+  const recalls = createReplyRecords(() => ({ count: 0, spots: [] as Spot[], records: 0 }));
 
   const logFailure = (error: unknown, failed: string) =>
     logger.error(
@@ -365,10 +390,12 @@ export function createLocationService({
       const own = conversation !== undefined && mayKnow(conversation);
       const recent = own && guarded(reported, 'location.tell_failed') === true;
       const past = recent || (own && guarded(() => db.hasStays(), 'location.tell_failed') === true);
-      return [
-        ...(recent ? [] : [locateToolName, intervalToolName]),
-        ...(past ? [] : [historyToolName]),
-      ];
+      // 从全部的里去掉该给的：以后新增的工具没有在这里写明时哪里都不给，不会漏到群里去
+      const given = new Set([
+        ...(recent ? [locateToolName, intervalToolName, recordsToolName] : []),
+        ...(past ? [historyToolName] : []),
+      ]);
+      return locationToolNames.filter((name) => !given.has(name));
     },
     tail: (conversation, tools) => block(conversation, tools, true),
     estimate: (conversation, tools) => block(conversation, tools, false),
@@ -404,11 +431,7 @@ export function createLocationService({
         }
       );
     },
-    async recall(
-      { conversationId, replyId },
-      { from: first, to: last = first, coordinates },
-      signal,
-    ) {
+    async recall({ conversationId, replyId }, { from: first, to: last = first }, signal) {
       await mustBeOwn(conversationId, historyErrors.refused);
       const [from, to] = [parseDay(first), parseDay(last)];
       const refuse = (text: string) => new ToolError(text);
@@ -416,10 +439,7 @@ export function createLocationService({
       if (from > to) throw refuse(historyErrors.reversed);
       if (to > clock.now()) throw refuse(historyErrors.future);
       const count = daysBetween(from, to);
-      if (count > maxDays.plain) throw refuse(historyErrors.tooLong);
-      if (coordinates && count > maxDays.coordinates) {
-        throw refuse(historyErrors.tooLongWithCoordinates);
-      }
+      if (count > maxDays) throw refuse(historyErrors.tooLong);
       const record = recalls.of(conversationId!, replyId);
       if (record.count >= maxQueries) throw refuse(historyErrors.tooMany);
       record.count++;
@@ -447,17 +467,46 @@ export function createLocationService({
         'location.history_queried',
       );
       const spotOf = new Map(elsewhere.map((stay, at) => [stay, spots[at]!]));
-      return {
-        days: days.map(({ date, parts }) => ({
-          date,
-          parts: parts.map((part) => {
-            if (part.type === 'none') return part;
-            const spot = spotOf.get(part);
-            return { ...part, place: spot ? { spot } : { marked: marked.get(part.placeId!)! } };
-          }),
-        })),
-        coordinates,
-      };
+      return days.map(({ date, parts }) => ({
+        date,
+        parts: parts.map((part) => {
+          if (part.type === 'none') return part;
+          const spot = spotOf.get(part);
+          return { ...part, place: spot ? { spot } : { marked: marked.get(part.placeId!)! } };
+        }),
+      }));
+    },
+    async records({ conversationId, replyId, removedTools = [] }, query) {
+      await mustBeOwn(conversationId, recordsErrors.refused);
+      const refuse = (text: string) => new ToolError(text);
+      const range = recordsRange(query);
+      if (!range) throw refuse(recordsErrors.badTime);
+      const { start, end, shown, days, tooLong } = range;
+      if (start >= end) throw refuse(recordsErrors.reversed);
+      if (start > clock.now()) throw refuse(recordsErrors.future);
+      if (start.getTime() < now() - keepMs) {
+        const canRecall = toolEnabled(historyToolName) && !removedTools.includes(historyToolName);
+        throw refuse(recordsErrors.tooOld(keepDays, canRecall));
+      }
+      if (tooLong) throw refuse(recordsErrors.tooLong);
+      const record = recalls.of(conversationId!, replyId);
+      if (record.records >= recordsLimits.queries) throw refuse(recordsErrors.tooManyQueries);
+
+      const names = new Map(db.places().map(({ id, name }) => [id, name]));
+      const until = end.toISOString();
+      const points: PlacedPoint[] = [];
+      // points() 不含给的那一刻
+      for (const { placeId, ...point } of db.points(new Date(start.getTime() - 1).toISOString())) {
+        if (point.at >= until) break;
+        const place = placeId === undefined ? undefined : names.get(placeId);
+        points.push(place === undefined ? point : { ...point, place });
+      }
+      if (points.length > recordsLimits.points) {
+        throw refuse(recordsErrors.tooManyPoints(points.length));
+      }
+      record.records++;
+      logger.info({ conversationId, days, points: points.length }, 'location.records_queried');
+      return { ...shown, points };
     },
     replyEnded: (conversationId) => recalls.forget(conversationId),
     async adjustInterval(conversationId, { minutes, hours }) {
