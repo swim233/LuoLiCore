@@ -33,15 +33,21 @@ internal sealed interface Part {
     data class Call(
         val id: String, val name: String, val title: String?, val summary: String?, val input: String,
         val startedAt: Instant?, val endedAt: Instant?, val ok: Boolean?, val error: String?, val skipped: SkippedDto?,
-    ) : Part
+        val output: OutputDto?, val images: List<RemoteImage>,
+    ) : Part {
+        /** 来一点字就要整个画一遍，参数、结果只在这一段变了时排一次 */
+        val step by lazy {
+            toolStep(
+                id, name, title, summary, parse(input) ?: JsonPrimitive(input), between(startedAt, endedAt), ok, error, skipped, output, images,
+            )
+        }
+    }
     /** 不认识的一段：不画，占着下标 */
     data object Unknown : Part
 
     fun step(): Step? = when (this) {
         is Thought -> Step.Thinking(text, between(startedAt, endedAt))
-        is Call -> toolStep(
-            name, title, summary, parse(input) ?: JsonPrimitive(input), between(startedAt, endedAt), ok, error, skipped,
-        )
+        is Call -> step
         is Words, Unknown -> null
     }
 }
@@ -96,7 +102,8 @@ internal data class Talk(
 
     fun giveUpGuess(): Talk = if (guessed) copy(current = null, guessed = false) else this
 
-    fun on(event: LiveEventDto): Talk {
+    /** [absolute] 把图片的地址补全 */
+    fun on(event: LiveEventDto, absolute: (String) -> String): Talk {
         val at = time(event.at) ?: Instant.DISTANT_PAST
         return when (event.type) {
             "wait" -> begin(Reply(null, "waiting", null, at, again = false))
@@ -125,7 +132,7 @@ internal data class Talk(
                     event.part,
                     Part.Call(
                         event.callId, event.name, event.title, event.summary, event.input,
-                        startedAt = at, endedAt = null, ok = null, error = null, skipped = null,
+                        startedAt = at, endedAt = null, ok = null, error = null, skipped = null, output = null, images = emptyList(),
                     ),
                 )
             }
@@ -135,6 +142,7 @@ internal data class Talk(
                         title = event.title ?: it.title, summary = event.summary ?: it.summary,
                         startedAt = time(event.startedAt) ?: it.startedAt, endedAt = at,
                         ok = event.ok, error = event.error, skipped = event.skipped,
+                        output = event.output, images = event.images.map { image -> imageOf(image, absolute) },
                     )
                 }
             }
@@ -178,8 +186,8 @@ internal data class Talk(
          * 重新连上：照现场重建。[live] 是现场里这个会话的那一条，没有就是没在回复。断开前画着、现场里已经没有的，
          * 多半是断开期间说完了：[keep]（这个会话正开着、马上会取历史）时接着画到历史来为止，不会先消失再出现
          */
-        fun rebuild(before: Talk?, live: LiveReplyDto?, now: Instant, keep: Boolean, has: (String) -> Boolean): Talk {
-            val current = live?.let { replyOf(it, now) }
+        fun rebuild(before: Talk?, live: LiveReplyDto?, now: Instant, keep: Boolean, absolute: (String) -> String, has: (String) -> Boolean): Talk {
+            val current = live?.let { replyOf(it, now, absolute) }
             val shown = before?.endings.orEmpty() + listOfNotNull(before?.current?.takeIf { !before.landed && !before.guessed })
             return Talk(
                 current = current,
@@ -191,18 +199,18 @@ internal data class Talk(
             )
         }
 
-        private fun replyOf(dto: LiveReplyDto, now: Instant) = Reply(
+        private fun replyOf(dto: LiveReplyDto, now: Instant, absolute: (String) -> String) = Reply(
             id = dto.replyId, state = dto.state, tool = dto.toolTitle ?: dto.toolName,
             startedAt = time(dto.startedAt) ?: time(dto.waitingSince) ?: now,
-            again = dto.again, parts = dto.parts.map { partOf(it.read<LivePartDto>()) },
+            again = dto.again, parts = dto.parts.map { partOf(it.read<LivePartDto>(), absolute) },
         )
 
-        private fun partOf(dto: LivePartDto?): Part = when (dto?.type) {
+        private fun partOf(dto: LivePartDto?, absolute: (String) -> String): Part = when (dto?.type) {
             "reasoning" -> Part.Thought(dto.text, time(dto.startedAt), time(dto.endedAt))
             "text" -> Part.Words(dto.text)
             "tool" -> Part.Call(
                 dto.callId, dto.name, dto.title, dto.summary, dto.input,
-                time(dto.startedAt), time(dto.endedAt), dto.ok, dto.error, dto.skipped,
+                time(dto.startedAt), time(dto.endedAt), dto.ok, dto.error, dto.skipped, dto.output, dto.images.map { imageOf(it, absolute) },
             )
             else -> Part.Unknown
         }

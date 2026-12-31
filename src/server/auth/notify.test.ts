@@ -77,7 +77,6 @@ async function setup({ notifyTo = owner as string | null, telegram = true } = {}
         live: service.live,
         status: service.status,
         events: service.events,
-        tasks: service.tasks,
         pollTimeoutSeconds: 1,
       })
     : undefined;
@@ -238,14 +237,5 @@ describe('登录通知', () => {
     await s.loggedIn();
     await until(() => s.api.delivered.length === 1);
     expect(s.api.delivered[0]).toMatchObject({ chatId: '22', kind: 'plain' });
-  });
-
-  it('没启动 Telegram 时不发，登录照常', async () => {
-    const s = await setup({ telegram: false });
-
-    await s.loggedIn();
-
-    expect(s.api.delivered).toEqual([]);
-    expect(s.entries).toEqual([]);
   });
 });

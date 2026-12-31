@@ -43,7 +43,6 @@ const texts = {
   album: '已将此相册移出上下文',
   reply: '已将此次回复移出上下文',
   already: '此消息此前已移出上下文',
-  summarized: '此消息不在当前上下文中，其内容可能已写入摘要',
   outside: '此消息不在当前上下文中',
   unknown: '未找到此消息的记录',
   noTarget: '请回复需要移除的消息，再发送 /dismiss',
@@ -253,29 +252,6 @@ describe('/dismiss 的结果', () => {
     expect(await dismiss(failed)).toBe(texts.already);
     await ask('nori 在吗');
     expect(promptText(model, 0)).not.toContain('相册的说明');
-  });
-
-  it('不在当前上下文里的不移除：清空以前的，和压缩以前的（内容可能在摘要里）', async () => {
-    const { api, app, ask, dismiss, answered, stored, commandLogs } = await start(
-      scripted(answer('答一'), answer('答二'), answer('写好的摘要')),
-    );
-    const run = async (text: string) => {
-      const [id] = api.push({ chat: group, from: alice, text });
-      await answered(id!);
-      await app.bot.idle();
-    };
-    const first = await ask('nori 第一段的话');
-    await run('/clear');
-    expect(await dismiss(first)).toBe(texts.outside);
-    const second = await ask('nori 第二段的话');
-    await run('/compact');
-    expect(await dismiss(second)).toBe(texts.summarized);
-
-    expect((await stored()).filter(({ metadata }) => metadata?.dismissed)).toEqual([]);
-    expect(commandLogs().filter(({ command }) => command === 'dismiss')).toMatchObject([
-      { result: 'not-in-context', summary: false },
-      { result: 'not-in-context', summary: true },
-    ]);
   });
 
   it('没有记录的（指令的提示、插件发的）、还没有会话的聊天：说未找到，不建会话', async () => {

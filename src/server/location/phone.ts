@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Clock } from '../tasks/service.js';
+import type { Clock } from '../clock.js';
 import type { LocationPoint } from '../types.js';
 
 // 向手机现取一次位置（ADR-0041）：她用工具查用户在哪时要一次，手机照旧经上报的接口回

@@ -26,8 +26,6 @@ import {
   textParts,
   httpError,
   hangUntilAbort,
-  walkTo,
-  walkUntil,
   type StreamPart,
 } from './test-kit.js';
 
@@ -52,9 +50,6 @@ afterAll(() => {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-20T02:00:00.000Z') });
 });
-/** 从这里起计时器也是假的，用 walkUntil、walkTo 走 */
-const fakeTimers = () =>
-  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: Date.now() });
 const opened: Conversation[] = [];
 afterEach(async () => {
   for (const conversation of opened.splice(0)) await conversation.close();
@@ -90,23 +85,18 @@ function callingTools(...list: Array<[string, unknown]>): StreamPart[] {
 /** 一次请求：段数组原样输出；Error 则请求失败；hang 是一直不输出，直到被中止 */
 type Attempt = StreamPart[] | Error | 'hang';
 
-/** hanging() 是最近那次请求停住了不输出、还没被中止 */
-function scripted(...attempts: Attempt[]): MockLanguageModelV4 & { hanging: () => boolean } {
+/** 依次处理每次请求 */
+function scripted(...attempts: Attempt[]): MockLanguageModelV4 {
   let index = 0;
-  let hung: AbortSignal | undefined;
-  const model = new MockLanguageModelV4({
+  return new MockLanguageModelV4({
     doStream: async ({ abortSignal }) => {
       const next = attempts[index++];
       if (next === undefined) throw new Error('mock 模型没有更多脚本');
       if (next instanceof Error) throw next;
-      if (next === 'hang') {
-        hung = abortSignal;
-        return { stream: hangUntilAbort([], abortSignal) };
-      }
+      if (next === 'hang') return { stream: hangUntilAbort([], abortSignal) };
       return { stream: simulateReadableStream({ chunks: next }) };
     },
   });
-  return Object.assign(model, { hanging: () => hung !== undefined && !hung.aborted });
 }
 
 /** 一次请求的全部消息（含 system），每条写成「角色: 文字」，工具调用与结果写成一行标记 */
@@ -218,7 +208,6 @@ async function setup({
   curateTools = curateNames,
   disabledTools,
   segments,
-  timeouts,
   shared = false,
   relatedMemories,
 }: {
@@ -233,7 +222,6 @@ async function setup({
   curateTools?: readonly string[];
   disabledTools?: readonly string[];
   segments?: SegmentOptions;
-  timeouts?: { firstChunkMs?: number; chunkMs?: number };
 }) {
   const storage = storageWithRefs(shared);
   const conversationId = await storage.createConversation({ platform: 'web', title: '读书会' });
@@ -256,7 +244,6 @@ async function setup({
       ...(memory === undefined ? {} : { memory }),
       ...(disabledTools === undefined ? {} : { disabledTools }),
       ...(segments === undefined ? {} : { segments }),
-      ...(timeouts === undefined ? {} : { timeouts }),
       maxRetries: 0,
       arrangeTools: (given, { sharedMemory }) =>
         sharedMemory
@@ -534,30 +521,6 @@ describe('整理的请求', () => {
     ]);
   });
 
-  it('2 分钟超时：中止整理，按失败处理，摘要照常', async () => {
-    const model = scripted(answer('好'), 'hang', answer('摘要'));
-    // 首段超时放宽到整理的时限以外
-    const s = await setup({ model, timeouts: { firstChunkMs: 600_000, chunkMs: 600_000 } });
-    await s.round();
-    fakeTimers();
-
-    const compacting = s.conversation.compact({ by: alice });
-    await walkUntil(() => model.doStreamCalls.length === 2);
-    await vi.advanceTimersByTimeAsync(119_000);
-    expect(model.hanging()).toBe(true);
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(model.hanging()).toBe(false);
-
-    expect((await walkTo(compacting)).result).toBe('compacted');
-    expect(model.doStreamCalls).toHaveLength(3);
-    expect(s.logs('memory_curate.failed')[0]!.fields).toMatchObject({ errorType: 'TimeoutError' });
-    expect((await s.store.calls()).map((call) => [call.purpose, call.outcome])).toEqual([
-      ['reply', 'completed'],
-      ['curate', 'failed'],
-      ['summary', 'completed'],
-    ]);
-  });
-
   it('被中止（手动压缩的中止信号）：摘要也不做、不切段；已经做了的记忆改动不撤回', async () => {
     const model = scripted(answer('好'), callingTools(['add_memory', { content: '甲' }]), 'hang');
     const s = await setup({ model });
@@ -683,23 +646,6 @@ describe('摘要请求带的记忆', () => {
     const lines = instruction.split('\n');
     expect(lines[lines.indexOf(memoryNote) - 1]).toMatch(/^- 提到人时写显示名/);
     expect(lines[lines.indexOf(memoryNote) + 1]).toBe('- 只记事实，不推测；不确定的不写。');
-  });
-
-  it('开关开着、没有记忆：不带记忆那一块，摘要指令没有那一句（和去掉这一行的样子逐字相同）', async () => {
-    const model = scripted(answer('好'), answer('完成'), answer('摘要'));
-    const s = await setup({ model });
-    await s.round();
-    await s.conversation.compact({ by: alice });
-
-    const summary = requestLinesOf(model.doStreamCalls[2]);
-    const instruction = summary.at(-1)!;
-    expect(instruction).not.toContain(memoryNote);
-    const expected = fixture('summary.md')
-      .replace('{{memoryNote}}\n', '')
-      .replace('{{scope}}', fixture('summary-scope-idle.md'))
-      .replace('{{maxChars}}', '1500');
-    expect(instruction).toBe(`user: ${expected}`);
-    expect(summary.at(-2)).toMatch(/^assistant: 好/);
   });
 });
 

@@ -93,6 +93,15 @@ class ChatState(
         private set
     /** 点开了的思考和工具 */
     val unfolded = mutableStateMapOf<String, Boolean>()
+    /** 点开了的工具里，点过「显示全部」的 */
+    val whole = mutableStateMapOf<String, Boolean>()
+    /** 展开时占住的上面那块空（像素），见 [hold]。回到最底下就不用了 */
+    var spare by mutableIntStateOf(0)
+    /** 点了展开、收起，还没动起来。一直没动的由 Rest 去掉 */
+    var held by mutableStateOf(false)
+    /** 正有几处在展开、收起 */
+    var folding by mutableIntStateOf(0)
+        private set
     /** 正要从输入框飞出去的：哪一句 → 输入框里的字在屏幕哪里 */
     val flights = HashMap<String, Offset>()
 
@@ -146,6 +155,7 @@ class ChatState(
             stick = !unread
             scroll = null
             kept = null
+            spare = 0
         }
         promised = owed
         moved = false
@@ -267,6 +277,7 @@ class ChatState(
     /** 人自己要回到最底下 */
     fun toEnd() {
         stick = true
+        held = false
         chosen = true
         heard = null
     }
@@ -276,6 +287,28 @@ class ChatState(
         stick = false
         chosen = false
         moved = true
+    }
+
+    /**
+     * 要展开、收起什么了：不再跟着往下走，点的那一行也不动。话少、一屏放得下时整块是贴着底的，往下长会把上面的顶上去，
+     * 所以先把上面空着的占住。
+     */
+    fun hold() {
+        lift()
+        held = true
+        val top = scroll?.layoutInfo?.visibleItemsInfo?.firstOrNull() ?: return
+        if (top.index == 0 && top.offset > 0) spare += top.offset
+    }
+
+    /** 展开、收起的途中：列表里后面的行挨着它走，不再各自滑一遍 */
+    suspend fun fold(move: suspend () -> Unit) {
+        folding++
+        held = false
+        try {
+            move()
+        } finally {
+            folding--
+        }
     }
 
     // ---- 停在第一条没看过的 ----

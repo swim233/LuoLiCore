@@ -29,12 +29,10 @@ const placeholder = /\{\{([^{}\n]*)\}\}/g;
 function problemsOf(text: string): string[] {
   const used = new Set([...text.matchAll(placeholder)].map((match) => match[1]!));
   return [
-    ...[...used]
-      .filter((name) => !(name in placeholders))
-      .map((name) => `不认得的占位 {{${name}}}`),
+    ...[...used].filter((name) => !(name in placeholders)).map((name) => `未知的占位 {{${name}}}`),
     ...Object.keys(placeholders)
       .filter((name) => !used.has(name))
-      .map((name) => `缺了占位 {{${name}}}`),
+      .map((name) => `缺少占位 {{${name}}}`),
   ];
 }
 
@@ -54,7 +52,7 @@ export function createMonitorDoc({ file = defaultFile }: { file?: string } = {})
       try {
         text = readFileSync(file, 'utf8');
       } catch (error) {
-        return `${label}读不了：${(error as NodeJS.ErrnoException).code ?? String(error)}`;
+        return `${label}无法读取：${(error as NodeJS.ErrnoException).code ?? String(error)}`;
       }
       const problems = problemsOf(text);
       return problems.length > 0 ? `${label}有误：${problems.join('，')}` : undefined;

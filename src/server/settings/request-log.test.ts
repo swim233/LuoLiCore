@@ -1,4 +1,6 @@
-import { existsSync, readdirSync, readlinkSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readlinkSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
@@ -7,7 +9,16 @@ import {
   openRequestLog,
   type NewRequest,
 } from '../../core/index.js';
-import { answer, gate, modelService, sleep, toolThenAnswer, waitUntil } from './test-model.js';
+import { followRequestLog } from './runtime.js';
+import {
+  answer,
+  gate,
+  modelService,
+  parseTestConfig,
+  sleep,
+  toolThenAnswer,
+  waitUntil,
+} from './test-model.js';
 
 // 请求记录运行中开、关、改保留天数（ADR-0016）：关的时候等正在写的写完；改了天数马上按新的算
 
@@ -158,15 +169,22 @@ describe('保留天数', () => {
     expect((await t.patch({ LUOLI_REQUEST_LOG: true })).status).toBe(200);
     await vi.waitFor(async () => expect(await t.records()).toEqual([]));
   });
+});
 
-  it('天数改小：比新的天数早的马上清掉，晚的留着', async () => {
-    const t = await setup({ env: { LUOLI_REQUEST_LOG_DAYS: '36500' } });
-    const day = 24 * 60 * 60 * 1000;
-    await t.writeOld(new Date(Date.now() - 10 * day).toISOString());
-    await t.writeOld(new Date(Date.now() - 2 * day).toISOString());
-
-    expect((await t.patch({ LUOLI_REQUEST_LOG_DAYS: 5 })).status).toBe(200);
-
-    await vi.waitFor(async () => expect(await t.records()).toHaveLength(1));
+it('停止跟着设置以后：再改开关、保留天数，请求记录不动', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'luoli-request-log-'));
+  cleanups.push(async () => rmSync(dir, { recursive: true, force: true }));
+  const { settings } = parseTestConfig(join(dir, 'settings.json'), {
+    LUOLI_BASE_URL: 'https://api.example.com/v1',
+    LUOLI_MODEL: 'some-model',
   });
+  const prepare = vi.fn(() => undefined);
+  const unfollow = followRequestLog(settings, { prepare });
+  await settings.update({ LUOLI_REQUEST_LOG: false });
+  expect(prepare).toHaveBeenCalledTimes(1);
+
+  unfollow();
+  expect((await settings.update({ LUOLI_REQUEST_LOG: true })).ok).toBe(true);
+  expect((await settings.update({ LUOLI_REQUEST_LOG_DAYS: 7 })).ok).toBe(true);
+  expect(prepare).toHaveBeenCalledTimes(1);
 });

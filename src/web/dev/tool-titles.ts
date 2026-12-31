@@ -27,6 +27,7 @@ const MOCK_TOOL_TITLES: Readonly<Record<string, string>> = {
   get_user_location: '查询位置',
   set_location_interval: '调整上报间隔',
   get_location_history: '查询历史位置',
+  get_raw_location_history: '查询原始位置记录',
   save_file: '保存文件',
   save_text_file: '保存文本文件',
 };

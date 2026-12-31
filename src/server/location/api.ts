@@ -2,7 +2,8 @@ import { zValidator } from '@hono/zod-validator';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { invalid } from '../api.js';
-import { leaving, writeGuards } from '../memories/api.js';
+import { leaving, writeGuards } from '../api-guards.js';
+import type { RouteParts } from '../route-declaration.js';
 import type {
   ErrorResponse,
   LocationPlace,
@@ -72,16 +73,12 @@ const placeErrors: Record<LocationPlaceErrorCode, { status: 404 | 409; error: st
 
 /**
  * 位置的接口（挂在 /api 下，要登录，ADR-0041），路径和类型见 types.ts 的「位置」一节。写的那几个先看请求体大小（413）、正在
- * 退出（503）。参数不对的 400 只说哪一项、要什么，不带收到的值
+ * 退出（503，手机之后重发）。参数不对的 400 只说哪一项、要什么，不带收到的值
  */
-export function locationRoutes({
-  service,
-  closing,
-}: {
-  service: LocationService;
-  /** 核心服务正在退出：写的那几个回 503，手机之后重发 */
-  closing: () => boolean;
-}) {
+export function locationRoutes(
+  location: () => LocationService,
+  { closing }: Pick<RouteParts, 'closing'>,
+) {
   const { tooLarge, writable } = writeGuards(closing);
   const placeParam = z.object({ id });
   const placeError = (c: Context, code: LocationPlaceErrorCode) => {
@@ -92,7 +89,7 @@ export function locationRoutes({
     result.ok ? c.json<LocationPlace>(result.place) : placeError(c, result.code);
 
   return new Hono()
-    .get('/location', (c) => c.json<LocationResponse>(service.read()))
+    .get('/location', (c) => c.json<LocationResponse>(location().read()))
     .post(
       '/location/points',
       writeGuards(closing, maxPointsBody).tooLarge,
@@ -102,7 +99,7 @@ export function locationRoutes({
         // 读请求体期间开始退出了
         if (closing()) return leaving(c);
         const { points } = c.req.valid('json');
-        if (!service.receive(points)) {
+        if (!location().receive(points)) {
           return c.json<ErrorResponse>(
             { error: '有位置的取得时间晚于当前时间 5 分钟以上，此批均未接收' },
             400,
@@ -112,16 +109,16 @@ export function locationRoutes({
       },
     )
     .delete('/location/points', writable, (c) => {
-      service.clearPoints();
+      location().clearPoints();
       return c.body(null, 204);
     })
     .delete('/location/interval', writable, (c) => {
-      service.resetInterval();
+      location().resetInterval();
       return c.body(null, 204);
     })
     .post('/location/places', tooLarge, writable, zValidator('json', placeBody, invalid), (c) => {
       if (closing()) return leaving(c);
-      return placeResult(c, service.addPlace(c.req.valid('json')));
+      return placeResult(c, location().addPlace(c.req.valid('json')));
     })
     .put(
       '/location/places/:id',
@@ -132,10 +129,12 @@ export function locationRoutes({
       (c) => {
         if (closing()) return leaving(c);
         const place = { ...c.req.valid('json'), id: c.req.valid('param').id };
-        return placeResult(c, service.updatePlace(place));
+        return placeResult(c, location().updatePlace(place));
       },
     )
     .delete('/location/places/:id', writable, zValidator('param', placeParam, invalid), (c) =>
-      service.deletePlace(c.req.valid('param').id) ? c.body(null, 204) : placeError(c, 'missing'),
+      location().deletePlace(c.req.valid('param').id)
+        ? c.body(null, 204)
+        : placeError(c, 'missing'),
     );
 }

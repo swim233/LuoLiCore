@@ -61,6 +61,20 @@ class GeometryTest {
         assertTrue(g.avatarY(1.02f) < 18f)
     }
 
+    @Test fun `冲过头再多，头像和名字也只过去几 dp；冲一点点时原样`() {
+        val last = Geometry(412f, 915f, 8f, row.copy(top = 757f, bottom = 827f, avatarY = 768f, titleY = 768f))
+        val scrolled = Geometry(412f, 915f, 8f, row, drift = { 400f })
+        for ((at, y) in listOf(g to 193f, last to 768f, scrolled to 593f)) {
+            for (over in listOf(.1f, .3f)) {
+                assertTrue("往下 $y", at.avatarY(-over) - y in 5f..6f && at.titleY(-over) - y in 5f..6.1f)
+                assertTrue("往上 $y", 18f - at.avatarY(1f + over) in 5f..6f && 16f - at.titleY(1f + over) in 5f..6.1f)
+            }
+            val little = 1f / (y - 18f) // 冲过去 1dp
+            assertEquals(y + 1f, at.avatarY(-little), .05f)
+            assertEquals(17f, at.avatarY(1f + little), .05f)
+        }
+    }
+
     @Test fun `往右拖过屏宽的七成二是全程，往左拖不动`() {
         assertEquals(1f, dragged(1f, 0f))
         assertEquals(.5f, dragged(1f, .36f), .001f)

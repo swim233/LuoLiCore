@@ -16,17 +16,13 @@ import type { SavedFiles } from './saved-files.js';
 import { prepareTextFiles } from './text-files.js';
 import type { FailedUrl, PreparedFile } from './types.js';
 import type { SentFile, SentFileGroup, SentFilesUi } from './ui.js';
+import { sendFileName, sendTextFileName } from '../tool-names.js';
 
 // 发送文件的两个工具（ADR-0024）：send_file「发送文件」把网上的文件下载、检查后发到会话，send_text_file
 // 「发送文本文件」把她写的内容存成文本文件发到会话。由核心服务提供（工厂函数），接在记忆的工具后面，所有会话
 // 都有。检查的先后：会话的平台（CLI 不能发）、参数、准备文件（download.ts、text-files.ts）、分组、投递
 // （deliver.ts，按平台）。说明、参数说明、结果、报错的字是用户逐段审过的原文。send_file 另收 worker 存的文件的编号，
 // 只认本会话的；worker 那两个保存的工具在 save-tools.ts，参数、上限、报错、结果的写法共用这里的
-
-export const sendFileName = 'send_file';
-export const sendTextFileName = 'send_text_file';
-/** 两个工具的名字，照发给模型的次序 */
-export const sendFileToolNames: readonly string[] = [sendFileName, sendTextFileName];
 
 /** 一次最多几个网址、几个文件 */
 const maxItems = 10;
@@ -45,12 +41,12 @@ const sendFileDescription = (dispatching: boolean) =>
   [
     `此工具用于把网上的图片、视频、音频和文档发到当前会话。填写文件的网址，工具下载后发出；一次最多 10 个，图片和视频合成相册。${dispatching ? '发送 worker 保存的文件时，填写文件的编号。' : ''}`,
     '网址须直接指向文件；指向网页时不会发出，请先用 fetch 读取网页，从中找到文件的网址。不确定图片的内容时，先用 fetch 查看图片再发送。',
-    '仅支持常见的图片、视频、音频、文档和 ZIP 压缩包；单个文件最大 50 MB，一次合计最大 100 MB。',
-    '结果列出已发送和未发送的文件；已发送的图片附在结果里。',
+    '仅支持常见的图片、视频、音频、文档（含 .txt、.md、.csv、.json）和 ZIP 压缩包；单个文件最大 50 MB，一次合计最大 100 MB。',
+    '结果列出已发送和未发送的文件；已发送的图片附在结果里，超过 10 MB 的除外。',
   ].join('\n');
 
 /** 参数 urls 的说明：没有讲编号的，和能分派 worker 时的 */
-export const urlsText = '文件的网址，1 到 10 个，按发送的先后排列；未填写协议时默认为 https';
+const urlsText = '文件的网址，1 到 10 个，按发送的先后排列；未填写协议时默认为 https';
 const urlsOrRefsText =
   '文件的网址，或 worker 保存的文件的编号（如 #5e1b90），1 到 10 个，按发送的先后排列；网址未填写协议时默认为 https';
 
@@ -80,8 +76,8 @@ export type SendFilesDeps = {
   deliveries: Pick<Deliveries, 'has' | 'prepare' | 'deliver'>;
   /** 会话所在的平台（web、telegram、cli……）；查不到这个会话时 undefined */
   platformOf: (conversationId: string) => Promise<string | undefined>;
-  /** worker 存的文件，send_file 凭编号发；没有时（只在测试里）编号当作网址 */
-  saved?: SavedFiles;
+  /** worker 存的文件，send_file 凭编号发；没有时编号当作网址 */
+  readonly saved?: SavedFiles | undefined;
 };
 
 /**
@@ -95,15 +91,11 @@ async function platformFor(
   const id = ctx.conversation.id;
   if (id === undefined) throw new Error('没有会话 id，无法发送文件');
   const platform = await deps.platformOf(id);
-  if (platform === undefined) throw new Error(`找不到会话 ${id}`);
+  if (platform === undefined) throw new Error(`未找到会话 ${id}`);
   if (platform === 'cli') throw new ToolError(errors.cli);
   if (!deps.deliveries.has(platform)) throw new Error(`没有登记 ${platform} 平台的投递方`);
   return { id, platform };
 }
-
-/** 这个平台的会话发不发得了文件（CLI 不能）；worker 有没有保存工具、她的 run_worker 讲不讲文件照它 */
-export const canSendTo = (deliveries: Pick<Deliveries, 'has'>, platform: string | undefined) =>
-  platform !== undefined && deliveries.has(platform);
 
 /** 说明文字：去掉首尾空白，是空的当作没填；超过 1024 个字符（UTF-16 的长度）时以错误结束 */
 function captionOf(caption: string | undefined): string | undefined {
@@ -295,15 +287,13 @@ export function checkUrls(urls: readonly string[]): void {
   if (urls.length > maxItems) throw new ToolError(errors.urlsTooMany);
 }
 
-/** 参数 files：她（worker）写的文本文件 */
-export const textFilesInput = z
-  .array(
-    z.object({
-      filename: z.string().describe('文件名，须带扩展名，如 方案.md'),
-      content: z.string().describe('文件的内容'),
-    }),
-  )
-  .describe('要发送的文件，1 到 10 个，按发送的先后排列');
+/** 参数 files：她（worker）写的文本文件；整个参数的说明由两处各自写 */
+export const textFilesInput = z.array(
+  z.object({
+    filename: z.string().describe('文件名，须带扩展名，如 方案.md'),
+    content: z.string().describe('文件的内容'),
+  }),
+);
 
 /** 查 files 的个数 */
 export function checkTextFiles(files: readonly unknown[]): void {
@@ -415,7 +405,7 @@ export function createSendFileTools(deps: () => SendFilesDeps): ToolDefinition[]
     title: '发送文本文件',
     description: sendTextFileDescription,
     input: z.object({
-      files: textFilesInput,
+      files: textFilesInput.describe('要发送的文件，1 到 10 个，按发送的先后排列'),
       caption: z.string().optional().describe('说明文字，显示在文件下面。纯文字，可选'),
     }),
     timeoutMs,

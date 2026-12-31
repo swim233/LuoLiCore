@@ -16,7 +16,6 @@ import type {
   ToolProbeRun,
 } from '../../plugin-api.js';
 import type { Requester } from '../../net/index.js';
-import type { FeedsDb } from '../feeds-db.js';
 import { monitorDocClash } from '../monitors/docs.js';
 import { createToolQuota } from '../plugin-tools.js';
 import { checkPlugins } from '../plugins.js';
@@ -42,6 +41,7 @@ import {
   type Importer,
   type PluginModule,
 } from './modules.js';
+import type { RequestCounts } from '../request-counts.js';
 
 // 插件的宿主（ADR-0030）：核心服务起一个 cordis 的 Context，挂上给插件用的几样（工具、服务、计数、设置项的状态、指令），
 // 从仓库的 plugins/ 和数据目录的 plugins/ 按目录找插件（只读静态导出，不跑 apply），按每个插件的「已安装」安装、
@@ -94,6 +94,14 @@ export const startWaitMs = 10_000;
 
 /** 卸载、重新安装时等进行中的工具调用、指令、钩子、事件和定时器的回调做完最多多久 */
 export const drainMs = 30_000;
+
+/**
+ * 退出时卸载全部插件另用的两个上限，比运行中的短：等正在执行的工具、指令、回调，再等 cordis 撤销（插件自己的清理在这里面）。到
+ * 上限不再等，照常往下退出。各插件同时卸载，所以合计 30 秒，就是 deploy/luoli.service 停止时限里「卸载插件」那一段：改了这里的，
+ * 要同步改那里
+ */
+const exitDrainMs = 25_000;
+const exitRevokeMs = 5_000;
 
 /** 设置项的状态最多多少个字符（按码点数） */
 const maxStatusChars = 100;
@@ -263,7 +271,7 @@ export function createPluginHost({
   /** 当前的设置（建宿主时还没有：discover 不用它） */
   settings: () => Settings;
   /** 计数记在这里（同服务的请求数） */
-  feeds: () => Pick<FeedsDb, 'requestsOn' | 'reserveRequest'>;
+  feeds: () => RequestCounts;
   logger: Logger;
   /** 打到 stderr 的一行 */
   report: (line: string) => void;
@@ -280,6 +288,8 @@ export function createPluginHost({
     applyMs?: number;
     startWaitMs?: number;
     drainMs?: number;
+    exitDrainMs?: number;
+    exitRevokeMs?: number;
     commandMs?: number;
     hookMs?: number;
   };
@@ -295,7 +305,11 @@ export function createPluginHost({
 }): PluginHost {
   const applyMs = timing.applyMs ?? applyTimeoutMs;
   const waitMs = timing.startWaitMs ?? startWaitMs;
-  const drainLimitMs = timing.drainMs ?? drainMs;
+  const runningLimits = { drainMs: timing.drainMs ?? drainMs, revokeMs: applyMs };
+  const exitLimits = {
+    drainMs: timing.exitDrainMs ?? exitDrainMs,
+    revokeMs: timing.exitRevokeMs ?? exitRevokeMs,
+  };
   const root = new Context();
   const entries = new Map<string, Entry>();
   const installs = new Map<string, Install>();
@@ -801,10 +815,10 @@ export function createPluginHost({
   const isInstalled = (name: string) => settings().pluginValue(installedSettingName(name)) === true;
 
   /**
-   * 等一次安装进行中的工具调用、指令、钩子、事件和定时器的回调做完（合计最多 drainMs）：卸载、重新安装之前先等，再让
+   * 等一次安装进行中的工具调用、指令、钩子、事件和定时器的回调做完（合计最多 limitMs）：卸载、重新安装之前先等，再让
    * cordis 撤销。cordis 撤销时插件登记的各样东西同时撤（关请求器等），不等完会把进行中的调用打断
    */
-  async function drain(install: Install): Promise<void> {
+  async function drain(install: Install, limitMs = runningLimits.drainMs): Promise<void> {
     const busy = [
       ...tools.filter((record) => record.install === install && record.inflight > 0),
       ...commandTable.busy(install),
@@ -819,7 +833,7 @@ export function createPluginHost({
           }),
       ),
     );
-    await waitAtMost(idle, drainLimitMs, undefined);
+    await waitAtMost(idle, limitMs, undefined);
   }
 
   /** 一次安装不再算数：它注册的东西马上不算，状态、通知跟着变（quiet 时不通知） */
@@ -898,14 +912,17 @@ export function createPluginHost({
 
   /**
    * 卸载：它注册的东西马上不算（再调它的工具以「工具已卸载」结束），等进行中的工具调用做完（最多 drainMs），再等
-   * cordis 撤销（最多 applyMs）
+   * cordis 撤销（最多 revokeMs）。退出时用另外的两个上限
    */
-  async function uninstall(name: string, { quiet = false } = {}): Promise<void> {
+  async function uninstall(
+    name: string,
+    { quiet = false, limits = runningLimits } = {},
+  ): Promise<void> {
     const record = installs.get(name);
     if (!record) return;
     retire(record, { quiet });
-    await drain(record);
-    await waitAtMost(disposeFiber(record), applyMs, undefined);
+    await drain(record, limits.drainMs);
+    await waitAtMost(disposeFiber(record), limits.revokeMs, undefined);
   }
 
   /**
@@ -1321,8 +1338,8 @@ export function createPluginHost({
       commandTable.commands.close();
       extensions.close();
       await work;
-      // 各插件同时卸载：等正在执行的工具调用、指令做完的那一步一起等（合计最多 drainMs），不一个一个等
-      await Promise.all(installed().map((name) => uninstall(name)));
+      // 各插件同时卸载，不一个一个等：合计最多 exitDrainMs 加 exitRevokeMs
+      await Promise.all(installed().map((name) => uninstall(name, { limits: exitLimits })));
       if (scheduled) clearTimeout(scheduled);
       scheduled = undefined;
       if (installingScheduled) clearTimeout(installingScheduled);

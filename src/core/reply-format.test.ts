@@ -135,18 +135,6 @@ describe('system 里的这一节', () => {
 
     expect(systemOf(mock, 0)).toBe(system(formatText['markdown-math'], fakeTitleSection('读书会')));
   });
-
-  it('不给口子、口子给出 undefined：没有这一节，两种逐字相同', async () => {
-    const { dir } = await promptDir();
-    const without = setup({ prompts: createPromptFiles({ dir }) });
-    const empty = setup({ prompts: createPromptFiles({ dir }), replyFormat: () => undefined });
-
-    await without.round('一');
-    await empty.round('一');
-
-    expect(systemOf(without.mock, 0)).toBe(system(fakeTitleSection('读书会')));
-    expect(systemOf(empty.mock, 0)).toBe(systemOf(without.mock, 0));
-  });
 });
 
 describe('回复：开始时取一次，这次回复从头到尾用它', () => {

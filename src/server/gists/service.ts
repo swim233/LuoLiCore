@@ -9,11 +9,10 @@ import {
   type Task,
 } from '../../core/index.js';
 import { cut } from '../clip.js';
-import type { StorageChange } from '../observed-storage.js';
-import { systemClock, type Clock } from '../tasks/service.js';
-import { titleLimit } from '../titles.js';
+import { systemClock, type Clock } from '../clock.js';
 import type { LiveTask } from '../types.js';
 import type { WorkerRecord, WorkersDb } from '../worker/workers-db.js';
+import { titleLimit } from './limits.js';
 import type { GistQueue } from './queue.js';
 import type { GistKey, GistKind, GistStore } from './store.js';
 
@@ -86,7 +85,8 @@ export function createGists({
   settings,
   queue,
   logger,
-  notify,
+  taskTitled,
+  previewChanged,
   workerChanged,
   clock = systemClock,
 }: {
@@ -98,8 +98,10 @@ export function createGists({
   settings: () => GistSettings;
   queue: GistQueue;
   logger: Logger;
-  /** 标题有了：让任务、会话列表的那一行重新推一次（服务里是 relay.onChange） */
-  notify: (change: StorageChange) => void;
+  /** 任务的标题有了：让任务列表的那一行重新推一次 */
+  taskTitled: (task: { conversationId: string; taskId: number }) => void;
+  /** 会话列表的那一行可能变了：预览里也有标题，最后一条是说它的事件时 */
+  previewChanged: (conversationId: string) => void;
   /** worker 的标题、摘要有了：推它的那一行 */
   workerChanged: (ref: string) => void;
   clock?: Clock;
@@ -220,11 +222,11 @@ export function createGists({
     }
   }
 
-  /** 推给面板。会话列表的预览里也有标题：最后一条是说它的事件时 */
+  /** 推给面板 */
   function announce({ key: { kind, id }, conversationId }: Job): void {
-    if (kind === 'task-title') notify({ type: 'task', conversationId, taskId: Number(id) });
+    if (kind === 'task-title') taskTitled({ conversationId, taskId: Number(id) });
     else workerChanged(id);
-    if (kind !== 'worker-summary') notify({ type: 'conversation', conversationId });
+    if (kind !== 'worker-summary') previewChanged(conversationId);
   }
 
   function lookAt(task: Task): void {

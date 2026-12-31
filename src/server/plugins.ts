@@ -1,7 +1,7 @@
 import type { PluginDeclaration, PluginSetting } from './plugin-host/declaration.js';
 import { startupItemNames } from './config.js';
 import { checkServices, ServiceDefinitionError } from './services/install.js';
-import { coreGroupIds } from './toolbox.js';
+import { coreGroupIds } from './tool-names.js';
 import { isSettingName, type PluginSettingDefinition } from './settings/definitions.js';
 import {
   limitNames,
@@ -59,7 +59,7 @@ export function checkPlugins(plugins: readonly PluginDeclaration[]):
     if (!pluginName.test(name)) problem('名字只能用小写字母、数字和下划线，以字母开头');
     if (counts.get(name)! > 1) problem('重名');
     // 插件的工具在面板里是一组，组的 id 是插件名，不能和核心服务自己的几组撞上
-    if (coreGroupIds.includes(name)) problem('名字和核心服务的工具组重名');
+    if (coreGroupIds.some((id) => id === name)) problem('名字和核心服务的工具组重名');
     if (plugin.title !== undefined && (typeof plugin.title !== 'string' || !plugin.title.trim())) {
       problem('名称须为非空的字符串');
     }

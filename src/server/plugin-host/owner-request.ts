@@ -1,6 +1,6 @@
 import type { ToolContext } from '../../core/index.js';
 import type { TelegramScope } from '../../plugin-api.js';
-import { isOwnConversation, ownerId, type ConversationPlace } from '../memories/shared.js';
+import { isOwnConversation, ownerId, type ConversationPlace } from '../conversation-place.js';
 
 // 管理 Telegram 的操作只听 owner 的（ADR-0048）：这次回复是不是 owner 在群里、他的私聊里自己写了字要求的。只看代码认得准的（触发的消息
 // 是谁发的、是不是转发的、有没有夹着事件），不看她怎么说。单独一份，不靠插件、不靠前端：不过的，一个请求都还没有向

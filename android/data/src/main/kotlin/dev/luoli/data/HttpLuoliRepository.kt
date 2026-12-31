@@ -418,7 +418,7 @@ class HttpLuoliRepository internal constructor(
             val room = rooms[id]
             setTalk(
                 id,
-                Talk.rebuild(talks[id], replies[id], now, keep = room?.open == true) { room?.history?.has(it) == true },
+                Talk.rebuild(talks[id], replies[id], now, keep = room?.open == true, server::absolute) { room?.history?.has(it) == true },
             )
         }
         rooms.forEach { (id, room) ->
@@ -438,7 +438,7 @@ class HttpLuoliRepository internal constructor(
         val event = body.read<LiveEventDto>() ?: return true
         val id = event.conversationId
         val before = talks[id] ?: Talk()
-        val after = before.on(event)
+        val after = before.on(event, server::absolute)
         setTalk(id, after)
         if (after.endings.size > before.endings.size) giveUpLater(id, after.endings.last().id)
         if (after.guessed && !before.guessed) scope.launch {

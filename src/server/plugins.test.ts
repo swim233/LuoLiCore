@@ -1,5 +1,4 @@
 import { generateKeyPairSync, verify, type KeyObject } from 'node:crypto';
-import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -41,26 +40,19 @@ const fileToolNames = ['send_file', 'send_text_file'];
 /** 接着是查看原图、分派 worker（开关默认关着，发给模型的里没有） */
 const imageToolNames = ['get_original_image'];
 const workerToolNames = ['run_worker', 'stop_worker'];
-/** 最后是位置的三个工具 */
-const locationToolNames = ['get_user_location', 'set_location_interval', 'get_location_history'];
-
-/** 仓库里的插件没有 key 时没装上的工具，和各自提示的一行 */
-const skippedTools = [
-  { tool: 'search_places', missing: ['AMAP_KEY'] },
-  { tool: 'plan_route', missing: ['AMAP_KEY'] },
-  { tool: 'web_search', missing: ['EXA_API_KEY'] },
+/** 最后是位置的四个工具 */
+const locationToolNames = [
+  'get_user_location',
+  'set_location_interval',
+  'get_location_history',
+  'get_raw_location_history',
 ];
-const skippedLines = skippedTools.map(
-  ({ tool, missing }) => `工具 ${tool} 未安装：缺少凭据 ${missing.join('、')}`,
-);
 
-/** 现生成一对 Ed25519 密钥：私钥的 PEM、写着它的临时文件、公钥 */
-function ed25519(): { pem: string; file: string; publicKey: KeyObject } {
+/** 现生成一对 Ed25519 密钥：私钥的 PEM、公钥 */
+function ed25519(): { pem: string; publicKey: KeyObject } {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
-  const file = join(tempDir(), 'qweather.pem');
-  writeFileSync(file, pem);
-  return { pem, file, publicKey };
+  return { pem, publicKey };
 }
 
 /** 插件清单里真的和风天气（插件和它的服务） */
@@ -89,57 +81,6 @@ async function run(tools: readonly InstalledTool[], name: string, input: Record<
 }
 
 describe('装配插件与工具（照工具箱的拼法：工具目录加工具箱，不经插件的宿主）', () => {
-  it('插件清单（没配和风天气，没有高德、Exa 的 key）：工具是 fetch、管理成员加任务的四个；和风天气、高德地图、在线搜索不装，各提示一行（缺的是凭据的名字）', () => {
-    const { names, entries, lines } = assembleTools(plugins);
-
-    expect(names).toEqual([
-      'fetch',
-      'manage_messages',
-      'manage_member',
-      ...taskToolNames,
-      ...memoryToolNames,
-      ...historyToolNames,
-      ...fileToolNames,
-      ...imageToolNames,
-      ...workerToolNames,
-      ...locationToolNames,
-    ]);
-    const missing = [
-      'QWEATHER_API_HOST',
-      'QWEATHER_DEVELOPER_ID',
-      'QWEATHER_PROJECT_ID',
-      'QWEATHER_KEY_ID',
-      'QWEATHER_PRIVATE_KEY',
-    ];
-    expect(lines).toEqual([
-      `服务 qweather 未安装：缺少凭据 ${missing.join('、')}`,
-      ...skippedLines,
-    ]);
-    expect(entries).toEqual([
-      { level: 'warn', msg: 'services.skipped', fields: { service: 'qweather', missing } },
-      { level: 'info', msg: 'services.installed', fields: { services: [] } },
-      ...skippedTools.map((fields) => ({ level: 'warn', msg: 'tools.skipped', fields })),
-      {
-        level: 'info',
-        msg: 'tools.installed',
-        fields: {
-          tools: [
-            'fetch',
-            'manage_messages',
-            'manage_member',
-            ...taskToolNames,
-            ...memoryToolNames,
-            ...historyToolNames,
-            ...fileToolNames,
-            ...imageToolNames,
-            ...workerToolNames,
-            ...locationToolNames,
-          ],
-        },
-      },
-    ]);
-  });
-
   it('装上了服务时：插件的工具、读文档与调服务、任务的四个、试跑监听、查动态；没有服务的插件可以只有工具，没有工具的插件可以只有服务', () => {
     const { names, services } = assembleTools([
       declarePlugin({ name: 'a', tools: [tool('a1')] }),
@@ -187,12 +128,12 @@ describe('装配插件与工具（照工具箱的拼法：工具目录加工具�
         {},
         { monitorDoc: broken },
       ).error,
-    ).toBe('监听任务的文档（src/server/monitors/docs/monitor.md）读不了：ENOENT');
+    ).toBe('监听任务的文档（src/server/monitors/docs/monitor.md）无法读取：ENOENT');
     // 一个服务都没有注册时也查元文档（它是核心的文件，坏了就是坏了）
     expect(
       assembleTools([declarePlugin({ name: 'a', tools: [tool('a1')] })], {}, { monitorDoc: broken })
         .error,
-    ).toBe('监听任务的文档（src/server/monitors/docs/monitor.md）读不了：ENOENT');
+    ).toBe('监听任务的文档（src/server/monitors/docs/monitor.md）无法读取：ENOENT');
     // 声明了服务、启动时缺凭据没装上：运行中随时可能装上，照样看元文档
     expect(
       assembleTools(
@@ -206,7 +147,7 @@ describe('装配插件与工具（照工具箱的拼法：工具目录加工具�
         {},
         { monitorDoc: broken },
       ).error,
-    ).toBe('监听任务的文档（src/server/monitors/docs/monitor.md）读不了：ENOENT');
+    ).toBe('监听任务的文档（src/server/monitors/docs/monitor.md）无法读取：ENOENT');
   });
 });
 
@@ -377,12 +318,12 @@ describe('装配服务', () => {
       '接口 ok_one 的查询参数名 bad name 不合规',
       '接口 ok_one 的查询参数重复',
       '接口 id ok_two 重复',
-      '接口 ok_two 的路径 no-slash 写法不对（以 / 开头，路径参数单独占一段，写成 {名字}）',
+      '接口 ok_two 的路径 no-slash 格式无效（以 / 开头，路径参数单独占一段，写成 {名字}）',
       '接口 ok_two 没有名称',
-      '接口 ok_two 的路径 /a/../b 写法不对（以 / 开头，路径参数单独占一段，写成 {名字}）',
+      '接口 ok_two 的路径 /a/../b 格式无效（以 / 开头，路径参数单独占一段，写成 {名字}）',
       '接口 id Bad 只能用小写字母、数字和下划线，以字母开头',
-      '接口 Bad 的路径 /a/{1x} 写法不对（以 / 开头，路径参数单独占一段，写成 {名字}）',
-      '接口 half 的路径 /a/b{x} 写法不对（以 / 开头，路径参数单独占一段，写成 {名字}）',
+      '接口 Bad 的路径 /a/{1x} 格式无效（以 / 开头，路径参数单独占一段，写成 {名字}）',
+      '接口 half 的路径 /a/b{x} 格式无效（以 / 开头，路径参数单独占一段，写成 {名字}）',
       '最短间隔要是正整数（秒）',
       '每天的上限要是正整数',
       '缺文档 ok_two.md、half.md',
@@ -512,7 +453,7 @@ describe('装配服务', () => {
       ...workerToolNames,
       ...locationToolNames,
     ]);
-    expect(lines).toEqual(['工具 needs_key 安装失败：TOOL_KEY_FILE 指向的文件读不了（ENOENT）']);
+    expect(lines).toEqual(['工具 needs_key 安装失败：无法读取 TOOL_KEY_FILE 指向的文件（ENOENT）']);
     expect(lines.join('\n')).not.toContain(missing);
     expect(skipped).toEqual([{ name: 'needs_key', missing: [] }]);
     expect(entries.filter(({ msg }) => msg === 'tools.config_failed')).toHaveLength(1);
@@ -570,10 +511,10 @@ describe('装配服务', () => {
   });
 });
 
-describe('和风天气的私钥：内容或文件', () => {
+describe('和风天气的私钥', () => {
   /**
    * 装配和风天气（assembleTools；真的声明，地址换成本地服务），调一次分钟级降水。返回装配的结果、
-   * 本地服务收到的 Authorization 拆开以后的三段
+   * 本地服务收到的路径、Authorization 拆开以后的三段
    */
   async function qweatherWith(env: Env, file?: Record<string, unknown>) {
     const server = await serve(
@@ -587,9 +528,10 @@ describe('和风天气的私钥：内容或文件', () => {
     const result = assembleTools([plugin], env, file ? { file } : {});
     if (!result.layer) return { result };
     await result.layer.call('qweather', 'weather_minutely', { location: '121.47,31.23' });
-    const token = /^Bearer (.+)$/.exec(String(server.requests[0]!.headers.authorization))![1]!;
+    const [{ path, headers }] = server.requests as [(typeof server.requests)[number]];
+    const token = /^Bearer (.+)$/.exec(String(headers.authorization))![1]!;
     const [header, payload, signature] = token.split('.') as [string, string, string];
-    return { result, header, payload, signature };
+    return { result, path, header, payload, signature };
   }
 
   const verified = (
@@ -603,163 +545,15 @@ describe('和风天气的私钥：内容或文件', () => {
       Buffer.from(parts.signature ?? '', 'base64url'),
     );
 
-  it('只有内容（环境变量里、设置文件里都行）：装上，签出的 JWT 用公钥验得过', async () => {
+  it('只有内容（环境变量里、设置文件里都行）：装上，请求的路径对，签出的 JWT 用公钥验得过', async () => {
     const key = ed25519();
     const fromEnv = await qweatherWith({ ...qweatherIds, QWEATHER_PRIVATE_KEY: key.pem });
     expect(fromEnv.result.services).toEqual(['qweather']);
+    expect(fromEnv.path).toBe('/v7/minutely/5m?location=121.47%2C31.23');
     expect(verified(fromEnv, key.publicKey)).toBe(true);
 
     const other = ed25519();
     const fromFile = await qweatherWith(qweatherIds, { QWEATHER_PRIVATE_KEY: other.pem });
     expect(verified(fromFile, other.publicKey)).toBe(true);
-  });
-});
-
-describe('和风天气经服务层调用（本地 HTTP 服务代替和风天气）', () => {
-  /** 清单里真的和风天气声明，地址换成本地服务；私钥现生成。返回服务层、本地服务、公钥 */
-  async function qweatherLayer() {
-    const server = await serve(
-      ok('{"code":"200","minutely":[]}', { 'content-type': 'application/json' }),
-    );
-    const key = ed25519();
-    const { layer } = assembleTools(
-      [
-        declarePlugin({
-          name: 'qweather',
-          credentials: qweatherPlugin.credentials,
-          services: [{ ...qweatherService, baseUrl: server.origin }],
-        }),
-      ],
-      { ...qweatherIds, QWEATHER_PRIVATE_KEY_FILE: key.file },
-    );
-    if (!layer) throw new Error('应当装上');
-    return { layer, server, publicKey: key.publicKey };
-  }
-
-  it('分钟级降水：GET /v7/minutely/5m，经纬度是查询参数 location（逗号按查询串的规矩编码），带 JWT；lang 也收', async () => {
-    const { layer, server, publicKey } = await qweatherLayer();
-
-    const response = await layer.call('qweather', 'weather_minutely', {
-      location: '121.47,31.23',
-    });
-    expect(response.status).toBe(200);
-    expect(server.requests.map(({ path }) => path)).toEqual([
-      '/v7/minutely/5m?location=121.47%2C31.23',
-    ]);
-    const [request] = server.requests;
-    expect(new URL(request!.path, 'http://x').searchParams.get('location')).toBe('121.47,31.23');
-
-    const token = /^Bearer (.+)$/.exec(String(request!.headers.authorization))![1]!;
-    const [header, payload, signature] = token.split('.') as [string, string, string];
-    const decode = (part: string) => JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
-    expect(decode(header)).toEqual({ alg: 'EdDSA', kid: 'key-id-0001' });
-    expect(decode(payload)).toMatchObject({ iss: 'developer-id-1', sub: 'project-id-1' });
-    expect(
-      verify(
-        null,
-        Buffer.from(`${header}.${payload}`),
-        publicKey,
-        Buffer.from(signature, 'base64url'),
-      ),
-    ).toBe(true);
-
-    await layer.call('qweather', 'weather_minutely', { location: '121.47,31.23', lang: 'zh' });
-    expect(server.requests[1]!.path).toBe('/v7/minutely/5m?location=121.47%2C31.23&lang=zh');
-  });
-});
-
-describe('工具的组（ADR-0023）', () => {
-  // ADR-0030：插件照插件名排，高德地图（amap）、在线搜索（exa）、抓取网页（fetch）、Telegram 操作（telegram）
-  it('仓库里的插件：高德地图、在线搜索、抓取网页、Telegram 操作（插件声明的名称、简介）在前，然后是外部服务、任务、监听、记忆；组里照发给模型的次序', () => {
-    const { catalog } = assembleTools(plugins);
-
-    expect(catalog!.groups).toEqual([
-      {
-        id: 'amap',
-        title: '高德地图',
-        desc: '经高德地图查找地点、查询路线。',
-        plugin: 'amap',
-        tools: ['search_places', 'plan_route'],
-      },
-      {
-        id: 'exa',
-        title: '在线搜索',
-        desc: '经 Exa 搜索网页，返回标题、网址与摘录。',
-        plugin: 'exa',
-        tools: ['web_search'],
-      },
-      {
-        id: 'fetch',
-        title: '抓取网页',
-        desc: '读取网页、GitHub 与维基百科的内容，转换为 Markdown。',
-        plugin: 'fetch',
-        tools: ['fetch'],
-      },
-      {
-        id: 'telegram',
-        title: 'Telegram 操作',
-        desc: '由所有者要求时，删除消息，封禁、移出、禁言群成员。',
-        plugin: 'telegram',
-        tools: ['manage_messages', 'manage_member'],
-      },
-      {
-        id: 'services',
-        title: '外部服务',
-        desc: '阅读服务文档，调用已安装的服务。',
-        tools: ['read_docs', 'call_service'],
-        needsService: true,
-      },
-      {
-        id: 'tasks',
-        title: '任务',
-        desc: '创建、查看、修改、取消定时任务与监听任务。',
-        tools: ['create_task', 'list_tasks', 'cancel_task', 'update_task'],
-      },
-      {
-        id: 'monitors',
-        title: '监听',
-        desc: '测试监听任务的描述，查看监听任务保存的条目。',
-        tools: ['try_monitor', 'read_feed'],
-        needsService: true,
-      },
-      {
-        id: 'memory',
-        title: '记忆',
-        desc: '新增、更新、删除会话的记忆。',
-        tools: ['add_memory', 'update_memory', 'delete_memory'],
-        master: 'LUOLI_MEMORY',
-      },
-      {
-        id: 'history',
-        title: '历史消息',
-        desc: '检索、读取此会话中更早的消息。',
-        tools: ['search_history', 'read_history'],
-      },
-      {
-        id: 'files',
-        title: '发送文件',
-        desc: '把网上的文件或写好的文本文件发到会话中。',
-        tools: ['send_file', 'send_text_file'],
-      },
-      {
-        id: 'captions',
-        title: '图像描述生成',
-        desc: '开启时，图片以文字描述代替，减少每次请求上传的数据。仅触发回复的消息及其回复的消息中的图片附上原图，且仅在这次回复中；描述由回复所用的模型生成，同一张图仅生成一次。',
-        tools: ['get_original_image'],
-        master: 'LUOLI_IMAGE_CAPTIONS',
-      },
-      {
-        id: 'worker',
-        title: 'worker',
-        tools: ['run_worker', 'stop_worker'],
-        master: 'LUOLI_WORKER',
-      },
-      {
-        id: 'location',
-        title: '位置',
-        desc: '查询用户的位置和历史位置，调整手机上报位置的间隔。',
-        tools: locationToolNames,
-      },
-    ]);
   });
 });

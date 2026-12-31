@@ -421,7 +421,9 @@ describe('语义这一路用不了', () => {
     });
 
     // 字面也没有时：先说一声语义不可用，再说未找到
-    expect(await search({ query: '不存在的词' })).toBe(`语义检索当前不可用。\n${notFound}`);
+    expect(await search({ query: '不存在的词' })).toBe(
+      `语义检索当前不可用，此次仅按字面检索，query 请填写以空格分开的词。\n${notFound}`,
+    );
   });
 
   it('这个会话还没有向量：不请求查询的向量；只算了一部分时照常用已有的', async () => {

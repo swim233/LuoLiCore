@@ -9,8 +9,8 @@ import {
   type PromptSource,
   type Storage,
 } from '../../core/index.js';
-import type { Events } from '../events.js';
-import { systemClock, type Clock } from '../tasks/service.js';
+import type { Push } from '../events.js';
+import { systemClock, type Clock } from '../clock.js';
 import type { MemoryMergeResult } from '../types.js';
 import { createMergeTool } from './merge-tool.js';
 import { tidyStops, type MergeChanges, type MemoryService, type TidyStop } from './service.js';
@@ -431,19 +431,16 @@ export function createMemoryMerging({
  * 合并的通知推给面板：开始的推 merge_start，结束的推 merge_end（带结果），整理的开始、结束都推 memory_sharing。没开网页
  * 服务时不推
  */
-export function mergeNotifier(
-  events: Pick<Events, 'broadcast'> | undefined,
-): (notice: MergeNotice) => void {
+export function mergeNotifier(push: Push): (notice: MergeNotice) => void {
   return (notice) => {
-    if (!events) return;
     if (notice.type === 'tidy') {
-      events.broadcast('memory_sharing', {});
+      push('memory_sharing', {});
       return;
     }
     const { conversationId, by, shared } = notice;
     const about = { conversationId, by, ...(shared ? { shared } : {}) };
-    if (notice.type === 'start') events.broadcast('merge_start', about);
-    else events.broadcast('merge_end', { ...about, ...notice.run });
+    if (notice.type === 'start') push('merge_start', about);
+    else push('merge_end', { ...about, ...notice.run });
   };
 }
 

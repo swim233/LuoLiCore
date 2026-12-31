@@ -248,8 +248,8 @@ describe('执行的结果', () => {
           ctx.commands.register('fine', { description: '好的', run: () => '秘密的回复' });
         }),
       },
-      // 很慢的那条一直不结束：卸载时只等 50 毫秒
-      { logger, timing: { commandMs: 50, drainMs: 50 } },
+      // 很慢的那条一直不结束：退出时只等 50 毫秒
+      { logger, timing: { commandMs: 50, exitDrainMs: 50 } },
     );
 
     expect(await commands.run('boom', request('秘密的参数'))).toEqual({
@@ -305,7 +305,7 @@ describe('卸载、重新安装', () => {
       ctx.commands.register(name, { description: name, run: () => new Promise<never>(() => {}) });
     const trial = await setup(
       { a: plugin('one', stuck('one')), b: plugin('two', stuck('two')) },
-      { timing: { drainMs: 300 } },
+      { timing: { exitDrainMs: 300 } },
     );
     trials.pop();
     const runs = [trial.commands.run('one', request()), trial.commands.run('two', request())];

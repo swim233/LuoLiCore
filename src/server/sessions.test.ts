@@ -10,14 +10,16 @@ import {
   type MessageChunk,
   type Storage,
 } from '../core/index.js';
-import { testPrompts } from '../core/test-prompts.js';
+import { fixture, testPrompts } from '../core/test-prompts.js';
 import {
   createSessions,
   type ReplyReach,
   type SessionOptions,
+  type SessionPlugins,
   type SessionReplyOptions,
 } from './sessions.js';
 import { fixedSettings } from '../core/test-kit.js';
+import { createSlots } from './slots.js';
 import {
   answer,
   finish,
@@ -111,14 +113,20 @@ function setup(
     replyFormat,
     maxRetries = 0,
     tools,
+    slots,
+    plugins,
   }: {
     storage?: Storage;
     replyFormat?: SessionOptions['replyFormat'];
     maxRetries?: number;
     tools?: SessionOptions['tools'];
+    slots?: SessionOptions['slots'];
+    plugins?: SessionOptions['plugins'];
   } = {},
 ) {
   const { logger, entries } = recordingLogger();
+  /** 发到总线上的，照先后 */
+  const emitted: Array<[string, unknown]> = [];
   const sessions = createSessions({
     settings: fixedSettings({ model, maxRetries }),
     prompts: testPrompts('你是测试助手'),
@@ -127,6 +135,9 @@ function setup(
     logger,
     replyFormat,
     ...(tools ? { tools } : {}),
+    slots,
+    plugins,
+    bus: { emit: (name, event) => void emitted.push([name, event]) },
   });
   let closed = false;
   cleanups.push(async () => {
@@ -136,6 +147,7 @@ function setup(
     sessions,
     storage,
     entries,
+    emitted,
     close: async (graceMs?: number, settleMs?: number) => {
       closed = true;
       await sessions.close(graceMs, settleMs);
@@ -226,6 +238,27 @@ describe('会话管理', () => {
     ]);
   });
 
+  it('排版说明按会话的平台给', async () => {
+    const model = replying('好', '好');
+    const { sessions, storage } = setup(model, {
+      replyFormat: (platform) => (platform === 'web' ? 'markdown' : 'plain'),
+    });
+    for (const platform of ['web', 'cli']) {
+      const conversation = await sessions.open(await storage.createConversation({ platform }));
+      await conversation.append({ author, text: '在吗' });
+      await readAll(conversation.reply());
+    }
+
+    const systems = model.doStreamCalls.map(({ prompt }) => JSON.stringify(prompt[0]));
+    const formats = ['reply-format-markdown.md', 'reply-format-plain.md'].map((file) =>
+      JSON.stringify(fixture(file)).slice(1, -1),
+    );
+    expect(systems.map((system) => formats.map((text) => system.includes(text)))).toEqual([
+      [true, false],
+      [false, true],
+    ]);
+  });
+
   describe('结束时说清这次读到了哪里、说没说', () => {
     const decide = [{ id: 1, ref: '#a00001', action: '看看', decide: true as const }];
     const aborted = () => ({ abortSignal: AbortSignal.timeout(50) });
@@ -266,18 +299,28 @@ describe('会话管理', () => {
         aborted,
       ],
     ])('%s', async (_name, script, said, options = () => ({}), setting = {}) => {
-      const { sessions, storage } = setup(scripted(...script), { tools, ...setting });
+      const { sessions, storage, emitted } = setup(scripted(...script), { tools, ...setting });
       const id = await newConversation(storage);
       const store = await storage.openConversation(id);
       const heard: Array<ReplyReach | undefined> = [];
-      sessions.onReply(() => ({ end: (reach) => void heard.push(reach) }));
+      // 旁听者都收到结束以后才发到总线上：听到时那边还没有
+      const early: unknown[] = [];
+      const hear = (reach: ReplyReach | undefined) => {
+        heard.push(reach);
+        early.push(...emitted);
+      };
+      sessions.onReply(() => ({ end: hear }));
       const conversation = await sessions.open(id);
       await conversation.append({ author, text: '在吗' });
-      await readAll(conversation.reply({ ...options(), onEnd: (reach) => heard.push(reach) }));
+      await readAll(conversation.reply({ ...options(), onEnd: hear }));
 
       expect(heard).toEqual([
         { seq: 2, said },
         { seq: 2, said },
+      ]);
+      expect(early).toEqual([]);
+      expect(emitted).toEqual([
+        ['reply:end', { conversationId: id, replyId: expect.any(String), reach: { seq: 2, said } }],
       ]);
       // 报的就是这次回复自己的序号；之后写进去的都比它大
       const own = (await store.page({ limit: 1 })).entries[0]!;
@@ -285,6 +328,59 @@ describe('会话管理', () => {
       const later = await conversation.append({ author, text: '还在吗' });
       expect((await store.entry(later.id))!.seq).toBeGreaterThan(2);
     });
+  });
+
+  it('请求末尾的几块：先后固定（位置、worker、插件），不看谁先登记；会话打开以后才登记的，下一次回复就有，撤掉以后就没有', async () => {
+    const model = replying('一', '二', '三');
+    const slots = createSlots();
+    const plugins: SessionPlugins = {
+      beforeReply: async () => ({ tail: ['插件的'] }),
+      messageAdded: () => {},
+      conversationOpened: () => {},
+    };
+    const { sessions, storage } = setup(model, { slots, plugins });
+    const id = await newConversation(storage);
+    const conversation = await sessions.open(id);
+    /** 回复一次，返回这次的请求在她最后一次说话之后、触发的那条后面另加的几块 */
+    const tailOf = async (asked: string) => {
+      await conversation.append({ author, text: asked });
+      await readAll(conversation.reply());
+      const texts = model.doStreamCalls
+        .at(-1)!
+        .prompt.map(({ content }) =>
+          typeof content === 'string'
+            ? content
+            : content.map((part) => (part.type === 'text' ? part.text : '')).join(''),
+        );
+      return texts.slice(texts.findLastIndex((text) => text.includes(asked)) + 1);
+    };
+
+    expect(await tailOf('第一句')).toEqual(['插件的']);
+    const undo = slots.replyTail.workers.register({
+      tail: (at) => `${at.conversationId} 的 worker`,
+    });
+    slots.replyTail.location.register({ tail: ({ place }) => `在 ${place?.platform}` });
+    expect(await tailOf('第二句')).toEqual(['在 web', `${id} 的 worker`, '插件的']);
+    undo();
+    expect(await tailOf('第三句')).toEqual(['在 web', '插件的']);
+  });
+
+  it('还没开始就失败的回复：照样在总线上说结束了，没有回复 id、没有读到哪里', async () => {
+    const storage = createMemoryStorage();
+    const { sessions, emitted } = setup(replying('好'), {
+      storage: {
+        ...storage,
+        openConversation: async (id) => ({
+          ...(await storage.openConversation(id)),
+          reserve: async () => Promise.reject(new Error('database is locked')),
+        }),
+      },
+    });
+    const id = await newConversation(storage);
+    const conversation = await sessions.open(id);
+    await conversation.append({ author, text: '在吗' });
+    await readAll(conversation.reply()).catch(() => {});
+    expect(emitted).toEqual([['reply:end', { conversationId: id }]]);
   });
 
   describe('关闭', () => {

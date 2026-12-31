@@ -1,20 +1,16 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { MockLanguageModelV4 } from 'ai/test';
 import type { Message } from '../core/index.js';
-import { testPrompts } from '../core/test-prompts.js';
-import { createGistQueue } from './gists/queue.js';
 import {
   answer,
   finish,
   gate,
   openPanel,
-  recordingLogger,
   scripted,
   testService,
   text,
   waitUntil,
 } from './test-kit.js';
-import { createTitles } from './titles.js';
 import type { ConversationRow, ConversationsResponse } from './types.js';
 
 // 标题：什么时候生成、给模型的对话里有什么、试几次
@@ -24,7 +20,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-/** 起一个服务，照核心服务的接法接上标题的生成。回复和标题各用一个模型，两边的请求分开数 */
+/** 起一个服务。回复和标题各用一个模型，两边的请求分开数 */
 async function setup({
   replies,
   titles: titleModel,
@@ -32,19 +28,11 @@ async function setup({
   replies: MockLanguageModelV4;
   titles: MockLanguageModelV4;
 }) {
-  const service = await testService({ model: replies });
-  const { logger, entries } = recordingLogger();
-  const titles = createTitles({
-    storage: service.observed,
-    webState: service.webState,
-    prompts: testPrompts('你是测试助手'),
-    settings: () => ({ model: titleModel, maxRetries: 0 }),
-    queue: createGistQueue(),
-    logger,
-    notify: service.relay.onChange,
+  const service = await testService({ model: replies, titles: titleModel });
+  cleanups.push(() => {
+    const sessionsClosed = service.sessions!.close(0, 300);
+    return Promise.all([sessionsClosed, service.components.drain(sessionsClosed)]);
   });
-  service.sessions!.onReply(titles.replyListener);
-  cleanups.push(() => Promise.all([service.sessions!.close(0, 300), titles.close()]));
 
   /** 发一条消息，把回复读完；返回会话 id */
   async function chat(body: Record<string, unknown>): Promise<string> {
@@ -59,9 +47,6 @@ async function setup({
   }
   return {
     ...service,
-    titles,
-    /** 生成标题时记的日志 */
-    entries,
     chat,
     /** 会话列表里这个会话的标题 */
     async listed(id: string): Promise<string | undefined> {
@@ -170,6 +155,27 @@ describe('生成标题', () => {
     expect(lines.slice(-2)).toEqual(['用户：最后一句', '助手：回复']);
     // 之后的两次回复完成时，第一次生成还在进行：不另外生成
     await s.chat({ conversationId: id, text: '再说一句' });
+    expect(s.requests()).toBe(1);
+  });
+
+  it('退出时正在生成：和会话管理一起停，中止并等它收完；不算试过一次，之后完成的回复不再生成', async () => {
+    const s = await setup({
+      replies: scripted(answer('带一把'), answer('不客气')),
+      titles: scripted([{ gate: gate().promise }]),
+    });
+    const id = await s.chat({ text: '周末去北京，要不要带伞' });
+    await waitUntil(() => s.requests() === 1);
+    const left = s.webState.titleTries(id);
+
+    await s.components.drain(Promise.resolve());
+    // 收完了：不再有往 web.db 里写的
+    expect(s.entries.filter(({ msg }) => msg === 'title.end').map(({ fields }) => fields)).toEqual([
+      expect.objectContaining({ conversationId: id, outcome: 'aborted' }),
+    ]);
+    expect(s.webState.titleTries(id)).toBe(left);
+    expect(await s.listed(id)).toBe('周末去北京，要不要带伞');
+
+    await s.chat({ conversationId: id, text: '谢谢' });
     expect(s.requests()).toBe(1);
   });
 });

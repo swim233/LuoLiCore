@@ -150,9 +150,29 @@ data class FailedFile(val url: String, val reason: String)
 /** 思考和工具，历史消息和进行中的回复用同一种 */
 sealed interface Step {
     data class Thinking(val text: String, val took: Duration?) : Step
-    /** ok 为 null 是还在执行 */
-    data class Tool(val title: String, val summary: String?, val took: Duration?, val ok: Boolean?, val error: String?) : Step
+    /** ok 为 null 是还在执行。error 是出错原因的第一行，[id] 是这次调用的，可能是空的 */
+    data class Tool(
+        val title: String, val summary: String?, val took: Duration?, val ok: Boolean?, val error: String?,
+        val id: String = "", val detail: ToolDetail = ToolDetail(),
+    ) : Step
 }
+
+/** 点开一个工具看到的，只有核心服务存下来的那一份 */
+data class ToolDetail(
+    val params: List<Param> = emptyList(),
+    /** 只有一个字符串参数，摘要里已经完整写着它 */
+    val told: Boolean = false,
+    /** 还没有、出错了的为空 */
+    val result: ToolResult? = null,
+    val images: List<RemoteImage> = emptyList(),
+    /** 出错的完整原因；进行中的只有第一行。没有说明的为空 */
+    val reason: String? = null,
+)
+
+/** key 为空：不是一个键一个值的，value 是整段原文 */
+data class Param(val key: String?, val value: String)
+/** chars 是原来有多长；truncated 时 text 只有开头 */
+data class ToolResult(val text: String, val chars: Int, val truncated: Boolean)
 
 /** phase 是界面上写的状态：等待合并、思考中、调用工具（toolTitle）、回复中 */
 data class LiveReply(

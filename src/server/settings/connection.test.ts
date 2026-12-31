@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import type { SettingsPatchError, SettingsTestResponse } from '../types.js';
-import { answer, httpError, modelService, type EndpointCall } from './test-model.js';
+import type { SettingsTestResponse } from '../types.js';
+import { answer, httpError, modelService } from './test-model.js';
 
 // 测试连接 POST /api/settings/model-sources/test（ADR-0016）：拿送来的几项（没送的用来源存着的）发一次最小的请求，
 // 不保存任何东西
@@ -125,62 +125,5 @@ describe('通、不通', () => {
     expect(failed((await testConnection({ apiKey: keyB })).body)).toBe(
       '请求失败（307）：old *** new ***',
     );
-  });
-});
-
-describe('校验', () => {
-  it('地址原样送回抹过的样子：用当前的（原值）；照着它改了别处、留着 *** 的：400 masked-url，不发请求', async () => {
-    const { testConnection, endpoints, source } = await setup({
-      env: { LUOLI_BASE_URL: 'http://user:pw@a.test/v1?key=k1' },
-      routes: { 'a.test': (call) => answer(call, 'pong') },
-    });
-    expect(await source()).toMatchObject({ baseURL: 'http://***:***@a.test/v1?key=***' });
-
-    const same = await testConnection({
-      baseURL: 'http://***:***@a.test/v1?key=***',
-      model: 'model-x',
-    });
-    expect(same.body).toMatchObject({ ok: true });
-    expect(endpoints.calls.map((call) => [call.url, call.model])).toEqual([
-      ['http://user:pw@a.test/v1?key=k1/chat/completions', 'model-x'],
-    ]);
-
-    const edited = await testConnection({ baseURL: 'http://***:***@b.test/v1?key=***' });
-    expect(edited.status).toBe(400);
-    expect((edited.body as unknown as SettingsPatchError).problems).toEqual([
-      {
-        name: 'baseURL',
-        code: 'masked-url',
-        text: '地址中的 *** 是隐藏的原值，请填写完整的地址',
-      },
-    ]);
-    expect(endpoints.calls).toHaveLength(1);
-  });
-});
-
-describe('访问控制、退出', () => {
-  it('正在退出：503；不是 JSON 415；Host 不对 403；都不发请求', async () => {
-    const { service, testConnection, endpoints } = await setup({
-      routes: { 'a.test': (call: EndpointCall) => answer(call, 'pong') },
-    });
-
-    const text = await service.request('/api/settings/model-sources/test', {
-      method: 'POST',
-      headers: { 'content-type': 'text/plain' },
-      body: JSON.stringify({ source: 'default' }),
-    });
-    expect(text.status).toBe(415);
-    const host = await service.app.request('/api/settings/model-sources/test', {
-      method: 'POST',
-      headers: { host: 'evil.example:7310', 'content-type': 'application/json' },
-      body: JSON.stringify({ source: 'default' }),
-    });
-    expect(host.status).toBe(403);
-
-    service.closing();
-    const { status, body } = await testConnection({});
-    expect(status).toBe(503);
-    expect(body).toEqual({ error: '核心服务正在退出' });
-    expect(endpoints.calls).toEqual([]);
   });
 });

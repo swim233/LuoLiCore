@@ -10,7 +10,9 @@ import type {
   MemorySharingResponse,
   MemorySharingUndoRequest,
 } from '../types.js';
-import { leaving, writeGuards, type MemoriesApi } from './api.js';
+import type { RouteParts } from '../route-declaration.js';
+import type { MemoriesApi } from './api.js';
+import { leaving, writeGuards } from '../api-guards.js';
 import { backupDays } from './rules.js';
 
 const errors: Record<MemorySharingErrorCode, string> = {
@@ -32,17 +34,17 @@ const undoBody = z.object({ id: z.number().int() }) satisfies z.ZodType<MemorySh
  * 总开关关着时不能合并，看状态、撤销照常。合并、撤销出错时什么都没变，照别的接口回 500。合并以后马上在后台整理一次，不等它
  * 做完
  */
-export function memorySharingRoutes({
-  sharing,
-  merging,
-  enabled,
-  closing,
-}: Pick<MemoriesApi, 'sharing' | 'merging' | 'enabled' | 'closing'>) {
+export function memorySharingRoutes(
+  memories: () => Pick<MemoriesApi, 'shared' | 'merging'>,
+  { settings, closing }: Pick<RouteParts, 'settings' | 'closing'>,
+) {
+  const enabled = () => settings.values().LUOLI_MEMORY;
   const { tooLarge, writable } = writeGuards(closing);
   const fail = (c: Context, code: MemorySharingErrorCode) =>
     c.json<MemorySharingErrorResponse>({ code, error: errors[code] }, 409);
   const state = async (c: Context) => {
-    const now = await sharing.state();
+    const { shared, merging } = memories();
+    const now = await shared.state();
     return c.json<MemorySharingResponse>({
       ...now,
       ...(enabled() ? {} : { blocked: 'memory-off' }),
@@ -54,7 +56,7 @@ export function memorySharingRoutes({
     .get('/memory-sharing', state)
     .get('/memory-sharing/preview', async (c) => {
       if (!enabled()) return fail(c, 'memory-off');
-      const preview = await sharing.preview();
+      const preview = await memories().shared.preview();
       return preview ? c.json<MemorySharingPreview>(preview) : fail(c, 'joined');
     })
     .post(
@@ -65,7 +67,8 @@ export function memorySharingRoutes({
       async (c) => {
         if (closing()) return leaving(c);
         if (!enabled()) return fail(c, 'memory-off');
-        const result = await sharing.join(c.req.valid('json'));
+        const { shared, merging } = memories();
+        const result = await shared.join(c.req.valid('json'));
         if (!result.ok) return fail(c, result.reason);
         merging.dropTidy();
         // 等到开始请求，回的状态里就带着「正在整理」
@@ -80,7 +83,8 @@ export function memorySharingRoutes({
       zValidator('json', undoBody, invalid),
       async (c) => {
         if (closing()) return leaving(c);
-        const result = await sharing.undo(c.req.valid('json').id);
+        const { shared, merging } = memories();
+        const result = await shared.undo(c.req.valid('json').id);
         if (!result.ok) return fail(c, result.reason);
         merging.dropTidy();
         return state(c);

@@ -80,7 +80,14 @@ internal data class ToolInfoDto(
     val summary: String? = null,
     val durationMs: Double? = null,
     val skipped: SkippedDto? = null,
+    /** 结果原来有多长。没有时照手上的算 */
+    val chars: Int? = null,
+    val truncated: Boolean = false,
 )
+
+/** 实时事件里结果的文字。历史里是 output 的原值，长度在 [ToolInfoDto] 里 */
+@Serializable
+internal data class OutputDto(val text: String = "", val chars: Int? = null, val truncated: Boolean = false)
 
 @Serializable
 internal data class SkippedDto(val limit: Int = 0)
@@ -130,6 +137,8 @@ internal data class LivePartDto(
     val title: String? = null,
     val summary: String? = null,
     val skipped: SkippedDto? = null,
+    val output: OutputDto? = null,
+    val images: List<ImageDto> = emptyList(),
 )
 
 /** 各种 live 事件的字段合在一起，按 type 取用 */
@@ -154,6 +163,8 @@ internal data class LiveEventDto(
     val ok: Boolean = false,
     val error: String? = null,
     val skipped: SkippedDto? = null,
+    val output: OutputDto? = null,
+    val images: List<ImageDto> = emptyList(),
     val keep: Int = 0,
     val outcome: String = "",
     val discarded: Boolean = false,

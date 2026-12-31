@@ -40,7 +40,7 @@ import {
 import { captionDefaults } from './captions.js';
 
 // 图片的描述：另开的请求（只有提示词和一张图）、按图的内容存一份、所有会话共用的队列（同时最多 2 张，同一张图只写
-// 一次）、失败与拒收的规矩、等描述、什么时候放进队列（记下的消息、工具结果、补写当前段）、开关、记账。
+// 一次）、失败与拒收的规矩、等描述、什么时候放进队列（记下的消息、工具结果、补写当前段）、记账。
 // 回复用一个模型、写描述用另一个（captionModel），看的是写描述的模型每次 doStream 收到的请求
 
 type Call = MockLanguageModelV4['doStreamCalls'][number];
@@ -337,7 +337,7 @@ describe('失败、写不出、读不了', () => {
       answer('  \n'),
       httpError(503, { retryable: false }),
     ];
-    const model = captionModel((call, index) => replies[index] ?? answer('不该再写'));
+    const model = captionModel((_, index) => replies[index] ?? answer('不该再写'));
     const t = setup(model);
     const { conversation } = await t.conversation();
     const photo = png(11);
@@ -374,7 +374,7 @@ describe('失败、写不出、读不了', () => {
         httpError(status, { retryable: false }),
         httpError(status, { retryable: false }),
       ];
-      const model = captionModel((call, index) => replies[index] ?? answer('不该再写'));
+      const model = captionModel((_, index) => replies[index] ?? answer('不该再写'));
       const t = setup(model);
       const { store, conversation } = await t.conversation();
       let url = '';
@@ -399,7 +399,7 @@ describe('失败、写不出、读不了', () => {
 
   it('内容过滤算失败，不算拒收：不去掉关思考的参数重发，记成待重写；下次有人要它时重写', async () => {
     const replies: Reply[] = [contentFiltered(), answer('一张测试图')];
-    const model = captionModel((call, index) => replies[index] ?? answer('不该再写'));
+    const model = captionModel((_, index) => replies[index] ?? answer('不该再写'));
     const t = setup(model);
     const { conversation } = await t.conversation();
     const [url] = urlsOf(await conversation.append({ author: alice, files: [png(19)] }));
@@ -574,20 +574,6 @@ describe('什么时候写', () => {
     for (const url of wanted) expect((await t.captionOf(url))?.status).toBe('done');
     // 都有了以后再补什么都不放
     expect(await t.captioner.backfill({ conversationId: id, store })).toBe(0);
-  });
-});
-
-describe('开关', () => {
-  it('关着时不往队列里放新的', async () => {
-    const model = captionModel();
-    const t = setup(model);
-    const { conversation } = await t.conversation();
-    t.switches.enabled = false;
-    const [url] = urlsOf(await conversation.append({ author: alice, files: [png(29)] }));
-    expect((await t.captioner.lookup([url!])).get(url!)).toEqual({ queued: false });
-    await t.captioner.wait([url!]);
-    expect(model.doStreamCalls).toHaveLength(0);
-    expect(await t.captionOf(url!)).toBeUndefined();
   });
 });
 

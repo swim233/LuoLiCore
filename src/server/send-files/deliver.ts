@@ -52,9 +52,10 @@ export type Preparer = (request: PrepareRequest) => () => void;
 /** 各平台的投递方 */
 export type Deliveries = {
   /**
-   * 登记一个平台的投递方（同一个平台再登记换成新的）；prepare 是可选的「开始准备」（网页会话不用）
+   * 登记一个平台的投递方（同一个平台再登记换成新的）；prepare 是可选的「开始准备」（网页会话不用）。返回撤掉的函数，只撤
+   * 这一份
    */
-  register(platform: string, deliverer: Deliverer, options?: { prepare?: Preparer }): void;
+  register(platform: string, deliverer: Deliverer, options?: { prepare?: Preparer }): () => void;
   /** 这个平台有没有投递方 */
   has(platform: string): boolean;
   /**
@@ -66,11 +67,20 @@ export type Deliveries = {
   deliver(platform: string, request: DeliveryRequest): Promise<FileOutcome[][]>;
 };
 
+/** 这个平台的会话发不发得了文件（CLI 不能）；worker 有没有保存工具、她的 run_worker 讲不讲文件照它 */
+export const canSendTo = (deliveries: Pick<Deliveries, 'has'>, platform: string | undefined) =>
+  platform !== undefined && deliveries.has(platform);
+
 export function createDeliveries(): Deliveries {
   const deliverers = new Map<string, { deliver: Deliverer; prepare?: Preparer }>();
   return {
-    register: (platform, deliver, options = {}) =>
-      void deliverers.set(platform, { deliver, ...options }),
+    register(platform, deliver, options = {}) {
+      const mine = { deliver, ...options };
+      deliverers.set(platform, mine);
+      return () => {
+        if (deliverers.get(platform) === mine) deliverers.delete(platform);
+      };
+    },
     has: (platform) => deliverers.has(platform),
     prepare(platform, request, logger) {
       const prepare = deliverers.get(platform)?.prepare;

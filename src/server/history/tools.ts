@@ -2,8 +2,6 @@ import { z } from 'zod';
 import {
   defineTool,
   ToolError,
-  type InstalledTool,
-  type PriorNotes,
   type Storage,
   type ToolContext,
   type ToolDefinition,
@@ -14,63 +12,34 @@ import { charsOf, headLine, lineOf, minuteOf, namerFor, resultChars, rowsText } 
 import type { HistoryIndex } from './indexer.js';
 import type { HistoryRow } from './rows.js';
 import type { AuthorFilter, HistoryReader, RowFilter } from './search-db.js';
+import { readHistoryName, searchHistoryName } from '../tool-names.js';
 
 // 检索历史消息的两个工具（docs/behavior/history.md）：search_history 按内容搜、read_history 按位置读，只查当前会话里
-// 当前段开始之前、进了检索表的消息（/clear 之前的也算）。由核心服务提供，所有会话都有；search.db 打不开时这次运行
-// 不给（设置来源的 disabledTools）。结果在以后的回复、摘要、整理记忆里不保留。检索分字面、语义两路，各取各的，
+// 当前段开始之前、进了检索表的消息（/clear 之前的也算）。所有会话都有；检索的组件没启动（search.db 无法打开）
+// 时这次运行不给（见 toolbox.ts 的 withheld）。结果在以后的回复、摘要、整理记忆里不保留。检索分字面、语义两路，各取各的，
 // 分两类列出（语义这一路见 semantic.ts）。说明、参数说明、结果、报错的字是用户审过的
 // （.grill/history-search/final.md「用户审过的字」），一字不改
-
-export const searchHistoryName = 'search_history';
-export const readHistoryName = 'read_history';
-export const historyToolNames = [searchHistoryName, readHistoryName] as const;
-
-/** 「工具与服务」里这一组的 id（toolbox.ts） */
-export const historyGroupId = 'history';
-
-/** 工具的组给面板之前：search.db 打不开（没有索引）时历史消息这一组标上用不了 */
-export function markHistoryGroup<GROUP extends { id: string }>(
-  groups: readonly GROUP[],
-  indexed: boolean,
-): Array<GROUP & { unavailable?: true }> {
-  return groups.map((group) =>
-    !indexed && group.id === historyGroupId ? { ...group, unavailable: true as const } : group,
-  );
-}
 
 /** 一次回复里两个工具合计最多调用几次（出错的也算） */
 export const callsPerReply = 8;
 
-/**
- * system 里「之前的对话」那一节的附注（核心的 PriorNotes）：接在摘要那一节的头一句、清空的那一句的句号之前。
- * 字是用户审过的（.grill/history-search/final.md「system 里加的半句」），一字不改
- */
-const historyPriorNotes: PriorNotes = {
-  summary: '，需要时用 search_history、read_history 检索',
-  cleared: '，原文仍可用 search_history、read_history 检索',
-};
-
-/**
- * 这一次给不给附注：两个工具这一次都会发给模型（在这次的工具清单里、不在 disabled 里）时给；只给其中一个时也不给
- * （字里提到了两个工具）。回复前问一次时插件去掉了它们，不在这里管
- */
-export function historyNotesFor(
-  tools: readonly InstalledTool[],
-  disabled: readonly string[],
-): PriorNotes | undefined {
-  const offered = (name: string) =>
-    !disabled.includes(name) && tools.some((tool) => tool.definition.name === name);
-  return historyToolNames.every(offered) ? historyPriorNotes : undefined;
-}
-
-const searchDescription = [
-  '此工具用于检索此会话中已不在上下文中的消息，返回原文。有人提到以前的事而上下文和摘要中没有，或需要原话、具体的数字、网址时使用。',
-  '- query 填写几个关键的词，以空格分开；也可填写一句话，描述要找的内容。',
-  '- 结果分为两类：「字面」是原文中出现这些词的消息，「语义」是意思相近的片段。每处附前后的消息，行首方括号内是消息的序号。',
-  '- 需要更多上下文时，用 read_history 从序号处继续读取。',
-  '- 未找到不代表没有说过：换用其他词，或放宽时间范围后再检索。',
-  '- 对话中不提及序号。',
-].join('\n');
+/** search_history 的说明：semantic 是设置里配了语义检索时的，没有配时不讲语义、不让填整句话 */
+const searchDescription = (semantic: boolean) =>
+  [
+    '此工具用于检索此会话中已不在上下文中的消息，返回原文。有人提到以前的事而上下文和摘要中没有，或需要原话、具体的数字、网址时使用。',
+    ...(semantic
+      ? [
+          '- query 填写几个关键的词，以空格分开；也可填写一句话，描述要找的内容。',
+          '- 结果分为两类：「字面」是原文中出现这些词的消息，「语义」是意思相近的片段。每处附前后的消息，行首方括号内是消息的序号。',
+        ]
+      : [
+          '- query 填写几个关键的词，以空格分开；不要填写整句话。',
+          '- 结果为原文中出现这些词的消息。每处附前后的消息，行首方括号内是消息的序号。',
+        ]),
+    '- 需要更多上下文时，用 read_history 从序号处继续读取。',
+    '- 未找到不代表没有说过：换用其他词，或放宽时间范围后再检索。',
+    '- 对话中不提及序号。',
+  ].join('\n');
 
 const readDescription = [
   '此工具用于按位置读取此会话中已不在上下文中的消息原文，由早到晚。有人要求回顾某段时间的对话，或需要 search_history 结果前后的更多消息时使用。',
@@ -101,7 +70,7 @@ const texts = {
     `可检索的范围：${minuteOf(earliest)} 至 ${minuteOf(latest)}，${rest}。`,
   noSemantic: '语义检索当前不可用，以下仅包含按字面匹配检索词找到的结果。',
   /** 语义用不了、字面又是 0 处时，接在「未找到…」前面（strings.md） */
-  noSemanticNothing: '语义检索当前不可用。',
+  noSemanticNothing: '语义检索当前不可用，此次仅按字面检索，query 请填写以空格分开的词。',
   literal: (groups: number) => `字面 ${groups} 处`,
   semantic: (groups: number) => `语义 ${groups} 处`,
   notFound: '未找到相关的历史消息。可换用其他词，或放宽时间范围后再检索。',
@@ -133,10 +102,10 @@ export function createHistoryCalls(active?: (replyId: string) => boolean): Histo
   };
 }
 
-/** 两个工具要的：读当前段的存储，检索历史消息的索引（这次运行打不开时没有），一次回复调用了几次 */
+/** 两个工具要的：读当前段的存储，检索历史消息的索引，一次回复调用了几次 */
 export type HistoryToolDeps = {
   storage: Pick<Storage, 'openConversation'>;
-  index: HistoryIndex | undefined;
+  index: HistoryIndex;
   calls: HistoryCalls;
 };
 
@@ -148,8 +117,7 @@ async function scopeOf(deps: HistoryToolDeps, ctx: ToolContext): Promise<Scope> 
   const conversationId = ctx.conversation.id;
   if (conversationId === undefined) throw new ToolError(errors.noConversation);
   if (!deps.calls.take(conversationId, ctx.replyId)) throw new ToolError(errors.tooMany);
-  const reader = deps.index?.reader();
-  // search.db 打不开时这两个工具不给（disabledTools），走不到这里
+  const reader = deps.index.reader();
   if (!reader) throw new Error('检索历史消息的索引不可用');
   const store = await deps.storage.openConversation(conversationId);
   const { startSeq } = await store.currentSegment();
@@ -226,7 +194,7 @@ async function search(
   const started = performance.now();
   const filter = { before: segment, ...times, ...(author ? { author } : {}) };
   const hits = reader.search(conversationId, words, filter, hitCap);
-  const semantic = await deps.index!.semantic.query(
+  const semantic = await deps.index.semantic.query(
     conversationId,
     input.query.trim(),
     filter,
@@ -600,32 +568,42 @@ export function readSummary(
   return `${range} · ${rows} 条`;
 }
 
-/** 两个工具；给的是取值函数：工具在服务启动时就要装配，执行时才取 */
-export function createHistoryTools(deps: () => HistoryToolDeps): ToolDefinition[] {
+const resultLimit = z.number().int().min(1).max(10).optional();
+
+const searchInput = z.object({
+  query: z.string().describe('检索内容，如「爬山 香山」「谁推荐过吃辣的餐馆」'),
+  from: z
+    .string()
+    .optional()
+    .describe('仅检索此时间之后的消息，如 2026-12-03 或 2026-12-03 21:00；可选'),
+  to: z.string().optional().describe('仅检索此时间之前的消息，格式同 from；可选'),
+  author: z
+    .string()
+    .optional()
+    .describe('仅检索此人的消息，填写名字或 uid，填「你」表示你的回复；可选'),
+  limit: resultLimit.describe('每类结果的数量，1 到 10，默认为 10'),
+});
+
+/** 没有配语义检索时的参数 */
+const literalInput = searchInput.extend({
+  query: z.string().describe('检索内容，如「爬山 香山」'),
+  limit: resultLimit.describe('结果的数量，1 到 10，默认为 10'),
+});
+
+/**
+ * 两个工具；给的是取值函数：工具在服务启动时就要装配，执行时才取。semantic 是设置里配没配语义检索，没有配时 search_history
+ * 的说明和参数不同，执行照旧
+ */
+export function createHistoryTools(
+  deps: () => HistoryToolDeps,
+  { semantic = true }: { semantic?: boolean } = {},
+): ToolDefinition[] {
   return [
     defineTool({
       name: searchHistoryName,
       title: '检索历史消息',
-      description: searchDescription,
-      input: z.object({
-        query: z.string().describe('检索内容，如「爬山 香山」「谁推荐过吃辣的餐馆」'),
-        from: z
-          .string()
-          .optional()
-          .describe('仅检索此时间之后的消息，如 2026-12-03 或 2026-12-03 21:00；可选'),
-        to: z.string().optional().describe('仅检索此时间之前的消息，格式同 from；可选'),
-        author: z
-          .string()
-          .optional()
-          .describe('仅检索此人的消息，填写名字或 uid，填「你」表示你的回复；可选'),
-        limit: z
-          .number()
-          .int()
-          .min(1)
-          .max(10)
-          .optional()
-          .describe('每类结果的数量，1 到 10，默认为 10'),
-      }),
+      description: searchDescription(semantic),
+      input: semantic ? searchInput : literalInput,
       history: 'omit',
       summary: ({ input, output }) => searchSummary(input.query, output),
       execute: (input, ctx) => search(deps(), input, ctx),

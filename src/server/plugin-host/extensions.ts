@@ -22,7 +22,7 @@ import type {
   TimerService,
 } from '../../plugin-api.js';
 import type { ReplyListener, SessionPlugins } from '../sessions.js';
-import { creatorOf } from '../tasks/service.js';
+import { creatorOf } from '../tasks/people.js';
 import { conversationInfo, type CoreAccess } from './core-modules.js';
 
 // 另外几个扩展点（ADR-0030）：回复前的钩子（ctx.hooks.beforeReply）、坐标查地名（ctx.hooks.address）、事件

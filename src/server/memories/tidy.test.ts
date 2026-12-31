@@ -5,7 +5,7 @@ import { fixture, testPrompts } from '../../core/test-prompts.js';
 import { answer, fakeClock, finish, recordingLogger, testRefs } from '../test-kit.js';
 import { createMemoryMerging, type MergeNotice } from './merge.js';
 import { createMemoryService } from './service.js';
-import { memorySharing } from './shared.js';
+import { memorySharing } from '../conversation-place.js';
 
 // 几个会话的记忆合并以后整理一次（ADR-0042）：什么时候做、每一种结束以后记忆和「做没做完、试过几次」是什么样。检查和写入
 // 同合并往事，在 merge.test.ts；接口和事件在 shared.test.ts；请求怎么拼在 src/core/memory-merge.test.ts

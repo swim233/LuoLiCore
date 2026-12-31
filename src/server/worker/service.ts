@@ -20,25 +20,22 @@ import {
   type WorkerResult,
 } from '../../core/index.js';
 import type { Gists } from '../gists/service.js';
-import { locationToolNames } from '../location/tool.js';
-import type { SavedFiles } from '../send-files/saved-files.js';
-import { createSaveFileTools } from '../send-files/save-tools.js';
-import { prepareTextFiles } from '../send-files/text-files.js';
 import {
-  canSendTo,
+  saveFileName,
+  saveTextFileName,
   sendFileName,
-  sendFileToolNames,
   sendTextFileName,
-  type SendFilesDeps,
-} from '../send-files/tools.js';
+  workerToolName,
+} from '../tool-names.js';
+import type { ToolCatalog } from '../toolbox.js';
+import type { SavedFiles } from '../send-files/saved-files.js';
+import { prepareTextFiles } from '../send-files/text-files.js';
+import type { SendFilesDeps } from '../send-files/tools.js';
+import { canSendTo } from '../send-files/deliver.js';
 import type { ReplyListener } from '../sessions.js';
-import {
-  systemClock,
-  type Clock,
-  type DueTask,
-  type TaskService,
-  type WorkerEvent,
-} from '../tasks/service.js';
+import type { TaskService } from '../tasks/service.js';
+import type { DueTask, WorkerEvent } from '../tasks/due.js';
+import { systemClock, type Clock } from '../clock.js';
 import type { Summarize } from '../tool-summary.js';
 import type { LiveTask, WorkerRow } from '../types.js';
 import { createWorkerPanel, type WorkerPanel } from './panel.js';
@@ -72,9 +69,6 @@ import type { WorkerEnding, WorkerOrigin, WorkerRecord, WorkersDb } from './work
 // 重启以前没做完的、没说的：建好时只记下是哪些，到 start（网页服务开好了）才动。又起了一个、因为端口被占用马上退出的，走不到
 // 那里，不会动到正在运行的那个的记录；start 里现查又会把这次刚派出的算进去
 
-export const workerToolName = 'run_worker';
-export const stopWorkerToolName = 'stop_worker';
-
 /** 派出以后等多久（毫秒），没做完就转到后台 */
 export const workerWaitMs = 60_000;
 
@@ -84,17 +78,6 @@ export const workerTimeoutMs = 30 * 60_000;
 /** 结束以后的记录留多久，多久清一次（毫秒） */
 const keepMs = 30 * 24 * 3_600_000;
 const pruneIntervalMs = 24 * 3_600_000;
-
-/** worker 没有的工具：不能再派 worker、不能中止 worker；往会话里发东西归洛璃，它有的是保存（见 run）；用户的位置只给她 */
-const withheld: ReadonlySet<string> = new Set([
-  workerToolName,
-  stopWorkerToolName,
-  ...sendFileToolNames,
-  ...locationToolNames,
-]);
-
-/** 她的这个工具，worker 有没有（她这一次有的话） */
-export const workerHas = (tool: string) => !withheld.has(tool);
 
 /** 派一个 worker：谁派的（会话、回复、那次回复不带的工具）照工具上下文里的给，谁要求的照 originOf 给 */
 export type WorkerRequest = Pick<ToolContext, 'replyId' | 'toolCallId' | 'removedTools'> & {
@@ -128,9 +111,11 @@ export type Workers = {
   ): { ok: true; stopped: WorkerRecord[] } | { ok: false; unknown: string[] };
   /** 一次回复是不是还没完：它在进行，或者它派的 worker 还没结束（一次回复的各种次数按它决定丢不丢） */
   active(replyId: string): boolean;
-  /** 会话管理要的（见 SessionWorkers） */
+  /** 会话管理要的（见 ../slots.ts 的 replyTail、replyUsage） */
   readonly session: {
+    /** 请求末尾说明此刻有哪些在后台执行的一块；这个会话没有、这一次不能分派（tools 里没有分派的工具）时没有 */
     tail(conversationId: string, tools: readonly string[]): string | undefined;
+    /** 触发这次回复的 worker 事件说的那几个一共花了多少 */
     usage(tasks: readonly LiveTask[] | undefined): Usage | undefined;
   };
   /** 给面板的（见 panel.ts），另有在面板上中止：编号写得不对、没有的是 missing，已经结束的是 ended */
@@ -198,6 +183,7 @@ export function createWorkers({
   captions,
   saved,
   sendFiles,
+  toolCatalog,
   redact,
   summarize,
   broadcast,
@@ -217,8 +203,10 @@ export function createWorkers({
   captions?: Pick<Captioner, 'lookup'> | undefined;
   /** 它们存的文件 */
   saved: SavedFiles;
-  /** 发送工具用的那一份：下载、会话的平台发不发得了（开始时才取） */
-  sendFiles: () => SendFilesDeps;
+  /** 发送工具用的那一份：会话的平台发不发得了（开始时才取） */
+  sendFiles: () => Pick<SendFilesDeps, 'deliveries' | 'platformOf'>;
+  /** 工具目录：她的哪些工具它没有，只有它有的（两个保存文件的）（开始时才取） */
+  toolCatalog: () => Pick<ToolCatalog, 'workerHas' | 'workerTools'>;
   /** 过程里工具的报错抹掉 key、token，工具调用的一句话和显示名：和「此刻」用同一个 */
   redact: (text: string) => string;
   summarize: Summarize;
@@ -229,7 +217,6 @@ export function createWorkers({
   logger: Logger;
   clock?: Clock;
 }): Workers {
-  const { saveFile, saveTextFile } = createSaveFileTools(sendFiles);
   const jobs = new Map<string, Job>();
   const processes = createProcesses({ db, logger, now: () => clock.now(), redact, summarize });
   const panel = createWorkerPanel({
@@ -298,12 +285,14 @@ export function createWorkers({
     const sends =
       names.has(sendFileName) && canSendTo(deliveries, await platformOf(conversation.id));
     const savesText = sends && names.has(sendTextFileName);
+    const saves: readonly string[] = [
+      ...(sends ? [saveFileName] : []),
+      ...(savesText ? [saveTextFileName] : []),
+    ];
+    const { workerHas, workerTools } = toolCatalog();
     const tools: InstalledTool[] = [
       ...hers.filter(({ definition }) => workerHas(definition.name)),
-      ...[...(sends ? [saveFile] : []), ...(savesText ? [saveTextFile] : [])].map((definition) => ({
-        definition,
-        env: {},
-      })),
+      ...workerTools.filter(({ definition }) => saves.includes(definition.name)),
     ];
     const { workerId } = job.worker;
     const owner = { workerId, conversationId: conversation.id };

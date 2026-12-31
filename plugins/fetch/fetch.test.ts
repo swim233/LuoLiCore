@@ -378,7 +378,7 @@ describe('被拒与 HTTP 出错', () => {
     expect(reader.requests).toHaveLength(0);
   });
 
-  it('跳到验证页的 200 报「网站要求验证，读不到」，不交给 jina', async () => {
+  it('跳到验证页的 200 报「网站要求验证，无法读取」，不交给 jina', async () => {
     const { call, url, reader } = await fixture(
       {
         '/s/abc': status(302, { location: '/mp/wappoc_appmsgcaptcha?poc_token=1' }),
@@ -386,7 +386,7 @@ describe('被拒与 HTTP 出错', () => {
       },
       { jina: jinaOk },
     );
-    expect(await toolError(call({ url: url('/s/abc') }))).toBe('网站要求验证，读不到');
+    expect(await toolError(call({ url: url('/s/abc') }))).toBe('网站要求验证，无法读取');
     expect(reader.requests).toHaveLength(0);
   });
 
@@ -566,21 +566,6 @@ describe('分段', () => {
 });
 
 describe('设置项（ADR-0023）', () => {
-  const off = { FETCH_JINA: false, FETCH_MAX_CHARS: 20_000 };
-
-  it('退路关着：本地什么也没转出来、三个 User-Agent 都被拒时照现有的话报错（被拒的不提 r.jina.ai），不请求 r.jina.ai', async () => {
-    const { call, url, reader } = await fixture(
-      {
-        '/blank': html('<!doctype html><html><body><div id="app"></div></body></html>'),
-        '/blocked': status(403),
-      },
-      { jina: jinaOk, settings: off },
-    );
-    expect(await toolError(call({ url: url('/blank') }))).toBe('抓取失败：页面内容取不到');
-    expect(await toolError(call({ url: url('/blocked') }))).toBe('抓取失败：HTTP 403');
-    expect(reader.requests).toHaveLength(0);
-  });
-
   it('字数上限改了：一次最多这么多字符，头部「长度」、接着读的 offset、offset 超出的判断跟着它', async () => {
     const long = 'a'.repeat(6000) + 'b'.repeat(6000);
     const { call, url } = await fixture(

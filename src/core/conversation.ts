@@ -1767,7 +1767,7 @@ export function createConversation({
       onHistoryRead,
       onFailure,
     }: ReplyOptions = {}) {
-      if (replying) throw new Error('上一个回复还没结束');
+      if (replying) throw new Error('上一次回复尚未完成');
       // 这次回复用的设置：在这里同步地取一份（建重试计数器之前），这次回复从头到尾用它，
       // 期间再改也不影响这一次
       const settings = current();

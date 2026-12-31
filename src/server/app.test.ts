@@ -212,7 +212,7 @@ describe('网页面板的页面', () => {
 
     const page = await request('/');
     expect(page.status).toBe(503);
-    expect(await page.text()).toContain('网页还没有构建，先运行 pnpm web:build');
+    expect(await page.text()).toContain('网页尚未构建，请先运行 pnpm web:build');
     expect((await request('/assets/index-abc123.js')).status).toBe(404);
     expect((await request('/api/health')).status).toBe(200);
 

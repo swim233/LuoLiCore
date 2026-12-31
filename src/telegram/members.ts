@@ -13,10 +13,8 @@ import {
   uncertainText,
   type ConfirmApi,
   type ConfirmDeps,
-  type ConfirmOutcome,
-  type ConfirmRequest,
-  type Failure,
 } from './confirm.js';
+import type { MemberAction, MemberFailure, MemberOutcome, MemberRequest } from './access.js';
 import { describeFailure } from './failure.js';
 import { displayName, isRecord } from './message.js';
 
@@ -25,8 +23,6 @@ import { displayName, isRecord } from './message.js';
 
 /** 移出时先封禁这么久：接着的解除没成时，最迟到这时自己解除 */
 const kickBanMs = 5 * 60_000;
-
-export type MemberAction = 'ban' | 'kick' | 'mute' | 'unban' | 'unmute';
 
 /** 限制成员能做什么（Bot API 的 ChatPermissions）：没写的 Telegram 当 false */
 export type ChatPermissions = Readonly<Record<string, boolean>>;
@@ -69,22 +65,6 @@ export type MemberApi = ConfirmApi & {
     until?: number,
   ): Promise<void>;
 };
-
-/** 核心服务交来的一次要求 */
-export type MemberRequest = ConfirmRequest & {
-  action: MemberAction;
-  /** 对象的用户 id，十进制的正整数，没有前导的零 */
-  uid: string;
-  /** 时长（分钟），只有 ban、mute 有；没有时是永久 */
-  minutes?: number;
-};
-
-export type MemberOutcome = ConfirmOutcome<
-  'self-or-owner' | 'not-supergroup' | 'target-banned' | MemberFailure['kind']
->;
-
-/** Telegram 那边没成：比共有的几种多一种，对方是管理员 */
-type MemberFailure = Failure | { kind: 'target-admin' };
 
 const verbs: Record<MemberAction, string> = {
   ban: '封禁',

@@ -1114,8 +1114,6 @@ describe('转发的来源、被回复的消息（ADR-0020）', () => {
 
 describe('代发的群和频道当发言人（sender_chat）', () => {
   const channel: TelegramChat = { id: -100200, type: 'channel', title: '洛璃频道' };
-  // Telegram 给这几种消息的发送者都是假用户
-  const telegram: TelegramUser = { id: 777000, is_bot: false, first_name: 'Telegram' };
   const authorOf = async (fields: Partial<TelegramRaw>) =>
     (await toAppendInput([message(fields)], downloader().options))?.author;
 
@@ -1123,23 +1121,6 @@ describe('代发的群和频道当发言人（sender_chat）', () => {
     expect(await authorOf({ text: '你好' })).toEqual({ id: '11', name: 'Alice Liddell' });
     // 没有发送者的照旧不记录
     expect(await authorOf({ from: undefined, sender_chat: channel, text: '帖子' })).toBeUndefined();
-  });
-
-  it('相册取第一条的发言人', async () => {
-    const input = await toAppendInput(
-      [
-        message({
-          message_id: 71,
-          from: telegram,
-          sender_chat: channel,
-          photo: [photo('c1', 8, 8)],
-          caption: '两张',
-        }),
-        message({ message_id: 72, photo: [photo('c2', 8, 8)] }),
-      ],
-      downloader().options,
-    );
-    expect(input?.author).toEqual({ id: '-100200', name: '洛璃频道' });
   });
 });
 

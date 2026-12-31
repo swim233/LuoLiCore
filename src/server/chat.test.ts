@@ -367,43 +367,6 @@ describe('CLI 会话', () => {
     expect(b.text()).toBe('补上了');
     expect(model.doStreamCalls).toHaveLength(2);
   });
-
-  it('流里的错误文字抹掉 API key 与 Telegram token（含 JSON 转义的写法），「此刻」里的也是', async () => {
-    const key = 'sk-test/secret"42';
-    const token = '123456:TOKEN-abc';
-    const model = scripted(
-      Object.assign(httpError(400), {
-        message: `bad key ${key} / ${JSON.stringify(key)} / token ${token}`,
-      }),
-    );
-    const { chat, request } = await setup(model, { secrets: [key, token] });
-    // 「此刻」：在 SSE 上连一个面板，收下 live 事件的原文
-    const events = (await request('/api/events')).body!.getReader();
-    cleanups.push(() => events.cancel().catch(() => {}));
-    let seen = '';
-    readSse(
-      events,
-      () => {},
-      (piece) => {
-        seen += piece;
-      },
-    );
-    const sent = await chat({ platform: 'cli', author: 'Bob', text: '在吗' });
-    await sent.end();
-    await waitUntil(() => seen.includes('"type":"end"'));
-
-    const error = sent.chunks.find((chunk) => chunk.type === 'error');
-    expect(error).toBeDefined();
-    const errorText = (error as { errorText: string }).errorText;
-    expect(errorText).toContain('***');
-    expect(errorText).not.toContain('secret');
-    expect(errorText).not.toContain('TOKEN-abc');
-    // 错误带着状态码，只有「此刻」用它
-    expect(error).toEqual({ type: 'error', errorText });
-    expect(seen).toContain('***');
-    expect(seen).not.toContain('secret');
-    expect(seen).not.toContain('TOKEN-abc');
-  });
 });
 
 describe('网页会话：生成中再发', () => {

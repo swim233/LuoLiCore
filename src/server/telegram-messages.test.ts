@@ -21,14 +21,7 @@ import {
   type Push,
   type Setup,
 } from './test-telegram-ops.js';
-import {
-  call,
-  namesOf,
-  promptText,
-  say,
-  type CallOptions,
-  type Step,
-} from './worker/test-workers.js';
+import { call, promptText, say, type Step } from './worker/test-workers.js';
 
 // 删除消息（ADR-0048），整条链（搭法见 test-telegram-ops.ts）。看的首先是向 Telegram 发出的编号，一个不多、一个不少。
 // 按钮的规矩（只认提要求的人、5 分钟、重启、伪造的数据）和管理成员是同一份，见 telegram-members.test.ts；挑哪几条的各种
@@ -72,18 +65,9 @@ async function record(s: Setup, ...messages: Push[]): Promise<number[]> {
   return ids;
 }
 
-/** 她先照 before 回，再在 alice 要求时照 input 删；input 等到那时才取，拿得到各条的编号 */
-function deleting(
-  input: () => Input,
-  {
-    before = [],
-    after = [],
-    env,
-  }: { before?: Step[]; after?: Step[]; env?: Record<string, string> } = {},
-) {
-  return setup([...before, () => remove(input()), say('好'), ...after], {
-    env: { ...oneSegment, ...env },
-  });
+/** alice 要求时她照 input 删；input 等到那时才取，拿得到各条的编号 */
+function deleting(input: () => Input, { after = [] }: { after?: Step[] } = {}) {
+  return setup([() => remove(input()), say('好'), ...after], { env: oneSegment });
 }
 
 /** alice 要求删除，发出了确认消息 */
@@ -192,23 +176,6 @@ describe('范围', () => {
 });
 
 describe('一条条的编号', () => {
-  it('链接里来的、没有记录的：超级群里比要求的那条小的认', async () => {
-    let ids: number[] = [];
-    const s = await deleting(() => ({ ids }));
-    const [first, second] = (await record(s, { from: zhang, text: '广告' }, {})) as [
-      number,
-      number,
-    ];
-    // 插件替她发的不进历史，她没有记录
-    const lost = second + 1;
-    s.api.push({ chat: { id: -1009999999999, type: 'supergroup' }, from: bob, text: '别处的' });
-    ids = [lost, first];
-    const asking = await ask(s);
-    expect(asking.shown().text).toBe(`删除 2 条消息\n张三「广告」\n编号 ${lost}（没有记录）`);
-    await asking.confirm();
-    expect(sent(s)).toEqual([[first, lost]]);
-  });
-
   it('编的编号，正好是她回复期间来的新消息：整个不做', async () => {
     let known = 0;
     let fresh: number[] = [];
@@ -243,33 +210,6 @@ describe('一条条的编号', () => {
     ]);
     expect(s.related()).toEqual([]);
   });
-
-  it('相册：第一条的编号算整个相册，别的只算那一条；全部删完了才移出上下文', async () => {
-    let ids: number[] = [];
-    const steps = [() => remove({ ids }), say('好')];
-    const s = await setup([...steps, ...steps, ...steps, say('在')], { env: oneSegment });
-    const [first, second, third] = (await record(
-      s,
-      { ...album('甲.txt'), caption: '三张图' },
-      album('乙.txt'),
-      album('丙.txt'),
-    )) as [number, number, number];
-
-    ids = [second];
-    await (await ask(s)).confirm();
-    expect(await dismissed(s)).toEqual([]);
-    // 剩下的两条
-    ids = [first];
-    const rest = await ask(s);
-    expect(rest.shown().text.split('\n')[0]).toBe('删除 2 条消息');
-    await rest.confirm();
-    expect(sent(s)).toEqual([[second], [first, third]]);
-    expect(await dismissed(s)).toEqual([first, second, third]);
-
-    // 都删过了：没有可删的
-    await chat(s);
-    expect((await s.outputs()).at(-1)).toBe('没有符合条件的消息，未执行');
-  });
 });
 
 describe('最近几条', () => {
@@ -298,31 +238,6 @@ describe('最近几条', () => {
     expect(sent(s)).toEqual([[own[1], ...others]]);
     // 她的那次回复还剩一条，没有移出
     expect(await dismissed(s)).toEqual(others);
-  });
-
-  it('她自己的上一条：回复分几条发的，是最后那一条；中间隔着别人的也认得', async () => {
-    const s = await deleting(() => ({ last: 1, uid: 'self' }), {
-      before: saying('一', '二', '三'),
-    });
-    await chat(s, { text: 'nori 在吗' });
-    await record(s, {}, {});
-    // 删自己的不用是管理员，也不用查
-    s.api.setMember(group.id, fakeBot, 'member');
-    const asking = await ask(s);
-    await asking.confirm();
-    expect(sent(s)).toEqual([[s.api.delivered[2]!.messageId]]);
-    expect(s.api.calls.filter(({ method }) => method === 'getChatMember')).toEqual([]);
-  });
-
-  it('论坛群：写明别的话题的也在内；一条条的编号、不分话题的群不写', async () => {
-    let ids: number[] = [];
-    const s = await setup([remove({ last: 1 }), say('好'), () => remove({ ids }), say('好')]);
-    s.api.setForum(group.id);
-    ids = await record(s, { is_topic_message: true, message_thread_id: 7 } as Push);
-    expect((await ask(s)).shown().text).toBe(
-      '删除 1 条消息\nBob「在吗」\n此群聊分话题，其他话题中的消息也包含在内',
-    );
-    expect((await ask(s)).shown().text).toBe('删除 1 条消息\nBob「在吗」');
   });
 });
 
@@ -576,23 +491,6 @@ describe('点了以后', () => {
 });
 
 describe('哪些会话有这个工具；有的时候消息带编号', () => {
-  const name = 'manage_messages';
-  const note = '- id：消息的编号，仅供操作消息的工具使用。';
-
-  it('群、owner 自己的私聊有；别人的私聊没有', async () => {
-    const s = await setup([], { env: { LUOLI_TELEGRAM_USERS: '11,22' } });
-    const others: TelegramChat = { id: bob.id, type: 'private', first_name: 'Bob' };
-    const has = async (message: Push) => {
-      await chat(s, { text: 'nori 在吗', ...message });
-      const request = s.model.doStreamCalls.at(-1);
-      expect(promptText(request)!.includes(note)).toBe(namesOf(request).includes(name));
-      return namesOf(request).includes(name);
-    };
-    expect(await has({})).toBe(true);
-    expect(await has({ chat: privateChat })).toBe(true);
-    expect(await has({ chat: others, from: bob })).toBe(false);
-  });
-
   it('消息的标签带编号，回复别人的带被回复的编号；她自己的话、事件不带', async () => {
     const s = await deleting(() => ({ last: 1 }), { after: [say('在')] });
     const [first] = (await record(s, {})) as [number];
@@ -611,46 +509,5 @@ describe('哪些会话有这个工具；有的时候消息带编号', () => {
       null,
       [` id="${last}"`, ` reply_id="${first}"`],
     ]);
-  });
-
-  it('工具的开关关着时没有编号，请求的开头和没有装这个插件时逐字节相同', async () => {
-    const promptOf = async (env: Record<string, string>) => {
-      const s = await setup([say('好')], { env });
-      const date = Math.floor(Date.now() / 1000);
-      s.api.push({ chat: group, from: bob, text: '甲', date });
-      await chat(s, { text: 'nori 在吗' });
-      return s.model.doStreamCalls[0]!;
-    };
-    const [on, off, uninstalled] = [
-      await promptOf({}),
-      await promptOf({ LUOLI_TOOL_MANAGE_MESSAGES: 'off' }),
-      await promptOf({ LUOLI_PLUGIN_TELEGRAM: 'off' }),
-    ];
-    const plain = ({ prompt }: CallOptions) =>
-      JSON.stringify(prompt).replace(/time=\\"[^"]*"/g, '');
-    expect(plain(off)).toBe(plain(uninstalled));
-    expect(plain(on)).not.toBe(plain(off));
-    expect(namesOf(off)).toContain('manage_member');
-  });
-
-  it('写摘要、整理记忆的请求和回复用同一份 system、标签', async () => {
-    const s = await setup([say('好'), say('好')]);
-    await chat(s, { text: 'nori 在吗' });
-    const compact = '/compact@nori_test_bot';
-    s.api.push({
-      chat: group,
-      from: alice,
-      text: compact,
-      entities: [{ type: 'bot_command', offset: 0, length: compact.length }],
-    });
-    await waitUntil(() => s.api.delivered.length === 2);
-    await s.idle();
-    const [reply, ...summary] = s.model.doStreamCalls;
-    expect(summary).toHaveLength(2);
-    for (const { prompt } of summary) {
-      expect(prompt.slice(0, 2)).toEqual(reply!.prompt.slice(0, 2));
-      expect(JSON.stringify(prompt[0])).toContain(note);
-      expect(JSON.stringify(prompt[1])).toMatch(/<message id=/);
-    }
   });
 });

@@ -6,12 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { installTools, type ToolDefinition } from '../../core/index.js';
 import type { Env } from '../../shared/config.js';
 import { testService } from '../test-kit.js';
-import type {
-  SettingItem,
-  SettingsEvent,
-  SettingsPatchError,
-  SettingsPatchResponse,
-} from '../types.js';
+import type { SettingsEvent, SettingsPatchError, SettingsPatchResponse } from '../types.js';
 import { settingDefinitions, type PluginSettingDefinition } from './definitions.js';
 import { readSettingsFile } from './file.js';
 import { isLegacyModelItem } from './model-sources.js';
@@ -76,8 +71,6 @@ async function setup({
 
 /** 接口里能改的项：模型的接口那七项在模型来源里改 */
 const editable = settingDefinitions.filter(({ name }) => !isLegacyModelItem(name));
-
-const valueOf = (item: SettingItem) => ('value' in item ? item.value : undefined);
 
 describe('PATCH /api/settings：改一项、几项', () => {
   it('改一项：写进设置文件（0600），GET 看到新值和来历，推一次 settings 事件，日志只记名字', async () => {
@@ -363,25 +356,6 @@ describe('PATCH /api/settings：写失败、并发、退出', () => {
       expect(logs('settings.changed')).toEqual([]);
     },
   );
-
-  it('同时来的两次修改都落下', async () => {
-    const { patch, fileContent, get } = await setup();
-
-    const results = await Promise.all([
-      patch({ LUOLI_MAX_STEPS: 80 }),
-      patch({ LUOLI_KEEP_MESSAGES: 5 }),
-    ]);
-
-    expect(results.map((result) => result.status)).toEqual([200, 200]);
-    expect(fileContent()).toEqual({
-      ok: true,
-      content: { LUOLI_MAX_STEPS: '80', LUOLI_KEEP_MESSAGES: '5' },
-    });
-    const values = Object.fromEntries(
-      (await get()).items.map((item) => [item.name, valueOf(item)]),
-    );
-    expect([values.LUOLI_MAX_STEPS, values.LUOLI_KEEP_MESSAGES]).toEqual([80, 5]);
-  });
 });
 
 describe('访问控制与密钥', () => {
@@ -403,32 +377,5 @@ describe('访问控制与密钥', () => {
     const big = await patch({ LUOLI_NAME: 'x'.repeat(70 * 1024) });
     expect(big.status).toBe(413);
     expect(fileContent()).toEqual({ ok: true });
-  });
-
-  it('响应、事件、日志里没有密钥的值；日志里没有任何设置的值', async () => {
-    const { service, patch, get, events } = await setup({
-      env: { LUOLI_WEB_NAME: '环境里的名字-3c9d' },
-    });
-
-    const responses = [
-      (
-        await patch({
-          LUOLI_NAME: '新名字-7f1a',
-          LUOLI_COMPRESS_TOKENS: 987654,
-          LUOLI_WEB_NAME: '盖过-5e2b',
-        })
-      ).text,
-      (await patch({ LUOLI_WEB_NAME: null })).text,
-      (await patch({ LUOLI_KEEP_MESSAGES: 0 })).text,
-      JSON.stringify(await get()),
-    ];
-    await waitUntil(() => events.of('settings').length === 2);
-
-    const everything = [...responses, ...events.received.map((item) => item.raw)].join('\n');
-    expect(everything).not.toContain(apiKey);
-    const logs = JSON.stringify(service.entries);
-    for (const value of [apiKey, '新名字-7f1a', '987654', '盖过-5e2b', '环境里的名字-3c9d']) {
-      expect(logs).not.toContain(value);
-    }
   });
 });

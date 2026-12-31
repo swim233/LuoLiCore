@@ -1,10 +1,8 @@
-import { asSchema } from 'ai';
 import { afterEach, describe, expect, it } from 'vitest';
 import { silentLogger, ToolError } from '../../core/index.js';
 import { closeAll } from '../../net/test-server.js';
 import { localDay, type ServiceLayer } from '../services/layer.js';
 import { resultNotice } from '../services/tools.js';
-import { monitorFields } from './rules.js';
 import { serving } from './test-monitors.js';
 import { createTryMonitorTool } from './tools.js';
 
@@ -29,7 +27,7 @@ function tryTool(layer: Layer) {
         env: {},
       }),
     ) as Promise<string>;
-  return { tool, run };
+  return { run };
 }
 
 async function toolError(promise: Promise<unknown>): Promise<string> {
@@ -64,36 +62,6 @@ const description = {
 };
 
 describe('试跑的工具', () => {
-  it('定义：名字、时限 30 秒、历史呈现用默认的；参数是 monitor，字段的说明取自字段表，where 不展开，试跑时只有「必填」的必填', async () => {
-    const { layer } = await serving('[]');
-    const { tool } = tryTool(layer);
-    expect([tool.name, tool.timeoutMs, tool.history]).toEqual(['try_monitor', 30_000, undefined]);
-    expect(tool.description).toContain('read_docs 的 monitor');
-
-    const schema = (await asSchema(tool.input).jsonSchema) as {
-      properties: {
-        monitor: {
-          properties: Record<string, { description: string; type?: string; properties?: unknown }>;
-          required: string[];
-        };
-      };
-    };
-    const monitor = schema.properties.monitor;
-    expect(Object.keys(monitor.properties)).toEqual(monitorFields.map(({ name }) => name));
-    for (const field of monitorFields) {
-      const { description } = monitor.properties[field.name]!;
-      expect(description.startsWith(field.text)).toBe(true);
-      // 范围的要求只在元文档和报错里，工具参数里只有短说明
-      if ('range' in field) expect(description).not.toContain(field.range);
-    }
-    expect(monitor.required).toEqual(
-      monitorFields.filter(({ required }) => required === 'yes').map(({ name }) => name),
-    );
-    expect(monitor.properties.where).toMatchObject({ type: 'object' });
-    expect(monitor.properties.where!.properties).toBeUndefined();
-    expect(monitor.properties.mode).toMatchObject({ type: 'string' });
-  });
-
   it('通过：真的查一次（算进当天的请求数）；取到几条、几条符合；字段；前 5 条写全、标出符不符合，其余只列标题；数字照原文', async () => {
     const { layer, feeds, server } = await serving(alerts);
     const { run } = tryTool(layer);

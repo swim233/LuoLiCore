@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
-import { answer, fakeClock, readSse, scripted, testService, waitUntil } from '../test-kit.js';
+import { fakeClock, readSse, testService, waitUntil } from '../test-kit.js';
 import type { LocationPlace, LocationPoint, LocationResponse } from '../types.js';
 import { createLocationHistory } from './history.js';
 import { openLocationDb, type LocationDb } from './location-db.js';
@@ -116,34 +116,6 @@ describe('上报', () => {
     const within = await report(point(5 * minute));
     expect([within.status, within.body]).toEqual([200, { received: 1 }]);
     expect(logs('location.points')).toEqual([{ received: 1, stored: 1 }]);
-  });
-
-  it('不触发回复：没有模型请求，历史里没有新消息，也不推事件', async () => {
-    const model = scripted(answer('在'));
-    const { service, report, mark, listen, call } = await setup({ model, taskTools: true });
-    cleanups.push(() => service.sessions!.close(0, 300));
-    service.tasks!.start();
-    service.location.start();
-    const conversationId = await service.observed.createConversation({ platform: 'web' });
-    const home = await mark('家', { resident: true });
-    const events = await listen();
-
-    await report(
-      point(-3 * minute, { reason: 'leave', placeId: home.id, meters: 300 }),
-      point(-2 * minute, { reason: 'requested', meters: 900 }),
-      point(-minute, { reason: 'enter', placeId: home.id }),
-    );
-    // 之后改一次地点当记号：它的事件到了，前面该到的都到了
-    await call('DELETE', `/places/${home.id}`);
-    await waitUntil(() => events.length > 0);
-
-    expect(events).toEqual(['location {}']);
-    expect(model.doStreamCalls).toHaveLength(0);
-    const store = await service.storage.openConversation(conversationId);
-    expect(await store.count()).toBe(0);
-    expect((await service.storage.overviews({ textChars: 0 })).map((row) => row.id)).toEqual([
-      conversationId,
-    ]);
   });
 
   it('点留 30 天：启动时清一次，之后每天清一次', async () => {

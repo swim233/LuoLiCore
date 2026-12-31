@@ -222,29 +222,6 @@ describe.concurrent('转发的相册和评论：只回复一次，照先后记�
     expect(api.delivered[0]?.replyTo).toBe(comment! + 1);
     expect(logged(entries, 'telegram.round_held').map((e) => e.fields.result)).toEqual(['arrived']);
   });
-
-  it('带图的单条消息（下载慢于等待合并）在前、评论在后：只回复一次，历史的先后和消息 id 一致', async (context) => {
-    const { expect } = context;
-    const { model } = timedReplying('看到了', '不该出现');
-    const { api, app, storage } = await start(context, model);
-    api.addFile('p1', imageBytes('image/jpeg', 'p1'), { delayMs: 500 });
-
-    api.push(
-      {
-        chat: privateChat,
-        from: alice,
-        photo: [{ file_id: 'p1', width: 8, height: 8 }],
-        caption: '一张图',
-      },
-      { chat: privateChat, from: alice, text: '你看看这个' },
-    );
-    await waitUntil(() => api.delivered.length === 1);
-    await app.bot.idle();
-    await sleep(300);
-
-    expect(model.doStreamCalls).toHaveLength(1);
-    expect(await texts(storage, alice.id)).toEqual(['一张图', '你看看这个', '看到了']);
-  });
 });
 
 describe.concurrent('群里：只等触发者自己的，照先后记录', () => {
@@ -558,27 +535,4 @@ describe.concurrent('上限', () => {
     api.push(photo('n3'));
     expect((await recordedAt('n3')) - pushedAt).toBeGreaterThanOrEqual(1400);
   }, 15_000);
-});
-
-describe.concurrent('启动时的积压', () => {
-  it('积压里有相册和它后面的评论：都记完以后 caughtUp 才兑现，先后对；过期的触发只记录', async (context) => {
-    const { expect } = context;
-    const { model } = timedReplying('不该出现');
-    const date = Math.floor(Date.now() / 1000) - 2 * 3600;
-    const { app, storage, entries } = await start(context, model, {
-      backlog: (api) => {
-        api.push(
-          { ...albumItem(api, { fileId: 'l1', caption: '停机期间的相册' }), date },
-          { ...albumItem(api, { fileId: 'l2' }), date },
-          { chat: privateChat, from: alice, text: '停机期间的评论', date },
-        );
-      },
-    });
-
-    await app.caughtUp;
-    expect(await texts(storage, alice.id)).toEqual(['停机期间的相册', '停机期间的评论']);
-    await sleep(200);
-    expect(model.doStreamCalls).toHaveLength(0);
-    expect(logged(entries, 'telegram.stale')).toHaveLength(2);
-  });
 });

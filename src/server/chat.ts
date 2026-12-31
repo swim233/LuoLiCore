@@ -14,7 +14,7 @@ import {
 import type { Live } from './live.js';
 import type { StorageChange } from './observed-storage.js';
 import type { ReplyReach, Sessions, SharedConversation } from './sessions.js';
-import { lastSeqOf, type TaskDue } from './tasks/service.js';
+import { lastSeqOf, type TaskDue } from './tasks/due.js';
 import { noSummaries, type Summarize } from './tool-summary.js';
 import { skippedLookup } from './worker/lookups.js';
 import type {
@@ -656,7 +656,7 @@ export function createChats({
       const busy = () => states.get(conversationId) !== undefined;
       if (busy()) return refuse(409, '正在回复，等它结束再重试');
       const last = await lastMessage(conversationId);
-      if (!last) return refuse(409, '会话里还没有消息');
+      if (!last) return refuse(409, '会话中尚无消息');
       const failed =
         last.role === 'assistant'
           ? last.metadata?.failed === true

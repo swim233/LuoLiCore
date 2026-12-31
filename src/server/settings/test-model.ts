@@ -12,7 +12,7 @@ import {
 import { serve } from '../../net/test-server.js';
 import type { Env } from '../../shared/config.js';
 import { parseServerConfig } from '../config.js';
-import type { Clock } from '../tasks/service.js';
+import type { Clock } from '../clock.js';
 import { testService } from '../test-kit.js';
 import type { SettingsResponse, SettingsTestResponse } from '../types.js';
 import {
@@ -338,9 +338,7 @@ export async function modelService({
   endpoint,
   memoryTools = false,
   captions = false,
-  originalImages = false,
   storage,
-  prompts,
   sourceList,
   clock,
 }: {
@@ -357,11 +355,8 @@ export async function modelService({
   memoryTools?: boolean;
   /** 照服务的接法建描述的队列（见 testService 的 captions） */
   captions?: boolean;
-  /** 装上查看原图（见 testService 的 originalImages） */
-  originalImages?: boolean;
-  /** 会话存在哪里、提示词从哪里读：照 testService 的 */
+  /** 会话存在哪里：照 testService 的 */
   storage?: Storage;
-  prompts?: { dir: string; overrideDir: string };
   /** 会话用这几家模型来源，代替设置里的（见 testService 的 sources） */
   sourceList?: SourceList;
   /** 来源暂停多久照它算（见 testService 的 clock） */
@@ -386,9 +381,7 @@ export async function modelService({
     tools: installTools(tools, {}).tools,
     memoryTools,
     captions,
-    originalImages,
     ...(storage ? { storage } : {}),
-    ...(prompts ? { prompts } : {}),
     ...(sourceList ? { sources: sourceList } : {}),
     ...(clock ? { clock } : {}),
     settings: {

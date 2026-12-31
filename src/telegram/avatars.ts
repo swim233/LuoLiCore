@@ -64,7 +64,7 @@ export function chatPhotoOf(chat: unknown): AvatarPhoto | undefined {
     typeof photo.small_file_id !== 'string' ||
     typeof photo.small_file_unique_id !== 'string'
   ) {
-    throw new Error('getChat 的 photo 读不出来');
+    throw new Error('无法解析 getChat 返回的 photo');
   }
   return { fileId: photo.small_file_id, uniqueId: photo.small_file_unique_id };
 }
@@ -75,11 +75,11 @@ export function chatPhotoOf(chat: unknown): AvatarPhoto | undefined {
  */
 export function profilePhotoOf(result: unknown): AvatarPhoto | undefined {
   if (!isRecord(result) || !Array.isArray(result.photos)) {
-    throw new Error('getUserProfilePhotos 的结果读不出来');
+    throw new Error('无法解析 getUserProfilePhotos 的结果');
   }
   const [sizes] = result.photos as unknown[];
   if (sizes === undefined) return undefined;
-  if (!Array.isArray(sizes)) throw new Error('getUserProfilePhotos 的照片读不出来');
+  if (!Array.isArray(sizes)) throw new Error('无法解析 getUserProfilePhotos 返回的照片');
   let smallest: { photo: AvatarPhoto; area: number } | undefined;
   for (const size of sizes as unknown[]) {
     if (
@@ -96,7 +96,7 @@ export function profilePhotoOf(result: unknown): AvatarPhoto | undefined {
       smallest = { photo: { fileId: size.file_id, uniqueId: size.file_unique_id }, area };
     }
   }
-  if (!smallest) throw new Error('getUserProfilePhotos 的照片读不出来');
+  if (!smallest) throw new Error('无法解析 getUserProfilePhotos 返回的照片');
   return smallest.photo;
 }
 

@@ -7,9 +7,9 @@ import {
   type ToolContext,
   type ToolDefinition,
 } from '../../core/index.js';
-import { dateMismatchText } from './dates.js';
-import { countLimit, memoryLimits, memoryToolNames } from './rules.js';
-import type { MemoryProblem, MemoryService } from './service.js';
+import { memoryLimits, memoryToolNames } from './rules.js';
+import type { MemoryService } from './service.js';
+import { problemText } from './texts.js';
 
 // 记忆的三个工具（ADR-0019）：新增、更新、删除。由核心服务提供，接在任务、监听的工具后面一起装配，所有会话
 // 都有（CLI 会话也有）；只动本会话用的那份记忆。规矩（整理内容、上限、重复、留底、一次回复的上限）都在记忆的
@@ -89,28 +89,6 @@ const sharedDescriptions: typeof ownDescriptions = {
 
 /** 会话没有 id 时（没有存储的会话）以错误结束 */
 const noConversation = '当前不在任何会话中，无法使用记忆';
-
-/** 不成的原因写成给模型看的一句话。missing 在删除时多半句「未删除任何记忆」；合并后的那份记忆的不说「此会话」 */
-export function problemText(problem: MemoryProblem, action: 'add' | 'update' | 'delete'): string {
-  switch (problem.code) {
-    case 'empty':
-      return '记忆内容不能为空';
-    case 'too-long':
-      return `记忆内容超过 ${maxChars} 字（当前 ${problem.chars} 字），请缩短`;
-    case 'full':
-      return `${problem.shared ? '' : '此会话的'}记忆已达上限（${countLimit(!!problem.shared)} 条），请先删除或合并几条`;
-    case 'duplicate':
-      return `已有内容相同的记忆 ${formatRef(problem.ref)}`;
-    case 'missing': {
-      const none = `${problem.shared ? '' : '此会话'}没有记忆 ${problem.refs.join('、')}`;
-      return action === 'delete' ? `${none}，未删除任何记忆` : none;
-    }
-    case 'reply-limit':
-      return `本次回复对记忆的改动已达上限（${perReply} 条）`;
-    case 'date-mismatch':
-      return dateMismatchText(problem.mismatches);
-  }
-}
 
 /** 删除的结果：第一行是条数，之后每条一行「- 编号：内容」 */
 const deletedHead = /^已删除 (\d+) 条记忆：\n- #[0-9a-f]{6}：(.*)$/m;

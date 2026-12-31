@@ -7,6 +7,7 @@ import dev.luoli.data.LiveReply
 import dev.luoli.data.Phase
 import dev.luoli.data.Preview
 import dev.luoli.data.Step
+import dev.luoli.data.ToolResult
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -110,6 +111,10 @@ fun tookText(d: Duration): String {
         else -> s.roundToInt().let { "${it / 60} 分 ${it % 60} 秒" }
     }
 }
+
+/** 点开的工具里，结果上面那一行 */
+fun resultLabel(result: ToolResult): String =
+    String.format(Locale.ROOT, "结果 · 共 %,d 字符", result.chars) + if (result.truncated) "，这里只有开头" else ""
 
 /** 收成一行的思考和工具：「思考了 4 秒 · 在线搜索 2 次 · 抓取网页」。没有步骤时为空 */
 fun stepsLabel(steps: List<Step>): String? {

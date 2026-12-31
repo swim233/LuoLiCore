@@ -1,10 +1,6 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { defineTool, installTools, openSqliteStorage, type ConversationStore } from './index.js';
+import { defineTool, installTools, type ConversationStore } from './index.js';
 import {
   summaryInstruction,
   titleSection,
@@ -43,13 +39,11 @@ afterAll(() => {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date(start) });
 });
-const cleanups: Array<() => Promise<void>> = [];
 // 先放行测试里停住的存储（见 slowAbortStore），关闭会话时才不会一直等着
 const releases: Array<() => void> = [];
 afterEach(async () => {
   for (const release of releases.splice(0)) release();
   for (const conversation of opened.splice(0)) await conversation.close();
-  for (const cleanup of cleanups.splice(0)) await cleanup();
   vi.useRealTimers();
 });
 
@@ -117,21 +111,23 @@ describe('手动压缩', () => {
     expect(model.doStreamCalls[2]?.tools).toEqual(model.doStreamCalls[1]?.tools);
   });
 
-  it('成功：从最后一条消息之后新开一段，原因 manual，带摘要与执行人；之后的回复 system 里是新摘要，消息只有压缩之后的', async () => {
+  it('成功：从最后一条消息之后新开一段，原因 manual，带摘要与执行人；之后的回复 system 里是新摘要，消息只有压缩之后的；日志不含正文、摘要与执行人的名字', async () => {
     const { conversation, model, store, entries, round } = setup({
       turns: ['答1', '  Alice 打了招呼。\n', '答2'],
     });
+    // 名字用中文：日志里有随机的回复 id（字母和数字），英文的短名字可能碰巧出现在里面
+    const by = { ...bob, name: '小波' };
     await round('第1句');
     advance(60_000);
 
-    expect((await conversation.compact({ by: bob })).result).toBe('compacted');
+    expect((await conversation.compact({ by })).result).toBe('compacted');
 
     expect(await store.currentSegment()).toEqual({
       startSeq: 3,
       startReason: 'manual',
       conversationTitle: '读书会',
       priorSummary: 'Alice 打了招呼。',
-      startedBy: bob,
+      startedBy: by,
       createdAt: '2026-10-30T06:03:00.000Z',
       sessionId: expect.any(String),
     });
@@ -152,6 +148,8 @@ describe('手动压缩', () => {
       toSeq: 2,
       startSeq: 3,
     });
+
+    expect(JSON.stringify(entries)).not.toMatch(/第1句|打了招呼|小波/);
 
     await round('第2句');
     expect(messageTextsOf(model, 2)).toEqual([tagged('第2句', '2026-10-30 14:03')]);
@@ -626,68 +624,5 @@ describe('清空', () => {
     const system = systemOf(model, 3);
     expect(headingsOf(system)).toEqual(['## 消息格式', '## 当前会话', '## 之前的对话摘要']);
     expect(system).not.toContain('被清空');
-  });
-
-  it('日志不含对话正文与执行人的名字', async () => {
-    const { conversation, entries, round } = setup({ turns: ['答1', '摘要', '答2'] });
-    await round('早上好');
-    // 名字用中文：日志里有随机的回复 id（16 位字母和数字），碰巧含有 Bob 的机会约万分之一
-    await conversation.compact({ by: { ...bob, name: '小波' } });
-    await round('还在吗');
-    await conversation.clear({ by: { ...carol, name: '小卡' } });
-
-    const serialized = JSON.stringify(entries);
-    expect(serialized).not.toContain('早上好');
-    expect(serialized).not.toContain('小波');
-    expect(serialized).not.toContain('小卡');
-  });
-});
-
-describe('SQLite', () => {
-  async function sqlite() {
-    const dir = await mkdtemp(join(tmpdir(), 'luolicore-db-'));
-    const path = join(dir, 'luoli.db');
-    const storage = openSqliteStorage(path);
-    cleanups.push(async () => {
-      storage.close();
-      await rm(dir, { recursive: true, force: true });
-    });
-    return { path, storage };
-  }
-
-  it('清空、压缩都不动消息表、任务表里已有的行', async () => {
-    const { path, storage } = await sqlite();
-    const id = await storage.createConversation({ platform: 'cli' });
-    const cli = { name: 'cli-user' };
-    const { conversation, round } = setup({
-      turns: ['答1', '摘要', '答2'],
-      store: await storage.openConversation(id),
-    });
-    await round('明早九点提醒我交周报');
-    const [source] = await conversation.messages();
-    await storage.createTask({
-      conversationId: id,
-      action: '提醒 Alice 交周报',
-      schedule: { kind: 'once', at: '2026-10-31T01:00:00.000Z' },
-      source: { author: alice, messageId: source!.id },
-      nextDueAt: '2026-10-31T01:00:00.000Z',
-    });
-    const raw = new DatabaseSync(path, { readOnly: true });
-    cleanups.unshift(async () => raw.close());
-    const dump = () =>
-      ['messages', 'tasks'].map((table) =>
-        raw
-          .prepare(`SELECT * FROM ${table} ORDER BY rowid`)
-          .all()
-          .map((row) => ({ ...row })),
-      );
-    const before = dump();
-
-    expect((await conversation.compact({ by: cli })).result).toBe('compacted');
-    expect(dump()).toEqual(before);
-    await round('第2句');
-    const afterRound = dump();
-    expect((await conversation.clear({ by: cli })).result).toBe('cleared');
-    expect(dump()).toEqual(afterRound);
   });
 });

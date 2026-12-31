@@ -96,7 +96,7 @@ export function pluginCredentials({
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
         throw new CredentialError(
-          `${file.fileEnv} 指向的文件读不了${code ? `（${code}）` : ''}`,
+          `无法读取 ${file.fileEnv} 指向的文件${code ? `（${code}）` : ''}`,
           name,
         );
       }

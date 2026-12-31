@@ -1,5 +1,5 @@
 import type { Logger, Storage } from '../../core/index.js';
-import { systemClock, type Clock } from '../tasks/service.js';
+import { systemClock, type Clock } from '../clock.js';
 import { backupCutoff } from './rules.js';
 
 /** 多久清一次留底 */

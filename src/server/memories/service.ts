@@ -24,8 +24,10 @@ import {
   memoryLimits,
   tidyLimits,
 } from './rules.js';
-import { createSharedMemories, forPanel, ownerId, type SharedMemories } from './shared.js';
+import { createSharedMemories, forPanel, type SharedMemories } from './shared.js';
+import { ownerId } from '../conversation-place.js';
 import { createUndoTokens } from './undo.js';
+import type { MemoryProblem } from './texts.js';
 
 // 记忆的服务（ADR-0019）：记忆的规矩都在这里，洛璃的三个工具和面板的接口都经过它。它在核心的存储上面
 // 做这些：一个会话的操作排成一串；整理内容（首尾空白、中间的空白压成一个空格）、查长度；每个会话的条数
@@ -36,26 +38,6 @@ import { createUndoTokens } from './undo.js';
 // 列出的不含它，不占条数），只有合并（merge）和面板能改。
 // 几个会话的记忆合并成一份以后（ADR-0042，见 shared.ts），这些会话的操作都落在那一份上：存储按会话取它该用的那份，这里
 // 只管排队（见 queue.ts）和条数的上限不同
-
-/**
- * 一次改动不成的原因（工具、面板各自换成自己的说法）：
- * - empty：整理以后内容是空的；too-long：整理以后超过上限，chars 是整理以后的码点数，limit 是上限（往事的另算）；
- * - full：这个会话的记忆已经满了（新增时）；shared 时满的是合并后的那份，上限是它的（见 countLimit）；
- * - duplicate：已有内容相同的记忆（更新时是别的一条），ref 是它的编号（不带 `#`）；
- * - missing：这个会话没有这几条（认不出的编号也算），refs 是显示用的写法：认得出的是 `#` 加小写，
- *   认不出的是原来填的字（截到 20 个字符），按给的先后、不重复；shared 时是合并后的那份里没有；
- * - reply-limit：这次改动会让这次回复改动的条数超过上限（只有洛璃在回复里的改动有）；
- * - date-mismatch：内容里成对的日期和星期对不上，mismatches 是对不上的那几对（洛璃的新增、更新查，整理、插件的新增
- *   也查，面板的不查；见 rules.ts 的 checksDates）
- */
-export type MemoryProblem =
-  | { code: 'empty' }
-  | { code: 'too-long'; chars: number; limit: number }
-  | { code: 'full'; shared?: true }
-  | { code: 'duplicate'; ref: string }
-  | { code: 'missing'; refs: string[]; shared?: true }
-  | { code: 'reply-limit' }
-  | { code: 'date-mismatch'; mismatches: DateMismatch[] };
 
 export type MemoryOutcome<T> = ({ ok: true } & T) | { ok: false; problem: MemoryProblem };
 

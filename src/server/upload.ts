@@ -30,7 +30,7 @@ export function uploadRoutes({ fileStore, logger }: { fileStore: FileStore; logg
     });
   return new Hono().post(
     '/files',
-    limitBody(maxImageBytes, () => refuse(413, '图片太大：每张不超过 20 MB')),
+    limitBody(maxImageBytes, () => refuse(413, '图片过大：单张不得超过 20 MB')),
     async (c) => {
       const mediaType = mediaTypeOfHeader(c.req.header('content-type'));
       if (!mediaType || !uploadTypes.has(mediaType)) {

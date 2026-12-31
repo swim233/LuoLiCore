@@ -119,7 +119,7 @@ export class FileSendError extends Error {
     options?: { cause?: unknown },
   ) {
     super(
-      failure.kind === 'rejected' ? `Telegram 返回 ${failure.status}` : '连不上 Telegram',
+      failure.kind === 'rejected' ? `Telegram 返回 ${failure.status}` : '无法连接 Telegram',
       options,
     );
     this.name = 'FileSendError';

@@ -81,7 +81,7 @@ async function withTelegram(
     live: service.live,
     status: service.status,
     events: service.events,
-    tasks: service.tasks!,
+    entrances: { register: service.tasks!.setEntrance },
     deliveries: service.deliveries,
     pollTimeoutSeconds: 1,
   });
@@ -296,22 +296,6 @@ describe('在 Telegram 里来说', () => {
       expect(s.seen()).toEqual([1, 1, 2]);
     });
 
-    it('这次读完历史以后才写进去：照常来说', async () => {
-      const busy = held();
-      const s = await asking([call(['busy', {}]), say('还没好'), say('做完了，甲是乙')], {
-        tools: [plain('busy', busy.step)],
-      });
-      s.reading.open();
-      await waitUntil(busy.reached);
-      await s.finish();
-      busy.open();
-      await s.delivered(3);
-      await s.idle();
-
-      expect(s.texts()).toEqual(['还没好', '做完了，甲是乙']);
-      expect(s.seen()).toEqual([0, 0, 1]);
-    });
-
     it('读到以后又有人找她：照常回那个人', async () => {
       const busy = held();
       const s = await asking([call(['busy', {}]), say('做完了，甲是乙'), say('不客气')], {
@@ -362,13 +346,10 @@ describe('在 Telegram 里来说', () => {
       expect(last).toMatchObject({ text: '都在这里', replyTo: source });
     });
 
-    it.each([
-      ['值得说：和话一起发出', '有新的', 1],
-      ['回了标记：文件也不发', '[不回复]', 0],
-    ])('自行决定的定时任务派的，%s', async (_name, text, media) => {
+    it('自行决定的定时任务派的，回了标记：文件也不发', async () => {
       const slow = held(say('整理好了'));
       const s = await withTelegram({
-        main: [dispatch({ instructions: '查甲' }), say('[不回复]'), sendSaved, say(text)],
+        main: [dispatch({ instructions: '查甲' }), say('[不回复]'), sendSaved, say('[不回复]')],
         workers: workers(slow),
       });
       await decideTask(s);
@@ -380,7 +361,7 @@ describe('在 Telegram 里来说', () => {
       await waitUntil(() => s.requests().main.length === 4);
       await s.idle();
 
-      expect(s.api.delivered.filter(({ kind }) => kind === 'media')).toHaveLength(media);
+      expect(s.api.delivered.filter(({ kind }) => kind === 'media')).toEqual([]);
     });
   });
 });

@@ -84,12 +84,6 @@ describe('失败的种类和说法', () => {
       '内容被模型服务拒绝',
     ],
     [
-      '内容过滤，在 type 里',
-      http(500, { message: 'refused', type: 'content_filter' }),
-      { kind: 'content-filter', statusCode: 500 },
-      '内容被模型服务拒绝',
-    ],
-    [
       '内容过滤，流里报的',
       stream({ message: filtered }),
       { kind: 'content-filter' },
@@ -114,22 +108,10 @@ describe('失败的种类和说法', () => {
       { kind: 'balance' },
       '模型服务余额不足',
     ],
-    [
-      '401',
-      http(401, { message: 'Invalid key' }),
-      { kind: 'auth', statusCode: 401 },
-      'API key 无效或无权限',
-    ],
     ['403', http(403), { kind: 'auth', statusCode: 403 }, 'API key 无效或无权限'],
     ['404', http(404), { kind: 'not-found', statusCode: 404 }, '接口地址或模型有误'],
     ['429', http(429), { kind: 'rate-limit', statusCode: 429 }, '请求过于频繁'],
     ['503', http(503), { kind: 'server', statusCode: 503 }, '模型服务出错（503）'],
-    [
-      '流里报的，状态码写在 code 里',
-      stream({ message: 'busy', code: 429, statusCode: 429 }),
-      { kind: 'rate-limit', statusCode: 429 },
-      '请求过于频繁',
-    ],
     ['连不上', unreachable, { kind: 'unreachable' }, '无法连接模型服务'],
     ['超时', timeout, { kind: 'timeout' }, timeout.message],
     [

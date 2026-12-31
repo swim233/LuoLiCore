@@ -20,9 +20,9 @@ import {
   sendTextFileSummary,
   textFilesInput,
   timeoutMs,
-  urlsText,
   type SendFilesDeps,
 } from './tools.js';
+import { saveFileName, saveTextFileName } from '../tool-names.js';
 import type { FailedUrl, PreparedFile, SavedFile } from './types.js';
 
 // worker 的两个保存工具：save_file「保存文件」、save_text_file「保存文本文件」。下载、检查、上限、失败的原因和她的两个发送
@@ -33,7 +33,7 @@ import type { FailedUrl, PreparedFile, SavedFile } from './types.js';
 const saveFileDescription = [
   '此工具用于下载网上的图片、视频、音频和文档并保存，供助手稍后发到会话。填写文件的网址；一次最多 10 个。',
   '网址须直接指向文件；指向网页时不会保存，请先用 fetch 读取网页，从中找到文件的网址。不确定图片的内容时，先用 fetch 查看图片再保存。',
-  '仅支持常见的图片、视频、音频、文档和 ZIP 压缩包；单个文件最大 50 MB，一次合计最大 100 MB。',
+  '仅支持常见的图片、视频、音频、文档（含 .txt、.md、.csv、.json）和 ZIP 压缩包；单个文件最大 50 MB，一次合计最大 100 MB。',
   '结果给出每个文件的编号，写进结论。',
 ].join('\n');
 
@@ -93,10 +93,12 @@ export function createSaveFileTools(deps: () => Pick<SendFilesDeps, 'requester' 
 } {
   return {
     saveFile: defineTool({
-      name: 'save_file',
+      name: saveFileName,
       title: '保存文件',
       description: saveFileDescription,
-      input: z.object({ urls: z.array(z.string()).describe(urlsText) }),
+      input: z.object({
+        urls: z.array(z.string()).describe('文件的网址，1 到 10 个；未填写协议时默认为 https'),
+      }),
       timeoutMs,
       history: 'full',
       summary: sendFileSummary,
@@ -112,10 +114,10 @@ export function createSaveFileTools(deps: () => Pick<SendFilesDeps, 'requester' 
       },
     }),
     saveTextFile: defineTool({
-      name: 'save_text_file',
+      name: saveTextFileName,
       title: '保存文本文件',
       description: saveTextFileDescription,
-      input: z.object({ files: textFilesInput }),
+      input: z.object({ files: textFilesInput.describe('要保存的文件，1 到 10 个') }),
       timeoutMs,
       history: 'full',
       summary: sendTextFileSummary,

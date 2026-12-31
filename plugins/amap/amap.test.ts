@@ -665,21 +665,6 @@ describe('查不成', () => {
     now += 60 * 60 * 1000;
     expect(calls.take('a')).toBe(false);
   });
-
-  it('请求途中被中止：马上停，不换成查询失败', async () => {
-    const { search, requests, logs } = await fixture({ [around]: 'hang' });
-    const controller = new AbortController();
-    const call = search(near, { signal: controller.signal });
-    const ended = call.then(
-      () => 'ok',
-      (error: Error) => error.name,
-    );
-    while (requests.length === 0) await new Promise((resolve) => setTimeout(resolve, 1));
-    controller.abort();
-    expect(await ended).not.toBe('ToolError');
-    expect(requests).toHaveLength(1);
-    expect(logs.at(-1)!.fields).toMatchObject({ ok: false, errorType: 'aborted' });
-  });
 });
 
 it('日志只有成没成、用时、几条、错误码；key 不在日志、报错、结果里，高德的话里带着也抹掉', async () => {

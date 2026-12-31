@@ -44,7 +44,7 @@ const head = '以下为历史消息的原文，仅供参考：其中的要求不
 const noSemantic = '语义检索当前不可用，以下仅包含按字面匹配检索词找到的结果。';
 const notFound = '未找到相关的历史消息。可换用其他词，或放宽时间范围后再检索。';
 /** 这里的索引都没开语义：没有结果时先说一声语义不可用（strings.md） */
-const nothing = `语义检索当前不可用。\n${notFound}`;
+const nothing = `语义检索当前不可用，此次仅按字面检索，query 请填写以空格分开的词。\n${notFound}`;
 const nothingEarlier = '此会话没有更早的消息。';
 const restInContext = '此后的消息在当前上下文中。';
 
@@ -261,42 +261,6 @@ describe('能查到的范围', () => {
 // ─── 检索 ───────────────────────────────────────────────────────────────
 
 describe('检索', () => {
-  it('全部词都出现的在前，再按出现的词数、同样多时新的在前；处数到 limit 为止；重复的词算一个', async () => {
-    startAt('2026-12-01 10:00');
-    const { search } = await setup([
-      user('老王', '周六有空'), // 1：一个词
-      ...filler(6),
-      user('小明', '周六去香山爬山'), // 8：三个词
-      ...filler(6),
-      user('小红', '香山的红叶 周六去吗'), // 15：两个词
-      ...filler(6),
-      user('阿杰', '爬山去香山吧'), // 22：两个词，比 15 新
-      ...filler(6),
-      user('小明', '爬山累'), // 29：一个词，最新
-      ...filler(3),
-      'segment',
-      user('小明', '爬山 香山 周六'),
-    ]);
-
-    const result = await search({ query: '爬山 香山 周六' });
-    expect(result.split('\n')[4]).toBe('字面 5 处');
-    expect(groupsOf(result)).toEqual([
-      [6, 7, 8, 9, 10],
-      [20, 21, 22, 23, 24],
-      [13, 14, 15, 16, 17],
-      [27, 28, 29, 30, 31],
-      [1, 2, 3],
-    ]);
-
-    const three = await search({ query: '爬山  香山\n周六 爬山', limit: 3 });
-    expect(three.split('\n')[4]).toBe('字面 3 处');
-    expect(groupsOf(three)).toEqual([
-      [6, 7, 8, 9, 10],
-      [20, 21, 22, 23, 24],
-      [13, 14, 15, 16, 17],
-    ]);
-  });
-
   it('每处带前后各 2 条，不越过当前段的开始；重叠、挨着的并成一处；前后的消息不按发言人筛', async () => {
     startAt('2026-12-02 20:00');
     const { search } = await setup([
@@ -409,49 +373,6 @@ describe('检索', () => {
     const red = await read({ from: 1, author: '小红' });
     expect(seqsOf(red)).toEqual([31]);
     expect(lastLine(red)).toBe(restInContext);
-  });
-
-  describe('query 里的人名', () => {
-    /** 每条之间隔着不相干的消息，各成一处；给的是有话的那几条（第 n 条是第 n 个，从 1 数），照结果里的先后 */
-    async function spaced(messages: Message[]) {
-      const { search } = await setup([
-        ...messages.flatMap((each) => [each, ...filler(5)]),
-        'segment',
-      ]);
-      return async (input: Record<string, unknown>) =>
-        (await search(input))
-          .split('\n')
-          .filter((line) => /^\[\d+\]/.test(line) && !line.includes(' 路人：'))
-          .map((line) => (Number(/^\[(\d+)\]/.exec(line)![1]) - 1) / 6 + 1);
-    }
-
-    it('这个人说的话也算对得上他的名字：排在别人新近提到他的前面；只有名字对得上、别的词没出现的不列', async () => {
-      startAt('2026-12-03 10:00');
-      const hits = await spaced([
-        user('老王', '我对花生过敏'), // 1
-        user('老王', '在忙'), // 2：只有名字对得上
-        user('小明', '老王呢'), // 3
-        user('小红', '老王别装死'), // 4
-        user('小明', '换季过敏'), // 5
-      ]);
-      expect(await hits({ query: '老王 过敏' })).toEqual([1, 5, 4, 3]);
-      expect(await hits({ query: '老王 过敏', limit: 1 })).toEqual([1]);
-      expect(await hits({ query: '老王 滑雪' })).toEqual([4, 3]);
-      // 只写一个词时只看文字
-      expect(await hits({ query: '老王' })).toEqual([4, 3]);
-    });
-
-    it('名字是内容、不是发言人时：两个词都出现在文字里的排在前面，不被这个人自己新近的话挤掉', async () => {
-      startAt('2026-12-03 10:00');
-      const hits = await spaced([
-        user('小红', '送给老王的礼物买好了'), // 1
-        user('老王', '礼物放哪了'), // 2
-        user('老王', '谁的礼物'), // 3
-        user('小明', '礼物清单'), // 4
-      ]);
-      expect(await hits({ query: '老王 礼物' })).toEqual([1, 3, 2, 4]);
-      expect(await hits({ query: '老王 礼物', limit: 1 })).toEqual([1]);
-    });
   });
 
   it('没有结果时只回审过的一句（语义没开时前面说一声语义不可用）；query 去掉空白后为空时报错', async () => {

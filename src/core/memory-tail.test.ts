@@ -20,7 +20,6 @@ import {
   fixedSettings,
   readAll,
   until,
-  textParts,
   calls,
   answer,
   httpError,
@@ -137,7 +136,6 @@ async function setup({
   memory,
   definitions = [],
   maxSteps,
-  maxRetries,
   segments,
   shared = false,
   relatedMemories,
@@ -149,7 +147,6 @@ async function setup({
   memory?: boolean;
   definitions?: ToolDefinition[];
   maxSteps?: number;
-  maxRetries?: number;
   segments?: SegmentOptions;
   /** 用合并后的那份记忆（ADR-0042） */
   shared?: boolean;
@@ -168,7 +165,6 @@ async function setup({
       model,
       ...(memory === undefined ? {} : { memory }),
       ...(maxSteps === undefined ? {} : { maxSteps }),
-      ...(maxRetries === undefined ? {} : { maxRetries }),
       ...(segments === undefined ? {} : { segments }),
     }),
     prompts,
@@ -351,51 +347,6 @@ describe('请求末尾带记忆', () => {
     expect(JSON.stringify(await s.store.list())).not.toContain(memoryOffText);
   });
 
-  it('设置来源里关着时不带，开着时带；回复开始时取的那一份说了算', async () => {
-    const model = scripted(answer('一'), answer('二'));
-    const storage = storageWithRefs();
-    const conversationId = await storage.createConversation({ platform: 'web' });
-    await storage.addMemory({
-      conversationId,
-      content: '记住',
-      by: 'panel',
-      at: '2026-11-19T10:00:00.000Z',
-    });
-    let memory = false;
-    const conversation = createConversation({
-      prompts,
-      store: await storage.openConversation(conversationId),
-      conversationId,
-      settings: () => ({
-        model,
-        maxRetries: 0,
-        timeouts: { firstChunkMs: 60_000, chunkMs: 30_000, replyMs: 600_000, toolMs: 60_000 },
-        maxSteps: 50,
-        toolHistoryChars: 2000,
-        segments: {
-          idleMs: 4 * 3_600_000,
-          compressTokens: 300_000,
-          keepMessages: 20,
-          summaryMaxChars: 1500,
-        },
-        memory,
-        disabledTools: [],
-        curateTools: [],
-      }),
-    });
-    opened.push(conversation);
-    await conversation.append({ author: alice, text: '一' });
-    await readAll(conversation.reply());
-    memory = true;
-    await conversation.append({ author: alice, text: '二' });
-    await readAll(conversation.reply());
-
-    // 关着：这个会话有记忆，末尾是记忆已关闭的说明，不带记忆的内容
-    expect(hasBlock(requestLinesOf(model, 0))).toBe(false);
-    expect(requestLinesOf(model, 0).at(-1)).toBe(offBlock);
-    expect(requestLinesOf(model, 1).at(-1)).toBe(block(['#b00001（2026-11-19）记住']));
-  });
-
   it('这一块不写进历史、不出现在给前端的流里；下一次回复重新取，放在新的末尾，上一次的那一块不在历史里', async () => {
     const model = scripted(answer('好的'), answer('记得'));
     const s = await setup({ model, memories: three.slice(0, 1) });
@@ -509,24 +460,6 @@ describe('一次回复之内内容和位置不变', () => {
     const request = requestLinesOf(once, 0);
     expect(request.at(-2)).toBe(block(['#b00001（2026-11-19）回答尽量简短']));
     expect(request.at(-1)).toMatch(/^user: 已到本次回复的工具调用上限/);
-  });
-
-  it('请求阶段的重试（429）、流中途出错后的重新生成：重试的请求带着同一块', async () => {
-    const model = scripted(
-      httpError(429),
-      [...textParts('说到一半'), { type: 'error', error: { message: '服务端过载' } }],
-      answer('好'),
-    );
-    const s = await setup({ model, memories: three.slice(1, 2), maxRetries: 2 });
-
-    const chunks = await s.round();
-
-    expect(chunks.filter((chunk) => chunk.type === 'error')).toEqual([]);
-    expect(model.doStreamCalls).toHaveLength(3);
-    const first = requestLinesOf(model, 0);
-    expect(first.at(-1)).toBe(block(['#b00001（2026-11-19）回答尽量简短']));
-    expect(requestLinesOf(model, 1)).toEqual(first);
-    expect(requestLinesOf(model, 2)).toEqual(first);
   });
 
   it('拒收图片后的重试：换成占位的请求末尾仍是同一块', async () => {

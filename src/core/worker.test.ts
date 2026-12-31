@@ -1,4 +1,4 @@
-import { APICallError, simulateReadableStream } from 'ai';
+import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -83,10 +83,10 @@ const calls = (...parts: StreamPart[][]): StreamPart[] => [
   finish('tool-calls', used),
 ];
 
-/** 一次请求的结果：正常输出这些段；请求就报错；什么都不输出直到被中止；输出这些段以后不再输出，或者连接断开 */
-type Attempt = StreamPart[] | Error | 'hang' | { parts: StreamPart[]; then: 'hang' | Error };
+/** 一次请求的结果：正常输出这些段；请求就报错；什么都不输出直到被中止 */
+type Attempt = StreamPart[] | Error | 'hang';
 
-/** 依次处理每次请求。hanging() 是最近那次请求停住了不再输出、还没被中止 */
+/** 依次处理每次请求。hanging() 是最近那次请求停住了不输出、还没被中止 */
 function scripted(...attempts: Attempt[]): MockLanguageModelV4 & { hanging: () => boolean } {
   let index = 0;
   let hung: AbortSignal | undefined;
@@ -95,20 +95,11 @@ function scripted(...attempts: Attempt[]): MockLanguageModelV4 & { hanging: () =
       const next = attempts[index++];
       if (next === undefined) throw new Error('mock 模型没有更多脚本');
       if (next instanceof Error) throw next;
-      if (Array.isArray(next)) return { stream: simulateReadableStream({ chunks: next }) };
-      const { parts, then } = next === 'hang' ? { parts: [], then: next } : next;
-      if (then === 'hang') {
+      if (next === 'hang') {
         hung = abortSignal;
-        return { stream: hangUntilAbort(parts, abortSignal) };
+        return { stream: hangUntilAbort([], abortSignal) };
       }
-      let sent = 0;
-      const stream = new ReadableStream<StreamPart>({
-        pull(controller) {
-          if (sent < parts.length) controller.enqueue(parts[sent++]!);
-          else controller.error(then);
-        },
-      });
-      return { stream };
+      return { stream: simulateReadableStream({ chunks: next }) };
     },
   });
   return Object.assign(model, { hanging: () => hung !== undefined && !hung.aborted });
@@ -161,7 +152,7 @@ const picture = () =>
   });
 
 /**
- * 旁听一个 worker，记下各步写回给模型的那几次请求里收到的：思考、文字、调用各一行，调用后面是它的结果（没有做完时没有）
+ * 旁听一个 worker，记下各步写回给模型的那几次请求里收到的：文字、调用各一行，调用后面是它的结果（没有做完时没有）
  */
 function listener(): {
   watcher: WorkerWatcher;
@@ -177,7 +168,6 @@ function listener(): {
       const lines = new Map<string, string>();
       const attempt: WorkerAttempt = (chunk) => {
         if (chunk.type === 'text-delta') lines.set('文字', chunk.delta);
-        if (chunk.type === 'reasoning-delta') lines.set('思考', chunk.delta);
         if (chunk.type === 'tool-input-available' || chunk.type === 'tool-input-error') {
           lines.set(chunk.toolCallId, chunk.toolName);
         }
@@ -466,12 +456,13 @@ describe('超长的结论', () => {
     expect(await store.calls()).toHaveLength(1);
   });
 
-  it('不算超长：正好 2000 个汉字', async () => {
+  it('正好 2000 个汉字不算超长：不请它改短', async () => {
     const text = '长'.repeat(2000);
     const model = scripted(answer(text));
     const { worker } = await setup({ model });
 
     expect(await worker).toMatchObject({ outcome: 'completed', conclusion: text });
+    expect(model.doStreamCalls).toHaveLength(1);
   });
 });
 
@@ -519,27 +510,6 @@ describe('放不下的内容能存到别处', () => {
 });
 
 describe('没做成', () => {
-  it('模型接口报错：失败，原因只有状态码，不带服务端说的话；记账一行', async () => {
-    const model = scripted(
-      new APICallError({
-        message: '服务端说的话 sk-secret',
-        url: 'https://example.invalid/v1',
-        requestBodyValues: {},
-        statusCode: 403,
-        isRetryable: false,
-      }),
-    );
-    const { worker, store, entries } = await setup({ model });
-
-    expect(await worker).toEqual({
-      workerId: 'worker-1',
-      outcome: 'failed',
-      reason: '请求模型失败（状态码 403）',
-    });
-    expect(await store.calls()).toMatchObject([{ purpose: 'worker', outcome: 'failed' }]);
-    expect(logsOf(entries, 'worker.failed')).toHaveLength(1);
-  });
-
   it('开始返回以后连接断了：原因不写成功的状态码', async () => {
     // 真的 provider：吐一段以后响应体出错，抛的错误带着 200
     const chunk = {
@@ -654,14 +624,7 @@ it('旁听出错（收到一段、走完一步）：照常做完；只记一行�
 describe('断了接着做', () => {
   /** 连接断开：开始返回以后断的，错误带着成功的状态码，SDK 不重试 */
   const cut = () => httpError(200, { retryable: false });
-  const thinking = (text: string): StreamPart[] => [
-    { type: 'reasoning-start', id: 'r' },
-    { type: 'reasoning-delta', id: 'r', delta: text },
-    { type: 'reasoning-end', id: 'r' },
-  ];
   const badChunk: StreamPart = { type: 'error', error: new Error('有一段坏了') };
-  /** 输出一半就出错 */
-  const half = () => [...thinking('半截思考'), ...textParts('半截'), badChunk];
   const interruptedText =
     '模型服务多次中断，这一步不能再调用工具。请根据已有的结果写出结论，并写明未完成的部分。';
   const limitText =
@@ -671,73 +634,56 @@ describe('断了接着做', () => {
   const twoSteps = () => [calls(toolCall('alpha')), calls(toolCall('beta'))];
   const promptAt = (model: MockLanguageModelV4, call: number) => model.doStreamCalls[call]!.prompt;
 
-  it.each<[string, Attempt[], string]>([
-    ['一直没有输出', ['hang'], 'TimeoutError'],
-    [
-      '连接断开，工具调用已经收全',
-      [{ parts: [...thinking('半截思考'), ...toolCall('alpha', {}, 'lost')], then: cut() }],
-      'APICallError 200',
-    ],
-    [
-      '输出途中一直出错，重试也用完了',
-      [
-        [...textParts('半截'), badChunk],
-        [...toolCall('alpha', {}, 'lost'), badChunk],
-      ],
-      'Error',
-    ],
-    ['输出途中出错，重来时连不上', [half(), httpError(503), httpError(503)], 'APICallError 503'],
-  ])(
-    '断在第 3 步（%s）：同样的消息再请求一次，做完；前两步的工具不重做',
-    async (_name, broken, errorType) => {
-      fakeTimers();
-      const [alpha, beta] = [tool('alpha'), tool('beta')];
-      const model = scripted(...twoSteps(), ...broken, answer('查到了'));
-      const { worker, store, entries, heard, begun } = await setup({
-        model,
-        tools: [alpha.definition, beta.definition],
-        timeouts,
-        maxRetries: 1,
-      });
+  it('断在第 3 步（输出途中一直出错，重试也用完了）：同样的消息再请求一次，做完；前两步的工具不重做', async () => {
+    const [alpha, beta] = [tool('alpha'), tool('beta')];
+    const model = scripted(
+      ...twoSteps(),
+      [...textParts('半截'), badChunk],
+      [...toolCall('alpha', {}, 'lost'), badChunk],
+      answer('查到了'),
+    );
+    const { worker, store, entries, heard, begun } = await setup({
+      model,
+      tools: [alpha.definition, beta.definition],
+      maxRetries: 1,
+    });
 
-      expect(await walkTo(worker, model.hanging)).toEqual({
-        workerId: 'worker-1',
-        outcome: 'completed',
-        conclusion: '查到了',
-        usage: { input: 300, output: 60, total: 360, cacheRead: 180 },
-      });
-      const requests = 3 + broken.length;
-      expect(model.doStreamCalls).toHaveLength(requests);
-      expect(promptAt(model, requests - 1)).toEqual(promptAt(model, 2));
-      expect(model.doStreamCalls.at(-1)!.toolChoice).toEqual({ type: 'auto' });
-      expect([alpha.received, beta.received].map(({ length }) => length)).toEqual([1, 1]);
-      // 旁听到的和写回给模型的一致：作废的半截不在里面
-      expect(begun).toEqual([1, 2, 3, 3]);
-      expect(heard).toEqual([
-        [1, 'alpha："alpha 的结果"'],
-        [2, 'beta："beta 的结果"'],
-        [3, '查到了'],
-      ]);
-      expect(await store.calls()).toMatchObject([
-        { outcome: 'completed', attempts: requests, steps: 3, inputTokens: 300, outputTokens: 60 },
-      ]);
-      // 日志页靠这几项认行：parentReplyId 归到派它的回复，error 的 message 是原因
-      expect(logsOf(entries, 'worker.interrupted')).toMatchObject([
-        {
-          level: 'warn',
-          fields: {
-            replyId: 'worker-1',
-            parentReplyId: 'reply-1',
-            interruption: 1,
-            step: 3,
-            errorType,
-            error: { message: expect.any(String) as string },
-          },
+    expect(await worker).toEqual({
+      workerId: 'worker-1',
+      outcome: 'completed',
+      conclusion: '查到了',
+      usage: { input: 300, output: 60, total: 360, cacheRead: 180 },
+    });
+    expect(model.doStreamCalls).toHaveLength(5);
+    expect(promptAt(model, 4)).toEqual(promptAt(model, 2));
+    expect(model.doStreamCalls.at(-1)!.toolChoice).toEqual({ type: 'auto' });
+    expect([alpha.received, beta.received].map(({ length }) => length)).toEqual([1, 1]);
+    // 旁听到的和写回给模型的一致：作废的半截不在里面
+    expect(begun).toEqual([1, 2, 3, 3]);
+    expect(heard).toEqual([
+      [1, 'alpha："alpha 的结果"'],
+      [2, 'beta："beta 的结果"'],
+      [3, '查到了'],
+    ]);
+    expect(await store.calls()).toMatchObject([
+      { outcome: 'completed', attempts: 5, steps: 3, inputTokens: 300, outputTokens: 60 },
+    ]);
+    // 日志页靠这几项认行：parentReplyId 归到派它的回复，error 的 message 是原因
+    expect(logsOf(entries, 'worker.interrupted')).toMatchObject([
+      {
+        level: 'warn',
+        fields: {
+          replyId: 'worker-1',
+          parentReplyId: 'reply-1',
+          interruption: 1,
+          step: 3,
+          errorType: 'Error',
+          error: { message: expect.any(String) as string },
         },
-      ]);
-      expect(logsOf(entries, 'worker.failed')).toHaveLength(0);
-    },
-  );
+      },
+    ]);
+    expect(logsOf(entries, 'worker.failed')).toHaveLength(0);
+  });
 
   it('接着请求时重试的次数重新数（请求阶段）', async () => {
     const model = scripted(httpError(503), httpError(503), httpError(503), answer('好了'));

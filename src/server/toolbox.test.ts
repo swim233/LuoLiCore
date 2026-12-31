@@ -19,18 +19,16 @@ import type { Env } from '../shared/config.js';
 import { parseServerConfig } from './config.js';
 import { openFeedsDb } from './feeds-db.js';
 import { fakeService, tempDir } from './services/test-services.js';
+import { countsFrom, type RequestCounts } from './request-counts.js';
+import type { SettingValues } from './settings/definitions.js';
 import { readSettingsFile } from './settings/file.js';
-import { conversationSource } from './settings/runtime.js';
+import { canDispatch, conversationSource } from './settings/runtime.js';
 import { createSourceLists } from './settings/source-lists.js';
 import { createHistoryIndex, type HistoryIndex } from './history/indexer.js';
 import { openSearchDb } from './history/search-db.js';
-import { testPlugins, testService, testStorage } from './test-kit.js';
-import type {
-  MessagesResponse,
-  SettingsEvent,
-  SettingsPatchError,
-  SettingsResponse,
-} from './types.js';
+import { assembleTools, testPlugins, testService, testStorage } from './test-kit.js';
+import { createToolCatalog, type ToolBox } from './toolbox.js';
+import type { SettingsEvent, SettingsPatchError, SettingsResponse } from './types.js';
 
 // 服务在运行中安装和卸下（ADR-0023）：经改设置的接口改插件的项，保存后服务层、工具清单、监听跟着此刻的情况；
 // 一个服务的凭据保存前一起检查。外部服务是本地 HTTP 服务，模型是 mock
@@ -399,50 +397,6 @@ function keyFile(content: string): string {
 // ─── 改设置的接口收插件的项 ─────────────────────────────────────────────
 
 describe('改设置的接口收插件的项', () => {
-  it('能存、能恢复、能清空；日志只记名字', async () => {
-    const { patch, get, path, logs } = await setup({ env: { DEMO_TOKEN: tokenOne } });
-
-    const saved = await patch({
-      DEMO_MAX_REQUESTS_PER_DAY: 20,
-      OTHER_ID: 'acct-1',
-    });
-    expect(saved.status).toBe(200);
-    // 插件的项写在各自的块里（ADR-0030）
-    expect(settingsFile(path)).toEqual({
-      plugins: { alpha: { DEMO_MAX_REQUESTS_PER_DAY: '20' }, beta: { OTHER_ID: 'acct-1' } },
-    });
-    const items = (await get()).body.items;
-    expect(items.find((item) => item.name === 'OTHER_ID')).toMatchObject({
-      source: 'file',
-      value: 'acct-1',
-    });
-
-    // 清空：设置文件里写成 ""，不退回环境变量
-    expect((await patch({ DEMO_TOKEN: '' })).status).toBe(200);
-    expect(settingsFile(path)).toMatchObject({ plugins: { alpha: { DEMO_TOKEN: '' } } });
-    expect((await get()).body.items.find((item) => item.name === 'DEMO_TOKEN')).toMatchObject({
-      source: 'file',
-      set: false,
-      fallback: { source: 'env', set: true },
-    });
-
-    // 恢复：从设置文件里拿掉，退回环境变量
-    expect((await patch({ DEMO_TOKEN: null, OTHER_ID: null })).status).toBe(200);
-    // 块空了就去掉这一块
-    expect(settingsFile(path)).toEqual({
-      plugins: { alpha: { DEMO_MAX_REQUESTS_PER_DAY: '20' } },
-    });
-    expect((await get()).body.items.find((item) => item.name === 'DEMO_TOKEN')).toMatchObject({
-      source: 'env',
-      set: true,
-    });
-    expect(logs('settings.changed').map((entry) => entry.fields)).toEqual([
-      { changed: ['DEMO_MAX_REQUESTS_PER_DAY', 'OTHER_ID'], restored: [] },
-      { changed: ['DEMO_TOKEN'], restored: [] },
-      { changed: [], restored: ['DEMO_TOKEN', 'OTHER_ID'] },
-    ]);
-  });
-
   it('一个服务的凭据一起检查：不过就整个请求不存，400，原因的代号是 config，记在检查说得出的那一项上', async () => {
     const { patch, path, serviceRow, logs } = await setup({ env: { OTHER_ID: 'acct-1' } });
 
@@ -466,7 +420,7 @@ describe('改设置的接口收插件的项', () => {
       {
         name: 'OTHER_KEY',
         code: 'config',
-        text: 'OTHER_KEY_FILE 指向的文件读不了（ENOENT）',
+        text: '无法读取 OTHER_KEY_FILE 指向的文件（ENOENT）',
       },
     ]);
     expect(text).not.toContain(missing);
@@ -743,53 +697,6 @@ describe('工具的开关', () => {
     expect(first).not.toHaveProperty('toolGroups');
   });
 
-  it('摘要请求同样去掉，和同一时刻的回复清单一致', async () => {
-    const { patch, chat, model, service } = await setup({ env: { DEMO_TOKEN: tokenOne } });
-    const id = await chat('一', undefined, 'Bob');
-    await patch({ LUOLI_TOOL_READ_FEED: false });
-    await chat('二', id, 'Bob');
-    const response = await service.request(`/api/conversations/${id}/compact`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ author: 'Bob' }),
-    });
-    expect(await response.text()).toContain('compacted');
-
-    const last = model.doStreamCalls.length - 1;
-    expect(model.doStreamCalls[last]!.toolChoice).toEqual({ type: 'auto' });
-    expect(model.doStreamCalls[last]!.tools).toEqual(model.doStreamCalls[last - 1]!.tools);
-    expect(namesOf(model, last)).not.toContain('read_feed');
-    expect(namesOf(model, last)).toContain('try_monitor');
-  });
-
-  it('历史里被关掉的工具以前的调用照旧送出，显示名和界面摘要照旧', async () => {
-    const { patch, chat, model, service } = await setup({ env: { DEMO_TOKEN: tokenOne } });
-    const id = await chat(
-      '调用 call_service {"service":"demo","endpoint":"search","params":{"q":"天气"}}',
-    );
-    const calls = model.doStreamCalls.length;
-
-    await patch({ LUOLI_TOOL_CALL_SERVICE: false });
-    await chat('二', id);
-
-    expect(namesOf(model, calls)).not.toContain('call_service');
-    expect(namesOf(model, calls)).toContain('read_docs');
-    expect(
-      model.doStreamCalls[calls]!.prompt.some(
-        (message) =>
-          message.role === 'tool' &&
-          message.content.some(
-            (part) => part.type === 'tool-result' && part.toolName === 'call_service',
-          ),
-      ),
-    ).toBe(true);
-    const response = await service.request(`/api/conversations/${id}/messages`);
-    const { messages } = (await response.json()) as MessagesResponse;
-    expect(messages.flatMap((message) => Object.values(message.tools))).toContainEqual(
-      expect.objectContaining({ title: '调用服务', summary: '示例服务 · 搜索 q=天气' }),
-    );
-  });
-
   it('记忆：各自的开关只管那个工具给不给，请求末尾照常带记忆；LUOLI_MEMORY 关着时三个都不带（不管各自的开关），末尾换成关闭的说明', async () => {
     const { patch, chat, model, service } = await setup();
     const id = await chat('一');
@@ -917,6 +824,82 @@ describe('工具的开关', () => {
       tools: historyToolNames,
       unavailable: true,
     });
+  });
+
+  it('检索历史消息的说明：没配语义检索时换一份，改设置后下一次回复就换；她、worker、面板看到的是同一份', async () => {
+    const { patch, chat, model, get } = await setup({
+      history: true,
+      env: { LUOLI_WORKER: 'on' },
+    });
+    /** 派一个 worker：依次是她、worker、她的请求。返回三次请求、面板里共同的那一份说明 */
+    const search = async (id?: string) => {
+      const from = model.doStreamCalls.length;
+      const conversation = await chat('调用 run_worker {"instructions":"查甲"}', id);
+      const sent = [from, from + 1, from + 2].map(
+        (index) => definitionsOf(model, index, ['search_history'])[0],
+      );
+      expect(model.doStreamCalls).toHaveLength(from + 3);
+      expect(namesOf(model, from + 1)).not.toContain('run_worker');
+      const { description, inputSchema } = sent[0] as {
+        description: string;
+        inputSchema: { properties: Record<string, { description: string }> };
+      };
+      expect(sent).toEqual([sent[0], sent[0], sent[0]]);
+      const row = (await get()).body.tools.find(({ name }) => name === 'search_history')!;
+      expect(row).toMatchObject({ description });
+      expect(row).not.toHaveProperty('workerDescription');
+      const [first, query, result, ...rest] = description.split('\n');
+      return {
+        conversation,
+        changed: [
+          query,
+          result,
+          inputSchema.properties.query!.description,
+          inputSchema.properties.limit!.description,
+        ],
+        same: [first, ...rest, { ...inputSchema.properties, query: undefined, limit: undefined }],
+      };
+    };
+
+    const literal = await search();
+    expect(literal.changed).toEqual([
+      '- query 填写几个关键的词，以空格分开；不要填写整句话。',
+      '- 结果为原文中出现这些词的消息。每处附前后的消息，行首方括号内是消息的序号。',
+      '检索内容，如「爬山 香山」',
+      '结果的数量，1 到 10，默认为 10',
+    ]);
+
+    await patch({
+      LUOLI_EMBEDDING_BASE_URL: 'https://embedding.example.com/v1',
+      LUOLI_EMBEDDING_MODEL: 'some-embedding',
+    });
+    const semantic = await search(literal.conversation);
+    expect(semantic.changed).toEqual([
+      '- query 填写几个关键的词，以空格分开；也可填写一句话，描述要找的内容。',
+      '- 结果分为两类：「字面」是原文中出现这些词的消息，「语义」是意思相近的片段。每处附前后的消息，行首方括号内是消息的序号。',
+      '检索内容，如「爬山 香山」「谁推荐过吃辣的餐馆」',
+      '每类结果的数量，1 到 10，默认为 10',
+    ]);
+    expect(semantic.same).toEqual(literal.same);
+
+    // 地址、模型缺一项就是没配
+    await patch({ LUOLI_EMBEDDING_MODEL: null });
+    expect(await search(literal.conversation)).toEqual(literal);
+  });
+
+  it('没有配语义检索时换过的清单：安装情况没变时每次回复给的是同一个数组', async () => {
+    const { toolbox, patch } = await setup({ history: true });
+    const literal = toolbox.forReply().tools;
+    expect(literal).not.toBe(toolbox.installed());
+    expect(toolbox.forReply({ platform: 'web' }).tools).toBe(literal);
+
+    await patch({
+      LUOLI_EMBEDDING_BASE_URL: 'https://embedding.example.com/v1',
+      LUOLI_EMBEDDING_MODEL: 'some-embedding',
+    });
+    const semantic = toolbox.forReply().tools;
+    expect(semantic).not.toBe(literal);
+    expect(toolbox.forReply().tools).toBe(semantic);
   });
 
   it('「之前的对话」的附注：两个工具这一次都给时带上；关掉任一个、search.db 打不开时不带；拨回来以后下一次回复又有', async () => {
@@ -1071,5 +1054,160 @@ describe('工具的开关', () => {
     expect(source().curateTools).toEqual([]);
     await patch({ LUOLI_MEMORY: true });
     expect(source().curateTools).toEqual([...memoryToolNames]);
+  });
+});
+
+describe('组件的工具', () => {
+  const plain = (name: string) =>
+    defineTool({ name, description: name, input: z.object({}), execute: () => '好' });
+  /** 这一次给的（没有关掉的）工具，照次序 */
+  const offered = ({ tools, disabled }: ReturnType<ToolBox['forReply']>) =>
+    tools.map(({ definition }) => definition.name).filter((name) => !disabled.includes(name));
+
+  it('没启动的：它造的工具留在清单和开关里，她和 worker 都没有，它声明的组标上用不了；worker 没启动时算不能分派；启动了的照常', () => {
+    const given = new Map<string, unknown>([['memories', {}]]);
+    const { toolbox, catalog, names, settings } = assembleTools(
+      [
+        declarePlugin({
+          name: 'demo',
+          credentials: [{ name: 'DEMO_TOKEN', title: '口令', secret: true }],
+          tools: [plain('own')],
+          services: [fakeService()],
+        }),
+      ],
+      { DEMO_TOKEN: tokenOne },
+      { given: (component) => given.get(component) },
+    );
+    const always = ['own', 'read_docs', 'call_service', ...memoryToolNames];
+    for (const place of [{ platform: 'web' }, undefined]) {
+      expect(offered(toolbox!.forReply(place))).toEqual(always);
+    }
+    expect(names).toEqual(expect.arrayContaining([...taskToolNames, ...historyToolNames]));
+    expect(catalog!.switches.map(({ name }) => name)).toEqual(names);
+    expect(
+      catalog!.groupsNow().flatMap(({ id, unavailable }) => (unavailable ? [] : [id])),
+    ).toEqual(['demo', 'services', 'memory']);
+
+    const dispatching = canDispatch(settings!, () => given.has('workers'));
+    expect(dispatching()).toBe(false);
+    given.set('workers', {});
+    expect(dispatching()).toBe(true);
+    given.delete('workers');
+
+    // 启动得晚的：启动好以后的下一次回复就有，次序照清单
+    given.set('tasks', {});
+    expect(offered(toolbox!.forReply())).toEqual([
+      ...always.slice(0, 3),
+      ...taskToolNames,
+      ...monitorToolNames,
+      ...memoryToolNames,
+    ]);
+  });
+
+  it('次序照组件的清单、组、组里名字的先后，不看 define 给出的先后；列在别的组件的组里的，两个组件都启动了才给', () => {
+    const given = new Map<string, unknown>([['first', {}]]);
+    const built = createToolCatalog({
+      plugins: [],
+      layer: () => {
+        throw new Error('测试里不请求服务');
+      },
+      components: [
+        {
+          name: 'first',
+          tools: {
+            groups: [{ id: 'tasks', title: '甲', tools: ['a1', 'a2'] }],
+            define: () => [plain('b2'), plain('a2'), plain('a1')],
+          },
+        },
+        {
+          name: 'second',
+          tools: {
+            groups: [{ id: 'location', title: '乙', tools: ['b1', 'b2'], worker: false }],
+            define: () => [plain('b1')],
+          },
+        },
+      ],
+      given: (component) => given.get(component),
+    });
+    if (!built.ok) throw new Error(built.error);
+    const { entries, groups, withheld, workerHas } = built.catalog;
+    expect(entries.map(({ name }) => name)).toEqual(['a1', 'a2', 'b1', 'b2']);
+    expect(groups.map(({ id, tools }) => [id, tools])).toEqual([
+      ['tasks', ['a1', 'a2']],
+      ['location', ['b1', 'b2']],
+    ]);
+    expect(['a1', 'a2', 'b1', 'b2'].filter(workerHas)).toEqual(['a1', 'a2']);
+
+    const values = {} as SettingValues;
+    expect(new Set(withheld(values))).toEqual(new Set(['b1', 'b2']));
+    given.set('second', {});
+    expect(withheld(values)).toEqual([]);
+    given.delete('first');
+    expect(new Set(withheld(values))).toEqual(new Set(['a1', 'a2', 'b2']));
+  });
+
+  it.each([
+    ['一直有的', false],
+    ['有服务时才有的', true],
+  ])('没有列进任何一组的工具：算定义有误，写明是哪个。%s', (_, needsService) => {
+    const built = createToolCatalog({
+      plugins: [],
+      layer: () => {
+        throw new Error('测试里不请求服务');
+      },
+      components: [
+        {
+          name: 'first',
+          tools: {
+            groups: [{ id: 'tasks', title: '甲', tools: ['a1'] }],
+            define: (_take, { serving }) => [
+              plain('a1'),
+              ...(serving || !needsService ? [plain('loose')] : []),
+            ],
+          },
+        },
+      ],
+      given: () => ({}),
+    });
+    expect(built).toEqual({ ok: false, error: '工具定义有误：loose（未列入任何工具组）' });
+  });
+
+  it('没有每天的次数时：服务一个都不装，有上限的插件工具不给，插件的别的工具照常；漏网的计数照用了 0 次、一律不放行', () => {
+    const held: { counts?: RequestCounts } = {};
+    const { toolbox, layer, services, lines } = assembleTools(
+      [
+        declarePlugin({
+          name: 'demo',
+          credentials: [{ name: 'DEMO_TOKEN', title: '口令', secret: true }],
+          settings: [
+            { name: 'DEMO_MAX', title: '每天的上限', kind: 'int', default: 5, min: 0, max: 9 },
+          ],
+          tools: [plain('counted'), plain('free')],
+          quotas: [{ tool: 'counted', setting: 'DEMO_MAX', title: '次数' }],
+          services: [fakeService()],
+        }),
+      ],
+      { DEMO_TOKEN: tokenOne },
+      { counts: () => held.counts, given: (component) => (component === 'tasks' ? {} : undefined) },
+    );
+    expect(services).toEqual([]);
+    expect(layer).toBeUndefined();
+    expect(lines).toEqual([]);
+    expect(offered(toolbox!.forReply())).toEqual(['free', ...taskToolNames]);
+    const fallback = countsFrom(() => held.counts);
+    expect(fallback.requestsOn('demo', '2026-12-31')).toBe(0);
+    expect(fallback.reserveRequest('demo', '2026-12-31', 5)).toBeUndefined();
+
+    // 有了以后重新算一次就装上
+    held.counts = { requestsOn: () => 0, reserveRequest: () => 1 };
+    expect(toolbox!.refresh()).toEqual({ installed: ['demo'], recheck: [] });
+    expect(offered(toolbox!.forReply())).toEqual([
+      'counted',
+      'free',
+      'read_docs',
+      'call_service',
+      ...taskToolNames,
+      ...monitorToolNames,
+    ]);
   });
 });

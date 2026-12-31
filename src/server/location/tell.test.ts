@@ -12,7 +12,6 @@ import {
   promptText,
   say,
 } from '../worker/test-workers.js';
-import { workerHas } from '../worker/service.js';
 import { openLocationDb } from './location-db.js';
 import {
   adjust,
@@ -463,14 +462,12 @@ describe('城市名', () => {
     expect(asked).toHaveLength(1);
   });
 
-  it.each([
-    [{ country: '中国', adm1: '甲市', adm2: '甲', name: '丙' }, '甲市 丙'],
-    [{ country: '乙国', adm1: '丙州', adm2: '丁郡', name: '戊' }, '乙国 丙州 戊'],
-  ])('写法：%j', async (place, expected) => {
+  it('国外的写国家、一级行政区、地点，不写二级行政区', async () => {
+    const place = { country: '乙国', adm1: '丙州', adm2: '丁郡', name: '戊' };
     const { service: weather } = await cityService(place);
     const { round, model } = await setup({ services: [weather], main: [query()] });
     await round();
-    expect(resultsIn(model.doStreamCalls[1])[0]).toContain(`\n城市：${expected}\n`);
+    expect(resultsIn(model.doStreamCalls[1])[0]).toContain('\n城市：乙国 丙州 戊\n');
   });
 
   it('只有查询时等它，最多 2 秒；晚到的下次就有；出错的不重试，等下一个点', async () => {
@@ -562,7 +559,7 @@ describe('调整上报间隔', () => {
   });
 
   it('worker 没有这两个工具，也没有末尾那一块', async () => {
-    const { round, mark, requests } = await setup({
+    const { round, mark, requests, service } = await setup({
       main: [dispatch({ instructions: '查甲' })],
       env: { LUOLI_WORKER: 'on' },
     });
@@ -571,7 +568,7 @@ describe('调整上报间隔', () => {
     expect(toolsIn(requests().main[0])).toEqual(both);
     expect(requests().workers).toHaveLength(1);
     expect(toolsIn(requests().workers[0])).toEqual([]);
-    expect(both.some(workerHas)).toBe(false);
+    expect(both.some(service.toolbox!.catalog.workerHas)).toBe(false);
     expect(promptText(requests().workers[0])).not.toContain('<location>');
   });
 });

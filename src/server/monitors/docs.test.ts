@@ -43,18 +43,18 @@ describe('元文档', () => {
     }
   });
 
-  it('启动时的检查：文件读不了、有不认得的占位、缺了占位，都说出来', () => {
+  it('启动时的检查：文件读不了、有不认得的占位、缺少占位，都说出来', () => {
     const label = '监听任务的文档（src/server/monitors/docs/monitor.md）';
     expect(createMonitorDoc({ file: join(tempDir(), 'none.md') }).check()).toBe(
-      `${label}读不了：ENOENT`,
+      `${label}无法读取：ENOENT`,
     );
     expect(
       createMonitorDoc({
         file: docFile('{{fields}} {{ops}} {{limits}} {{marker}} {{ field }}'),
       }).check(),
-    ).toBe(`${label}有误：不认得的占位 {{ field }}`);
+    ).toBe(`${label}有误：未知的占位 {{ field }}`);
     expect(createMonitorDoc({ file: docFile('{{ops}}') }).check()).toBe(
-      `${label}有误：缺了占位 {{fields}}，缺了占位 {{limits}}，缺了占位 {{marker}}`,
+      `${label}有误：缺少占位 {{fields}}，缺少占位 {{limits}}，缺少占位 {{marker}}`,
     );
   });
 });

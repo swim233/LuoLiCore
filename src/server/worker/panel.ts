@@ -1,7 +1,7 @@
 import { errorKind, formatRef, parseRef, type Logger } from '../../core/index.js';
 import type { SavedFiles } from '../send-files/saved-files.js';
 import type { Gists } from '../gists/service.js';
-import type { Clock } from '../tasks/service.js';
+import type { Clock } from '../clock.js';
 import type { WorkerDetail, WorkerRow } from '../types.js';
 import type { WorkerProcesses } from './process.js';
 import { excerptOf } from './texts.js';

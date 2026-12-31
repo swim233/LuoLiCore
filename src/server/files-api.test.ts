@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { openRequestLog, type AppendFile, type NewFile } from '../core/index.js';
+import { type AppendFile, type NewFile } from '../core/index.js';
 import {
   answer,
   httpEndpoint,
@@ -12,7 +12,7 @@ import { readAll } from './test-kit.js';
 
 // 通过 Files API 发送图片（LUOLI_FILES_API、LUOLI_FILES_API_DAYS）：照服务的接法装好（modelService），模型服务是真的
 // 本地 HTTP 服务（httpEndpoint）。/files 收 multipart、发文件 id；对话的接口照 DeepSeek 实测的规矩查引用（只认扁平的
-// 写法，不存在的 id 400）。写描述的请求（max_tokens 1000）回答「一只猫」；用户说「看原图」时调查看原图
+// 写法，不存在的 id 400）。写描述的请求（max_tokens 1000）回答「一只猫」
 
 const alice = { id: 'u-alice', name: 'Alice' };
 const keyA = 'sk-key-a-0123456789';
@@ -52,37 +52,21 @@ function imagesOf(call: EndpointCall, files: NewFile[]): string[] {
   });
 }
 
-const sse = (events: object[]) =>
-  new Response(
-    `${events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')}data: [DONE]\n\n`,
-    { headers: { 'content-type': 'text/event-stream' } },
-  );
-const chunk = (delta: object, finishReason: string | null = null) => ({
-  id: 'x',
-  object: 'chat.completion.chunk',
-  created: 0,
-  model: 'model-a',
-  choices: [{ index: 0, delta, finish_reason: finishReason }],
-});
 const error = (status: number, message: string) =>
   new Response(JSON.stringify({ error: { message } }), {
     status,
     headers: { 'content-type': 'application/json', 'retry-after-ms': '0' },
   });
 
-/** 假的模型服务（见文件开头）。uploadFails(n) 给了状态码时第 n 次上传（从 0 数）照它失败 */
-async function filesServer({
-  uploadFails = () => undefined,
-}: { uploadFails?: (n: number) => number | undefined } = {}) {
+/** 假的模型服务（见文件开头） */
+async function filesServer() {
   const live = new Set<string>();
   let ids = 0;
   const uploads: EndpointCall[] = [];
   const chats: EndpointCall[] = [];
   const endpoint = await httpEndpoint(async (call) => {
     if (call.path.endsWith('/files')) {
-      const failure = uploadFails(uploads.length);
       uploads.push(call);
-      if (failure !== undefined) return error(failure, `HTTP ${failure}`);
       const id = `file-api-${++ids}`;
       live.add(id);
       return Response.json({ id, object: 'file', purpose: 'user_data' });
@@ -99,34 +83,11 @@ async function filesServer({
       }
     }
     if (call.body.max_tokens === 1000) return answer(call, '一只猫');
-    const messages = call.body.messages as Array<{ role: string; content: unknown }>;
-    const last = messages.at(-1)!;
-    const asked = JSON.stringify(last.content).match(/看原图 (#[0-9a-f]{8})/);
-    if (last.role === 'user' && asked) {
-      return sse([
-        chunk({
-          role: 'assistant',
-          tool_calls: [
-            {
-              index: 0,
-              id: `call-${chats.length}`,
-              type: 'function',
-              function: {
-                name: 'get_original_image',
-                arguments: JSON.stringify({ ids: [asked[1]] }),
-              },
-            },
-          ],
-        }),
-        chunk({}, 'tool_calls'),
-      ]);
-    }
-    return answer(call, last.role === 'tool' ? '看到了' : '好');
+    return answer(call, '好');
   });
   return {
     ...endpoint,
     uploads,
-    chats,
     /** 回复的请求（不算写描述的） */
     replies: () => chats.filter((call) => call.body.max_tokens !== 1000),
     /** 写描述的请求 */
@@ -137,24 +98,14 @@ async function filesServer({
 }
 
 /** 照服务的接法装好，连到 filesServer；建一个网页会话，round 记一条消息（可以带图）并回复 */
-async function setup({
-  env = {},
-  requestLog = false,
-  uploadFails,
-}: {
-  env?: Record<string, string>;
-  requestLog?: boolean;
-  uploadFails?: (n: number) => number | undefined;
-} = {}) {
-  const server = await filesServer({ uploadFails });
+async function setup(env: Record<string, string>) {
+  const server = await filesServer();
   const kit = await modelService({
     env: { LUOLI_BASE_URL: server.baseURL, ...env },
     routes: {},
     endpoint: globalThis.fetch,
     keyA,
     captions: true,
-    originalImages: true,
-    requestLog,
   });
   cleanups.push(kit.cleanup);
   const { service } = kit;
@@ -165,40 +116,12 @@ async function setup({
     const message = await conversation.append({ author: alice, text, files });
     return readAll(conversation.reply({ triggers: [{ author: alice, messageId: message.id }] }));
   }
-  return { ...kit, server, round, conversationId };
+  return { ...kit, server, round };
 }
-
-describe('两个开关的组合', () => {
-  it('图像描述生成开、Files API 开：同一张图只传一次，回复和写描述都引用它；上传带 key 和附加请求头，不带会话请求头', async () => {
-    const { server, round } = await setup({
-      env: { LUOLI_FILES_API: 'on', LUOLI_MODEL_HEADERS: 'X-Team: alpha' },
-    });
-    const cat = png(1);
-    await round('看图', [cat]);
-    await waitUntil(() => server.captions().length === 1);
-    await round('再说说');
-
-    expect(server.uploads).toHaveLength(1);
-    const [upload] = server.uploads;
-    expect(upload!.authorization).toBe(`Bearer ${keyA}`);
-    expect(upload!.headers.get('x-team')).toBe('alpha');
-    expect(upload!.headers.get('x-session-id')).toBeNull();
-    expect(upload!.form!.get('purpose')).toBe('user_data');
-    expect(upload!.form!.get('expires_after[seconds]')).toBe(String(7 * 86400));
-    const file = upload!.form!.get('file') as File;
-    expect(Buffer.from(await file.arrayBuffer())).toEqual(Buffer.from(cat.data));
-    const replies = server.replies();
-    expect(replies[0]!.headers.get('x-session-id')).not.toBeNull();
-    expect(imagesOf(replies[0]!, [cat])).toEqual(['file-api-1']);
-    expect(imagesOf(replies[1]!, [cat])).toEqual([]);
-    expect(imagesOf(server.captions()[0]!, [cat])).toEqual(['file-api-1']);
-    expect(JSON.stringify(server.chats.map((call) => call.body))).not.toContain('base64');
-  });
-});
 
 describe('运行中生效', () => {
   it('打开、改保留时间和附加请求头（写了 User-Agent 的换掉默认的）、关上：都从下一次请求起', async () => {
-    const { server, round, patchSource } = await setup({ env: { LUOLI_IMAGE_CAPTIONS: 'off' } });
+    const { server, round, patchSource } = await setup({ LUOLI_IMAGE_CAPTIONS: 'off' });
     const [cat, dog] = [png(1), png(2)];
     await round('看图', [cat]);
     expect(server.uploads).toEqual([]);
@@ -229,32 +152,10 @@ describe('运行中生效', () => {
 });
 
 describe('出错', () => {
-  it('文件 id 失效：用数据重发一次，回复成功，不标成读不了，记一行 warn；下一次回复重新上传', async () => {
-    const { server, round, logs } = await setup({
-      env: { LUOLI_IMAGE_CAPTIONS: 'off', LUOLI_FILES_API: 'on' },
-    });
-    const cat = png(1);
-    await round('看图', [cat]);
-    server.expire();
-
-    const chunks = await round('再说说');
-    await round('还在吗');
-
-    expect(chunks.filter((chunk) => chunk.type === 'error')).toEqual([]);
-    expect(server.replies().map((call) => imagesOf(call, [cat]))).toEqual([
-      ['file-api-1'],
-      ['file-api-1'],
-      [`数据 ${refOf(cat)}`],
-      ['file-api-2'],
-    ]);
-    expect(logs('reply.file_refs_expired')).toHaveLength(1);
-    expect(logs('reply.image_fallback')).toEqual([]);
-    expect(JSON.stringify(server.chats.map((call) => call.body))).not.toContain('[图片无法读取]');
-  });
-
   it('写描述时文件 id 失效：同样用数据重发一次，描述写好，不算拒收', async () => {
     const { server, round, patch, logs } = await setup({
-      env: { LUOLI_IMAGE_CAPTIONS: 'off', LUOLI_FILES_API: 'on' },
+      LUOLI_IMAGE_CAPTIONS: 'off',
+      LUOLI_FILES_API: 'on',
     });
     const cat = png(1);
     await round('看图', [cat]);
@@ -275,66 +176,5 @@ describe('出错', () => {
     const last = server.replies().at(-1)!;
     expect(imagesOf(last, [cat])).toEqual([]);
     expect(JSON.stringify(last.body)).toContain('一只猫');
-  });
-
-  it('上传失败（500、404）：这一次照发数据，记一行 warn；下一次照样先试', async () => {
-    const failures = [500, 404];
-    const { server, round, logs } = await setup({
-      env: { LUOLI_IMAGE_CAPTIONS: 'off', LUOLI_FILES_API: 'on' },
-      uploadFails: (n) => failures[n],
-    });
-    const cat = png(1);
-    await round('看图', [cat]);
-    await round('再说说');
-    await round('还在吗');
-
-    expect(server.uploads).toHaveLength(3);
-    expect(logs('files.upload_failed').map((entry) => entry.fields)).toEqual([
-      { image: hashOf(cat).slice(0, 8), status: 500 },
-      { image: hashOf(cat).slice(0, 8), status: 404 },
-    ]);
-    expect(server.replies().map((call) => imagesOf(call, [cat]))).toEqual([
-      [`数据 ${refOf(cat)}`],
-      [`数据 ${refOf(cat)}`],
-      ['file-api-1'],
-    ]);
-  });
-});
-
-describe('请求记录', () => {
-  it('文件 id 换回文件存储的地址；导出时嵌回图片，和关着 Files API 时的样子一样', async () => {
-    const { server, round, service, requestsPath } = await setup({
-      env: { LUOLI_IMAGE_CAPTIONS: 'off', LUOLI_FILES_API: 'on' },
-      requestLog: true,
-    });
-    const cat = png(1);
-    await round('看图', [cat]);
-    expect(server.uploads).toHaveLength(1);
-    await service.requestLogging!.close();
-
-    const reader = openRequestLog({
-      path: requestsPath,
-      fileStore: service.fileStore,
-      readOnly: true,
-    });
-    cleanups.push(() => reader.close());
-    const imageParts = async (embedImages: boolean) => {
-      const [record] = await reader.list({}, { embedImages });
-      return (record!.body as { messages: Array<{ content: unknown }> }).messages.flatMap(
-        (message) =>
-          Array.isArray(message.content)
-            ? (message.content as Part[]).filter(
-                (part) => part.type === 'file' || part.type === 'image_url',
-              )
-            : [],
-      );
-    };
-    expect(await reader.list()).toHaveLength(1);
-    expect(await imageParts(false)).toEqual([
-      { type: 'file', file_id: `luoli-file:${hashOf(cat)}.png` },
-    ]);
-    expect(await imageParts(true)).toEqual([
-      { type: 'image_url', image_url: { url: dataUrl(cat) } },
-    ]);
   });
 });

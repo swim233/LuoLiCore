@@ -11,7 +11,6 @@ import {
   zeroTokens,
   type ByteRange,
   type CaptionLookup,
-  type Captioner,
   type ConversationOverview,
   type ConversationStore,
   type FileStore,
@@ -35,6 +34,7 @@ import {
 } from './parts.js';
 import { modeText } from './monitors/format.js';
 import { describeSchedule, modeOf } from './tasks/schedule.js';
+import { createSlots, type Slots } from './slots.js';
 import { serverTimeZone } from './time-zone.js';
 import { statsHistory } from './stats-history.js';
 import { startOfDay, wallHour, wallSlot } from './today.js';
@@ -52,6 +52,7 @@ import type {
   ImageDescription,
   ImageDetail,
   ImageInfo,
+  LiveTask,
   MessagePreview,
   MessagesResponse,
   PersonCard,
@@ -65,9 +66,7 @@ import type {
   ToolResultInfo,
   WorkerRow,
 } from './types.js';
-import type { Avatars } from './avatars.js';
-import type { Contacts } from './contacts/service.js';
-import type { Gists } from './gists/service.js';
+import type { ContactRecord } from './contacts/store.js';
 import type { WebState } from './web-state.js';
 
 /** 一次最多取多少条消息；默认取多少条 */
@@ -91,6 +90,45 @@ export const fileScheme = 'luoli-file:';
 
 export type Views = ReturnType<typeof createViews>;
 
+// 下面几种由各组件登记（见 slots.ts 的 views）：面板的数据里它们各补上一样
+
+/** 头像从哪来 */
+export type AvatarSource = {
+  /** 一个对象此刻显示的头像（取文件的地址）；没有时为 undefined */
+  src(platform: string, id: string): string | undefined;
+  /** 有头像的全部对象：平台 → 平台里的 id → 取文件的地址 */
+  all(): AvatarsResponse['avatars'];
+};
+
+/** Telegram 白名单外的人和群（ADR-0043）；没有时名单里只有发过言的、有会话的 */
+export type ContactSource = {
+  /** 记着的人或群，最近的在前。elsewhere 是别处还用得着的 id：发过言的、有会话的 */
+  list(kind: ContactRecord['kind'], elsewhere: Iterable<string>): readonly ContactRecord[];
+};
+
+/** 任务、worker 的标题（见 gists/service.ts）；没有生成出来的给 undefined */
+export type GistSource = {
+  taskTitle(task: Pick<Task, 'id' | 'action'>): string | undefined;
+  /** 按编号；没有、清理掉了的 worker 为 undefined */
+  workerTitle(ref: string): string | undefined;
+  /** 触发回复的任务、worker 事件的标题（「此刻」用）；插件的没有 */
+  titleOf(task: Pick<LiveTask, 'id' | 'ref' | 'action' | 'event'>): string | undefined;
+};
+
+/** 面板上的 worker */
+export type WorkerSource = {
+  /** 此刻在执行的，连上面板时先给 */
+  running(): WorkerRow[];
+  /** 一次回复派出的，按是哪次工具调用 */
+  ofReply(replyId: string): ReadonlyMap<string, WorkerRow>;
+};
+
+/** 监听任务在任务列表里的样子（描述、人话的一行、检查的状态） */
+export type MonitorViewSource = {
+  /** 不是监听任务时没有 */
+  monitorView(task: Task): TaskMonitor | undefined;
+};
+
 /**
  * 把核心的读取结果变成接口的样子（类型见 types.ts）：会话列表的行、消息、数据统计、文件。
  * 接口和 SSE 事件都用它，同一种数据只有一种样子
@@ -102,12 +140,7 @@ export function createViews({
   timeZone = serverTimeZone,
   now = () => new Date(),
   summarize = noSummaries,
-  monitorView = () => undefined,
-  avatars,
-  contacts,
-  captions,
-  workersOf = () => new Map(),
-  gists,
+  slots = createSlots(),
   redact,
 }: {
   storage: Storage;
@@ -116,33 +149,26 @@ export function createViews({
     WebState,
     'auth' | 'titleTries' | 'finishTitle' | 'missTitle' | 'contacts' | 'forgetAvatars' | 'gists'
   >;
-  /** 头像（见 avatars.ts）：会话行的头像、GET /api/avatars；不给时都没有 */
-  avatars?: Pick<Avatars, 'src' | 'all'>;
-  /** Telegram 白名单外的人和群；不给时名单里只有发过言的、有会话的 */
-  contacts?: Pick<Contacts, 'list'>;
   /** 工具调用给界面看的一句话和显示名（见 tool-summary.ts）；不给时都没有 */
   summarize?: Summarize;
   /** 「今天」按它给的时区算（每次现取），默认核心服务此刻的时区（进程的时区，ADR-0034） */
   timeZone?: () => string;
   /** 测试里换掉 */
   now?: () => Date;
-  /** 监听任务在任务列表里的样子（描述、人话的一行、检查的状态）；不是监听任务时没有 */
-  monitorView?: (task: Task) => TaskMonitor | undefined;
-  /** 图片的描述此刻的样子（核心的描述队列，看图层的描述那一块）；不给时图片的详情里都没有描述 */
-  captions?: Pick<Captioner, 'lookup'>;
-  /** 一次回复派出的 worker，按是哪次工具调用；不给时都没有 */
-  workersOf?: (replyId: string) => ReadonlyMap<string, WorkerRow>;
-  /** 任务、worker 的标题；不给时都没有 */
-  gists?: Pick<Gists, 'taskTitle' | 'workerTitle'>;
+  /** 各组件登记的，每次用到时现取。图片描述的队列给看图层的描述那一块 */
+  slots?: Pick<Slots, 'views' | 'captionQueue'>;
   /** 抹掉工具的错误说明里的 key、token（和「此刻」用同一个）；存着的是原文，给出去时才抹 */
   redact: (text: string) => string;
 }) {
   // 图片按内容存，同一个地址的内容不会变：宽高读过一次就记下
   const imageInfos = new Map<string, ImageInfo>();
 
+  const { avatars, contacts, gists, workers, monitors } = slots.views;
+  const monitorView = (task: Task) => monitors.current()?.monitorView(task);
+
   /** 一张图此刻的描述（见 imageDescription）；没有描述的队列时没有 */
   async function describe(url: string): Promise<ImageDescription | undefined> {
-    const found = (await captions?.lookup([url]))?.get(url);
+    const found = (await slots.captionQueue.current()?.lookup([url]))?.get(url);
     return found && imageDescription(found);
   }
 
@@ -197,7 +223,7 @@ export function createViews({
    */
   function avatarOf(overview: ConversationOverview): { avatar?: string } {
     const id = overview.platformConversationId;
-    const src = id === undefined ? undefined : avatars?.src(overview.platform, id);
+    const src = id === undefined ? undefined : avatars.current()?.src(overview.platform, id);
     return src === undefined ? {} : { avatar: src };
   }
 
@@ -271,14 +297,20 @@ export function createViews({
             parts,
             calls.filter((call) => call.replyId === replyId),
           );
-    const workers =
+    const dispatched =
       replyId !== undefined && parts.some((part) => isRecord(part) && isToolPart(part))
-        ? workersOf(replyId)
-        : new Map<string, WorkerRow>();
-    const { parts: trimmed, tools } = trimTools(parts, { summarize, durations, workers, redact });
+        ? workers.current()?.ofReply(replyId)
+        : undefined;
+    const { parts: trimmed, tools } = trimTools(parts, {
+      summarize,
+      durations,
+      workers: dispatched ?? new Map<string, WorkerRow>(),
+      redact,
+    });
     const task = stored.role === 'user' ? await eventTask(stored.metadata) : undefined;
     const workerRef = workerEventRef(stored.metadata, parts);
-    const workerTitle = workerRef === undefined ? undefined : gists?.workerTitle(workerRef);
+    const workerTitle =
+      workerRef === undefined ? undefined : gists.current()?.workerTitle(workerRef);
     return {
       seq: entry.seq,
       id: typeof stored.id === 'string' ? stored.id : '',
@@ -298,13 +330,14 @@ export function createViews({
     conversationId: string,
     last: NonNullable<ConversationOverview['last']>,
   ): Promise<{ title?: string }> {
-    if (!gists || !last.event || last.event === 'plugin') return {};
+    const titles = gists.current();
+    if (!titles || !last.event || last.event === 'plugin') return {};
     const store = await storage.openConversation(conversationId);
     const [entry] = (await store.page({ before: last.seq + 1, limit: 1 })).entries;
     if (!entry) return {};
     const { metadata, parts } = entry.message;
     const ref = workerEventRef(metadata, parts);
-    const title = ref === undefined ? (await eventTask(metadata))?.title : gists.workerTitle(ref);
+    const title = ref === undefined ? (await eventTask(metadata))?.title : titles.workerTitle(ref);
     return title === undefined ? {} : { title };
   }
 
@@ -328,7 +361,7 @@ export function createViews({
   }
 
   function brief(task: Task): TaskBrief {
-    const title = gists?.taskTitle(task);
+    const title = gists.current()?.taskTitle(task);
     return {
       id: task.id,
       ref: formatRef(task.ref),
@@ -391,7 +424,7 @@ export function createViews({
 
     /** 取到了头像的全部对象：平台 → 平台里的 id → 取文件的地址 */
     avatars(): AvatarsResponse {
-      return { avatars: avatars?.all() ?? {} };
+      return { avatars: avatars.current()?.all() ?? {} };
     },
 
     /** 按平台和平台会话 id 找会话，返回列表里的那一行；没有时为 undefined */
@@ -622,7 +655,8 @@ export function createViews({
         ...speakers.map(({ id }) => id),
         ...conversations.flatMap(({ platformConversationId: id }) => id ?? []),
       ];
-      for (const { id, name, username, lastAt } of contacts?.list('person', elsewhere) ?? []) {
+      for (const { id, name, username, lastAt } of contacts.current()?.list('person', elsewhere) ??
+        []) {
         const speaker = users.get(id);
         const contact = { id, name, ...(username === undefined ? {} : { username }), lastAt };
         users.set(id, {
@@ -650,7 +684,8 @@ export function createViews({
           conversationId: overview.id,
         });
       }
-      for (const { id, name, lastAt, gone } of contacts?.list('group', groups.keys()) ?? []) {
+      for (const { id, name, lastAt, gone } of contacts.current()?.list('group', groups.keys()) ??
+        []) {
         const known = groups.get(id);
         if (gone) groups.delete(id);
         else if (!known || known.lastAt < lastAt) groups.set(id, { ...known, id, name, lastAt });

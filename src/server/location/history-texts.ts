@@ -2,14 +2,14 @@ import { weekdayNames } from '../../core/index.js';
 import { formatLocal } from '../tasks/schedule.js';
 import type { DayPart } from './days.js';
 import type { Spot } from './names.js';
-import { defaultMinutes, locateToolName, oneLine } from './texts.js';
+import { locateToolName, oneLine, timelyNote } from './texts.js';
 
 // 历史位置给模型的字（ADR-0041）：工具的说明、结果、报错。都是用户审定的，原文在 .handoff/android/a6-history/texts.md
 
 export const historyToolName = 'get_location_history';
 
-/** 一次最多查几天，附上坐标时最多几天 */
-export const maxDays = { plain: 31, coordinates: 3 };
+/** 一次最多查几天 */
+export const maxDays = 31;
 /** 一次回复最多查几次 */
 export const maxQueries = 3;
 
@@ -17,12 +17,11 @@ export const maxQueries = 3;
 export const historyDescription = (canLocate: boolean) =>
   `此工具用于查询用户过去到过哪些地方，按日期列出用户在各处的起止时间。用户询问自己过去的行踪（如「上周三我在哪」「我平时几点出门」），或回答用户的问题需要知道用户过去到过哪里时使用。${
     canLocate ? `需要用户即时的位置时，使用 ${locateToolName}。` : ''
-  }用户的问题与用户过去的行踪无关时，不要使用此工具。查询结果仅在此次回复中可见，之后的回复需要时重新查询。不要仅依据查询结果新增记忆。`;
+  }用户的问题与用户过去的行踪无关时，不要使用此工具。查询结果仅在此次回复中可见，之后的回复需要时重新查询。${timelyNote}`;
 
 export const historyParams = {
   from: '开始日期，格式为 YYYY-MM-DD。',
-  to: `结束日期，格式为 YYYY-MM-DD，包含当天。未填写时与 from 相同；可选。一次最多查询 ${maxDays.plain} 天。`,
-  coordinates: `是否附上各处的坐标。仅在需要用坐标查询其他内容（如用户去过的某处附近的店铺）时填写 true，此时一次最多查询 ${maxDays.coordinates} 天。未填写时为 false；可选。`,
+  to: `结束日期，格式为 YYYY-MM-DD，包含当天。未填写时与 from 相同；可选。一次最多查询 ${maxDays} 天。`,
 };
 
 /** 存下来的结果，以后的回复、面板上看到的都是它 */
@@ -32,8 +31,7 @@ export const historyErrors = {
   badDate: 'from 和 to 须为 YYYY-MM-DD 格式的日期。',
   reversed: 'from 不可晚于 to。',
   future: '不可查询今天以后的日期。',
-  tooLong: `一次最多查询 ${maxDays.plain} 天，请分次查询。`,
-  tooLongWithCoordinates: `附上坐标时一次最多查询 ${maxDays.coordinates} 天，请分次查询。`,
+  tooLong: `一次最多查询 ${maxDays} 天，请分次查询。`,
   tooMany: `此次回复中查询用户的历史位置已达 ${maxQueries} 次上限，此次调用未执行。请依据已有的查询结果回答用户。`,
   /** 执行时已经不是用户自己的会话了；不说有没有记录 */
   refused: '此会话无法查询用户的历史位置。',
@@ -45,7 +43,7 @@ const noRecord = '无记录';
 
 const notes = {
   marked: '带引号的为用户标记的地点。',
-  about: `「约」表示时间依据手机定时上报的位置推算，并不准确；手机默认每 ${defaultMinutes} 分钟上报一次，因此可能相差 1 小时或更久。`,
+  updated: '用户位置默认情况下 1 小时更新一次。',
   none: `「${noRecord}」表示没有用户在此期间的位置记录：用户的手机未上报位置，或记录已被用户删除。`,
 };
 const unnamedText = (count: number) => `以上有 ${count} 处用户未标记的地点未能查到地名。`;
@@ -84,12 +82,7 @@ function merged(parts: PlacedDay['parts']): PlacedDay['parts'] {
       (!last.endExact || away <= briefAwayMs)
     ) {
       const { end, endExact, after } = part;
-      const better = part.accuracy < last.accuracy ? part : last;
-      const { latitude, longitude, accuracy } = better;
-      result[result.length - 1] = {
-        ...last,
-        ...{ end, endExact, after, latitude, longitude, accuracy },
-      };
+      result[result.length - 1] = { ...last, end, endExact, after };
     } else result.push(part);
   }
   return result;
@@ -97,19 +90,21 @@ function merged(parts: PlacedDay['parts']): PlacedDay['parts'] {
 
 const clock = (at: string) => formatLocal(new Date(at)).slice(11);
 
-/** 一段的起止，如「至 08:10」「约 19:00–21:00」「21:40 起」 */
-function stayTime({ start, end, before, after, startExact, endExact }: StayPart): string {
+/** 一段的起止，如「至 08:10」「19:00–21:00」「21:40 起」。exact 是写出来的时刻都照进出的记录来的，没有推算的 */
+function stayTime({ start, end, before, after, startExact, endExact }: StayPart): {
+  time: string;
+  exact: boolean;
+} {
   const [first, last] = [clock(start), clock(end)];
-  const about = (exact: boolean) => (exact ? '' : '约 ');
   // 今天的到现在还没有完，不写到几点
-  if (before && after) return last === '00:00' ? '00:00–24:00' : '00:00 起';
-  if (after) return `${about(startExact)}${first} 起`;
+  if (before && after) return { time: last === '00:00' ? '00:00–24:00' : '00:00 起', exact: true };
+  if (after) return { time: `${first} 起`, exact: startExact };
   // 只有离开的记录时也这样写
   if (before || (start === end && endExact && !startExact)) {
-    return endExact ? `至 ${last}` : `至约 ${last}`;
+    return { time: `至 ${last}`, exact: endExact };
   }
-  if (first === last) return `${about(startExact || endExact)}${first}`;
-  return startExact ? `${first}–${about(endExact)}${last}` : `约 ${first}–${last}`;
+  if (first === last) return { time: first, exact: startExact || endExact };
+  return { time: `${first}–${last}`, exact: startExact && endExact };
 }
 
 /** 中间、头尾没有记录的一段；整天都没有的不走这里 */
@@ -120,26 +115,20 @@ function noneTime({ start, end, before, after }: NonePart): string {
 }
 
 /** 「12-21 周一」 */
-function dayText(date: string): string {
+export function dayText(date: string): string {
   const [year, month, day] = date.split('-').map(Number) as [number, number, number];
   return `${date.slice(5)} ${weekdayNames[new Date(year, month - 1, day).getDay()]}`;
 }
 
-/** 查询的结果。coordinates 为真时每处后面写上坐标 */
-export function historyText({
-  days,
-  coordinates,
-}: {
-  days: readonly PlacedDay[];
-  coordinates: boolean;
-}): string {
+/** 查询的结果 */
+export function historyText(days: readonly PlacedDay[]): string {
   const used = new Set<string>();
   const unnamed = new Set<Spot>();
 
   function stayText(stay: StayPart): string {
-    const { place, latitude, longitude } = stay;
-    const time = stayTime(stay);
-    if (time.includes('约')) used.add(notes.about);
+    const { place } = stay;
+    const { time, exact } = stayTime(stay);
+    if (!exact) used.add(notes.updated);
     let name: string;
     if ('marked' in place) {
       used.add(notes.marked);
@@ -148,9 +137,7 @@ export function historyText({
       if (place.spot.name === undefined) unnamed.add(place.spot);
       name = place.spot.name ?? unknownPlace;
     }
-    return coordinates
-      ? `${name}（纬度 ${latitude.toFixed(4)}，经度 ${longitude.toFixed(4)}）${time}`
-      : `${name}${'marked' in place ? '' : ' '}${time}`;
+    return `${name}${'marked' in place ? '' : ' '}${time}`;
   }
 
   function noneText(part: NonePart): string {
@@ -175,7 +162,7 @@ export function historyText({
   if (lines.some(({ text }) => text === noRecord)) used.add(notes.none);
 
   const [first, last] = [days[0]!.date, days.at(-1)!.date];
-  const explained = [notes.marked, notes.about, notes.none].filter((note) => used.has(note));
+  const explained = [notes.marked, notes.updated, notes.none].filter((note) => used.has(note));
   return [
     `用户在 ${first === last ? first : `${first} 至 ${last}`} 的位置记录：`,
     ...lines.map(

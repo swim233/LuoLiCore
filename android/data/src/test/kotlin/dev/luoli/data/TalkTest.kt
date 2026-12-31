@@ -17,7 +17,7 @@ class TalkTest {
         return obj(*(base + fields).toList().toTypedArray()).read<LiveEventDto>()!!
     }
 
-    private fun Talk.then(type: String, vararg fields: Pair<String, Any?>) = on(event(type, *fields))
+    private fun Talk.then(type: String, vararg fields: Pair<String, Any?>) = on(event(type, *fields)) { "https://core.test$it" }
     private val begun get() = Talk().then("start", "state" to "thinking", "again" to false)
 
     @Test
@@ -37,10 +37,11 @@ class TalkTest {
                 "input" to """{"query":"海边 天气","count":3}""", "state" to "tool", "toolName" to "web_search", "toolTitle" to "在线搜索",
             )
         val searching = talk.show()!!
+        val params = listOf(Param("query", "海边 天气"), Param("count", "3"))
         assertEquals(Phase.TOOL, searching.phase)
         assertEquals("在线搜索", searching.toolTitle)
         assertEquals(
-            listOf(Step.Thinking("先查天气", 3.seconds), Step.Tool("在线搜索", "海边 天气 count=3", null, null, null)),
+            listOf(Step.Thinking("先查天气", 3.seconds), Step.Tool("在线搜索", "海边 天气 count=3", null, null, null, "t1", ToolDetail(params))),
             searching.steps,
         )
 
@@ -49,7 +50,7 @@ class TalkTest {
             "error" to "超时", "summary" to "海边 天气", "state" to "thinking",
         ).then("text-delta", "part" to 3, "step" to 2, "text" to "没查到", "state" to "replying")
         val done = talk.show()!!
-        assertEquals(Step.Tool("在线搜索", "海边 天气", 1.seconds, false, "超时"), done.steps[1])
+        assertEquals(Step.Tool("在线搜索", "海边 天气", 1.seconds, false, "超时", "t1", ToolDetail(params, reason = "超时")), done.steps[1])
         assertEquals(Phase.REPLYING, done.phase)
         assertNull(done.toolTitle)
         assertEquals("我看看\n\n没查到", done.text)
@@ -138,7 +139,7 @@ class TalkTest {
                 obj("type" to "hologram", "text" to 3), obj("type" to "text", "step" to 1, "text" to "前半"),
             ),
         ).read<LiveReplyDto>()
-        val talk = Talk.rebuild(null, scene, start, keep = false) { false }
+        val talk = Talk.rebuild(null, scene, start, keep = false, { "https://core.test$it" }) { false }
         assertEquals(Phase.RETRY, talk.show()!!.phase)
         assertEquals("前半句", talk.then("text-delta", "part" to 1, "text" to "句", "state" to "replying").show()!!.text)
     }

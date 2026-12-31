@@ -8,7 +8,7 @@ import { plainCredentials } from '../credentials.js';
 import { installServices } from '../services/install.js';
 import { fakeService } from '../services/test-services.js';
 import { resultNotice } from '../services/tools.js';
-import { testStorage } from '../test-kit.js';
+import { gate, testStorage } from '../test-kit.js';
 import type { TaskRow, TasksResponse } from '../types.js';
 import { monitorLimits } from './rules.js';
 import {
@@ -803,6 +803,79 @@ describe('查不到', () => {
     expect(textOf((await again.messages(id))[0]!)).toContain(
       '自 11-10 05:31 起持续执行失败，已超过 6 小时',
     );
+  });
+
+  it('要说的时候正在退出、会话先关了，没写进去：不算说过，下次启动以后再说', async () => {
+    const s = await setup();
+    const id = await watching(s, [item('a')], { mode: 'record' });
+    s.feed.status = 503;
+    await requestMinutes(s, 362);
+    const reached = gate();
+    const hold = gate();
+    const { open } = s.sessions!;
+    vi.spyOn(s.sessions!, 'open').mockImplementation(async (conversationId) => {
+      reached.open();
+      await hold.promise;
+      return open(conversationId);
+    });
+    s.clock.advance(minute);
+    await reached.promise;
+    const stopped = s.tasks.stop();
+    await s.sessions!.close(0, 300);
+    hold.open();
+    await stopped;
+    expect(await s.messages(id)).toEqual([]);
+
+    const again = await restart(s, replying('查不到了'));
+    await requestMinutes(again, 61);
+    await settledReply(again, id, 1);
+    expect(await again.kinds(id)).toEqual(['monitor-failed', 'assistant']);
+  });
+
+  it('盯同一个来源的两个会话，说了一个以后正在退出、另一个没写进去：算说过，下次启动不再说', async () => {
+    const s = await setup();
+    const first = await watching(s, [item('a')], { mode: 'record' });
+    const { id: second } = await s.watch({ mode: 'record' });
+    s.feed.status = 503;
+    await requestMinutes(s, 362);
+    const reached = gate();
+    const hold = gate();
+    const { open } = s.sessions!;
+    vi.spyOn(s.sessions!, 'open').mockImplementation(async (conversationId) => {
+      if (conversationId === second) {
+        reached.open();
+        await hold.promise;
+      }
+      return open(conversationId);
+    });
+    s.clock.advance(minute);
+    await reached.promise;
+    const stopped = s.tasks.stop();
+    await s.sessions!.close(0, 300);
+    hold.open();
+    await stopped;
+    const said = async (at: Setup, id: string) =>
+      (await at.kinds(id)).filter((kind) => kind === 'monitor-failed').length;
+    expect(await said(s, first)).toBe(1);
+    expect(await said(s, second)).toBe(0);
+
+    const again = await restart(s);
+    await requestMinutes(again, 7 * 60);
+    expect(await said(again, first)).toBe(1);
+    expect(await said(again, second)).toBe(0);
+  });
+
+  it('不在退出时没写进去：照样算说过，这一轮不再说', async () => {
+    const s = await setup();
+    const id = await watching(s, [item('a')], { mode: 'record' });
+    s.feed.status = 503;
+    await requestMinutes(s, 362);
+    vi.spyOn(s.sessions!, 'open').mockRejectedValueOnce(new Error('数据库无法写入'));
+    await requestMinutes(s, 1);
+    expect(s.entries.filter(({ msg }) => msg === 'task.event_failed')).toHaveLength(1);
+
+    await requestMinutes(s, 3 * 60);
+    expect(await s.messages(id)).toEqual([]);
   });
 
   it('说过的故障隔一夜再失败：不再说', async () => {

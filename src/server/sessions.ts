@@ -2,7 +2,6 @@ import {
   createConversation,
   decideRound,
   errorKind,
-  type Captioner,
   type Conversation,
   type ConversationSettings,
   type FileStore,
@@ -10,18 +9,18 @@ import {
   type Message,
   type MessageChunk,
   type PromptSource,
-  type RelatedMemory,
   type ReplyFormat,
   type ReplyOptions,
   type ReplyPreparation,
   type Storage,
   type ToolsSource,
-  type Usage,
 } from '../core/index.js';
-import type { LocationService } from './location/service.js';
-import type { ConversationPlace } from './memories/shared.js';
+import type { Bus } from './bus.js';
+import type { ConversationPlace } from './conversation-place.js';
 import { endsWithMarker } from './monitors/rules.js';
+import { captionQueueOf, type Slots } from './slots.js';
 import type { LiveTask } from './types.js';
+import { within } from './within.js';
 
 /** 建会话对象的参数，所有会话共用这一份 */
 export type SessionOptions = {
@@ -47,20 +46,10 @@ export type SessionOptions = {
   replyFormat?: (platform: string) => ReplyFormat | undefined;
   /** 插件的扩展点（ADR-0030）：回复前问插件，记了人发的消息、第一次打开会话时通知。不给时没有 */
   plugins?: SessionPlugins;
-  /** 在后台执行的 worker（见 worker/service.ts）：不给时没有 */
-  workers?: SessionWorkers;
-  /**
-   * 图片的描述的队列（核心的 captions.ts，所有会话共用一个）：各会话记下的图、工具结果里的图放进去；开关开着时各会话
-   * 的请求里的图换成描述（核心的 caption-view.ts）。不给时不写描述
-   */
-  captions?: Pick<Captioner, 'enabled' | 'request' | 'lookup' | 'wait'>;
-  /**
-   * 群聊的记忆里和 owner 有关的几条（ADR-0042）：核心只在用合并后的那份记忆的会话里问（见 createConversation 的
-   * relatedMemories）。不给时没有
-   */
-  relatedMemories?: () => Promise<readonly RelatedMemory[]>;
-  /** 用户在哪（ADR-0041，见 location/service.ts）：哪些会话给由它定。不给时没有 */
-  location?: Pick<LocationService, 'tail' | 'estimate'> | undefined;
+  /** 各组件登记的：请求末尾的几块、另计的用量、图片的描述、另附的几条记忆。每次用到时现取；不给时都没有 */
+  slots?: Pick<Slots, 'replyTail' | 'replyUsage' | 'captionQueue' | 'relatedMemories'>;
+  /** 总线：一次回复结束时发 reply:end，在旁听者（onReply）都收到 end 以后。不给时不发 */
+  bus?: Pick<Bus, 'emit'>;
 };
 
 /**
@@ -110,15 +99,20 @@ export type SessionPlugins = {
   conversationOpened(conversationId: string): void;
 };
 
-/** 会话管理要问 worker 那一层的 */
-export type SessionWorkers = {
+/** 请求末尾另加的一块（见 slots.ts 的 replyTail）。不要抛错 */
+export type TailBlock = {
   /**
-   * 请求末尾说明此刻有哪些 worker 在后台执行的一块；这个会话没有、这一次不能分派（tools 里没有分派的工具）时没有。
-   * tools 是这一次的工具，插件去掉的已经不在里面
+   * 这一次写什么，不给时 undefined。place 是会话在哪里，查不到时没有；tools 是这一次的工具，插件去掉的已经不在里面
    */
-  tail(conversationId: string, tools: readonly string[]): string | undefined;
-  /** 触发这次回复的 worker 事件说的那几个一共花了多少：算在这次回复头上（见 ReplyOptions.toolUsage） */
-  usage(tasks: readonly LiveTask[] | undefined): Usage | undefined;
+  tail(
+    at: { conversationId: string; place: ConversationPlace | undefined },
+    tools: readonly string[],
+  ): string | undefined;
+  /** 估算上下文占用时算进去的那一块：同 tail，只是不要引出别的事（如去问城市名）。不写时不算 */
+  estimate?(
+    at: { conversationId: string; place: ConversationPlace | undefined },
+    tools: readonly string[],
+  ): string | undefined;
 };
 
 /** 会话管理给出的会话对象：reply 多收一个 tasks（见 SessionReplyOptions） */
@@ -186,7 +180,10 @@ type ActiveReply = {
  * - close() 什么也不做：会话可能还有别的前端在用，由会话管理在退出时统一关闭。
  */
 export function createSessions(options: SessionOptions) {
-  const { storage, logger } = options;
+  const { storage, logger, slots } = options;
+  const captions = slots && captionQueueOf(slots);
+  const tailBlocks = () =>
+    slots ? Object.values(slots.replyTail).flatMap((slot) => slot.current() ?? []) : [];
   // 按会话 id；正在打开的也在这里，并发打开只建一个
   const opened = new Map<string, Promise<{ core: Conversation; shared: SharedConversation }>>();
   // 进行中的回复
@@ -261,9 +258,9 @@ export function createSessions(options: SessionOptions) {
     if (decide) {
       logger.info({ conversationId, tasks: tasks!.map(({ id }) => id) }, 'sessions.decide_reply');
     }
-    const { plugins, workers, location } = options;
+    const { plugins } = options;
     const cause = replyCause(tasks, replyOptions.triggers);
-    const toolUsage = workers?.usage(tasks);
+    const toolUsage = slots?.replyUsage.current()?.(tasks);
     /** 回复前问插件（ADR-0030）；开始退出以后不问 */
     const askPlugins: ReplyOptions['prepare'] = plugins
       ? async ({ tools, abortSignal: signal }) =>
@@ -278,23 +275,23 @@ export function createSessions(options: SessionOptions) {
       : replyOptions.prepare;
     let seq: number | undefined;
     let said = false;
+    let replyId: string | undefined;
     const source = core.reply({
       ...replyOptions,
       ...(tasks && tasks.length > 0 ? { eventTriggered: true as const } : {}),
       onHistoryRead: (own) => (seq = own),
       ...(decide ? { discard: endsWithMarker } : {}),
       ...(toolUsage ? { toolUsage } : {}),
-      ...(askPlugins || workers || location
+      ...(askPlugins || slots
         ? {
-            // 末尾另加的几块，依次是：用户最近一次上报的位置，在后台执行的 worker，插件的
+            // 末尾另加的几块：各组件登记的，再是插件的
             prepare: async (context) => {
               const asked = await askPlugins?.(context);
               const removed = asked?.removeTools ?? [];
               const tools = context.tools.filter((name) => !removed.includes(name));
-              const own = [
-                place && location?.tail(place, tools),
-                workers?.tail(conversationId, tools),
-              ].filter((text) => text !== undefined);
+              const own = tailBlocks()
+                .map((block) => block.tail({ conversationId, place }, tools))
+                .filter((text) => text !== undefined);
               return own.length === 0
                 ? asked
                 : { ...asked, tail: [...own, ...(asked?.tail ?? [])] };
@@ -307,6 +304,7 @@ export function createSessions(options: SessionOptions) {
     const outcome = trackSaid();
     const hear = (chunk: MessageChunk) => {
       said = outcome(chunk);
+      if (chunk.type === 'start' && chunk.messageId !== undefined) replyId = chunk.messageId;
       for (const watcher of watchers) safely(conversationId, () => watcher.chunk?.(chunk));
     };
     const reader = source.getReader();
@@ -357,6 +355,11 @@ export function createSessions(options: SessionOptions) {
       const reach = seq === undefined ? undefined : { seq, said };
       safely(conversationId, () => onEnd?.(reach));
       for (const watcher of watchers) safely(conversationId, () => watcher.end?.(reach));
+      options.bus?.emit('reply:end', {
+        conversationId,
+        ...(replyId === undefined ? {} : { replyId }),
+        ...(reach === undefined ? {} : { reach }),
+      });
     };
 
     return new ReadableStream<MessageChunk>({
@@ -437,7 +440,6 @@ export function createSessions(options: SessionOptions) {
           const { replyFormat } = options;
           // 会话在哪里不会变，打开时查一次（见 placeOf），排版说明、她自己的那一份工具、位置都按它给
           const place = await placeOf(conversationId);
-          const { location } = options;
           const common = {
             prompts: options.prompts,
             tools: options.tools,
@@ -447,15 +449,18 @@ export function createSessions(options: SessionOptions) {
             conversationId,
             checkIdleOnCreate,
             ...(replyFormat && place ? { replyFormat: () => replyFormat(place.platform) } : {}),
-            ...(options.captions ? { captions: options.captions } : {}),
-            ...(options.relatedMemories ? { relatedMemories: options.relatedMemories } : {}),
+            ...(captions ? { captions } : {}),
+            ...(slots
+              ? { relatedMemories: async () => (await slots.relatedMemories.current()?.()) ?? [] }
+              : {}),
           };
           const core = createConversation({
             ...common,
             settings: () => options.settings(place),
-            ...(location && place
-              ? { estimatedTail: (tools) => location.estimate(place, tools) }
-              : {}),
+            estimatedTail: (tools) =>
+              tailBlocks()
+                .map((block) => block.estimate?.({ conversationId, place }, tools) ?? '')
+                .join('') || undefined,
           });
           logger.info({ conversationId }, 'sessions.open');
           options.plugins?.conversationOpened(conversationId);
@@ -510,16 +515,4 @@ export function createSessions(options: SessionOptions) {
       );
     },
   };
-}
-
-/** 等 promise，最多等 ms 毫秒 */
-async function within(promise: Promise<unknown>, ms: number): Promise<void> {
-  let timer: NodeJS.Timeout | undefined;
-  await Promise.race([
-    promise,
-    new Promise((resolve) => {
-      timer = setTimeout(resolve, ms);
-    }),
-  ]);
-  clearTimeout(timer);
 }

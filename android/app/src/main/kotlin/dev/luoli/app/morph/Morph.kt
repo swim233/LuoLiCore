@@ -16,6 +16,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
@@ -59,6 +60,9 @@ class Morph(
 
     /** 还在半路上：这时候点一下是反向，不是点里面的东西 */
     val midway get() = !resting && p < .93f
+
+    /** 收到和那一行差不多大了，剩下的一点尾巴看不出来：这时候碰列表，当它已经收完 */
+    val landed get() = !opening && p < .08f
 
     /** 摆好起点。真正开始走是在窗里的内容第一次排好以后（[start]），排它花的时间不吃掉动画的开头 */
     fun prepare() {
@@ -148,6 +152,8 @@ fun Modifier.morphGestures(morph: Morph, free: (y: Float) -> Boolean) = pointerI
         while (true) {
             // 里面的先挑：代码块横着滚、列表竖着滚，它们接走了就不归这里。
             val change = awaitPointerEvent(PointerEventPass.Main).changes.firstOrNull { it.id == down.id }
+            // 按下的那一次能点的东西会接走，不算：从它们上面也能往右拖。
+            if (change?.changedToDownIgnoreConsumed() == true) continue
             if (change == null || !change.pressed || change.isConsumed) return@awaitEachGesture
             val (dx, dy) = change.position - down.position
             if (abs(dy) > 10.dp.toPx() && abs(dy) > dx) return@awaitEachGesture

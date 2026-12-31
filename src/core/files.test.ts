@@ -66,7 +66,7 @@ async function tempDir(): Promise<string> {
   return dir;
 }
 
-/** 依次给出这些回复（回复与摘要都算一次调用） */
+/** 依次给出这些回复 */
 function replying(...texts: string[]): MockLanguageModelV4 {
   return new MockLanguageModelV4({
     doStream: texts.map((text) => ({
@@ -84,16 +84,14 @@ function setup({
   model,
   fileStore = createMemoryFileStore(),
   store = createMemoryStore(),
-  segments,
 }: {
   model: MockLanguageModelV4;
   fileStore?: FileStore;
   store?: ConversationStore;
-  segments?: Parameters<typeof fixedSettings>[0]['segments'];
 }) {
   const { logger, entries } = recordingLogger();
   const conversation = createConversation({
-    settings: fixedSettings({ model, segments }),
+    settings: fixedSettings({ model }),
     prompts,
     store,
     fileStore,
@@ -105,17 +103,6 @@ function setup({
 
 describe('文件存储（目录）', () => {
   const openStore = async () => openFileStore(join(await tempDir(), 'files'));
-
-  it('同一份内容保存两次得到同一个地址；读回的字节相同', async () => {
-    const store = await openStore();
-
-    const first = await store.save(red);
-    const second = await store.save({ data: Uint8Array.from(red.data), mediaType: red.mediaType });
-
-    expect(first).toMatch(/^luoli-file:[0-9a-f]{64}\.png$/);
-    expect(second).toBe(first);
-    expect(await store.read(first)).toEqual(red.data);
-  });
 
   it('文件头与媒体类型不符（伪造或损坏的图片）：报错，不保存', async () => {
     const store = await openStore();
@@ -191,7 +178,7 @@ function openFilesIn(dir: string): string[] {
 }
 
 describe('目录里的文件', () => {
-  it('<哈希>.<扩展名>：同一张图只存一份，不留临时文件；目录在第一次保存时才创建', async () => {
+  it('<哈希>.<扩展名>：同一张图只存一份、地址相同，读回的字节不变；不留临时文件；目录在第一次保存时才创建', async () => {
     const dir = join(await tempDir(), 'files');
     const store = openFileStore(dir);
     await expect(readdir(dir)).rejects.toThrow();
@@ -200,7 +187,8 @@ describe('目录里的文件', () => {
     await expect(store.save({ data: red.data, mediaType: 'image/jpeg' })).rejects.toThrow();
     await expect(readdir(dir)).rejects.toThrow();
     const url = await store.save(red);
-    await store.save(red);
+    expect(await store.save(red)).toBe(url);
+    expect(await store.read(url)).toEqual(red.data);
     await store.save(blue);
     await expect(store.save({ data: blue.data, mediaType: 'image/gif' })).rejects.toThrow();
 
@@ -311,20 +299,6 @@ describe('带图片的消息', () => {
     ]);
   });
 
-  it('只有图片：开标签之后直接是图片', async () => {
-    const model = replying('看到了');
-    const { conversation } = setup({ model });
-    await conversation.append({ author: alice, files: [red] });
-
-    await readAll(conversation.reply());
-
-    expect(rawMessagesOf(model, 0)[0]?.content).toEqual([
-      { type: 'text', text: open },
-      { type: 'file', mediaType: 'image/png', data: { type: 'data', data: base64(red.data) } },
-      { type: 'text', text: '</message>' },
-    ]);
-  });
-
   it('文件丢失：这张图换成「[图片已丢失]」，记 warn（只有地址），回复照常', async () => {
     const model = replying('好');
     const fileStore = createMemoryFileStore();
@@ -351,24 +325,5 @@ describe('带图片的消息', () => {
     ]);
     expect(JSON.stringify(entries)).not.toContain(base64(red.data));
     expect((await store.list()).map((m) => m.role)).toEqual(['user', 'assistant']);
-  });
-
-  it('摘要请求沿用同一份前缀，图片一起发出', async () => {
-    const model = replying('看到了', '摘要');
-    const { conversation, store } = setup({ model, segments: { idleMs: 30 } });
-    await conversation.append({ author: alice, text: '看图', files: [red] });
-    await readAll(conversation.reply());
-
-    vi.setSystemTime(Date.now() + 60_000);
-    const deadline = performance.now() + 2000;
-    while ((await store.currentSegment()).startReason !== 'idle') {
-      if (performance.now() > deadline) throw new Error('等待超时');
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
-
-    const reply = rawMessagesOf(model, 0);
-    const summary = rawMessagesOf(model, 1);
-    expect(summary.slice(0, reply.length)).toEqual(reply);
-    expect(summary.slice(reply.length).map((m) => m.role)).toEqual(['assistant', 'user']);
   });
 });

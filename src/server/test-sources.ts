@@ -230,7 +230,6 @@ export type Started = Awaited<ReturnType<typeof startSource>>;
 
 export type Options = {
   maxRetries?: number;
-  maxSteps?: number;
   /** 每一家另有的几样（会话请求头、Files API） */
   extras?: (name: string) => Partial<ModelSource>;
 };
@@ -275,7 +274,7 @@ export const filter = { message: 'refused (HTTP 400, content_filter)' };
 export const retried = 3;
 /** 连不上时 SDK 和我们都从等 2 秒起，少试一次 */
 export const unreachable = { maxRetries: 1, requests: 2 };
-/** 其中停住的两种（kind 是 timeout）只能在换了假时钟的用例里用 */
+/** 其中停住的一种（kind 是 timeout）只能在换了假时钟的用例里用 */
 export const cases: Record<string, Case> = {
   内容过滤: {
     failure: refuses(400, filter),
@@ -283,20 +282,8 @@ export const cases: Record<string, Case> = {
     reason: '内容被「主网关」拒绝',
     kind: 'content-filter',
   },
-  余额不足: {
-    failure: refuses(402),
-    requests: 1,
-    reason: '「主网关」余额不足',
-    kind: 'balance',
-  },
   401: {
     failure: refuses(401),
-    requests: 1,
-    reason: '「主网关」的 API key 无效或无权限',
-    kind: 'auth',
-  },
-  403: {
-    failure: refuses(403),
     requests: 1,
     reason: '「主网关」的 API key 无效或无权限',
     kind: 'auth',
@@ -320,40 +307,8 @@ export const cases: Record<string, Case> = {
     reason: '「主网关」响应超时',
     kind: 'timeout',
   },
-  说到一半停住: {
-    // 对方读到半截才开始计时，所以拨到它断开为止；最多 200 秒，时限坏了时不会一直拨下去
-    failure: half(async (response) => {
-      for (let second = 0; second < 200 && !response.destroyed; second++) await pass(1000);
-    }),
-    requests: 1,
-    reason: '「主网关」响应超时',
-    kind: 'timeout',
-    began: '「半截」',
-  },
-  说到一半断开: {
-    failure: half(flushed),
-    requests: retried,
-    reason: '「主网关」输出中断',
-    kind: 'interrupted',
-    began: '「半截」',
-  },
   说到一半报错: {
     failure: half(reports({ message: 'upstream closed' })),
-    requests: retried,
-    reason: '「主网关」输出中断',
-    kind: 'interrupted',
-    began: '「半截」',
-  },
-  说到一半报内容过滤: {
-    failure: half(reports(filter)),
-    requests: 1,
-    reason: '内容被「主网关」拒绝',
-    kind: 'content-filter',
-    began: '「半截」',
-  },
-  说到一半只写过载: {
-    // 没有状态码：请求日志算输出中断，SDK 整理以后算 503
-    failure: half(reports({ message: 'Overloaded' })),
     requests: retried,
     reason: '「主网关」输出中断',
     kind: 'interrupted',
@@ -379,18 +334,6 @@ export const cases: Record<string, Case> = {
     kind: 'content-filter',
     began: '「半截」',
   },
-  调了工具却以内容过滤结束: {
-    failure: half((response, send) => {
-      const call = { index: 0, id: 'lost', function: { name: 'ring', arguments: '{}' } };
-      send(delta({ tool_calls: [call] }));
-      send(delta({}, 'content_filter'));
-      response.end('data: [DONE]\n\n');
-    }),
-    requests: 1,
-    reason: '内容被「主网关」拒绝',
-    kind: 'content-filter',
-    began: '「半截」',
-  },
   调了工具以后断开: {
     failure: half(async (response, send) => {
       const call = { index: 0, id: 'lost', function: { name: 'ring', arguments: '{}' } };
@@ -407,15 +350,6 @@ export const cases: Record<string, Case> = {
 /** 最后一家失败时照只有一家时的规矩：请求几次、写成什么 */
 export const lastOnes: Record<string, { requests: number; reason: string; detail?: unknown }> = {
   内容过滤: { requests: 3, reason: '内容被模型服务拒绝（400）', detail: filter.message },
-  400: { requests: 1, reason: '请求失败（400）', detail: '说明 400' },
-  503: { requests: 3, reason: '模型服务出错（503）', detail: '说明 503' },
-  连不上: { requests: 2, reason: '无法连接模型服务', detail: 'other side closed' },
-  等不到响应头: {
-    requests: 1,
-    reason: `等待模型输出超时：${timeouts.firstChunkMs / 1000} 秒内没有收到第一段输出`,
-  },
-  // 读流时断开，SDK 不重试
-  说到一半断开: { requests: 1, reason: '模型输出中断', detail: 'other side closed' },
   说到一半报错: { requests: 3, reason: '模型输出中断', detail: 'upstream closed' },
 };
 

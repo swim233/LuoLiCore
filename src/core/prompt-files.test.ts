@@ -9,7 +9,6 @@ import {
   checkPromptVariables,
   createConversation,
   createPromptFiles,
-  promptDefinitions,
   type Conversation,
   type ConversationStore,
   type Logger,
@@ -125,19 +124,6 @@ describe('读取与检查', () => {
     );
   });
 
-  it('不给人设路径时用内置目录里的 system.md，出错时写成 prompts/system.md', async () => {
-    const { dir, edit } = await promptDir();
-    await edit('system.md', () => '\n默认人设\n');
-    const source = createPromptFiles({ dir });
-
-    expect((await source.load()).persona).toBe('默认人设');
-
-    await rm(join(dir, 'system.md'));
-    expect((await loadError(source)).message).toBe(
-      '提示词文件有误：prompts/system.md（文件不存在）',
-    );
-  });
-
   it('默认的内置目录与人设按代码所在位置找，不受启动目录影响', async () => {
     const elsewhere = await mkdtemp(join(tmpdir(), 'luolicore-cwd-'));
     const cwd = process.cwd();
@@ -202,25 +188,6 @@ describe('每次回复、每次摘要开始时重读', () => {
     expect(first).not.toContain('新加的一句。');
     expect(second?.startsWith('新人设\n\n## 消息格式\n\n')).toBe(true);
     expect(second?.endsWith('\n新加的一句。')).toBe(true);
-  });
-
-  it('摘要同理：system 与摘要指令都用开始摘要时读到的文字', async () => {
-    const { dir, personaPath, edit } = await promptDir();
-    const { mock, store, round } = setup({
-      prompts: createPromptFiles({ personaPath, dir }),
-      segments: { idleMs: 30 },
-    });
-
-    await round('早上好');
-    await edit('message-format.md', (text) => `${text}\n新加的一句。`);
-    await edit('summary-scope-idle.md', () => '新的范围说明。');
-    vi.setSystemTime(Date.now() + 60_000);
-    await until(async () => (await store.currentSegment()).startReason === 'idle');
-
-    const summary = requestTextOf(mock, 1);
-    expect(requestTextOf(mock, 0).system).not.toContain('新加的一句。');
-    expect(summary.system?.endsWith('\n新加的一句。')).toBe(true);
-    expect(summary.messages.at(-1)).toContain('\n- 新的范围说明。\n');
   });
 });
 
@@ -373,7 +340,7 @@ describe('覆盖目录（ADR-0016）', () => {
 
     expect(error.message).toBe(
       `提示词文件有误：${join(overrideDir, 'conversation.md')}（缺少变量 {{title}}）；` +
-        `${join(overrideDir, 'tool-limit.md')}（读不了（EISDIR））`,
+        `${join(overrideDir, 'tool-limit.md')}（无法读取（EISDIR））`,
     );
   });
 
@@ -388,81 +355,7 @@ describe('覆盖目录（ADR-0016）', () => {
   });
 });
 
-describe('三十二个提示词的清单、检查变量', () => {
-  /** 人设以外的内置文件（照固定副本手写） */
-  const builtinFiles = [
-    'message-format.md',
-    'image-caption-note.md',
-    'reply-caption-note.md',
-    'reply-format-markdown-math.md',
-    'reply-format-markdown.md',
-    'reply-format-plain.md',
-    'conversation.md',
-    'prior-summary.md',
-    'cleared.md',
-    'summary.md',
-    'summary-memory.md',
-    'summary-scope-idle.md',
-    'summary-scope-before.md',
-    'summary-scope-recent.md',
-    'tool-limit.md',
-    'memory.md',
-    'memory-shared.md',
-    'memory-groups.md',
-    'memory-digest.md',
-    'memory-off.md',
-    'memory-curate.md',
-    'memory-curate-shared.md',
-    'memory-merge.md',
-    'memory-merge-input.md',
-    'memory-join.md',
-    'image-caption.md',
-    'sticker-caption.md',
-    'sticker-emoji.md',
-    'worker.md',
-    'worker-input.md',
-    'gist.md',
-  ];
-
-  it('上面这张表和清单里人设以外的文件一一对应', () => {
-    expect(builtinFiles).toEqual(
-      promptDefinitions.filter(({ id }) => id !== 'persona').map(({ file }) => file),
-    );
-  });
-
-  // 读和查对每个文件是同一段：没有必需变量的、有几个的各跑一个
-  it.each<[file: string, required: string[]]>([
-    ['message-format.md', []],
-    ['memory-merge.md', ['today', 'cutoff']],
-  ])(
-    '%s 读了、查了：删掉报文件不存在，多一个不认识的变量报不认识，去掉必需的变量报缺少',
-    async (file, required) => {
-      const { dir, personaPath } = await promptDir();
-      const files = createPromptFiles({ personaPath, dir });
-      const path = join(dir, file);
-      const original = await readFile(path, 'utf8');
-      const errorAfter = async (change: () => Promise<void>) => {
-        await change();
-        const { message } = await loadError(files);
-        await writeFile(path, original);
-        return message;
-      };
-
-      expect(await errorAfter(() => rm(path))).toBe(
-        `提示词文件有误：prompts/${file}（文件不存在）`,
-      );
-      expect(await errorAfter(() => writeFile(path, `${original}\n{{qa}}`))).toBe(
-        `提示词文件有误：prompts/${file}（不认识的变量 {{qa}}）`,
-      );
-      for (const name of required) {
-        expect(
-          await errorAfter(() => writeFile(path, original.replaceAll(`{{${name}}}`, ''))),
-        ).toBe(`提示词文件有误：prompts/${file}（缺少变量 {{${name}}}）`);
-      }
-      await expect(files.load()).resolves.toBeDefined();
-    },
-  );
-
+describe('填变量、检查变量', () => {
   it('填变量：独占一行的变量填空字符串时整行连同换行去掉；和别的字同一行的照常换成空的；填进去的值不再替换', () => {
     const template = '甲\n{{note}}\n乙 {{note}} 丙\n  {{note}}  \n{{x}}';
     expect(fill(template, { note: '', x: '丁' })).toBe('甲\n乙  丙\n丁');

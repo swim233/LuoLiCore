@@ -172,7 +172,7 @@ export type SegmenterClear =
  */
 export class ConversationBusyError extends Error {
   constructor(readonly reason: 'replying' | 'compacting') {
-    super(reason === 'replying' ? '回复进行中，不能改动上下文' : '上一次压缩还没结束');
+    super(reason === 'replying' ? '回复进行中，不能改动上下文' : '上一次压缩尚未完成');
     this.name = 'ConversationBusyError';
   }
 }

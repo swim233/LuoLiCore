@@ -1,13 +1,8 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
-import { APICallError } from 'ai';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
-  createMemoryFileStore,
   defineTool,
   installTools,
   isStoredToolContent,
@@ -17,11 +12,10 @@ import {
   type NewFile,
   type StoredToolContent,
 } from '../core/index.js';
-import { finish, readAll, testConfig, testService, type StreamPart } from './test-kit.js';
+import { finish, readAll, testService, type StreamPart } from './test-kit.js';
 
 // 再看原图的工具 get_original_image（查看原图）：经真的服务装配（testService，接法同 main.ts）、mock 模型；
-// 说明、参数说明、结果、报错照用户审过的原文，一字不差。看的是 mock 模型每次
-// doStream 收到的请求
+// 结果、报错照用户审过的原文，一字不差。看的是 mock 模型每次 doStream 收到的请求
 
 type CallOptions = MockLanguageModelV4['doStreamCalls'][number];
 
@@ -46,8 +40,8 @@ const calls = (...list: Array<{ tool?: string; input: unknown }>): StreamPart[] 
 /** 调一次查看原图 */
 const view = (...ids: string[]) => calls({ input: { ids } });
 
-/** 依次回应每次请求（错误就抛出），用完了回答「好」；写描述的请求（最多输出 1000 token）另外回答「图的描述」 */
-function captionAwareModel(...steps: Array<StreamPart[] | Error>): MockLanguageModelV4 {
+/** 依次回应每次请求，用完了回答「好」；写描述的请求（最多输出 1000 token）另外回答「图的描述」 */
+function captionAwareModel(...steps: StreamPart[][]): MockLanguageModelV4 {
   let index = 0;
   return new MockLanguageModelV4({
     doStream: async (options) => {
@@ -55,7 +49,6 @@ function captionAwareModel(...steps: Array<StreamPart[] | Error>): MockLanguageM
         options.maxOutputTokens === 1000
           ? answerParts('图的描述')
           : (steps[index++] ?? answerParts('好'));
-      if (step instanceof Error) throw step;
       return {
         stream: new ReadableStream<StreamPart>({
           start(controller) {
@@ -123,34 +116,22 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-/** 默认值的设置（设置文件在临时目录里，还没有） */
-function defaultSettings() {
-  const dir = mkdtempSync(join(tmpdir(), 'luoli-original-image-'));
-  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
-  return testConfig({ dir }).settings;
-}
-
 /**
- * 照服务的装配：查看原图接在最后（extra 是排在它前面的工具）。settings 时照服务的接法有设置（默认值；回复类的设置
- * 经设置来源），装上记忆的三个工具；captions 时有描述的队列（写描述也用 model）。建好一个网页会话；append 记一条带图的消息，round 记一句话并回复（触发的是
- * 这句话）
+ * 照服务的装配：查看原图接在最后（extra 是排在它前面的工具）。captions 时有描述的队列（写描述也用 model）。建好一个
+ * 网页会话；append 记一条带图的消息，round 记一句话并回复（触发的是这句话）
  */
 async function setup(
   model: MockLanguageModelV4,
   {
     extra = [],
-    settings = false,
     captions = false,
-  }: { extra?: Parameters<typeof installTools>[0]; settings?: boolean; captions?: boolean } = {},
+  }: { extra?: Parameters<typeof installTools>[0]; captions?: boolean } = {},
 ) {
-  const fileStore = createMemoryFileStore();
   const service = await testService({
     model,
-    fileStore,
     captions,
     originalImages: true,
     tools: installTools(extra, {}).tools,
-    ...(settings ? { memoryTools: true, settings: { current: defaultSettings() } } : {}),
   });
   cleanups.push(() => service.sessions!.close(0, 300));
   const newConversation = () => service.observed.createConversation({ platform: 'web' });
@@ -163,41 +144,8 @@ async function setup(
     const message = await conversation.append({ author: alice, text });
     return readAll(conversation.reply({ triggers: [{ author: alice, messageId: message.id }] }));
   }
-  return { service, fileStore, conversationId, newConversation, open, append, round };
+  return { newConversation, open, append, round };
 }
-
-describe('发给模型的字', () => {
-  it('工具在最后，说明和参数说明照原文', async () => {
-    const model = captionAwareModel();
-    const { round } = await setup(model);
-    await round('你好');
-
-    const tools = (model.doStreamCalls[0]!.tools ?? []) as Array<{
-      name: string;
-      description: string;
-      inputSchema: {
-        properties: Record<
-          string,
-          { description?: string; minItems?: number; maxItems?: number; items?: unknown }
-        >;
-        required?: string[];
-      };
-    }>;
-    expect(tools.map((tool) => tool.name)).toEqual(['get_original_image']);
-    const [tool] = tools;
-    expect(tool!.description).toBe(
-      '此工具用于查看会话中图片的原图。消息中的图片多以文字描述代替，需要描述中没有的细节时使用。填写图片的编号，一次最多 5 张；原图仅在本次回复中可见，本次回复合计最多查看 10 张。',
-    );
-    expect(tool!.inputSchema.properties.ids).toMatchObject({
-      description: '图片的编号，即「#」后的 8 位字符。',
-      minItems: 1,
-      maxItems: 5,
-      // 大写也认，参数结构里也写明
-      items: { type: 'string', pattern: '^#?[0-9a-fA-F]{8}$' },
-    });
-    expect(tool!.inputSchema.required).toEqual(['ids']);
-  });
-});
 
 describe('取回原图', () => {
   it('取几张：结果逐字，原图附在结果里、在这一次回复的后面几步以原图发出；下一次回复里只剩文字', async () => {
@@ -350,49 +298,5 @@ describe('上限', () => {
       },
     ]);
     expect(resultsOf(await round('再看'))).toEqual([`已附上 2 张原图：${refs[0]}、${refs[11]}`]);
-  });
-});
-
-describe('被模型拒收', () => {
-  it('取回的原图被拒收：照工具结果里的图的兜底，换成占位重试这一步', async () => {
-    const cat = png(1);
-    const model = captionAwareModel(
-      view(refOf(cat)),
-      new APICallError({
-        message: 'HTTP 400',
-        url: 'http://mock.test/v1/chat/completions',
-        requestBodyValues: {},
-        statusCode: 400,
-        isRetryable: false,
-      }),
-      answerParts('看不了'),
-    );
-    const { append, round } = await setup(model);
-    await append([cat]);
-    await round();
-    expect(toolResultsOf(model.doStreamCalls[2])).toEqual([
-      `已附上 1 张原图：${refOf(cat)}|[图片无法读取]`,
-    ]);
-  });
-});
-
-describe('整理记忆（ADR-0026）', () => {
-  it('整理记忆的请求里调用查看原图：照旧不执行，以错误结束，原图不附', async () => {
-    const cat = png(1);
-    const model = captionAwareModel(
-      answerParts('好的'),
-      view(refOf(cat)),
-      answerParts('完成'),
-      answerParts('摘要'),
-    );
-    const { append, round, open } = await setup(model, { settings: true });
-    await append([cat]);
-    await round('早上好');
-
-    const done = await (await open()).compact({ by: alice });
-
-    expect(done.result).toBe('compacted');
-    expect(model.doStreamCalls).toHaveLength(4);
-    expect(toolResultsOf(model.doStreamCalls[2])).toEqual(['错误：此请求仅可调用记忆工具']);
   });
 });

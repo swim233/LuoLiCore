@@ -58,7 +58,7 @@ export function modelSourceRoutes(
   logger: Logger,
 ) {
   const limit = limitBody(maxBody, () =>
-    Response.json({ error: '请求体太大' } satisfies ErrorResponse, { status: 413 }),
+    Response.json({ error: '请求体过大' } satisfies ErrorResponse, { status: 413 }),
   );
   const leaving = (c: Context) => c.json<ErrorResponse>({ error: '核心服务正在退出' }, 503);
 

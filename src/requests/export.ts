@@ -38,7 +38,7 @@ function matchConversations(
     if (found.length === 0) {
       return {
         ok: false,
-        error: `找不到会话「${text}」：没有 id、Telegram 群 id 与它相同，也没有标题包含它的会话`,
+        error: `未找到会话「${text}」：没有 id、Telegram 群 id 与它相同，也没有标题包含它的会话`,
       };
     }
     for (const conversation of found) matched.set(conversation.id, conversation);

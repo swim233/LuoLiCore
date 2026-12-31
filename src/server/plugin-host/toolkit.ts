@@ -1,16 +1,20 @@
 import type { InstalledTool, Logger } from '../../core/index.js';
 import type { Env } from '../../shared/config.js';
 import type { CredentialSecrets } from '../credentials.js';
-import type { FeedsDb } from '../feeds-db.js';
-import type { MemoryService } from '../memories/service.js';
 import type { MonitorDoc } from '../monitors/docs.js';
 import { createPluginToolExtras, type PluginToolExtras } from '../plugin-tools.js';
-import type { SendFilesDeps } from '../send-files/tools.js';
 import type { ServiceLayer } from '../services/layer.js';
 import type { Settings, SettingsCheck } from '../settings/settings.js';
 import { toolSummaries, type Summarize } from '../tool-summary.js';
-import { createToolBox, createToolCatalog, type ToolBox, type ToolCatalog } from '../toolbox.js';
+import {
+  createToolBox,
+  createToolCatalog,
+  type ToolBox,
+  type ToolCatalog,
+  type ToolSource,
+} from '../toolbox.js';
 import type { PluginDeclaration } from './declaration.js';
+import { countsFrom, type RequestCounts } from '../request-counts.js';
 
 // 工具箱跟着插件变（ADR-0030）：工具箱（toolbox.ts）照一份不变的插件声明建；插件运行中会安装、卸载、按新的配置
 // 重新安装，每次变了这里就照宿主此刻的插件（host.plugins()）重新定 catalog、计数、工具箱，旧的那一份丢掉。
@@ -46,16 +50,12 @@ export function createToolkit({
   env,
   layer,
   secrets,
-  feeds,
+  counts,
   logger,
   report,
-  tasks,
-  memories,
-  sendFiles,
-  images,
-  history: historyDeps,
-  workers,
-  location,
+  components,
+  given,
+  canSendTo,
   monitorDoc,
   define,
 }: {
@@ -63,16 +63,16 @@ export function createToolkit({
   env: Env;
   layer: ServiceLayer;
   secrets: CredentialSecrets;
-  feeds: Pick<FeedsDb, 'requestsOn' | 'reserveRequest'>;
+  /** 每天的次数，每次取此刻的；这次运行没有时服务和有上限的插件工具都停（见 toolbox.ts） */
+  counts: () => RequestCounts | undefined;
   logger: Logger;
   report: (line: string) => void;
-  tasks: Parameters<typeof createToolCatalog>[0]['tasks'];
-  memories: () => Pick<MemoryService, 'assistant' | 'curate'>;
-  sendFiles: () => SendFilesDeps;
-  images: Parameters<typeof createToolCatalog>[0]['images'];
-  history: Parameters<typeof createToolCatalog>[0]['history'];
-  workers: Parameters<typeof createToolCatalog>[0]['workers'];
-  location: Parameters<typeof createToolCatalog>[0]['location'];
+  /** 组件的清单：工具照它的先后排 */
+  components: readonly ToolSource[];
+  /** 一个组件给出的东西，每次取此刻的；没启动时没有 */
+  given: (component: string) => unknown;
+  /** 这个平台的会话发不发得了文件；不知道平台时算发不了 */
+  canSendTo: (platform: string | undefined) => boolean;
   /** 元文档；测试里换成临时文件 */
   monitorDoc?: MonitorDoc;
   define: (catalog: ToolCatalog) => Promise<void>;
@@ -113,7 +113,7 @@ export function createToolkit({
   );
 
   const need = () => {
-    if (!current) throw new Error('工具箱还没建好');
+    if (!current) throw new Error('工具箱尚未创建');
     return current;
   };
   // 配置有误的服务、凭据文件读不了的工具提示过的原因：每次重建传同一份，同一个原因只说一次
@@ -125,20 +125,19 @@ export function createToolkit({
       const built = createToolCatalog({
         plugins,
         layer: () => layer,
-        tasks,
-        memories,
-        sendFiles,
-        images,
-        history: historyDeps,
-        workers,
-        location,
+        components,
+        given,
         ...(monitorDoc ? { monitorDoc } : {}),
         checkDoc: strict,
       });
       if (!built.ok) return built;
       const { catalog } = built;
       await define(catalog);
-      const extras = createPluginToolExtras({ plugins, settings, feeds });
+      const extras = createPluginToolExtras({
+        plugins,
+        settings,
+        feeds: countsFrom(counts),
+      });
       const before = new Set(layer.services.map(({ name }) => name));
       const box = createToolBox({
         plugins,
@@ -150,6 +149,8 @@ export function createToolkit({
         secrets,
         logger,
         report,
+        counts,
+        canSendTo,
         lenient: !strict,
         previousTools: current?.toolbox.installed() ?? [],
         failures,

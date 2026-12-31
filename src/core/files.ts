@@ -453,7 +453,7 @@ function rangeIn(range: ByteRange | undefined, size: number): ByteRange {
   if (range === undefined) return { start: 0, end: size - 1 };
   const { start, end } = range;
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end) {
-    throw new RangeError(`范围不对：${start}-${end}`);
+    throw new RangeError(`范围无效：${start}-${end}`);
   }
   if (end >= size) throw new RangeError(`范围超出文件的大小（${size} 字节）：${start}-${end}`);
   return range;

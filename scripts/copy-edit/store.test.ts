@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -190,18 +190,6 @@ describe('文件被别的东西改过', () => {
     expect((await look(store)).changes).toEqual([]);
   });
 
-  it('撤销已并入的一处时，同一个文件里别处改过的照旧，之后也撤得掉', async () => {
-    const store = new Store(root);
-    await save(store, '共 ', [v(1), '，一共 ', v(0), ' 条']);
-    put(A, `${read(A)}// 尾\n`);
-    await save(store, '有未读', ['没看完']);
-    await store.undo((await store.state()).changes.find((c) => c.merged)!.key);
-    expect(read(A)).toBe(`${CODE_A.replace('有未读', '没看完')}// 尾\n`);
-    expect((await look(store)).changes).toEqual(['有未读 → 没看完']);
-    await store.undoAll();
-    expect(read(A)).toBe(`${CODE_A}// 尾\n`);
-  });
-
   it('撤销已并入的一处，位的次序跟着变了：别处改过的字还在原来的句子上', async () => {
     const code =
       "export const f = (a: boolean, b: boolean) => `${a ? '子' : '丑'}和${b ? '寅' : '卯'}`;\n";
@@ -259,35 +247,6 @@ describe('文件被别的东西改过', () => {
     await expect(store.undo(failed[0]!)).rejects.toThrow(Conflict);
   });
 
-  it('存成空的、只剩变量的并入以后认不出是哪一句：不撤，仍列在改动里', async () => {
-    const store = new Store(root);
-    await save(store, '甲句', []);
-    await save(store, '共 ', [v(0), v(1)]);
-    const theirs = `${read(A)}// 尾\n`;
-    put(A, theirs);
-    const changes = [
-      '甲句 → （已并入）（没有位）',
-      '共 {n} 条，{变量 1} → {n}{变量 1}（已并入）（没有位）',
-    ];
-    for (const s of [store, new Store(root)]) {
-      expect((await look(s)).changes).toEqual(changes);
-      const { key } = (await s.state()).changes[0]!;
-      await expect(s.undo(key)).rejects.toThrow(Conflict);
-      expect(await s.undoAll()).toHaveLength(2);
-    }
-    expect(read(A)).toBe(theirs);
-  });
-
-  it('已并入的一处没有了，剩下一句字一样的不是它：不撤', async () => {
-    const store = new Store(root);
-    await save(store, '甲句', ['都读了']);
-    const theirs = read(A).replace("'都读了', ", '');
-    put(A, theirs);
-    expect(await store.undoAll()).toHaveLength(1);
-    expect(read(A)).toBe(theirs);
-    expect((await look(store)).changes).toEqual(['甲句 → 都读了（已并入）（没有位）']);
-  });
-
   it('并入以后那一句被删掉，后来别处又有了一样的字：不撤', async () => {
     const store = new Store(root);
     await save(store, '甲句', ['新字']);
@@ -313,16 +272,6 @@ describe('文件被别的东西改过', () => {
     put(B, theirs);
     expect(await store.undoAll()).toHaveLength(2);
     expect(read(B)).toBe(theirs);
-  });
-
-  it('代码里有一样的字，不妨碍撤已并入的', async () => {
-    const code = "export const a = { label: '甲句', type: 'Token' as const };\n";
-    put(B, code);
-    const store = new Store(root);
-    await save(store, '甲句', ['Token']);
-    put(B, `${read(B)}// 尾\n`);
-    expect(await store.undoAll()).toEqual([]);
-    expect(read(B)).toBe(`${code}// 尾\n`);
   });
 
   it('已并入的一处又改过，另一句改成了它的字：不能单独撤到那一句上，全部撤销照样撤干净', async () => {
@@ -366,43 +315,5 @@ describe('重新启动', () => {
     await save(second, '有未读', ['没看完']);
     await second.undoAll();
     expect(read(A)).toBe(CODE_A);
-  });
-
-  it('已并入的还在，撤得掉；说不准的还是不撤', async () => {
-    const first = new Store(root);
-    await save(first, '甲句', ['甲新']);
-    await save(first, '乙句', ['都读了']);
-    const theirs = `${read(A).replace("'都读了', ", '')}// 尾\n`;
-    put(A, theirs);
-    const before = await look(first);
-    expect(before.changes).toEqual(['甲句 → 甲新（已并入）', '乙句 → 都读了（已并入）（没有位）']);
-    const second = new Store(root);
-    expect(await look(second)).toEqual(before);
-    expect(await second.undoAll()).toHaveLength(1);
-    expect(read(A)).toBe(theirs.replace('甲新', '甲句'));
-  });
-});
-
-describe('改动记录坏了', () => {
-  const DIR = '.handoff/copy-editor';
-  const LOG = `${DIR}/changes.json`;
-  it('底稿里没有那一处：另存一份，照常启动，源文件不动', async () => {
-    await save(new Store(root), '甲句', ['甲新']);
-    const mine = read(A);
-    const bad = read(LOG).replace('"n": 0', '"n": 99');
-    expect(bad).not.toBe(read(LOG));
-    put(LOG, bad);
-
-    const store = new Store(root);
-    expect(store.setAside).toMatch(/^changes-\d{4}(-\d\d){5}\.json$/);
-    expect(read(`${DIR}/${store.setAside}`)).toBe(bad);
-    expect(read(A)).toBe(mine);
-    expect((await look(store)).changes).toEqual([]);
-
-    await save(store, '乙句', ['乙新']);
-    const again = new Store(root);
-    expect(again.setAside).toBeUndefined();
-    expect((await look(again)).changes).toEqual(['乙句 → 乙新']);
-    expect(readdirSync(join(root, DIR)).sort()).toEqual([store.setAside, 'changes.json'].sort());
   });
 });

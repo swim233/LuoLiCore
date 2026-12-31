@@ -14,17 +14,15 @@ import {
 import type { FeedsDb } from '../feeds-db.js';
 import {
   checkMonitor,
+  monitorOf,
+  monitorUntil,
   problemList,
   sourceSpec,
   triggerOf,
   type MonitorDescription,
 } from '../monitors/describe.js';
-import {
-  createMonitorEngine,
-  monitorOf,
-  monitorUntil,
-  type MonitorStatus,
-} from '../monitors/engine.js';
+import { maxWaitMs, systemClock, type Clock } from '../clock.js';
+import { createMonitorEngine, type MonitorStatus } from '../monitors/engine.js';
 import { feedText, type FeedLimits } from '../monitors/feed.js';
 import {
   matchStateText,
@@ -52,100 +50,18 @@ import {
   type ScheduleKind,
   type TaskMode,
 } from './schedule.js';
+import type { DueTask, WorkerEvent } from './due.js';
+import { creatorOf, fail, sourceOf, type Failure } from './people.js';
+import type { TaskEntrance } from '../entrances.js';
 
 /** 晚了不超过这么久算到点，再晚算错过（服务停着、电脑睡着的那段时间） */
 const lateLimitMs = 5 * 60_000;
-/** 定时器一次最多等这么久，到时候重新看一眼：电脑睡眠、系统改时间之后也能及时发现到点了 */
-export const maxWaitMs = 60_000;
 /** 每个会话最多几个进行中的任务 */
 export const maxActiveTasks = 20;
 /** 「做什么」最多几个字 */
 export const maxActionChars = 200;
 /** 周期任务错过的次数最多数到这么多（服务停了很久时不一直数下去） */
 const maxMissedCount = 10_000;
-
-/** 定时器用的时钟；测试里换成假的 */
-export type Clock = {
-  now(): Date;
-  setTimeout(run: () => void, ms: number): unknown;
-  clearTimeout(handle: unknown): void;
-};
-
-export const systemClock: Clock = {
-  now: () => new Date(),
-  // 不拖住进程退出
-  setTimeout: (run, ms) => setTimeout(run, ms).unref(),
-  clearTimeout: (handle) => clearTimeout(handle as NodeJS.Timeout),
-};
-
-/**
- * 到点的一个任务：前端据此在「此刻」标出。platformMessageId 是任务来源消息在平台上的 id
- * （Telegram 的回复引用它）；来源没有时没有。event：监听任务写的是哪种事件（monitor 查到了新的东西，
- * monitor-failed 连续查不到）；定时任务没有。decide：处理方式是自行决定的任务触发了：监听任务查到了新的
- * 东西（event 为 monitor），或者定时任务到点（没有 event），或者派出这批 worker 的回复本来就是自行决定的；监听失败、
- * 插件写的事件不会有。一轮回复的触发全是这样的任务时，这一轮是「自行决定」的回复
- */
-export type DueTask = {
-  id: number;
-  /** 任务的编号，给模型、给人看的写法（`#a3f9c2`） */
-  ref: string;
-  action: string;
-  platformMessageId?: string;
-  /**
-   * plugin：不是任务，是插件写了一条事件、要她回一次（ADR-0030，见 pluginEvent）：id 是负数（这次运行里每条不同，
-   * 不会和任务的 id 撞），ref 是空的，action 是正文的开头（不带「来自插件 …：」）。
-   * worker、worker-voided：不是任务，是她派出的一批 worker 在后台做完了、核心服务重启而作废了，要她说一声（见
-   * workerEvents）：id 同样是负数，ref 是其中第一个 worker 的编号，action 是它的工作说明的开头
-   */
-  event?: 'monitor' | 'monitor-failed' | 'plugin' | 'worker' | 'worker-voided';
-  /** event 为 plugin 时：是哪个插件写的 */
-  plugin?: string;
-  decide?: true;
-};
-
-/**
- * worker 的一条事件（见 workerEvents）：id 是要写的那条消息的 id，由调用方先定好、记下；ref、action、platformMessageId、
- * decide 同 DueTask
- */
-export type WorkerEvent = {
-  id: string;
-  /** worker-stopped 只写进会话，不叫她说 */
-  type: 'worker' | 'worker-stopped' | 'worker-voided';
-  text: string;
-} & Pick<DueTask, 'ref' | 'action' | 'platformMessageId' | 'decide'>;
-
-/** 插件写的事件正文最多多少个字（按码点数） */
-export const maxPluginEventChars = 4000;
-
-/**
- * 交给前端的一次到点：这个会话有任务到点了，事件已经写进去，前端当作一次触发。同一个会话同时到点的
- * 几个任务合在一次里（各写各的事件，前端照合并的规矩只回复一次）
- */
-export type TaskDue = {
-  conversationId: string;
-  /** 按先后 */
-  tasks: DueTask[];
-  /** 这次写进去的第一条事件的序号；读不到时没有 */
-  fromSeq?: number;
-  /** 写了不止一条时，最后一条的序号；读不到时没有（见 lastSeqOf） */
-  toSeq?: number;
-};
-
-/** 这次写进去的最后一条事件的序号：比它大的回复读历史时，这几条都读到了。拿不准时没有 */
-export const lastSeqOf = ({ tasks, fromSeq, toSeq }: TaskDue): number | undefined =>
-  toSeq ?? (tasks.length === 1 ? fromSeq : undefined);
-
-/**
- * 前端的到点入口：按会话所在的平台登记。出错只记日志
- * - deliver：交给前端当作一次触发；
- * - accepts：这个会话现在还收不收到点（如 Telegram 的群已经被移出白名单就不收）。到点时（准时的、
- *   超时的都算）在写事件之前先问；不收时这次到点的任务取消，不写事件、不触发。前端正在退出不算不收。
- *   任务服务不认识白名单，由前端回答
- */
-export type TaskEntrance = {
-  deliver(due: TaskDue): void | Promise<void>;
-  accepts(conversationId: string): boolean | Promise<boolean>;
-};
 
 /**
  * 建任务的参数：工具给的，加上会话与触发者。kind 是 monitor 时是监听任务，描述在 monitor 里
@@ -208,9 +124,6 @@ const modeOnMonitor = 'mode 仅用于定时任务；监听任务的处理方式�
 /** 建任务时这个会话进行中的任务已经满了（建定时任务、监听任务，插件建都是这一句） */
 const tooManyTasks = '此会话的任务已达上限，请先取消几个';
 
-type Failure = { ok: false; error: string };
-const fail = (error: string): Failure => ({ ok: false, error });
-
 /**
  * 任务服务（ADR-0010）：任务工具与面板经它建、列出、改、取消任务；定时器在这里。
  * - 定时器盯着最近的「下次到点」，等待封顶 maxWaitMs；任务增删、改时间时重排。到点时先问会话所在
@@ -245,7 +158,7 @@ export function createTaskService({
   openReady?: Promise<unknown>;
   /**
    * 任务、监听的事件（task、task-missed、monitor、monitor-failed）写进会话以后调（核心服务拿它通知插件，ADR-0030）。
-   * 不等它，它抛错只记日志
+   * 不等它；它不能抛错，抛了会当作没写成（核心服务给的是总线的 emit，订阅者出错由总线接住）
    */
   onEvent?: (task: Task, event: ConversationEvent) => void;
   logger: Logger;
@@ -399,14 +312,7 @@ export function createTaskService({
     try {
       const message: Message = await (await open(task.conversationId)).append(input);
       const entry = await (await storage.openConversation(task.conversationId)).entry(message.id);
-      try {
-        onEvent?.(task, input.event);
-      } catch (error) {
-        logger.error(
-          { taskId: task.id, conversationId: task.conversationId, error: describeError(error) },
-          'task.notify_failed',
-        );
-      }
+      onEvent?.(task, input.event);
       return { seq: entry?.seq };
     } catch (error) {
       logger.error(
@@ -424,9 +330,9 @@ export function createTaskService({
 
   /**
    * 错过了：写一条 task-missed 事件（不触发）。一次性的改为已完成；周期的数一数错过了几次，
-   * 下次到点改成第一个晚得不超过 lateMs 的，过了截止就完成。返回改过的任务
+   * 下次到点改成第一个晚得不超过 lateMs 的，过了截止就完成。返回改过的任务；正在退出、没写进去的留给下次启动（见 due），没有
    */
-  async function miss(task: Task, now: Date): Promise<Task> {
+  async function miss(task: Task, now: Date): Promise<Task | undefined> {
     const firstDue = new Date(task.nextDueAt!);
     let count = 0;
     let last = firstDue;
@@ -449,7 +355,7 @@ export function createTaskService({
       },
       'task.missed',
     );
-    await writeEvent(task, {
+    const event = await writeEvent(task, {
       event: { type: 'task-missed', taskId: task.id, ref: task.ref },
       text: missedText(
         task,
@@ -457,6 +363,7 @@ export function createTaskService({
         now,
       ),
     });
+    if (!event && stopped) return undefined;
     // 更新失败时抛出，由 tick 记日志；这一次到点已经记在 handled 里，不会再写一遍
     const updated = await storage.updateTask(
       task.id,
@@ -470,7 +377,8 @@ export function createTaskService({
 
   /**
    * 一个会话里同时到点的几个任务：各写一条 task 事件，各自往下走（到点次数加一、记上次到点；
-   * 一次性的完成，周期的算出下一次，过了截止就完成），再交给前端一次
+   * 一次性的完成，周期的算出下一次，过了截止就完成），再交给前端一次。
+   * 正在退出、事件没写进去的（会话已经关了）不往下走：任务停在这次到点，下次启动时照停机期间错过的处理，晚了多久各有各的规矩
    */
   async function due(conversationId: string, tasks: Task[], now: Date): Promise<void> {
     const seqs: Array<number | undefined> = [];
@@ -497,6 +405,7 @@ export function createTaskService({
           ...(modeOf(task.schedule) === 'decide' ? { decide: true as const } : {}),
         });
       }
+      if (!event && stopped) continue;
       const next = task.schedule.kind === 'once' ? undefined : nextDue(task.schedule, now);
       try {
         await storage.updateTask(task.id, {
@@ -589,7 +498,9 @@ export function createTaskService({
           continue;
         }
         if (now.getTime() - Date.parse(task.nextDueAt!) > lateMs) {
-          task = await miss(task, now);
+          const moved = await miss(task, now);
+          if (!moved) continue;
+          task = moved;
           // 错过之后的下一次正好就在这几分钟里：照常到点
           if (task.status !== 'active' || Date.parse(task.nextDueAt!) > now.getTime()) continue;
         }
@@ -667,15 +578,21 @@ export function createTaskService({
      * 登记一个平台的到点入口（网页会话的在服务里登记，Telegram 的在它连上时登记）。入口的两个函数
      * 都在这一串里被 await：要马上返回，不等合并、不等回复。放着的马上处理，次序和规矩同 start 时处理停机期间错过的
      */
-    setEntrance(platform: string, entrance: TaskEntrance): void {
+    setEntrance(platform: string, entrance: TaskEntrance): () => void {
       entrances.set(platform, entrance);
+      const unset = () => {
+        if (entrances.get(platform) === entrance) entrances.delete(platform);
+      };
       const from = expected.get(platform);
-      if (from === undefined) return;
+      if (from === undefined) return unset;
       const ready = () => {
         expected.delete(platform);
         absences.set(platform, { from, to: clock.now() });
       };
-      if (!started) return ready();
+      if (!started) {
+        ready();
+        return unset;
+      }
       // 到这里才算登记好了：排在前面的（如监听正要处理的结果）照旧放着，不和下面的各说一遍
       void exclusive(async () => {
         ready();
@@ -683,6 +600,7 @@ export function createTaskService({
         await engine?.resume();
       });
       rearm();
+      return unset;
     },
 
     /** 现在（定时器的时钟）：工具判断时刻、写结果时用 */
@@ -1523,76 +1441,6 @@ function shownTaskRef(text: unknown): string | undefined {
 export function typedTaskRef(text: unknown): string | undefined {
   if (typeof text !== 'string') return undefined;
   return shownTaskRef(text) ?? (text.trim() || undefined);
-}
-
-/** 发言人：名字，有 uid 时加上 */
-function personOf(author: Trigger['author']): string {
-  return author.id === undefined ? author.name : `${author.name}（uid ${author.id}）`;
-}
-
-/**
- * 任务是谁让建的，接在「由」后面：人是 personOf，插件建的（ADR-0030）是「插件 {插件名} 」（后面带一个空格，
- * 接「于」「创建」时和拉丁字母的插件名隔开）
- */
-export function creatorOf(task: Pick<Task, 'source' | 'plugin'>): string {
-  return task.plugin === undefined ? personOf(task.source.author) : `插件 ${task.plugin} `;
-}
-
-/**
- * 谁让建的：触发这次回复的消息里挑一条。只有一个人时就是他最后那条；几个人一起触发时看 requestedBy
- * （uid，没有 uid 时写名字），没写或对不上时说明怎么写
- */
-function sourceOf(
-  triggers: readonly Trigger[],
-  requestedBy: string | undefined,
-): { ok: true; trigger: Trigger } | Failure {
-  if (triggers.length === 0) {
-    return fail('只能在有人要求时创建任务：本次回复由任务触发之类的事件引起，不是某个人发来的消息');
-  }
-  const people = peopleOf(triggers);
-  if (people.size === 1) return { ok: true, trigger: triggers.at(-1)! };
-  if (!requestedBy?.trim()) {
-    return fail(
-      `本次回复由多人的消息共同触发（${listOf(people)}），请用 requested_by 写明是谁要求创建的：填 <message> 里的 uid，没有 uid 时填名字`,
-    );
-  }
-  const requested = requestedTriggers(triggers, requestedBy);
-  return requested.ok ? { ok: true, trigger: requested.triggers.at(-1)! } : requested;
-}
-
-/** 认是不是同一个人：有 uid 按 uid，没有时按名字 */
-export const personKey = ({ author }: Trigger) =>
-  author.id === undefined ? `name:${author.name}` : `id:${author.id}`;
-
-/** 触发这次回复的几个人，照第一次出现的先后 */
-const peopleOf = (triggers: readonly Trigger[]) =>
-  new Map(triggers.map((trigger) => [personKey(trigger), trigger.author]));
-
-const listOf = (people: ReadonlyMap<string, Trigger['author']>) =>
-  [...people.values()].map(personOf).join('、');
-
-/**
- * 触发这次回复的消息里 requestedBy（uid，没有 uid 时写名字）那个人的几条。没写、触发的只有一个人时是全部；没有人触发
- * 时写了、对不上、对上不止一个人时说明
- */
-export function requestedTriggers(
-  triggers: readonly Trigger[],
-  requestedBy: string | undefined,
-): { ok: true; triggers: readonly Trigger[] } | Failure {
-  const wanted = requestedBy?.trim();
-  if (!wanted) return { ok: true, triggers };
-  if (triggers.length === 0) {
-    return fail('本次回复由任务触发之类的事件引起，不是某个人发来的消息，请勿填写 requested_by');
-  }
-  const people = peopleOf(triggers);
-  if (people.size === 1) return { ok: true, triggers };
-  const byId = triggers.filter(({ author }) => author.id === wanted);
-  const matched = byId.length > 0 ? byId : triggers.filter(({ author }) => author.name === wanted);
-  if (matched.length === 0) return fail(`requested_by 与本次触发的人不匹配：${listOf(people)}`);
-  if (peopleOf(matched).size > 1) {
-    return fail(`requested_by 匹配到不止一个人，请改填 uid：${listOf(people)}`);
-  }
-  return { ok: true, triggers: matched };
 }
 
 /** 句末的标点去掉，接在别的话里 */

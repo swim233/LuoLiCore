@@ -4,7 +4,11 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -80,6 +84,9 @@ abstract class OnFakes {
     fun top(tag: String) = ui.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().positionInRoot.y
     fun unread(id: String) = repo.conversations.value!!.first { it.id == id }.unread
     fun texts(text: String, substring: Boolean = false) = ui.onAllNodesWithText(text, substring).fetchSemanticsNodes()
+    /** 顶上的一个分类。对话里、行里也有写着同样字的 */
+    fun tab(name: String) = ui.onNode(hasText(name) and isSelectable())
+    fun chosen(name: String) = tab(name).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Selected) == true
     fun dp(value: Float) = value * ui.density.density
 
     fun type(text: String) {

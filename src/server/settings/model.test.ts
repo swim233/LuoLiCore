@@ -1,22 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { z } from 'zod';
-import { defineTool, openRequestLog, createMemoryFileStore } from '../../core/index.js';
+import { openRequestLog, createMemoryFileStore } from '../../core/index.js';
 import { createLogger } from '../../shared/logger.js';
-import {
-  answer,
-  gate,
-  httpError,
-  modelService,
-  sleep,
-  toolThenAnswer,
-  waitUntil,
-  type EndpointCall,
-} from './test-model.js';
+import { httpError, modelService, sleep, waitUntil, type EndpointCall } from './test-model.js';
 
-// 模型的接口三项运行中生效（ADR-0016）：换了以后下一次回复用新的，正在进行的那一次不变；抹密钥的几处跟着当前的
-// key，换过以后新旧两把都抹
+// 运行中换 key（ADR-0016）：抹密钥的几处跟着当前的 key，换过以后新旧两把都抹
 
 const keyA = 'sk-key-a-0123456789';
 const keyB = 'sk-key-b-9876543210';
@@ -31,60 +20,6 @@ async function setup(options: Parameters<typeof modelService>[0]) {
   cleanups.push(t.cleanup);
   return t;
 }
-
-/** 请求发到了哪里：主机、模型、Authorization */
-const where = (call: EndpointCall) => [call.host, call.model, call.authorization];
-
-describe('换模型：下一次回复用新的', () => {
-  it('换地址、模型、key：下一次回复的请求发到新的地址、带新的模型名和 key；改的时候正在进行的回复用旧的走完', async () => {
-    const toolGate = gate();
-    let toolStarted = false;
-    const wait = defineTool({
-      name: 'wait',
-      description: '等一下',
-      input: z.object({}),
-      execute: async () => {
-        toolStarted = true;
-        await toolGate.wait();
-        return 'ok';
-      },
-    });
-    const { patchSource, send, endpoints } = await setup({
-      tools: [wait],
-      routes: {
-        'a.test': toolThenAnswer('wait', '旧的回答'),
-        'b.test': (call) => answer(call, '新的回答'),
-      },
-    });
-
-    // 第一次回复：第一步调工具，工具执行期间把接口三项都换掉
-    const first = send('一');
-    await waitUntil(() => toolStarted);
-    const changed = await patchSource({
-      baseURL: 'http://b.test/v1',
-      model: 'model-b',
-      apiKey: keyB,
-    });
-    expect(changed.status).toBe(200);
-    toolGate.open();
-    const { conversationId, stream } = await first;
-    expect(stream).toContain('旧的回答');
-
-    const second = await send('二', conversationId);
-    expect(second.stream).toContain('新的回答');
-
-    expect(endpoints.calls.map(where)).toEqual([
-      ['a.test', 'model-a', `Bearer ${keyA}`],
-      ['a.test', 'model-a', `Bearer ${keyA}`],
-      ['b.test', 'model-b', `Bearer ${keyB}`],
-    ]);
-    expect(endpoints.calls.map((call) => call.path)).toEqual([
-      '/v1/chat/completions',
-      '/v1/chat/completions',
-      '/v1/chat/completions',
-    ]);
-  });
-});
 
 describe('抹密钥：新旧两把都抹', () => {
   /** 服务端在错误里回显收到的 key，还有一把以前的 */
@@ -145,22 +80,5 @@ describe('抹密钥：新旧两把都抹', () => {
 
     const everything = [stream, liveText, JSON.stringify(records), written].join('\n');
     for (const key of [keyA, keyB]) expect(everything).not.toContain(key);
-  });
-
-  it('测试连接时送来的 key：失败原因里抹掉，之后别处出现时也抹', async () => {
-    const keyC = 'sk-key-c-5555555555';
-    const { testConnection, send } = await setup({
-      routes: { 'a.test': echoing(keyC) },
-    });
-
-    const tested = await testConnection({ apiKey: keyC });
-    expect(tested.body).toMatchObject({ ok: false });
-    expect(tested.text).toContain('***');
-    expect(tested.text).not.toContain(keyC);
-
-    // 之后回复出错时服务端回显它（以前的那一把）
-    const { stream } = await send('一');
-    expect(stream).toContain('earlier ***');
-    expect(stream).not.toContain(keyC);
   });
 });

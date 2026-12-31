@@ -1,8 +1,8 @@
 import type { InstalledTool, ToolQuota, ToolSettingValue } from '../core/index.js';
 import type { PluginDeclaration } from './plugin-host/declaration.js';
-import type { FeedsDb } from './feeds-db.js';
 import { localDay } from './services/layer.js';
 import type { Settings } from './settings/settings.js';
+import type { RequestCounts } from './request-counts.js';
 
 // 插件的工具执行时拿到的设置项和每天的计数（ADR-0023）。核心只把它们原样放进工具的 ctx（ctx.settings、
 // ctx.quota），不认识插件和 feeds.db；这里由洛璃服务照插件的声明（宿主整理的，见 plugin-host/declaration.ts）算。
@@ -48,7 +48,7 @@ export function createToolQuota({
   setting: string;
   fallback: number;
   settings: Pick<Settings, 'pluginValue'>;
-  feeds: Pick<FeedsDb, 'requestsOn' | 'reserveRequest'>;
+  feeds: RequestCounts;
   now?: () => Date;
 }): ToolQuota {
   const key = quotaKey(tool);
@@ -72,7 +72,7 @@ export function createPluginToolExtras({
   plugins: readonly PluginDeclaration[];
   settings: Pick<Settings, 'pluginValue'>;
   /** 计数记在这里（和服务的请求数同一处） */
-  feeds: Pick<FeedsDb, 'requestsOn' | 'reserveRequest'>;
+  feeds: RequestCounts;
   /** 现在（算哪一天用；测试里换） */
   now?: () => Date;
 }): PluginToolExtras {

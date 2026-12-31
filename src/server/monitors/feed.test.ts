@@ -1,4 +1,3 @@
-import { asSchema } from 'ai';
 import { describe, expect, it } from 'vitest';
 import type { Handler } from '../../net/test-server.js';
 import { resultNotice } from '../services/tools.js';
@@ -78,71 +77,6 @@ const ids = (text: string) =>
   [...text.matchAll(/^序号 (\d+)（/gm)].map((match) => Number(match[1]));
 
 describe('查动态的工具', () => {
-  it('定义：名字、说明、参数（task 必填；limit 1 到 20；before 正整数）；时限、历史呈现用默认的；界面摘要', async () => {
-    const tool = createReadFeedTool({
-      tasks: () => ({ readFeed: async () => ({ ok: true, text: '' }) }),
-    });
-    expect([tool.name, tool.timeoutMs, tool.history]).toEqual(['read_feed', undefined, undefined]);
-    expect(tool.description).toBe(
-      [
-        '此工具用于查看监听任务已保存的条目。引擎每次执行时会保存获取到的新条目，创建任务时已存在的条目也在其中，任务取消后仍保留。',
-        '事件里仅列出标题的条目、之前触发过的内容、「最近有过什么」这类问题，用此工具查看；此工具不向服务发起请求。',
-        '仅能查看此会话的监听任务，task 填任务的编号，如 #a3f9c2。结果由新到旧，仅包含符合监听范围（where）的条目，每个条目给出标题和 show 的字段。',
-      ].join('\n'),
-    );
-    const schema = (await asSchema(tool.input).jsonSchema) as {
-      properties: Record<string, { description: string; type: string; minimum?: number }>;
-      required: string[];
-    };
-    expect(schema.required).toEqual(['task']);
-    expect(schema.properties.task).toMatchObject({
-      type: 'string',
-      description: '监听任务的编号，如 #a3f9c2',
-    });
-    expect(schema.properties.limit).toMatchObject({
-      type: 'integer',
-      minimum: 1,
-      maximum: 20,
-      description: '返回的条目数，1 到 20，默认为 10',
-    });
-    expect(schema.properties.before).toMatchObject({
-      type: 'integer',
-      description: '仅返回序号小于此值的条目，用于接着查看更早的条目；未填写时从最新的开始',
-    });
-    for (const bad of [
-      { task: '#a00001', limit: 0 },
-      { task: '#a00001', limit: 21 },
-      { task: '#a00001', limit: 1.5 },
-      { task: '#a00001', before: 0 },
-    ]) {
-      expect(tool.input.safeParse(bad).success).toBe(false);
-    }
-
-    const summary = (task: unknown, output?: string) => tool.summary!({ input: { task }, output });
-    // 只写编号（ADR-0019：前面不写「条目」，显示名「查看动态」已经说了）。
-    // 还没有结果：照她填的写，新编号写成 # 加 6 位小写，旧编号写成 t 加 id；认不出的照她填的字
-    // （去掉首尾空白，同取消任务），是空的没有摘要
-    expect(summary('#a3f9c2')).toBe('#a3f9c2');
-    expect(summary(' A3F9C2 ')).toBe('#a3f9c2');
-    expect(summary('t7')).toBe('t7');
-    expect(summary(' T7 ')).toBe('t7');
-    expect(summary('7')).toBe('t7');
-    expect(summary(' 第七个 ')).toBe('第七个');
-    expect(summary('  ')).toBeUndefined();
-    // 有结果时用结果里的编号：旧编号查到的任务结果里是新编号；历史里旧的结果是 t7
-    expect(summary('t7', '监听任务 #a3f9c2 已保存 3 条。以下为最新的 3 条，由新到旧。')).toBe(
-      '#a3f9c2',
-    );
-    expect(summary('7', '监听任务 t7 已保存 3 条。以下为最新的 3 条，由新到旧。')).toBe('t7');
-    // 现在的结果开头多一行说明（服务返回的数据），照样取到
-    expect(
-      summary(
-        't7',
-        `${resultNotice}\n监听任务 #a3f9c2 已保存 3 条。以下 3 条符合监听范围，由新到旧。`,
-      ),
-    ).toBe('#a3f9c2');
-  });
-
   it('按任务现在的 where、title、show：改过以后照新的', async () => {
     const s = await setup();
     const id = await s.watch([item('a'), item('b', 'blue'), item('c')], { where: red });

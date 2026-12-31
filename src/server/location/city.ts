@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { Logger } from '../../core/index.js';
 import { clip } from '../clip.js';
 import { ServiceError, type ServiceLayer } from '../services/layer.js';
-import type { Clock } from '../tasks/service.js';
+import type { Clock } from '../clock.js';
 import type { StoredPoint } from './location-db.js';
 import type { Coordinates } from './where.js';
 

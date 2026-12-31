@@ -9,11 +9,9 @@ import { heartbeatMs } from './events.js';
 import { withHeartbeat } from './heartbeat.js';
 import { maxAuthorChars, maxFiles, maxTextChars, type Chats } from './chat.js';
 import type { Events } from './events.js';
-import type { TaskService } from './tasks/service.js';
 import type {
   AbortResponse,
   AvatarsResponse,
-  CancelTaskResponse,
   ChatAcceptedResponse,
   CommandEvent,
   CommandRequest,
@@ -40,10 +38,7 @@ import type {
   TelegramGroupsResponse,
   TelegramUsersResponse,
   TodaySummary,
-  WorkerDetail,
-  WorkerRow,
 } from './types.js';
-import type { Workers } from './worker/service.js';
 import type { PluginStatuses } from './plugin-host/declaration.js';
 import { PromptReadError, PromptWriteError, type PromptStore } from './prompts.js';
 import type { EmbeddingTest } from './history/embedding.js';
@@ -105,7 +100,7 @@ export function chatRoutes({
     .post(
       '/chat',
       limitBody(1024 * 1024, () =>
-        Response.json({ error: '请求体太大' } satisfies ErrorResponse, { status: 413 }),
+        Response.json({ error: '请求体过大' } satisfies ErrorResponse, { status: 413 }),
       ),
       zValidator('json', chatBody, invalid),
       async (c) => {
@@ -132,7 +127,7 @@ export function chatRoutes({
     .post(
       '/conversations/:id/:command{compact|clear}',
       limitBody(1024 * 1024, () =>
-        Response.json({ error: '请求体太大' } satisfies ErrorResponse, { status: 413 }),
+        Response.json({ error: '请求体过大' } satisfies ErrorResponse, { status: 413 }),
       ),
       zValidator(
         'param',
@@ -329,50 +324,6 @@ async function serveFile(c: Context, views: Views, name: string): Promise<Respon
   return c.body(body, status, headers);
 }
 
-/**
- * 任务的接口（挂在 /api 下，经过访问控制）：
- * - POST /tasks/:id/cancel  {} → CancelTaskResponse（取消后的那一行；task 事件由存储的通知推）
- * 没有这个任务 404，已经结束的 409，id 不是数字 400，都是 ErrorResponse
- */
-export function taskRoutes({ tasks, views }: { tasks: Pick<TaskService, 'cancel'>; views: Views }) {
-  const taskId = z.object({ id: z.coerce.number().int().min(1).max(Number.MAX_SAFE_INTEGER) });
-  return new Hono().post('/tasks/:id/cancel', zValidator('param', taskId, invalid), async (c) => {
-    const result = await tasks.cancel(c.req.valid('param').id);
-    if (!result.ok) {
-      return result.reason === 'missing'
-        ? c.json<ErrorResponse>({ error: '没有这个任务' }, 404)
-        : c.json<ErrorResponse>({ error: '任务已经结束了' }, 409);
-    }
-    const row = await views.task(result.task.id);
-    return row
-      ? c.json<CancelTaskResponse>(row)
-      : c.json<ErrorResponse>({ error: '没有这个任务' }, 404);
-  });
-}
-
-/**
- * worker 的接口（挂在 /api 下，经过访问控制），见 types.ts 的 WorkerDetail：
- * - GET  /workers/:ref           WorkerDetail
- * - POST /workers/:ref/stop  {} → WorkerRow（中止以后的那一行，同时推 worker 事件）
- * 编号的认法同工具里的（见核心的 parseRef）；认不出、没有的 404，中止时已经结束的 409，都是 ErrorResponse
- */
-export function workerRoutes({ workers }: { workers: Pick<Workers['panel'], 'detail' | 'stop'> }) {
-  const workerRef = z.object({ ref: z.string().min(1).max(100) });
-  const missing = (c: Context) => c.json<ErrorResponse>({ error: '未找到此 worker' }, 404);
-  return new Hono()
-    .get('/workers/:ref', zValidator('param', workerRef, invalid), (c) => {
-      const detail = workers.detail(c.req.valid('param').ref);
-      return detail ? c.json<WorkerDetail>(detail) : missing(c);
-    })
-    .post('/workers/:ref/stop', zValidator('param', workerRef, invalid), (c) => {
-      const result = workers.stop(c.req.valid('param').ref);
-      if (result.ok) return c.json<WorkerRow>(result.row);
-      return result.reason === 'missing'
-        ? missing(c)
-        : c.json<ErrorResponse>({ error: '此 worker 已结束' }, 409);
-    });
-}
-
 /** 设置的接口要用的：读整份的内容、当前的设置（改它）、测试连接、核心服务是不是正在退出 */
 export type SettingsApi = {
   /** GET 的内容（设置取当时的，白名单的名称、服务今天的请求数现取） */
@@ -503,7 +454,7 @@ export function settingsRoutes(
     return isObject(values) ? values : undefined;
   };
   const tooLarge = limitBody(maxSettingsBody, () =>
-    Response.json({ error: '请求体太大' } satisfies ErrorResponse, { status: 413 }),
+    Response.json({ error: '请求体过大' } satisfies ErrorResponse, { status: 413 }),
   );
   const leaving = (c: Context) => c.json<ErrorResponse>({ error: '核心服务正在退出' }, 503);
   return new Hono()
@@ -688,7 +639,7 @@ export function invalid(
   const detail = result.error.issues
     .map((issue) => [issue.path.map(String).join('.'), issue.message].filter(Boolean).join(' '))
     .join('；');
-  return c.json<ErrorResponse>({ error: `请求参数不对：${detail}` }, 400);
+  return c.json<ErrorResponse>({ error: `请求参数无效：${detail}` }, 400);
 }
 
 /** 提示词的接口要用的：读、存、恢复，推事件，核心服务是不是正在退出 */
@@ -736,7 +687,7 @@ export function promptRoutes({ store, notify, closing }: PromptsApi, logger: Log
     .put(
       '/prompts/:id',
       limitBody(maxPromptBody, () =>
-        Response.json({ error: '请求体太大' } satisfies ErrorResponse, { status: 413 }),
+        Response.json({ error: '请求体过大' } satisfies ErrorResponse, { status: 413 }),
       ),
       async (c) => {
         if (closing()) return leaving(c);

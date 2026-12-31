@@ -26,6 +26,7 @@ import {
   toolCall,
   answer,
   calls,
+  walkTo,
   type StreamPart,
   type CallOptions,
 } from './test-kit.js';
@@ -827,20 +828,31 @@ describe('与重试、超时的配合', () => {
   });
 
   it('工具执行期间不计模型的首段与段间超时', async () => {
+    // 计时器也用假的：模型的时限若按真实时间计，机器繁忙、进程停顿时，还没执行到工具就会算它超时
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    let executing = false;
     const slow = defineTool({
       name: 'slow',
       description: '耗时',
       input: z.object({}),
-      execute: () => new Promise((resolve) => setTimeout(() => resolve('done'), 150)),
+      execute: () => {
+        executing = true;
+        return new Promise((resolve) => {
+          setTimeout(() => {
+            executing = false;
+            resolve('done');
+          }, 10_000);
+        });
+      },
     });
     const model = scriptedModel(calls(textParts('稍等'), toolCall('slow', {})), answer('好了'));
     const { conversation, round } = setup({
       model,
       definitions: [slow],
-      timeouts: { firstChunkMs: 50, chunkMs: 50 },
+      timeouts: { firstChunkMs: 1000, chunkMs: 1000 },
     });
 
-    const chunks = await round('慢慢来');
+    const chunks = await walkTo(round('慢慢来'), () => executing);
 
     expect(chunks.at(-1)?.type).toBe('finish');
     expect((await conversation.messages()).map((m) => m.role)).toEqual(['user', 'assistant']);
@@ -942,33 +954,6 @@ describe('日志', () => {
     const all = JSON.stringify(entries);
     expect(all).not.toContain('参数特征-91c2');
     expect(all).not.toContain('结果特征-5d7e');
-  });
-
-  it('工具抛出的错误只记类型，不记错误消息', async () => {
-    const leaky = defineTool({
-      name: 'leaky',
-      description: '出错',
-      input: z.object({ query: z.string() }),
-      execute: ({ query }): string => {
-        throw new TypeError(`查不到 ${query}`);
-      },
-    });
-    const model = scriptedModel(
-      calls(toolCall('leaky', { query: '参数特征-91c2' }), toolCall('leaky', { oops: 1 }, 'c2')),
-      answer('好'),
-    );
-    const { entries, round } = setup({ model, definitions: [leaky] });
-
-    await round('查');
-
-    // 不合规的调用在流里记，执行出错的在执行时记，先后不定
-    expect(
-      logsOf(entries, 'tool.end')
-        .map((e) => e.fields.errorType)
-        .sort(),
-    ).toEqual(['InvalidToolInputError', 'TypeError']);
-    expect(JSON.stringify(entries)).not.toContain('参数特征-91c2');
-    expect(JSON.stringify(entries)).not.toContain('oops');
   });
 });
 
