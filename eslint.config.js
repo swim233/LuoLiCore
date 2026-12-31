@@ -197,13 +197,13 @@ const noCordis = rule(
 const componentTables = {
   bodies: { avatars: 'avatars', titles: 'titles', history: 'history/indexer' },
   tools: {
-    tasks: ['tasks/tools', 'monitors/tools'],
-    memories: ['memories/tools'],
+    tasks: ['tasks/tools', 'monitors/tools', 'tasks/api'],
+    memories: ['memories/tools', 'memories/api', 'memories/sharing-api'],
     history: ['history/tools'],
     'send-files': ['send-files/tools', 'send-files/save-tools'],
     captions: ['original-image'],
-    workers: ['worker/tool'],
-    location: ['location/tool'],
+    workers: ['worker/tool', 'worker/api'],
+    location: ['location/tool', 'location/api'],
   },
   notYet: ['telegram', 'contacts/service', 'worker/service'],
   pure: ['history/embedding', 'memories/rules', 'tool-names'],

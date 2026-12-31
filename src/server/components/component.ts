@@ -2,6 +2,7 @@ import type { FileStore, GistSettings, Logger, PromptSource, Storage } from '../
 import type { Bus } from '../bus.js';
 import type { Clock } from '../clock.js';
 import type { GistQueue } from '../gists/queue.js';
+import type { RouteDeclaration } from '../route-declaration.js';
 import type { Settings } from '../settings/settings.js';
 import type { Slots } from '../slots.js';
 import type { ToolDeclaration } from '../tool-declaration.js';
@@ -87,6 +88,7 @@ export type Component = {
   readonly needs: readonly string[];
   readonly optional?: readonly string[];
   readonly tools?: ToolDeclaration<never>;
+  readonly routes?: RouteDeclaration<never>;
   // 各组件要的不同，具体的类型由 defineComponent 查过
   start(parts: never, tools: ComponentTools): unknown;
 };
@@ -99,6 +101,7 @@ export type Component = {
  *   不告警；
  * - optional：可有可无的，等它有了结果（启动好、启动失败、这次没有）再启动，没有时拿到 undefined；
  * - tools：它的工具（见 ../tool-declaration.ts）。没启动时留在清单和设置里，哪个会话都不给；
+ * - routes：它的接口（见 ../route-declaration.ts）。没启动时当作没有这些接口；
  * - start：第一个参数里只有 needs、optional 写了的。可以是异步的，但不要等网络：抛错、超过一分钟都算启动失败，登记过的全部
  *   收掉，核心服务照常运行
  */
@@ -113,6 +116,7 @@ export function defineComponent<
   needs: readonly Need[];
   optional?: readonly Option[];
   tools?: ToolDeclaration<Given<Name>>;
+  routes?: RouteDeclaration<Given<Name>>;
   start(
     parts: Pick<Parts, Need> & { [K in Option]: Parts[K] | undefined },
     tools: ComponentTools,
@@ -121,12 +125,15 @@ export function defineComponent<
   return component;
 }
 
-/** 还没迁成组件、已经写进清单的：只有名字和工具。东西由 main.ts 照旧建好，和底座的一样交给宿主（provide），组件照常依赖它 */
-export type PendingComponent = Pick<Component, 'name' | 'tools'> & { readonly start?: undefined };
+/** 还没迁成组件、已经写进清单的：只有名字、工具和接口。东西由 main.ts 照旧建好，和底座的一样交给宿主（provide），组件照常依赖它 */
+export type PendingComponent = Pick<Component, 'name' | 'tools' | 'routes'> & {
+  readonly start?: undefined;
+};
 
 export function declareComponent<const Name extends keyof Offers>(component: {
   name: Name;
   tools?: ToolDeclaration<Offers[Name]>;
+  routes?: RouteDeclaration<Offers[Name]>;
 }): PendingComponent {
   return component;
 }

@@ -1,4 +1,5 @@
 import { stopWorkerToolName, workerToolName } from '../tool-names.js';
+import { workerRoutes } from '../worker/api.js';
 import type { Workers } from '../worker/service.js';
 import { createRunWorkerTool, createStopWorkerTool } from '../worker/tool.js';
 import { declareComponent } from './component.js';
@@ -12,6 +13,7 @@ declare module './component.js' {
 /** worker（见 ../worker/service.ts），还没迁。它自己不能再派、不能中止别的 */
 export const workers = declareComponent({
   name: 'workers',
+  routes: workerRoutes,
   tools: {
     groups: [
       {

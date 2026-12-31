@@ -1,3 +1,4 @@
+import { locationRoutes } from '../location/api.js';
 import type { LocationService } from '../location/service.js';
 import { createLocationTools } from '../location/tool.js';
 import { locationToolNames } from '../tool-names.js';
@@ -12,6 +13,7 @@ declare module './component.js' {
 /** 位置（见 ../location/service.ts），还没迁。关着网页服务时没有；只在用户自己的会话里给，worker 没有 */
 export const location = declareComponent({
   name: 'location',
+  routes: locationRoutes,
   tools: {
     groups: [
       {

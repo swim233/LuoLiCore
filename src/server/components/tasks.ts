@@ -1,4 +1,5 @@
 import { createReadFeedTool, createTryMonitorTool } from '../monitors/tools.js';
+import { taskRoutes } from '../tasks/api.js';
 import type { TaskService } from '../tasks/service.js';
 import { createDispatchedTaskTools, createTaskTools } from '../tasks/tools.js';
 import { tryMonitorName } from '../tool-names.js';
@@ -13,6 +14,7 @@ declare module './component.js' {
 /** 任务（见 ../tasks/service.ts），还没迁：监听的工具也经它取条目、查会话收不收 */
 export const tasks = declareComponent({
   name: 'tasks',
+  routes: taskRoutes,
   tools: {
     groups: [
       {

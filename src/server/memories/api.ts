@@ -20,24 +20,20 @@ import { backupDays, countLimit, digestLimits, memoryLimits } from './rules.js';
 import type { PanelMemories, PanelProblem } from './service.js';
 import type { SharedMemories } from './shared.js';
 import { leaving, writeGuards } from '../api-guards.js';
+import type { RouteParts } from '../route-declaration.js';
+import { memorySharingRoutes } from './sharing-api.js';
 
-/** 记忆的接口要用的：面板的操作、合并往事、合并记忆、有没有这个会话、核心服务是不是正在退出 */
+/** 记忆的接口要用的：面板的操作、合并往事、合并记忆 */
 export type MemoriesApi = {
   panel: PanelMemories;
   /** 几个会话的记忆合并成一份（ADR-0042，见 sharing-api.ts） */
-  sharing: Pick<SharedMemories, 'state' | 'preview' | 'join' | 'undo'>;
-  /** 记忆的总开关此刻开没开：关着时不能合并记忆 */
-  enabled: () => boolean;
+  shared: Pick<SharedMemories, 'state' | 'preview' | 'join' | 'undo'>;
   /**
    * 合并：begin 开始对一个会话合并一次（同定时的那次，不看记忆和定期合并的开关；这个会话已经在合并时为 undefined），
    * target 是合并这个会话的记忆时请求记在谁名下，merging 是这个会话此刻是不是正在合并（列出时带上）。
    * tidy、dropTidy、tidying 是合并记忆以后的整理
    */
   merging: Pick<MemoryMerging, 'begin' | 'target' | 'merging' | 'tidy' | 'dropTidy' | 'tidying'>;
-  /** 有没有这个会话（没有时 404 no-conversation；存储对不存在的会话会抛错，所以先查） */
-  exists: (conversationId: string) => Promise<boolean>;
-  /** 核心服务正在退出：写的那几个回 503 */
-  closing: () => boolean;
 };
 
 /** 给面板的一条记忆：ownVersion 只有存储撤销合并时用，不给 */
@@ -116,14 +112,10 @@ function problemResponse(
 /**
  * 记忆的接口（挂在 /api 下，经过访问控制，ADR-0019），路径和类型见 types.ts 的 MemoriesResponse 一节。
  * 写的那几个先看请求体大小（413）、正在退出（503），再看参数和请求体（400）、有没有这个会话（404）。
- * 记忆的开关关着时照常用。日志照别的接口（每个请求一行，不记请求体）；清空、放回、恢复的日志由记忆的服务记
+ * 记忆的开关关着时照常用。合并记忆的几个接口（sharing-api.ts）接在后面。日志照别的接口（每个请求一行，不记请求体）；清空、放回、恢复的日志由记忆的服务记
  */
-export function memoryRoutes({
-  panel,
-  merging,
-  exists,
-  closing,
-}: Omit<MemoriesApi, 'sharing' | 'enabled'>) {
+export function memoryRoutes(memories: () => MemoriesApi, parts: RouteParts) {
+  const { views, closing } = parts;
   const conversation = z.object({ id: z.string().min(1).max(200) });
   const memory = conversation.extend({ ref: z.string().min(1).max(200) });
   const backup = conversation.extend({
@@ -146,21 +138,22 @@ export function memoryRoutes({
   const noConversation = (c: Context) =>
     c.json<MemoryErrorResponse>({ code: 'no-conversation', error: '没有这个会话' }, 404);
   /**
-   * 写之前：读请求体期间开始退出了的 503；没有这个会话的 404 no-conversation。都过了时为 undefined
+   * 写之前：读请求体期间开始退出了的 503；没有这个会话的 404 no-conversation（存储对不存在的会话会抛错，所以先查）。都过了时为 undefined
    */
   const refuse = async (c: Context, conversationId: string) => {
     if (closing()) return leaving(c);
-    if (!(await exists(conversationId))) return noConversation(c);
+    if (!(await views.hasConversation(conversationId))) return noConversation(c);
     return undefined;
   };
 
   return new Hono()
     .get('/conversations/:id/memories', zValidator('param', conversation, invalid), async (c) => {
       const { id } = c.req.valid('param');
-      if (!(await exists(id))) return noConversation(c);
-      const { memories, digest, backups, shared, groups } = await panel.read(id);
+      if (!(await views.hasConversation(id))) return noConversation(c);
+      const { panel, merging } = memories();
+      const { memories: plain, digest, backups, shared, groups } = await panel.read(id);
       return c.json<MemoriesResponse>({
-        memories: memories.map(shown),
+        memories: plain.map(shown),
         ...(digest ? { digest: shown(digest) } : {}),
         ...(shared ? { shared } : {}),
         ...(groups.length > 0 ? { groups } : {}),
@@ -186,6 +179,7 @@ export function memoryRoutes({
         const { id } = c.req.valid('param');
         const refused = await refuse(c, id);
         if (refused) return refused;
+        const { merging } = memories();
         const { conversationId, shared } = await merging.target(id);
         if (!merging.begin(conversationId, 'panel', shared)) {
           return c.json<MemoryErrorResponse>(
@@ -206,7 +200,7 @@ export function memoryRoutes({
         const { id } = c.req.valid('param');
         const refused = await refuse(c, id);
         if (refused) return refused;
-        const result = await panel.undo(id, c.req.valid('json').undo);
+        const result = await memories().panel.undo(id, c.req.valid('json').undo);
         if (!result.ok) return fail(c, result.problem, 'undo');
         return c.json<MemoryUndoResponse>({ memories: result.memories.map(shown) });
       },
@@ -221,7 +215,7 @@ export function memoryRoutes({
         const { id } = c.req.valid('param');
         const refused = await refuse(c, id);
         if (refused) return refused;
-        const result = await panel.add(id, c.req.valid('json').content);
+        const result = await memories().panel.add(id, c.req.valid('json').content);
         if (!result.ok) return fail(c, result.problem);
         return c.json<MemoryResponse>({ memory: shown(result.memory) });
       },
@@ -236,7 +230,7 @@ export function memoryRoutes({
         const { id, ref } = c.req.valid('param');
         const refused = await refuse(c, id);
         if (refused) return refused;
-        const result = await panel.update(id, ref, c.req.valid('json').content);
+        const result = await memories().panel.update(id, ref, c.req.valid('json').content);
         if (!result.ok) return fail(c, result.problem);
         return c.json<MemoryResponse>({ memory: shown(result.memory) });
       },
@@ -251,7 +245,7 @@ export function memoryRoutes({
         const { id, ref } = c.req.valid('param');
         const refused = await refuse(c, id);
         if (refused) return refused;
-        const result = await panel.delete(id, [ref]);
+        const result = await memories().panel.delete(id, [ref]);
         if (!result.ok) return fail(c, result.problem);
         return c.json<MemoryDeleteResponse>({
           deleted: shown(result.deleted[0]!),
@@ -269,7 +263,7 @@ export function memoryRoutes({
         const { id } = c.req.valid('param');
         const refused = await refuse(c, id);
         if (refused) return refused;
-        const { deleted: removed, undo } = await panel.clear(id);
+        const { deleted: removed, undo } = await memories().panel.clear(id);
         const deleted = removed.map(shown);
         return c.json<MemoryClearResponse>(undo === undefined ? { deleted } : { deleted, undo });
       },
@@ -284,9 +278,10 @@ export function memoryRoutes({
         const { id, backupId } = c.req.valid('param');
         const refused = await refuse(c, id);
         if (refused) return refused;
-        const result = await panel.restore(id, backupId);
+        const result = await memories().panel.restore(id, backupId);
         if (!result.ok) return fail(c, result.problem, 'restore');
         return c.json<MemoryResponse>({ memory: shown(result.memory) });
       },
-    );
+    )
+    .route('/', memorySharingRoutes(memories, parts));
 }

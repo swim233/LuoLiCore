@@ -10,26 +10,19 @@ import {
   chatRoutes,
   promptRoutes,
   settingsRoutes,
-  taskRoutes,
-  workerRoutes,
   type PromptsApi,
   type SettingsApi,
 } from './api.js';
 import type { Chats } from './chat.js';
 import type { Events } from './events.js';
-import { locationRoutes } from './location/api.js';
-import type { LocationService } from './location/service.js';
 import { logRoutes } from './logs/api.js';
 import type { LogSource } from './logs/read.js';
-import { memoryRoutes, type MemoriesApi } from './memories/api.js';
-import { memorySharingRoutes } from './memories/sharing-api.js';
 import { webPages } from './pages.js';
 import type { PluginCommands } from './plugin-host/commands.js';
 import { commandRoutes } from './plugin-host/routes.js';
 import type { PublicUrl } from './public-url.js';
+import { componentRoutes, type RouteParts } from './route-declaration.js';
 import { securityHeaders } from './security-headers.js';
-import type { TaskService } from './tasks/service.js';
-import type { Workers } from './worker/service.js';
 import type { ErrorResponse, ServiceStatus } from './types.js';
 import { uploadRoutes } from './upload.js';
 import type { Views } from './views.js';
@@ -41,12 +34,11 @@ import type { Views } from './views.js';
  * - GET /api/health：服务此刻的状态（JSON）；
  * - GET /api/events：SSE，见 events.ts；带 ?location=1 的是能报位置的手机；
  * - 会话、消息、已读、数据统计、文件：见 api.ts；
- * - 对话（发消息、重试、中止）：见 api.ts 的 chatRoutes；取消任务：taskRoutes；worker 的详情、中止：workerRoutes；上传图片：见 upload.ts；
+ * - 对话（发消息、重试、中止）：见 api.ts 的 chatRoutes；上传图片：见 upload.ts；
  * - 设置：见 api.ts 的 settingsRoutes；提示词：promptRoutes；
- * - 记忆：见 memories/api.ts；合并记忆、撤销：见 memories/sharing-api.ts；
- * - 位置（安卓 app 用）：见 location/api.ts；
  * - 读日志：见 logs/api.ts；
  * - 插件的指令（CLI 用）：见 plugin-host/routes.ts；
+ * - 各组件的（任务、worker、记忆、位置），写在组件的声明里：见 route-declaration.ts；
  * - /api/ 下其余的路径：404 与 JSON；
  * - 其余 GET：网页面板的静态文件，不认识的路径回退到 index.html。
  */
@@ -60,15 +52,12 @@ export function createApp({
   status,
   logger,
   chats,
-  tasks,
-  workers,
   fileStore,
   settings,
   prompts,
-  memories,
-  location,
   logs,
   commands,
+  components,
   chatHeartbeat,
 }: {
   /** 监听的端口：访问控制按它核对 Host 与 Origin */
@@ -86,20 +75,12 @@ export function createApp({
   logger: Logger;
   /** 网页会话的对话；不给时没有对话接口（只测别的接口时） */
   chats?: Chats;
-  /** 任务服务；不给时没有取消任务的接口 */
-  tasks?: Pick<TaskService, 'cancel'>;
-  /** 派出去的 worker；不给时没有它们的接口 */
-  workers?: Workers['panel'];
   /** 上传的图片存在这里；不给时没有上传接口 */
   fileStore?: FileStore;
   /** 设置的接口（读、改、测试连接）；不给时没有 */
   settings?: SettingsApi;
   /** 提示词的接口（读、存、恢复）；不给时没有 */
   prompts?: PromptsApi;
-  /** 记忆的接口（ADR-0019）；不给时没有 */
-  memories?: MemoriesApi;
-  /** 位置的接口（ADR-0041）和核心服务是不是正在退出；不给时没有 */
-  location?: { service: LocationService; closing: () => boolean };
   /** 读日志的接口；不给时没有 */
   logs?: LogSource;
   /** 插件的指令（ADR-0030）和核心服务是不是正在退出；不给时没有指令的接口 */
@@ -109,6 +90,11 @@ export function createApp({
     /** 会话所在的平台；没有这个会话时 undefined（指令的接口只收 CLI 的会话） */
     platformOf: (conversationId: string) => Promise<string | undefined>;
   };
+  /** 组件的接口（ADR-0049）：清单、组件此刻给出的东西、当前的设置、核心服务是不是正在退出；不给时没有 */
+  components?: {
+    list: Parameters<typeof componentRoutes>[0]['components'];
+    given: (component: string) => unknown;
+  } & Omit<RouteParts, 'views'>;
   /** 对话的流里心跳的间隔（毫秒），默认 25 秒（测试里改短） */
   chatHeartbeat?: number;
 }) {
@@ -128,18 +114,15 @@ export function createApp({
   );
   app.route('/api', apiRoutes({ views, events }));
   if (chats) app.route('/api', chatRoutes({ chats, heartbeat: chatHeartbeat }));
-  if (tasks) app.route('/api', taskRoutes({ tasks, views }));
-  if (workers) app.route('/api', workerRoutes({ workers }));
   if (fileStore) app.route('/api', uploadRoutes({ fileStore, logger }));
   if (settings) app.route('/api', settingsRoutes(settings, logger));
   if (prompts) app.route('/api', promptRoutes(prompts, logger));
-  if (memories) {
-    app.route('/api', memoryRoutes(memories));
-    app.route('/api', memorySharingRoutes(memories));
-  }
-  if (location) app.route('/api', locationRoutes(location));
   if (logs) app.route('/api', logRoutes(logs));
   if (commands) app.route('/api', commandRoutes(commands));
+  if (components) {
+    const { list, given, ...parts } = components;
+    app.route('/api', componentRoutes({ components: list, given, parts: { views, ...parts } }));
+  }
   app.all('/api', (c) => c.json({ error: '没有这个接口' }, 404));
   app.all('/api/*', (c) => c.json({ error: '没有这个接口' }, 404));
 

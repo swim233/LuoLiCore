@@ -269,6 +269,8 @@ const components = createComponentHost({
   logger,
   report: (line) => console.error(redact(line)),
 });
+/** 一个组件此刻给出的东西，工具箱和接口照名字取 */
+const given = (name: string) => components.get(name as keyof Offers);
 components.provide('clock', systemClock);
 components.provide('paths', { search: config.searchDbPath });
 components.provide('settings', settings);
@@ -414,7 +416,13 @@ const memoryService = createMemoryService({
   owner: memoryOwner,
   groups: () => settings.values().LUOLI_TELEGRAM_CHATS,
 });
-components.provide('memories', memoryService);
+components.provide('memories', {
+  ...memoryService,
+  // 在下面才建，接口用到时才取
+  get merging() {
+    return memoryMerging;
+  },
+});
 slots.relatedMemories.register(() => memoryService.shared.fromGroups());
 // owner 清空、换了人时，原来的私聊不再用合并后的那份记忆；没有运行时改的，现在对一遍（插件、前端都还没有起来）
 await followMemoryOwner({ settings, shared: memoryService.shared, logger });
@@ -489,7 +497,7 @@ const toolkit = createToolkit({
   logger,
   report: (line) => console.error(redact(line)),
   components: componentList,
-  given: (name) => components.get(name as keyof Offers),
+  given,
   canSendTo: (platform) => canSendTo(deliveries, platform),
   define: (catalog) => syncSettings(catalog),
 });
@@ -1017,8 +1025,6 @@ if (config.web && events && views && webState) {
     status: status.status,
     logger,
     chats,
-    tasks: taskService,
-    workers: workers.panel,
     fileStore,
     settings: {
       read: () =>
@@ -1045,7 +1051,7 @@ if (config.web && events && views && webState) {
               reply: toolkit.toolbox().forReply({ platform: 'web' }),
               installed: toolkit.toolbox().installed(),
               catalog: toolkit.catalog(),
-              ...((await memoryService.shared.state()).joined
+              ...((await components.get('memories')?.shared.state())?.joined
                 ? { shared: toolkit.catalog().sharedMemoryTools }
                 : {}),
             }),
@@ -1093,15 +1099,6 @@ if (config.web && events && views && webState) {
       notify: (item) => push('prompts', item),
       closing: () => stopping,
     },
-    memories: {
-      panel: memoryService.panel,
-      merging: memoryMerging,
-      sharing: memoryService.shared,
-      enabled: () => settings.values().LUOLI_MEMORY,
-      exists: (conversationId) => views.hasConversation(conversationId),
-      closing: () => stopping,
-    },
-    ...(location ? { location: { service: location, closing: () => stopping } } : {}),
     logs: { file: logFile, redact },
     // 插件的指令（CLI 用）
     commands: {
@@ -1110,6 +1107,7 @@ if (config.web && events && views && webState) {
       platformOf: async (conversationId) =>
         (await storage.overview(conversationId, { textChars: 0 }))?.platform,
     },
+    components: { list: componentList, given, settings, closing: () => stopping },
   });
   try {
     web = { events, listener: await listen(app, port), port };

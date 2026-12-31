@@ -107,6 +107,7 @@ import type { LogSource } from './logs/read.js';
 import type { PluginCommands } from './plugin-host/commands.js';
 import type { HostExtensions } from './plugin-host/extensions.js';
 import type { PluginRows } from './settings/plugins-view.js';
+import type { SettingValues } from './settings/definitions.js';
 import type { Settings } from './settings/settings.js';
 import { createSourceLists } from './settings/source-lists.js';
 import { createSourcePauses } from './settings/source-pauses.js';
@@ -748,7 +749,12 @@ export async function testService({
     groups: () => settings?.current.values().LUOLI_TELEGRAM_CHATS ?? [],
   });
   memory.service = memories;
-  components.provide('memories', memories);
+  components.provide('memories', {
+    ...memories,
+    get merging() {
+      return merging;
+    },
+  });
   slots.relatedMemories.register(() => memories.shared.fromGroups());
   if (settings) {
     await followMemoryOwner({ settings: settings.current, shared: memories.shared, logger });
@@ -1050,8 +1056,6 @@ export async function testService({
     status: statusOf,
     logger,
     chats,
-    tasks,
-    workers: workers?.panel,
     fileStore,
     settings: settings && {
       read: () =>
@@ -1145,16 +1149,6 @@ export async function testService({
       notify: (item) => events.broadcast('prompts', item),
       closing: () => leaving,
     },
-    // 记忆的接口（ADR-0019）总是有，照服务的接法
-    memories: {
-      panel: memories.panel,
-      merging,
-      sharing: memories.shared,
-      enabled: () => settings?.current.values().LUOLI_MEMORY ?? true,
-      exists: (conversationId) => views.hasConversation(conversationId),
-      closing: () => leaving,
-    },
-    location: { service: location, closing: () => leaving },
     ...(logs ? { logs } : {}),
     ...(commands
       ? {
@@ -1166,6 +1160,13 @@ export async function testService({
           },
         }
       : {}),
+    components: {
+      list,
+      given,
+      // 没给设置时记忆的总开关当作开着
+      settings: settings?.current ?? { values: () => ({ LUOLI_MEMORY: true }) as SettingValues },
+      closing: () => leaving,
+    },
     chatHeartbeat: heartbeat,
   });
   // 照服务的接法，组件启动好了再收请求
