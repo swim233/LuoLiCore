@@ -281,9 +281,10 @@ export function createWorkers({
     const hers = (current.tools ?? []).filter(({ definition }) => !removed.has(definition.name));
     // 存下来的由她凭编号发：她这一次发不了的，它也不能存。文本文件存了也是用 send_file 发，两个都要有
     const names = new Set(hers.map(({ definition }) => definition.name));
-    const { deliveries, platformOf } = sendFiles();
+    // 发送文件的组件没启动时她没有 send_file，那时也没有这一份可取
+    const files = names.has(sendFileName) ? sendFiles() : undefined;
     const sends =
-      names.has(sendFileName) && canSendTo(deliveries, await platformOf(conversation.id));
+      files !== undefined && canSendTo(files.deliveries, await files.platformOf(conversation.id));
     const savesText = sends && names.has(sendTextFileName);
     const saves: readonly string[] = [
       ...(sends ? [saveFileName] : []),

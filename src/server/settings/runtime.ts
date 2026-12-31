@@ -10,7 +10,6 @@ import type {
   Secrets,
   SessionHeaders,
 } from '../../core/index.js';
-import type { RequestLogging } from '../../shared/request-log.js';
 import type { TelegramSettings } from '../../telegram/config.js';
 import { historyNotesFor } from '../history/notes.js';
 import { memoryToolNames } from '../memories/rules.js';
@@ -23,7 +22,7 @@ import { modelHeaderSecrets, modelHeadersOf } from './model-headers.js';
 import type { ModelSources, SourceEndpoint, StoredSource } from './model-sources.js';
 import type { SourcesFor } from './source-lists.js';
 import { toolEnabledFrom } from './plugin-settings.js';
-import { SettingsApplyError, type Settings } from './settings.js';
+import type { Settings } from './settings.js';
 
 /** 交给核心的模型对象 */
 export type Model = ConversationSettings['model'];
@@ -414,25 +413,5 @@ export function trackModelSecrets(
   settings.addEffect((after, next) => {
     track(after, next.modelSources);
     return undefined;
-  });
-}
-
-/**
- * 请求记录跟着设置开、关、改保留天数（ADR-0016）：每次修改先准备（要打开时先打开，打不开就什么都不存，
- * 回「请求记录打开失败」），写好设置文件以后生效，写文件失败时把刚打开的关掉。返回不再跟着的函数
- */
-export function followRequestLog(
-  settings: Pick<Settings, 'addEffect'>,
-  logging: Pick<RequestLogging, 'prepare'>,
-): () => void {
-  return settings.addEffect((after) => {
-    try {
-      return logging.prepare({
-        enabled: after.LUOLI_REQUEST_LOG,
-        retentionDays: after.LUOLI_REQUEST_LOG_DAYS,
-      });
-    } catch (error) {
-      throw new SettingsApplyError('请求记录打开失败', error);
-    }
   });
 }

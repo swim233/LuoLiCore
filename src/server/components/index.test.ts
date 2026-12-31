@@ -87,6 +87,8 @@ it('关着网页服务（没有 web.db）：靠它的不启用，终端不告警
     'replyActive',
     'redact',
     'slots',
+    'requester',
+    'deliveries',
   ] as const) {
     host.provide(name, {} as never);
   }

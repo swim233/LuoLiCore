@@ -18,7 +18,7 @@ import {
 } from '../../core/index.js';
 import { testPrompts } from '../../core/test-prompts.js';
 import { fixedSettings, logsOf, readAll, recordingLogger } from '../../core/test-kit.js';
-import { openRequestLogging } from '../../shared/request-log.js';
+import { openRequestLogging } from '../request-log.js';
 import { createConnectionTest } from './connection.js';
 import { createModelList } from './model-list.js';
 

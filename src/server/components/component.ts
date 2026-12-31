@@ -25,12 +25,9 @@ import type { WebState } from '../web-state.js';
 /** 底座给组件用的东西：名字 → 类型。main.ts 建好一样交给宿主一样（ComponentHost 的 provide） */
 export type Foundation = {
   clock: Clock;
-  /** 各组件自己的库放在哪里（文件的路径）。requests 给第 2 批的请求记录，迁好以后去掉这一句 */
+  /** 各组件自己的库放在哪里（文件的路径） */
   paths: { search: string; requests: string };
-  /**
-   * 设置此刻的值；改了的通知经总线（settings:changed）。addEffect 是保存之前的一步，准备不成时整个修改不存，给第 2 批的请求记录，
-   * 迁好以后去掉这一句
-   */
+  /** 设置此刻的值；改了的通知经总线（settings:changed）。addEffect 是保存之前的一步，准备不成时整个修改不存 */
   settings: Pick<Settings, 'values' | 'addEffect'>;
   /** 主数据库，包过一层的：写入以后推给面板，经总线通知（storage:changed） */
   storage: Storage;
@@ -51,9 +48,9 @@ export type Foundation = {
 
   // 下面几样现在还没有人用，是给第 2 批先备好的：那一批几个组件同时迁，都不用再改这里。谁用上了就去掉那一句「给…」
 
-  /** 防内网的安全请求，服务层也用它。给发送文件 */
+  /** 防内网的安全请求，服务层也用它 */
   requester: Requester;
-  /** 各平台发送文件的投递方，网页会话的已经登记，Telegram 的连上以后登记。给发送文件 */
+  /** 各平台发送文件的投递方，网页会话的已经登记，Telegram 的连上以后登记 */
   deliveries: Deliveries;
   /** 写图片描述的开关、用哪几家模型来源、怎么重试，每次开始时取一份 */
   captionSettings: () => CaptionSettings;

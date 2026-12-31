@@ -99,9 +99,6 @@ import { mergeEnabled } from './settings/runtime.js';
 import { openFeedsDb } from './feeds-db.js';
 import { canDispatch } from './settings/runtime.js';
 import { createTaskService } from './tasks/service.js';
-// 请求记录
-import { openRequestLogging } from '../shared/request-log.js';
-import { followRequestLog } from './settings/runtime.js';
 // 位置
 import { qweatherCity } from './location/city.js';
 import { openLocationDb } from './location/location-db.js';
@@ -640,45 +637,6 @@ if (config.web) {
   // 满 30 天的点清一次，之后每天清一次；改过的上报间隔接着等它到时
   run(() => service.start());
 } else components.without('location');
-
-// ─── 请求记录 ───
-// 每次发给模型的请求原样记下（ADR-0008）。运行中跟着设置开、关、改保留天数（ADR-0016）：要打开时先打开再存设置，打不开就不存
-{
-  const { defer } = components.toolsFor('requests');
-  const { LUOLI_REQUEST_LOG: enabled, LUOLI_REQUEST_LOG_DAYS: retentionDays } = settings.values();
-  let logging: ReturnType<typeof openRequestLogging>;
-  try {
-    logging = openRequestLogging({
-      path: config.requestsDbPath,
-      state: { enabled, retentionDays },
-      fileStore,
-      logger,
-      secrets,
-    });
-  } catch (error) {
-    await fail((error as Error).message);
-    throw error;
-  }
-  // 已经开始记的写完再关
-  defer(() => logging.close());
-  defer(followRequestLog(settings, logging));
-  defer(slots.modelFetch.register(logging.fetch));
-  components.provide('requests', undefined);
-}
-
-// ─── 发送文件 ───
-// 两个工具（ADR-0024）：下载经上面那个请求器（跟随跳转），交给会话所在平台的投递方；worker 存的文件在 worker-files/，凭编号发
-{
-  components.provide('sendFiles', {
-    requester,
-    deliveries,
-    platformOf: async (conversationId) =>
-      (await storage.overview(conversationId, { textChars: 0 }))?.platform,
-    get saved() {
-      return slots.savedFiles.current();
-    },
-  });
-}
 
 // ─── 底座：网页面板的数据、会话管理、网页对话 ───
 

@@ -9,7 +9,7 @@ import {
   openRequestLog,
   type NewRequest,
 } from '../../core/index.js';
-import { followRequestLog } from './runtime.js';
+import { followRequestLog } from '../request-log.js';
 import {
   answer,
   gate,

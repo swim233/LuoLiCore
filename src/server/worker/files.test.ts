@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { isStoredToolContent } from '../../core/index.js';
 import { ok, router, serve } from '../../net/test-server.js';
+import { componentList } from '../components/index.js';
+import { sendFiles } from '../components/send-files.js';
 import { downloadReasons } from '../send-files/download.js';
 import { png, samples } from '../send-files/test-files.js';
 import type { SentFile, SentFilesUi } from '../send-files/ui.js';
@@ -89,6 +91,18 @@ function tempDir() {
   return dir;
 }
 
+/** 组件的清单，其中发送文件启动失败 */
+const withoutSendFiles = componentList.map((component) =>
+  component === sendFiles
+    ? {
+        ...sendFiles,
+        start() {
+          throw new Error('无法准备下载');
+        },
+      }
+    : component,
+);
+
 describe('worker 存文件', () => {
   it('网上的和自己写的：结果每行带编号，没存成的写原因；结论后面照存的先后列出来', async () => {
     const origin = await site();
@@ -164,10 +178,12 @@ describe('worker 存文件', () => {
     ['没有发送文本文件的', { env: { LUOLI_TOOL_SEND_TEXT_FILE: 'off' } }, ['save_file']],
     ['没有发送文件的', { env: { LUOLI_TOOL_SEND_FILE: 'off' } }, []],
     ['会话的平台发不了文件', { platform: 'cli' }, []],
+    ['发送文件的组件没启动', { components: withoutSendFiles }, []],
   ])('照她这一次发不发得了给：%s', async (_name, options, expected) => {
     const model = scripted({ main: [dispatch({ instructions: '查甲' })] });
     const s = await setup({ model, ...options });
-    await s.round();
+    // 存不了文件的，结论照常给出
+    expect(outputsOf(await s.round())).toEqual([expect.stringMatching(/^说明：/)]);
 
     const { main, workers } = s.requests();
     expect(namesOf(workers[0]).filter((name) => name.startsWith('save_'))).toEqual(expected);

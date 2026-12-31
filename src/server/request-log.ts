@@ -11,6 +11,7 @@ import {
   type RequestRecorder,
   type Secrets,
 } from '../core/index.js';
+import { SettingsApplyError, type Settings } from './settings/settings.js';
 
 /** 请求记录开没开、保留几天（0 为永久保留） */
 export type RequestLogState = { enabled: boolean; retentionDays: number };
@@ -81,7 +82,9 @@ export function openRequestLogging({
       mkdirSync(dirname(path), { recursive: true });
       return openRequestLog({ path, fileStore, retentionDays });
     } catch (error) {
-      throw new Error(`打开请求记录失败（${path}）：${(error as Error).message}`, { cause: error });
+      throw new Error(`无法打开请求记录数据库（${path}）：${(error as Error).message}`, {
+        cause: error,
+      });
     }
   };
   const cleanupOf = (log: RequestLog, retentionDays: number) =>
@@ -175,4 +178,24 @@ export function openRequestLogging({
       await shut(closing);
     },
   };
+}
+
+/**
+ * 请求记录跟着设置开、关、改保留天数（ADR-0016）：每次修改先准备（要打开时先打开，打不开就什么都不存，
+ * 回「请求记录打开失败」），写好设置文件以后生效，写文件失败时把刚打开的关掉。返回不再跟着的函数
+ */
+export function followRequestLog(
+  settings: Pick<Settings, 'addEffect'>,
+  logging: Pick<RequestLogging, 'prepare'>,
+): () => void {
+  return settings.addEffect((after) => {
+    try {
+      return logging.prepare({
+        enabled: after.LUOLI_REQUEST_LOG,
+        retentionDays: after.LUOLI_REQUEST_LOG_DAYS,
+      });
+    } catch (error) {
+      throw new SettingsApplyError('请求记录打开失败', error);
+    }
+  });
 }

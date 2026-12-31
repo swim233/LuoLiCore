@@ -25,6 +25,7 @@ import { systemClock, type Clock } from './clock.js';
 import type { Component, Offers, PendingComponent } from './components/component.js';
 import { createComponentHost } from './components/host.js';
 import { componentList } from './components/index.js';
+import { requests, requestsVia } from './components/requests.js';
 import { createEvents, type Push } from './events.js';
 import type { FeedsDb } from './feeds-db.js';
 import type { HistoryIndex } from './history/indexer.js';
@@ -137,9 +138,6 @@ import { followMemoryOwner } from './memories/shared.js';
 // 任务
 import { canDispatch } from './settings/runtime.js';
 import { createTaskService } from './tasks/service.js';
-// 请求记录
-import { openRequestLogging, type RequestLogging } from '../shared/request-log.js';
-import { followRequestLog } from './settings/runtime.js';
 // 位置
 import { qweatherCity } from './location/city.js';
 import { createLocationService } from './location/service.js';
@@ -420,7 +418,10 @@ export async function testService({
   gists?: Model;
   /** 生成会话标题用的模型（和回复的分开），要同时给 model；不重试。不给时不启用标题那个组件 */
   titles?: Model;
-  /** 组件的清单，默认和服务用同一份；测试里换掉其中一个（如启动失败的）。检索历史消息的照 history 给的索引，换掉时才真的启动 */
+  /**
+   * 组件的清单，默认和服务用同一份；测试里换掉其中一个（如启动失败的）。检索历史消息的照 history 给的索引，请求记录没给
+   * settings.requestLog 时没有，这两个换掉时才照换的启动
+   */
   components?: ReadonlyArray<Component | PendingComponent>;
   /** web.db 的路径；默认在内存里（要另开一个连接模拟别的进程时给临时文件） */
   webDbPath?: string;
@@ -480,7 +481,7 @@ export async function testService({
     // 由测试自己用 startTelegramFrontend 接上
     'telegram',
     ...(monitors || plugins ? [] : ['feeds']),
-    ...(settings?.requestLog ? [] : ['requests']),
+    ...(settings?.requestLog || !list.includes(requests) ? [] : ['requests']),
     ...(withModel ? [] : ['tasks', 'workers']),
     ...(withModel && gistModel ? [] : ['gists']),
   ]);
@@ -488,11 +489,13 @@ export async function testService({
   const reports: string[] = [];
   // 组件：照服务的接法，和服务用同一份清单；底座的东西在下面建好一样交出一样
   const components = createComponentHost({
-    // 索引由测试给：检索历史的不启动真的，把给的那一个照还没迁的交出去
+    // 索引由测试给：检索历史的不启动真的，把给的那一个照还没迁的交出去。请求记录发给假的模型服务
     components: list.map((component) =>
       component === historyComponent || absent.has(component.name)
         ? { ...component, start: undefined }
-        : component,
+        : component === requests
+          ? requestsVia(settings?.endpoint)
+          : component,
     ),
     logger,
     report: (line) => reports.push(redact(line)),
@@ -531,9 +534,7 @@ export async function testService({
   const deliveries = createDeliveries();
   deliveries.register('web', createWebDeliverer({ fileStore }));
   components.provide('deliveries', deliveries);
-  const requester = sendFiles?.requester ?? plugins?.requester;
-  if (requester) components.provide('requester', requester);
-  else components.without('requester');
+  components.provide('requester', sendFiles?.requester ?? plugins?.requester ?? noRequester);
 
   // 检索、读取历史消息：照服务的接法，一次回复调用了几次记在这一份里
   const index = history?.index;
@@ -786,41 +787,6 @@ export async function testService({
     );
     bus.on('reply:end', ({ conversationId }) => service.replyEnded(conversationId));
   }
-
-  // ─── 请求记录 ───
-  /** 给测试用：组件自己不把它交给别的组件 */
-  let requestLogging: RequestLogging | undefined;
-  if (settings?.requestLog) {
-    const { defer } = components.toolsFor('requests');
-    const values = settings.current.values();
-    const logging = openRequestLogging({
-      path: settings.requestLog.path,
-      state: { enabled: values.LUOLI_REQUEST_LOG, retentionDays: values.LUOLI_REQUEST_LOG_DAYS },
-      fileStore,
-      logger,
-      secrets: secretSet,
-      fetch: settings.endpoint,
-    });
-    requestLogging = logging;
-    defer(() => logging.close());
-    defer(followRequestLog(settings.current, logging));
-    defer(slots.modelFetch.register(logging.fetch));
-    components.provide('requests', undefined);
-  }
-
-  // ─── 发送文件 ───
-  components.provide('sendFiles', {
-    get requester() {
-      if (!requester) throw new Error('测试没有给 sendFiles');
-      return requester;
-    },
-    deliveries,
-    platformOf: async (conversationId) =>
-      (await storage.overview(conversationId, { textChars: 0 }))?.platform,
-    get saved() {
-      return slots.savedFiles.current();
-    },
-  });
 
   // ─── 底座：网页面板的数据、会话管理、网页对话 ───
   const zone = typeof timeZone === 'string' ? () => timeZone : timeZone;
@@ -1272,7 +1238,7 @@ export async function testService({
     /** 要抹掉的秘密（和服务里一样只有一份） */
     secrets: secretSet,
     /** 给了 settings.requestLog 时的请求记录（测试结束时关掉） */
-    requestLogging,
+    requestLogging: components.get('requests'),
     /** 给了 settings 时，各用途此刻排好的几家模型来源 */
     sourcesFor,
     /** 给了 captions 时的描述的队列（测试结束时关掉） */
@@ -1312,6 +1278,10 @@ const noSettings: Pick<Settings, 'values' | 'addEffect'> = {
   values: () => ({ LUOLI_MEMORY: true, LUOLI_TELEGRAM_CHATS: [] }) as unknown as SettingValues,
   addEffect: () => () => {},
 };
+
+const noDownloads = () => Promise.reject(new Error('测试没有给 sendFiles'));
+/** 测试没有给 sendFiles、plugins 时交给发送文件的请求器：一下载就出错 */
+const noRequester: Requester = { get: noDownloads, post: noDownloads, close: async () => {} };
 
 /** 照服务的接法定下全部可能出现的工具；声明有误、工具有误时抛错 */
 function catalogOf(

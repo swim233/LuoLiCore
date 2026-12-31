@@ -147,6 +147,7 @@ export const plain = (name: string, run: (ctx: ToolContext) => unknown = () => `
  * 照 main.ts 装一套：一个插件带着 tools、services，worker 的开关默认开着；history 时装上检索历史消息的索引（没有语义）；
  * clock 是任务服务、worker 那一层用的假时钟；gists 是生成标题、摘要用的模型，不给时不生成。storage、workersDb、webDbPath、
  * workerFilesDir、conversationId 给了时接着用（当作核心服务重启），否则都是新的
+ * components 是组件的清单，换掉其中一个（如启动失败的）时给
  */
 export async function setup({
   model,
@@ -164,6 +165,7 @@ export async function setup({
   conversationId,
   locationDb,
   address,
+  components,
 }: {
   model: MockLanguageModelV4;
   tools?: ToolDefinition[];
@@ -180,6 +182,7 @@ export async function setup({
   conversationId?: string;
   locationDb?: LocationDb;
   address?: AddressSource;
+  components?: NonNullable<Parameters<typeof testService>[0]>['components'];
 }) {
   const dir = mkdtempSync(join(tmpdir(), 'luoli-worker-'));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -213,6 +216,7 @@ export async function setup({
     ...(webDbPath ? { webDbPath } : {}),
     ...(locationDb ? { locationDb } : {}),
     ...(address ? { address } : {}),
+    ...(components ? { components } : {}),
   });
   cleanups.push(() => service.gists?.close());
   cleanups.push(() => service.sessions!.close(0, 300));

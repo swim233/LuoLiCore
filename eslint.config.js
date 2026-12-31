@@ -211,7 +211,6 @@ const componentTables = {
     history: { body: 'history/indexer', tools: ['history/tools'] },
     'send-files': {
       tools: ['send-files/tools', 'send-files/save-tools'],
-      pending: true,
     },
     captions: { body: 'captions', tools: ['original-image'] },
     workers: {
@@ -229,7 +228,7 @@ const componentTables = {
       pending: true,
     },
     requests: {
-      pending: true,
+      body: 'request-log',
     },
     contacts: { body: 'contacts/service' },
     gists: {
