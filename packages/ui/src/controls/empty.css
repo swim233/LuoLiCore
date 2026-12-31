@@ -1,8 +1,8 @@
-/* 空状态和读取失败 .ll-empty（Empty）：居中的一块，一句话（.ll-empty-title，13、第二档）、下面可以再跟一句（.ll-empty-next，12、第三档）、可以带按钮（Empty 的 action：一个，直接放在里面的 .ll-btn；或两个，包在一个横排的盒子里）。
+/* 空状态和读取失败 .ll-empty（Empty）：居中的一块，一句话（.ll-empty-title，14/500、第三档）、下面可以再跟一句（.ll-empty-next，13、最淡，最宽 420）、可以带按钮（Empty 的 action，再隔开 8：一个，直接放在里面的 .ll-btn；或两个，包在一个横排的盒子里）。
    两种用法，整个库和面板里各只有这一种样子：
-   - 读取失败：一句话（出了什么事）加一个「重试」（Button size="sm"，22 高）；
+   - 读取失败：一句话（出了什么事）加一个「重试」；
    - 空的：现状一句（这里还没有什么），下一步一句（怎么才有）。
-   竖着排、居中，间距 10；下一步那句往上收 6，和上一句只隔 4。上下内边距 16、左右 12；data-flat：没有外边距和内边距。
+   竖着排、居中，间距 6。上下内边距 48、左右 20；data-flat：没有外边距和内边距。
    没有标题时，直接写的内容（.ll-empty-main）是那一句话，样子同标题。在列表里上下居中（margin-block: auto）之类是布局，由用的地方定。 */
 @layer ll.controls {
   .ll-empty {
@@ -10,9 +10,9 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: var(--ll-space-10);
+    gap: var(--ll-space-6);
     margin: auto;
-    padding: var(--ll-space-16) var(--ll-space-12);
+    padding: 48px var(--ll-space-20);
     text-align: center;
   }
   .ll-empty[data-flat] {
@@ -22,15 +22,21 @@
   .ll-empty-title,
   .ll-empty-main {
     margin: 0;
-    color: var(--ll-fg-2);
-    font-size: var(--ll-text-md);
+    color: var(--ll-fg-3);
+    font-size: var(--ll-text-14);
+    font-weight: 500;
+    line-height: 22px;
+  }
+  .ll-empty > .ll-empty-main {
     font-weight: 400;
-    line-height: 1.55;
+  }
+  .ll-empty > :is(.ll-btn, div:not([class^='ll-empty'])):last-child {
+    margin-top: var(--ll-space-8);
   }
   .ll-empty-next {
-    margin-top: calc(var(--ll-space-6) * -1);
-    color: var(--ll-fg-3);
-    font-size: var(--ll-text-sm);
-    line-height: 1.55;
+    max-width: 420px;
+    color: var(--ll-fg-dim);
+    font-size: var(--ll-text-13);
+    line-height: 20px;
   }
 }

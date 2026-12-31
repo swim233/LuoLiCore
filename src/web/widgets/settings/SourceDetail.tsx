@@ -53,7 +53,6 @@ import type { FieldName, SecretName } from '../../model/sources-rules';
 import { changedToast } from './changed-toast';
 import { DSection, DetailShell } from './Detail';
 import { ModelAdder } from './ModelAdder';
-import { settingsHue } from './parts';
 import {
   ErrButtons,
   ErrLine,
@@ -214,7 +213,7 @@ function URLRow({ source }: { source: ModelSource }) {
       dataKey={name}
       label={label}
       desc={DESC[name]}
-      state={isSourceDraft(name, d.drafts, source) ? <Tag tone="state">未保存</Tag> : null}
+      state={isSourceDraft(name, d.drafts, source) ? <Tag tone="accent">未保存</Tag> : null}
       error={problem ? problemText(problem, label) : undefined}
     >
       <Input
@@ -344,7 +343,7 @@ function SecretRow({ source, name }: { source: ModelSource; name: SecretName }) 
         draft === undefined ? (
           <Tag>{set ? '已设置' : '未设置'}</Tag>
         ) : draft === null || draft.trim() ? (
-          <Tag tone="state">未保存</Tag>
+          <Tag tone="accent">未保存</Tag>
         ) : null
       }
       error={problem ? problemText(problem, label) : undefined}
@@ -361,7 +360,7 @@ function ProbeNote({ id, drafted }: { id: string; drafted: boolean }) {
     case 'busy':
       return (
         <>
-          <Spinner tone="state" /> 正在请求…
+          <Spinner tone="accent" /> 正在请求…
         </>
       );
     case 'ok':
@@ -697,7 +696,6 @@ function Other({ source, only }: { source: ModelSource; only: boolean }) {
         </Button>
       </div>
       <ConfirmDialog
-        hue={settingsHue()}
         open={asking}
         onOpenChange={setAsking}
         title={`删除来源「${source.name}」？`}

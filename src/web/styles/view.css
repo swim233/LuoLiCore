@@ -1,0 +1,184 @@
+/* 整页（shell/ViewLayer.tsx）和它的形变（shell/morph.ts）。
+   停着时外框是用 left、top、width、height 摆的，里外都没有 transform、will-change、小于 1 的透明度：文字才是清晰的。
+   动的时候（data-moving）才单独成层；里面的内容一开始就是最后的大小，外框怎么变都不重排 */
+.view {
+  --ll-edge-fall: 40px;
+  position: absolute;
+  z-index: 20;
+  left: 0;
+  top: 0;
+  overflow: hidden;
+  border-radius: var(--ll-radius-24);
+  background: var(--ll-sheet);
+  contain: layout paint;
+}
+/* 窗口窄的时候两边的栏变窄（库的 --ll-col-left-w），离边也跟着少留一点。不写在 .view 上：卡片的副本也在里面，跟着变窄的话长句会换到别处断行 */
+@media (max-width: 1400px) {
+  .view > :is(.vh, .view-in) {
+    --ll-page-inset: 20px;
+  }
+  /* 栏头放不下时省计数的字，标题不折行 */
+  .view .ll-head-line > .ll-title {
+    white-space: nowrap;
+  }
+  .view .ll-head-line > .ll-count {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+.view:focus,
+.view:focus-visible {
+  outline: none;
+}
+.view[data-moving] {
+  will-change: transform, width, height;
+}
+.view[data-moving] > :is(.view-in, .vh) {
+  will-change: transform, opacity;
+}
+/* 部件自己定了摆在哪的（widgets/types.ts 的 place）：后面整个面板压暗，同对话框。点它收回去（shell/Shell.tsx） */
+.view-dim {
+  position: absolute;
+  inset: 0;
+  z-index: 19;
+  background: var(--ll-dim);
+  opacity: 0;
+  pointer-events: none;
+}
+.view-dim[data-on] {
+  pointer-events: auto;
+}
+/* 长出来时先是卡片的底色，淡掉以后露出整页的底 */
+.view-tint {
+  position: absolute;
+  inset: 0;
+  background: var(--ll-l1);
+  opacity: 0;
+  pointer-events: none;
+}
+/* 一份内容：铺满整页，上面空出头的高。要让内容从头下面滚过去的，自己的滚动区往上伸、留出这么多内边距 */
+.view-in {
+  position: absolute;
+  left: 0;
+  top: 0;
+  box-sizing: border-box;
+  display: flex;
+  padding-top: var(--ll-page-head-h);
+  container: view / inline-size; /* 两边的栏按整页的宽度定宽（库的 --ll-col-left-w） */
+}
+/* 头：盖在内容上面，底往下淡掉 */
+.vh {
+  position: absolute;
+  z-index: 6;
+  left: 0;
+  top: 0;
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-start;
+  height: var(--ll-page-head-h);
+  padding: var(--ll-space-12) var(--ll-page-inset) 0;
+  background: linear-gradient(var(--ll-sheet-top) 80%, transparent);
+}
+.vh-t {
+  margin: 0;
+  font-size: var(--ll-text-18);
+  font-weight: 600;
+  line-height: 38px;
+}
+/* 换到设置、从设置换来时，头里的标题和标签条跟着内容一起淡入（shell/morph.ts 的 FADE_WAIT、FADE_IN）；三个标签互换时标签条不重建，不淡 */
+.vh > :is(.vh-t, .ll-tabs, [role='tablist']) {
+  animation: vh-in 0.2s ease-out 0.08s backwards;
+}
+@keyframes vh-in {
+  from {
+    opacity: 0;
+  }
+}
+/* 往上半个像素：叉和标题画出来的中线在 125% 正好对上，100% 差半个像素 */
+.vh-x {
+  position: relative;
+  top: -0.5px;
+  margin-left: auto;
+}
+/* 副本的一层：不占地方、不接鼠标。自己不分层级（没有 z-index）：标题在头的上面，内容里的字、卡片的副本在头的下面（副本淡完了头才淡进来） */
+.view-fx {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+.view-fx > * {
+  position: absolute !important;
+  z-index: 9;
+  left: 0;
+  top: 0;
+  margin: 0 !important;
+  pointer-events: none;
+}
+/* 垫在飞的字下面：卡片里的行有自己的底，盖在上面的话字要等它淡掉才露出来 */
+.view-ghost {
+  z-index: 4;
+  background: none !important;
+  will-change: opacity;
+}
+.view-ghost::after {
+  display: none;
+}
+/* 大小由 morph.ts 写定，里面的字号每帧在变：圈住排版，不然每一帧都要整个面板重排一次 */
+.view-fly {
+  contain: size layout style;
+  will-change: transform, opacity;
+}
+.view-fly[data-low] {
+  z-index: 5;
+}
+.view-fly-in {
+  position: relative;
+  margin: 0;
+  overflow: hidden;
+}
+/* 飞的一行字、头像（shell/word.ts）：一两份叠着 */
+.view-words {
+  position: relative;
+}
+.view-words > * {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+}
+/* 行高是 0，前面垫一根柱子：基线总在柱子的底上，不管字号多大；缩放也从那里开始 */
+.view-word {
+  line-height: 0;
+  white-space: nowrap;
+  transform-origin: 0 var(--base);
+}
+/* 只裁左右：行高是 0，上下也裁的话，字母伸到基线下面的尾巴会没了 */
+.view-word:is([data-cut='dots'], [data-cut='edge']) {
+  overflow-x: clip;
+}
+.view-word[data-cut='dots'] {
+  text-overflow: ellipsis;
+}
+.view-word::before {
+  content: '';
+  display: inline-block;
+  height: var(--base);
+}
+.view-word i {
+  position: relative;
+  font-style: inherit;
+}
+/* 副本停在复制那一刻的样子 */
+.is-frozen,
+.is-frozen *,
+.is-frozen *::before,
+.is-frozen *::after {
+  animation: none !important;
+  transition: none !important;
+}

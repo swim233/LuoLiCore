@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ConfirmButton } from '../../src/controls';
+import { Button, ConfirmButton } from '../../src/controls';
 import type { ButtonVariant, ConfirmButtonProps } from '../../src/controls';
 import { IconCheck } from '../../src/icons';
 import { VARIANT_DOTS } from './button';
@@ -36,16 +36,26 @@ const controls = [
     unit: ' ms',
     init: 3000,
   },
+  { key: 'cover', label: '盖住旁边的按钮', kind: 'switch', init: false },
 ] as const satisfies readonly Control[];
 type ConfirmValues = ValuesOf<typeof controls>;
+
+/** 盖住旁边的按钮时：确认文字里比原来多的那几个字；确认文字不是「多几个字加原来的字」时用「再点一次」 */
+const prefixOf = (v: ConfirmValues) =>
+  v.text && v.armedLabel.endsWith(v.text) ? v.armedLabel.slice(0, -v.text.length) : '再点一次';
 
 /** 用法的几行：和默认值一样的属性不写（样式是 soft、确认文字是「再点一次」、时限 3000 毫秒） */
 function confirmUsage(v: ConfirmValues): string {
   return [
+    v.cover ? '<Button>替换</Button>' : null,
     '<ConfirmButton',
     v.variant !== 'soft' ? `  variant="${v.variant}"` : null,
     '  onConfirm={reset}',
-    v.armedLabel !== '再点一次' ? `  armedLabel="${v.armedLabel}"` : null,
+    v.cover
+      ? `  armedPrefix="${prefixOf(v)}"`
+      : v.armedLabel !== '再点一次'
+        ? `  armedLabel="${v.armedLabel}"`
+        : null,
     v.timeout !== 3000 ? `  timeout={${v.timeout}}` : null,
     '>',
     `  ${v.text || '按钮'}`,
@@ -62,9 +72,11 @@ function ConfirmStage({ v }: { v: ConfirmValues }) {
   useEffect(() => () => clearTimeout(timer.current), []);
   return (
     <div className="sp-confirm">
+      {v.cover && <Button variant={v.variant as ButtonVariant}>替换</Button>}
       <ConfirmButton
         variant={v.variant as ButtonVariant}
         armedLabel={v.armedLabel}
+        armedPrefix={v.cover ? prefixOf(v) : undefined}
         timeout={v.timeout}
         onConfirm={() => {
           setDone((n) => n + 1);
@@ -100,8 +112,15 @@ export const confirmPage = definePage({
     { wait: 2400, set: { variant: 'ghost', text: '清除', armedLabel: '再点一次清除' } },
     { wait: 900, click: true },
     { wait: 1000, click: true },
+    { wait: 2400, set: { cover: true } },
+    { wait: 900, to: { sel: 'button:last-of-type' } },
+    { wait: 900, click: true },
+    { wait: 1400, click: true },
     { wait: 2400, to: 'away' },
-    { wait: 900, set: { variant: 'soft', text: '恢复默认布局', armedLabel: '再点一次恢复' } },
+    {
+      wait: 900,
+      set: { variant: 'soft', text: '恢复默认布局', armedLabel: '再点一次恢复', cover: false },
+    },
     { wait: 600 },
   ],
   Stage: ConfirmStage,
@@ -113,6 +132,7 @@ export const confirmPage = definePage({
         { name: 'onConfirm', type: '() => void' },
         { name: 'armedLabel', type: 'ReactNode', def: `'再点一次'` },
         { name: 'timeout', type: 'number', def: '3000' },
+        { name: 'armedPrefix', type: 'string' },
         {
           name: 'variant',
           type: `'soft' | 'primary' | 'danger' | 'glass' | 'ghost'`,

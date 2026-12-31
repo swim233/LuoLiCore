@@ -18,7 +18,6 @@ import { isValueItem, CHATS, PRIVATE_USERS } from '../../model/settings-rules';
 import { getSource } from '../../model/source';
 import { cancelStop, confirmStop, useToolsUi } from '../../model/tools';
 import { stopText } from '../../model/tools-rules';
-import { getDef, hueOf } from '../../state/desk';
 import { toast } from '../../state/ui';
 import type { WidgetDef } from '../types';
 import { Appearance } from './Appearance';
@@ -200,7 +199,7 @@ function useSelState(sel: Sel | null): { ready: boolean; gone: boolean } {
 
 /* ---------- 停用服务的确认框 ---------- */
 
-/** 拨关服务的开关时，有监听任务正在使用就先弹（开关在中栏、右栏标题行，状态在 model/tools.ts）。窗体的光取设置部件此刻的颜色 */
+/** 拨关服务的开关时，有监听任务正在使用就先弹（开关在中栏、右栏标题行，状态在 model/tools.ts） */
 function StopDialog() {
   const { stopping } = useToolsUi();
   const s = useSettings();
@@ -208,10 +207,8 @@ function StopDialog() {
   // 关的动画期间服务可能已经没有（核心服务不再给这一项）：文字留着上一次的
   const text = useRef(svc ? stopText(svc) : { title: '', description: '' });
   if (svc) text.current = stopText(svc);
-  const def = getDef('settings');
   return (
     <ConfirmDialog
-      hue={def ? hueOf(def) : undefined}
       open={!!svc}
       onOpenChange={(o) => {
         if (!o) cancelStop();
@@ -242,13 +239,7 @@ function NavItem({ g, on }: { g: GroupDef; on: boolean }) {
       lines={1}
       selected={on}
       title={g.name}
-      side={
-        n > 0 ? (
-          <Badge tone="state" title={`${n} 项修改尚未保存`}>
-            {n}
-          </Badge>
-        ) : undefined
-      }
+      side={n > 0 ? <Badge title={`${n} 项修改尚未保存`}>{n}</Badge> : undefined}
       aria-label={n > 0 ? `${g.name}，${n} 项修改尚未保存` : undefined}
       onClick={() => viewGroup(g.id)}
     />
@@ -420,6 +411,5 @@ export const SETTINGS_DEF: WidgetDef = {
   name: '设置',
   errorNote: '重新加载会保留草稿，正在输入的内容会丢失。',
   icon: IconSettings,
-  lit: { hue: '#b4bfe6', x: '50%', y: '118%', period: '15s', delay: '-4s' },
   View: SettingsFull,
 };

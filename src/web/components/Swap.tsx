@@ -23,8 +23,8 @@ export function useFx<M extends Mark>(read: () => M): Fx<M> {
 }
 
 /* 换字：key 变了（内容换了）就把旧的一项退场、新的一项浮上来；该不该放动画由 swapAnimates 定，不放时直接换成新的。
-   退场走完（0.42 秒）以后从叠里拿掉；浮上来的动画走完（0.16 秒延迟加 0.7 秒，这里留到 0.9 秒）以后把进场的类（is-in）去掉 */
-const ENTER_MS = 900;
+   退场走完（0.42 秒）以后从叠里拿掉；浮上来的动画走完（0.16 秒延迟加 0.51 秒，这里留到 0.72 秒）以后把进场的类（is-in）去掉 */
+const ENTER_MS = 720;
 export function useSwap<T>(value: T, key: string, fx: Fx): SwapItem<T>[] {
   const seq = useRef(0);
   const [items, setItems] = useState(() => swapFirst(value, ++seq.current));

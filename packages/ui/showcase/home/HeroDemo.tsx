@@ -3,10 +3,8 @@ import { ChatBubble, ChatMentions } from '../../src/chat';
 import type { ChatSide } from '../../src/chat';
 import { Seg, Switch } from '../../src/controls';
 import { Slider } from '../../src/forms';
-import { fx } from '../../src/fx';
 import { useMotionOn } from '../../src/motion';
-import { PART_HUES } from '../data/part-hues';
-import { centerInViewport, heroCode } from '../lib/home';
+import { heroCode } from '../lib/home';
 import { useFeed } from '../lib/useFeed';
 import { LitWin } from '../components/LitWin';
 import { CodeLines } from '../shell/CodeBlock';
@@ -28,8 +26,6 @@ const LINGER_MS = 1800;
 /** 一组播完以后停多久（毫秒）再换下一组 */
 const HOLD_MS = 4600;
 const TIME = '21:38';
-/** 底的光的颜色：对话部件的（面板里对话的光面也是这个紫） */
-const HERO_HUE = PART_HUES.conversation;
 
 export function HeroDemo() {
   const motion = useMotionOn();
@@ -52,16 +48,8 @@ export function HeroDemo() {
     lingerMs: LINGER_MS,
     holdMs: HOLD_MS,
   });
-  /* 底是光面（颜色取对话部件的，光从左下角漫进来），鼠标移进去入场；气泡的毛玻璃糊开的是这层光 */
   return (
-    <LitWin
-      hue={HERO_HUE}
-      y="100%"
-      scale={3}
-      bright={0.5}
-      className="sp-hero-demo"
-      data-hero-demo=""
-    >
+    <LitWin className="sp-hero-demo" data-hero-demo="">
       <div className="sp-float sp-hero-chat">
         <ChatMentions value={{ name: '洛璃', wakeWords: ['nori'] }}>
           <div className="sc-chat-col">
@@ -92,15 +80,6 @@ export function HeroDemo() {
                       streamId: `sp-hero-${shown}`,
                       streaming,
                       lingerUntil: linger,
-                      onRevealed: (cursor) => {
-                        /* 光标在视口外（页面往下滚走了）时不放：星尘画在整屏的画布上，会落在看得见的别处 */
-                        const r = cursor()?.getBoundingClientRect();
-                        if (r && centerInViewport(r, window.innerWidth, window.innerHeight))
-                          fx.burst(r.left + r.width / 2, r.top + r.height / 2, {
-                            n: 26,
-                            speed: 120,
-                          });
-                      },
                     }
                   : undefined
               }

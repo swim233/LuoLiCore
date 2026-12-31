@@ -6,7 +6,7 @@
   max-width: 60ch;
   margin: 12px 0 0;
   color: var(--sh-fg2);
-  font-size: var(--ll-text-lg);
+  font-size: var(--ll-text-16);
 }
 .sp-tabs-row {
   display: flex;
@@ -57,7 +57,7 @@
   place-items: center;
   height: var(--sp-stage-h, 400px);
   /* 换颜色的过渡（换预设、色调时光的颜色跟着变）：和面板里部件色换色一样 0.9 秒；动画关着时直接换 */
-  transition: --ll-lit-hue 0.9s ease;
+  transition: --ll-accent-text 0.9s ease;
 }
 .still .sp-stage {
   transition: none;
@@ -172,11 +172,11 @@
   height: 28px;
   padding: 0 12px 0 8px;
   border: 0;
-  border-radius: var(--ll-radius-md);
+  border-radius: var(--ll-radius-14);
   background: rgba(8, 10, 24, 0.7);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
   color: var(--ll-fg-3);
-  font: var(--ll-text-sm) var(--ll-font-mono-ui);
+  font: var(--ll-text-13) var(--ll-font-mono-ui);
   cursor: pointer;
   transition:
     box-shadow 0.25s,
@@ -220,7 +220,7 @@
   border-radius: var(--ll-radius-full);
   background: rgba(8, 10, 24, 0.7);
   color: var(--ll-fg-3);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
 }
 @keyframes sp-pulse {
   50% {
@@ -241,7 +241,7 @@
   width: 34px;
   height: 34px;
   border: 0;
-  border-radius: var(--ll-radius-md);
+  border-radius: var(--ll-radius-14);
   background: rgba(8, 10, 24, 0.7);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
   cursor: pointer;
@@ -276,7 +276,7 @@
 .sp-meter-num i {
   margin-left: 2px;
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   font-style: normal;
   font-weight: 400;
 }
@@ -322,9 +322,9 @@
   height: 240px;
   padding: 8px 14px;
   overflow-y: auto;
-  border-radius: var(--ll-radius-lg);
-  background: var(--ll-glass-bg);
-  box-shadow: var(--ll-glass-edge);
+  border-radius: var(--ll-radius-16);
+  background: var(--ll-pop);
+  box-shadow: var(--ll-edge);
   color: var(--ll-fg-2);
 }
 .sp-wheel-box[data-edge='contain'] {
@@ -352,9 +352,9 @@
   box-sizing: border-box;
   width: min(340px, var(--sp-fit));
   padding: 14px 16px;
-  border-radius: var(--ll-radius-lg);
+  border-radius: var(--ll-radius-16);
   color: var(--ll-fg-2);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   line-height: 1.6;
 }
 .sp-md-line {
@@ -366,7 +366,7 @@
 .sp-typed {
   width: min(320px, var(--sp-fit));
   color: var(--ll-fg-2);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   line-height: 1.6;
 }
 /* 舞台里的内容：两步确认页（按钮加「已确认」）、状态点页（点加状态名）、转圈页、小箭头页、图标页 */
@@ -384,7 +384,7 @@
   gap: 4px;
   margin-left: 14px;
   color: var(--ll-ok);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   white-space: nowrap;
   opacity: 0;
   transform: translateY(-50%);
@@ -407,7 +407,7 @@
   align-items: center;
   gap: 8px;
   color: var(--ll-fg);
-  font-size: var(--ll-text-lg);
+  font-size: var(--ll-text-16);
 }
 .sp-spin-line {
   display: inline-flex;
@@ -442,13 +442,13 @@
   flex-direction: column;
   width: min(230px, var(--sp-fit));
   min-height: 160px;
-  border-radius: var(--ll-radius-md);
+  border-radius: var(--ll-radius-14);
   outline: 1px dashed rgba(200, 210, 255, 0.24);
 }
 /* 骨架条：占满一行的框，宽度由骨架条自己的宽度调 */
 .sp-skel-row {
   width: min(280px, var(--sp-fit));
-  border-radius: var(--ll-radius-sm);
+  border-radius: var(--ll-radius-8);
   outline: 1px dashed rgba(200, 210, 255, 0.2);
   outline-offset: 6px;
 }
@@ -478,7 +478,7 @@
   margin-top: 8px;
   padding: 10px 12px;
   color: var(--ll-fg-2);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
 }
 /* 标签页：横排时标签在上、面板在下，side 时标签在左、面板在右；面板固定大小，换标签时舞台不晃 */
 .sp-tabs-box {
@@ -503,7 +503,7 @@
   min-height: 40px;
   padding: 10px 12px;
   color: var(--ll-fg-2);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
 }
 .sp-row-list {
   display: flex;
@@ -516,17 +516,17 @@
   align-items: center;
   gap: 10px;
   color: var(--ll-fg-3);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
 }
 .sp-small-title {
   color: var(--ll-fg);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
 }
 
 /* ---------- 卡片：调节、用法、相关、代码、属性表 ---------- */
 .sp-card {
   overflow: hidden;
-  border-radius: var(--ll-radius-xl);
+  border-radius: var(--ll-radius-20);
   background: var(--sh-card);
   box-shadow: inset 0 0 0 1px var(--sh-line);
 }
@@ -540,7 +540,7 @@
 }
 .sp-card-head h3 {
   margin: 0;
-  font-size: var(--ll-text-lg);
+  font-size: var(--ll-text-16);
   font-weight: 600;
 }
 /* 几张表时，标题后面的组件名 */
@@ -548,13 +548,13 @@
   margin-left: 10px;
   color: var(--sh-dim);
   font-family: var(--ll-font-mono-ui);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   font-weight: 400;
 }
 .sp-count {
   padding-right: 8px;
   color: var(--sh-dim);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
 }
 /* 调节的格子：按调节卡片自己的宽度排列，宽的时候三列（项不足三个时有几项排几列），窄了两列、一列。
    列数在 Tune.tsx 里按项数算好、经 --sp-tune-3、--sp-tune-2 传进来（repeat 的次数只能是整数，CSS 里算不了 min） */
@@ -584,14 +584,14 @@
   gap: 12px;
   min-height: 48px;
   padding: 6px 10px 6px 14px;
-  border-radius: var(--ll-radius-lg);
+  border-radius: var(--ll-radius-16);
   background: var(--sh-cell);
   font-family: var(--ll-font-ui);
 }
 .sp-cell-label {
   flex: none;
   color: var(--sh-fg2);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
 }
 .sp-cell-ctl {
   display: flex;
@@ -622,10 +622,10 @@
   gap: 10px;
   height: 46px;
   padding: 0 14px;
-  border-radius: var(--ll-radius-lg);
+  border-radius: var(--ll-radius-16);
   background: var(--sh-cell);
   color: var(--sh-fg);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   text-decoration: none;
   transition: background-color var(--ll-dur-hover);
 }
@@ -634,7 +634,7 @@
 }
 .sp-related code {
   color: var(--sh-dim);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
 }
 .sp-table-wrap {
   overflow-x: auto;
@@ -643,13 +643,13 @@
 .sp-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   line-height: 1.6;
 }
 .sp-table th {
   padding: 8px 16px;
   color: var(--sh-dim);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   font-weight: 500;
   text-align: left;
   white-space: nowrap;
@@ -664,19 +664,19 @@
   width: 26%;
   color: var(--sh-fg);
   font-family: var(--ll-font-mono-ui);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   white-space: nowrap;
 }
 .sp-table td[data-col='type'] {
-  color: var(--ll-tool);
+  color: var(--ll-fg-3);
   font-family: var(--ll-font-mono-ui);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
 }
 .sp-table td[data-col='def'] {
   width: 22%;
   color: var(--sh-fg2);
   font-family: var(--ll-font-mono-ui);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   white-space: nowrap;
 }
 /* 着色的代码：横向超出时在卡片里滚，不顶出去 */
@@ -686,7 +686,7 @@
   overflow-x: auto;
   color: var(--ll-fg-2);
   font-family: var(--ll-font-mono-ui);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   line-height: 1.75;
 }
 .sp-pre[data-numbers] {
@@ -811,7 +811,7 @@
 }
 .sp-toast-cap {
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
 }
 
 /* 提示气泡页的舞台：一排图标按钮 */
@@ -842,7 +842,7 @@
   flex-direction: column;
   gap: 14px;
   /* 时间线是例外：两边各留 60（库的 --ll-timeline-inset） */
-  padding-inline: calc(var(--ll-timeline-inset) - var(--ll-col-inset));
+  padding-inline: calc(var(--ll-timeline-inset) - var(--ll-page-inset));
 }
 .sp-win-msg {
   box-sizing: border-box;
@@ -850,23 +850,23 @@
   margin: 0;
   padding: var(--ll-space-8) var(--ll-space-14);
   border-radius: var(--ll-bubble-radius) var(--ll-bubble-radius) var(--ll-bubble-radius)
-    var(--ll-bubble-radius-tail);
-  background: var(--ll-raised);
+    var(--ll-bubble-radius);
+  background: var(--ll-l2);
   color: var(--ll-fg);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   line-height: 1.6;
 }
 .sp-win-msg[data-self] {
   align-self: flex-end;
-  border-radius: var(--ll-bubble-radius) var(--ll-bubble-radius) var(--ll-bubble-radius-tail)
+  border-radius: var(--ll-bubble-radius) var(--ll-bubble-radius) var(--ll-bubble-radius)
     var(--ll-bubble-radius);
-  background: color-mix(in srgb, var(--ll-accent) 30%, var(--ll-raised));
+  background: color-mix(in srgb, var(--ll-accent) 30%, var(--ll-l2));
 }
 .sp-win-msg > b {
   display: block;
   margin-bottom: 2px;
   color: var(--ll-fg-3);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   font-weight: 500;
 }
 .sp-kv-box {
@@ -895,9 +895,9 @@
 .sp-att {
   width: 56px;
   height: 56px;
-  border-radius: var(--ll-radius-md);
-  background: var(--ll-cell-bg-hover);
-  box-shadow: inset 0 0 0 1px var(--ll-cell-line);
+  border-radius: var(--ll-radius-14);
+  background: var(--ll-hover);
+  box-shadow: inset 0 0 0 1px var(--ll-line);
 }
 
 /* 看图层页的舞台：一排小图（钮，图填满、按 cover 裁），看图层本身画在舞台里：放组件的那一层（.sp-zoom）铺满舞台，只在下面留出一排预设的地方，
@@ -906,7 +906,7 @@
   position: absolute;
   inset: var(--ll-space-12) var(--ll-space-12)
     calc(var(--ll-space-16) + var(--ll-ctl-h-md) + var(--ll-space-16));
-  border-radius: var(--ll-radius-lg);
+  border-radius: var(--ll-radius-16);
   overflow: hidden;
 }
 .sp-ovl[data-viewer] {
@@ -927,8 +927,8 @@
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--ll-line);
-  border-radius: var(--ll-radius-lg);
-  background: var(--ll-ctl-bg);
+  border-radius: var(--ll-radius-16);
+  background: var(--ll-l2);
   cursor: pointer;
 }
 .sp-iv-thumb > img {
@@ -953,10 +953,10 @@
   padding: var(--ll-space-6) var(--ll-space-14) var(--ll-space-6) var(--ll-space-6);
   border: 1px solid var(--ll-line);
   border-radius: var(--ll-radius-full);
-  background: var(--ll-ctl-bg);
+  background: var(--ll-l2);
   color: var(--ll-fg);
   font: inherit;
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   font-weight: 600;
   cursor: pointer;
 }

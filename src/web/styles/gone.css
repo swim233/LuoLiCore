@@ -20,8 +20,8 @@
   margin-top: calc(var(--ll-space-4) - var(--ll-space-14));
 }
 .tl-it[data-fx] {
-  --gl-dur: var(--ll-dur-card);
-  --gl-ease: var(--ll-ease-morph);
+  --gl-dur: var(--ll-dur-hover);
+  --gl-ease: var(--ll-ease-soft);
   --gl-h: 30px; /* 展开的组上面那一行连同框的拐角占的高 */
   /* 框的边和竖线：--ll-line 叠在底上的样子。要实色：两条之间叠 1 像素盖接缝，半透明叠起来会亮一点 */
   --gone-line: color-mix(in srgb, var(--ll-fg-dim) 28%, var(--ll-bg));
@@ -29,7 +29,7 @@
   transition: padding-bottom var(--gl-dur) var(--gl-ease);
 }
 .tl-it[data-tall] {
-  --gl-dur: var(--ll-dur-morph);
+  --gl-dur: var(--ll-dur-soft);
 }
 .tl-it[data-fx] > .gi-fold {
   interpolate-size: allow-keywords;
@@ -115,12 +115,12 @@
 .gl > i:first-child {
   margin-right: var(--ll-space-12);
   border-left: 1px solid var(--gone-line);
-  border-top-left-radius: var(--ll-radius-xl);
+  border-top-left-radius: var(--ll-radius-20);
 }
 .gl > i:last-child {
   margin-left: var(--ll-space-12);
   border-right: 1px solid var(--gone-line);
-  border-top-right-radius: var(--ll-radius-xl);
+  border-top-right-radius: var(--ll-radius-20);
 }
 .gl[data-open] > i {
   opacity: 1;
@@ -176,7 +176,7 @@
 .tl-it[data-open][data-last]::before {
   bottom: var(--after);
   border-bottom: 1px solid var(--gone-line);
-  border-radius: 0 0 var(--ll-radius-xl) var(--ll-radius-xl);
+  border-radius: 0 0 var(--ll-radius-20) var(--ll-radius-20);
 }
 .still .tl-it,
 .still .tl-it::before,

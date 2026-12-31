@@ -1,18 +1,112 @@
-/* 动画的曲线和时长：每一条只在这里定义一次，别处都引用，不再自己写数字。
-   - TS 里直接用这里的常量；
-   - CSS 用的几个（--ll-ease-out、--ll-ease-morph、--ll-dur-hover、--ll-dur-card、--ll-dur-morph，悬停高亮的 --ll-dur-glide*，模糊淡入的 --ll-dur-blur-in）在模块加载时写成 <head> 里一个 <style> 的 :root 自定义属性，样式表里只有 var(...)，没有写死的数字。
-     样式表在这个模块之后才会用到它们：应用要等 main.tsx 里的 import 全部执行完才渲染。
-   - 同样的值在 tokens.css（@luoli/ui/styles.css）里静态地也写了一份，给只引样式、没有加载这个模块的项目用；两处的值必须一样（改一处要改另一处）。
-     这里写的 <style> 不在层里，有 JS 时盖过 tokens.css 里的。两处的写法不一定逐字相同（prettier 会给曲线加空格，构建压缩会把 200ms 写成 .2s），比的时候要按数值比。 */
+/* 动画的曲线和时长：每一条只在这里定义一次，别处都引用。
+   - 位移用弹簧 soft（阻尼 .86、劲度 300），弹出来的小东西用 pop（.68、340），整页的长开用 view（.84、250，每帧自己推着走，见面板的 shell/morph.ts）。
+     CSS 里用的是把同一种走法记成的 linear(…)，由这里在模块加载时算好、写进 <head> 里一个 <style>；
+   - tokens.css 里另有一份近似的值，给只引样式、没有加载这个模块的项目用。 */
 
 export type Bezier = [number, number, number, number];
 export const cssBezier = (b: Bezier) => `cubic-bezier(${b.join(',')})`;
 
+/* ---------- 弹簧 ---------- */
+export interface Spring {
+  /** 阻尼比，1 是不回弹 */
+  damping: number;
+  /** 劲度（每秒平方） */
+  stiffness: number;
+}
+export const SPRING_VIEW: Spring = { damping: 0.84, stiffness: 250 };
+export const SPRING_SOFT: Spring = { damping: 0.86, stiffness: 300 };
+export const SPRING_POP: Spring = { damping: 0.68, stiffness: 340 };
+
+/** 弹簧推着走的一个数：位置和速度（每秒） */
+export interface Body {
+  p: number;
+  v: number;
+  /** 正在匀减速落地：往哪落，开始时还差多远，走了几秒，一共几秒 */
+  land?: { goal: number; left: number; t: number; sec: number } | null;
+  /** 回弹的弹簧冲过了哪个终点 */
+  over?: number | null;
+}
+/** 往 goal 走 sec 秒，走到了就正好停在 goal 上。分四小步积分，刷新率高低走出来的样子一样。
+    收尾不等弹簧自己停：它最后 0.3 秒只在蹭不到 1% 的路，看着早就到了，字却还糊着。
+    等「从这里匀着刹车、正好停在终点」要用的力和弹簧眼下的力一样大时，换成匀减速落地：速度和力都接得上，前面一点不变，不冲过头。
+    回弹的（阻尼小于 √½，两个力碰不上）照旧冲过去，弹回来的那一程才落地。落地的半路上换了 goal 就松开刹车，照眼下的速度接着走 */
+export function springStep(b: Body, goal: number, sec: number, s: Spring = SPRING_VIEW) {
+  const { damping: z, stiffness: k } = s;
+  const w = Math.sqrt(k);
+  const h = sec / 4;
+  const bouncy = 2 * z * z < 1;
+  /* 速度是剩下的路的这么多倍时，匀减速要的力 v² ÷ 2r 正好等于弹簧的 2zwv − kr */
+  const brake = w * (2 * z + (bouncy ? 0 : Math.sqrt(4 * z * z - 2)));
+  if (b.land?.goal !== goal) b.land = null;
+  for (let i = 0; i < 4; i++) {
+    const left = goal - b.p;
+    if (!b.land && (!bouncy || b.over === goal) && b.v * left > 0 && b.v / left >= brake)
+      b.land = { goal, left, t: 0, sec: (2 * left) / b.v };
+    const l = b.land;
+    if (l) {
+      l.t += h;
+      const q = Math.max(0, 1 - l.t / l.sec);
+      b.p = goal - l.left * q * q;
+      b.v = ((2 * l.left) / l.sec) * q;
+    } else {
+      b.v += (k * left - 2 * z * w * b.v) * h;
+      b.p += b.v * h;
+      if (left * (goal - b.p) < 0) b.over = goal;
+    }
+    if (l ? b.v === 0 : Math.abs(goal - b.p) < 1e-5 && Math.abs(b.v) < 0.005) {
+      Object.assign(b, { p: goal, v: 0, land: null, over: null });
+      return;
+    }
+  }
+}
+/** 停下来了：正好在终点上，不再动 */
+export const settled = (b: Body, goal: number) => b.p === goal && b.v === 0;
+
+/* 弹簧从 0 走到 1，每毫秒走到哪 */
+function walk(s: Spring): number[] {
+  const b: Body = { p: 0, v: 0 };
+  const at = [0];
+  while (!settled(b, 1)) {
+    springStep(b, 1, 0.001, s);
+    at.push(b.p);
+  }
+  return at;
+}
+/** 弹簧从 0 走到 1 的样子写成 CSS 的 linear(…)，和它的时长（毫秒） */
+export function springCurve(s: Spring): { ms: number; css: string } {
+  const at = walk(s);
+  const ms = at.length - 1;
+  const n = Math.round(ms / 6);
+  const pts = Array.from({ length: n + 1 }, (_, i) => +at[Math.round((ms * i) / n)].toFixed(4));
+  return { ms, css: `linear(${pts.join(',')})` };
+}
+export const SOFT = springCurve(SPRING_SOFT);
+export const POP = springCurve(SPRING_POP);
+
+const softWalk = walk(SPRING_SOFT);
+/** 带字的位移用它代替 SOFT.css（时长不变）：px 是一共挪多远，走法一样，但每一刻离终点都是整数个设备像素，一格一格地走。
+    位移带着小数时，浏览器把字抹开画在错开的位置上，路上一直是糊的 */
+export function softSteps(px: number, dpr = window.devicePixelRatio || 1): string {
+  const all = Math.abs(px) * dpr;
+  if (all < 0.5) return 'linear';
+  const ms = softWalk.length - 1;
+  const pts: string[] = [];
+  let left = NaN;
+  let was = '';
+  softWalk.forEach((p, i) => {
+    const now = Math.round((1 - p) * all);
+    if (now === left) return;
+    const at = `${+((i / ms) * 100).toFixed(2)}%`;
+    if (was) pts.push(`${was} ${at}`);
+    was = String(+(1 - now / all).toFixed(5));
+    pts.push(`${was} ${at}`);
+    left = now;
+  });
+  return `linear(${pts.join(',')},1)`;
+}
+
 /* ---------- 曲线 ---------- */
-/* 形变、位移：外框形变（打开、退出、切换）和其他卡片让位。慢起步、长尾 */
-export const EASE_MORPH: Bezier = [0.35, 0.2, 0.15, 1];
-export const EASE_MORPH_CSS = cssBezier(EASE_MORPH);
-/* 出现、进入、到位：很快到位再收尾。部件出现、新行淡入、新条目、数字滚动和能量条 */
+/* 出现、进入、到位：很快到位再收尾。新行淡入、数字滚动 */
 export const EASE_OUT: Bezier = [0.2, 0.8, 0.2, 1];
 export const EASE_OUT_CSS = cssBezier(EASE_OUT);
 
@@ -51,46 +145,33 @@ export function bezierAt([x1, y1, x2, y2]: Bezier, t: number): number {
   }
   return y(u);
 }
-/* 列表的悬停高亮从一行滑到另一行，到位时回弹（scroll/glide.ts 用 Web Animations 的三段关键帧）：
-   - 先滑过目标 GLIDE_OVERSHOOT 像素，在全程的 GLIDE_PEAK 处到最远、速度减到 0（EASE_GLIDE_GO），再回到目标（EASE_GLIDE_BACK）；
-   - 过冲的距离固定，和滑多远无关（一行到下一行、跨好几行都是这么多），方向跟着滑动的方向；
-     剩下的路不到过冲的 4 倍时（中途换回附近的行）按 1/4 缩小，免得几像素的挪动冲得比走得还远；
-   - 高度、宽度的变化不回弹，用 EASE_OUT */
-export const EASE_GLIDE_GO: Bezier = [0.25, 0.8, 0.35, 1];
-export const EASE_GLIDE_BACK: Bezier = [0.45, 0, 0.55, 1];
-export const GLIDE_PEAK = 0.6;
-export const GLIDE_OVERSHOOT = 4;
 
 /* ---------- 时长（毫秒） ---------- */
-/* 外框形变的基准时长（桌面上的形变比它略长，见 actions.ts） */
-export const DUR_MORPH = 500;
-/* 悬停：顶栏按钮、标题栏按钮这类按钮的底色和边框过渡（曲线是 CSS 默认的 ease） */
+/* 悬停的底色、字色（曲线是 CSS 默认的 ease） */
 export const DUR_HOVER = 200;
-/* 卡片的边框、阴影和边缘发光的过渡（曲线是 ease） */
-export const DUR_CARD = 300;
-/* 消失（ease-in）：部件消失的空壳、「新」标记、会话列表里被移除的条目。形变里的淡出（200）是另一回事，不在这里 */
+/* 消失（ease-in）：列表里被移除的条目 */
 export const DUR_VANISH = 320;
-/* 列表的悬停高亮：滑到另一行（位置连同回弹、高度、宽度）、从隐藏到显示的淡入、离开列表的淡出 */
-export const DUR_GLIDE = 300;
-export const DUR_GLIDE_IN = 140;
-export const DUR_GLIDE_OUT = 250;
-/* 窗格的模糊：形变结束后换回模糊时的淡入（模糊半径从 0 长到原样，渐变的底一直在） */
-export const DUR_BLUR_IN = 200;
-/* 会话部件在窗口里的两层（列表、时间线）互相切换：位移加淡入，曲线用 EASE_OUT */
-export const DUR_LAYER = 260;
-/* 切换时两层各自平移的距离（像素），进来的从这里滑到位，出去的滑向反方向 */
-export const LAYER_SHIFT = 28;
 
-/* CSS 变量：写进 <head> 里的一个 <style>（不写 <html> 的行内样式，免得和「结束后没有残留的行内样式」的检查混在一起）。
-   没有 document（node 里的测试、服务端渲染）时不写：常量和 bezierAt 在哪里都能用。 */
+/* 带字的、挪固定这么多像素的，样式里用 --ll-ease-soft-几 代替 --ll-ease-soft（见 softSteps）：提示条 6，弹出框和菜单 8，面板左上角换字 10，对话框 14，面板右列换内容 22、34 */
+const STEPS = [6, 8, 10, 14, 22, 34];
+
+/* 没有 document（node 里的测试、服务端渲染）时不写：常量和 bezierAt 在哪里都能用 */
 if (typeof document !== 'undefined') {
   document.getElementById('easing-vars')?.remove();
   const vars = document.createElement('style');
   vars.id = 'easing-vars';
-  vars.textContent =
-    `:root{--ll-ease-out:${EASE_OUT_CSS};--ll-ease-morph:${EASE_MORPH_CSS};` +
-    `--ll-dur-hover:${DUR_HOVER}ms;--ll-dur-card:${DUR_CARD}ms;--ll-dur-morph:${DUR_MORPH}ms;` +
-    `--ll-dur-glide:${DUR_GLIDE}ms;--ll-dur-glide-in:${DUR_GLIDE_IN}ms;` +
-    `--ll-dur-glide-out:${DUR_GLIDE_OUT}ms;--ll-dur-blur-in:${DUR_BLUR_IN}ms}`;
   document.head.append(vars);
+  /* 缩放变了、拖到另一块屏幕上，设备像素的大小就变了，重写一遍 */
+  const write = () => {
+    const dpr = window.devicePixelRatio || 1;
+    vars.textContent =
+      `:root{--ll-ease-soft:${SOFT.css};--ll-dur-soft:${SOFT.ms}ms;` +
+      STEPS.map((px) => `--ll-ease-soft-${px}:${softSteps(px, dpr)};`).join('') +
+      `--ll-ease-pop:${POP.css};--ll-dur-pop:${POP.ms}ms;` +
+      `--ll-ease-out:${EASE_OUT_CSS};--ll-dur-hover:${DUR_HOVER}ms}`;
+    window
+      .matchMedia?.(`(resolution: ${dpr}dppx)`)
+      .addEventListener('change', write, { once: true });
+  };
+  write();
 }

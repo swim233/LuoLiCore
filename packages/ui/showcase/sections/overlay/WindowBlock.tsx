@@ -14,9 +14,8 @@ import {
   PopoverDescription,
   PopoverTitle,
 } from '../../../src/overlay';
-import { LitDot, LitWin } from '../../components/LitWin';
+import { LitWin } from '../../components/LitWin';
 import { Stage } from '../../components/Stage';
-import { CATEGORY_HUE } from '../../lib/stage-lit';
 import { Group } from '../shared';
 
 /* 「在窗口里」一块：光面的窗口（overflow: hidden，带 transform），里面的菜单和弹出框（都用库的下拉钮，长开）用 container 留在窗口里 */
@@ -30,19 +29,13 @@ function Win({ name, height }: { name: string; height: number }) {
     <div className="sc-ov-wincell">
       <LitWin
         ref={setWin}
-        hue={CATEGORY_HUE.overlay}
-        y="100%"
-        scale={1.1}
         className="sc-ov-win"
         data-demo={name}
         data-moved={moved ? '' : undefined}
         style={{ height }}
       >
         <div className="sc-ov-win-bar">
-          <b>
-            <LitDot />
-            窗口标题
-          </b>
+          <b>窗口标题</b>
           <Menu>
             <MenuButton
               kind="slot"

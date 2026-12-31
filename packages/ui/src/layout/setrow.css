@@ -17,9 +17,9 @@
     column-gap: var(--ll-space-16);
     margin-inline: calc(var(--ll-row-bleed) * -1);
     padding: var(--ll-space-12) var(--ll-row-bleed);
-    border-radius: var(--ll-radius-md);
+    border-radius: var(--ll-radius-14);
     /* 名称那一行的行盒取这里的行高，不跟着外面走（外面是别的字号、行高时行高会变） */
-    font-size: var(--ll-text-md);
+    font-size: var(--ll-text-14);
     line-height: 1.55;
   }
   .ll-setrow + .ll-setrow::before {
@@ -32,7 +32,7 @@
     background: var(--ll-line);
   }
   .ll-setrow[aria-current='true'] {
-    background: var(--ll-item-bg-on);
+    background: var(--ll-l2);
   }
   .ll-setrow[aria-current='true']::before,
   .ll-setrow[aria-current='true'] + .ll-setrow::before {
@@ -52,7 +52,7 @@
     background: none;
     color: var(--ll-fg);
     font: inherit;
-    font-size: var(--ll-text-md);
+    font-size: var(--ll-text-14);
     font-weight: 400;
     line-height: 1.3;
     text-align: left;
@@ -82,12 +82,12 @@
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    background: var(--ll-state);
+    background: var(--ll-accent-text);
   }
   .ll-setdesc {
     margin-top: var(--ll-space-2);
     color: var(--ll-fg-3);
-    font-size: var(--ll-text-sm);
+    font-size: var(--ll-text-13);
     line-height: 1.55;
   }
   .ll-setrow-ctl {

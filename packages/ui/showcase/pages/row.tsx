@@ -94,7 +94,7 @@ export const rowPage = definePage({
   blurb: '会话、任务列表中的一行',
   controls,
   stageHeight: 460,
-  related: ['badge', 'button', 'glide'],
+  related: ['badge', 'button'],
   glow: () => 'rgba(83, 233, 241, 0.3)',
   script: [
     { wait: 900, to: { sel: '[data-v="b"]' } },

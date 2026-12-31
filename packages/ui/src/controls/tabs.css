@@ -1,121 +1,93 @@
 /* 标签页 .ll-tabs-list（一排标签）和 .ll-tab（一个标签）；React 的 Tabs 用 Base UI 打底，也可以不用 React 直接写类名。
-   选中认 aria-selected='true'，也认 aria-current='true'（给不是标签页的导航用，比如全屏时顶栏中间的部件切换条：<nav> 里的按钮）。
-   选中的样子到处一样：强调色 15% 的实底、字变第一档（和列表行的选中是同一种）。
-   - 药丸（默认）：.ll-tabs-list 横排，隔 8；.ll-tab 高 32、字 13/500、左右内边距 14（最前面可以放 14 的图标，图标和字隔 6；图形的边缘、不是图标的方框，对在内边距的线上），平常的底是抬起的一层（--ll-raised）加 .14 的细线，
-     悬停底亮一档。data-size='sm'（高 26、字 12）是更紧凑的一种（「此刻」里一行的会话标签）；
-   - 行（.ll-tabs-list 写 data-variant='row'）：右栏里的标签页（记忆、任务、信息）：一行 56 高，下面一道细线，左右内边距 14（行的底往外多出 10，字对在 24 的线上），
-     标签是一行的列表行的样子（高 36、圆角 10、字 13/500），平常没有底，悬停是控件的底；后面可以带计数（.ll-count，名称右边到计数左边共 10：隔 8 加计数自己的 2）；
-   - 侧栏（.ll-tabs-list 写 data-variant='side'）：竖排，一项一整行、靠左、圆角 --ll-radius-md、平常没有底，悬停 --ll-ctl-bg，选中 --ll-item-bg-on。
+   选中认 aria-selected='true'，也认 aria-current='true'（给不是标签页的导航用）。底是同一块在几项之间滑（.ll-slide-mark）。
+   - 药丸（默认）：横排、隔 2，高 32、字 13、左右内边距 14；data-size='sm' 高 28；
+   - 行（data-variant='row'）：右栏里的标签页（记忆、任务、信息），就是一排 28 高的药丸，左右各留 18（底的外沿和栏里的字一条线）、下面留 8；后面可以带计数（.ll-count）；
+   - 侧栏（data-variant='side'）：竖排，一项一整行、高 38、靠左、字 15；底往左多伸 14，字对在栏的线上；
+   - 标题（data-variant='title'）：整页顶上的几个名字，18/500 最淡，选中的 600 第一档，没有底；
    - 面板 .ll-tab-panel：没有样式，内容怎么摆由用的地方定；键盘焦点框画在里面。
-   换不换行、要不要横向滚动、侧栏要不要横过来是版面，由用的地方定；方向键走哪个方向由 Tabs 的 orientation 定。 */
+   方向键走哪个方向由 Tabs 的 orientation 定。 */
 @layer ll.controls {
   .ll-tabs-list {
+    position: relative;
+    isolation: isolate;
     display: flex;
-    gap: var(--ll-space-8);
+    gap: var(--ll-space-2);
   }
   .ll-tab {
+    position: relative;
     box-sizing: border-box;
     display: inline-flex;
+    flex: none;
     align-items: center;
     gap: var(--ll-space-6);
-    height: var(--ll-ctl-h-lg);
+    height: 32px;
     margin: 0;
     padding: 0 var(--ll-space-14);
     border: 0;
     border-radius: var(--ll-radius-full);
-    background: var(--ll-raised);
-    box-shadow: inset 0 0 0 1px var(--ll-cell-line);
-    color: var(--ll-fg-2);
+    background: transparent;
+    color: var(--ll-fg-3);
     font: inherit;
-    font-size: var(--ll-text-md);
-    font-weight: 500;
-    line-height: 1;
+    font-size: var(--ll-text-13);
+    font-weight: 400;
+    line-height: 1.3;
     white-space: nowrap;
     cursor: pointer;
-    transition:
-      background-color var(--ll-dur-hover),
-      color var(--ll-dur-hover);
+    user-select: none;
+    transition: color var(--ll-dur-hover);
   }
-  .ll-tab[data-size='sm'] {
-    height: 26px;
-    padding: 0 var(--ll-space-10);
-    font-size: var(--ll-text-sm);
+  .ll-tab[data-size='sm'],
+  .ll-tabs-list[data-variant='row'] > .ll-tab {
+    height: 28px;
+    padding: 0 var(--ll-space-12);
   }
   .ll-tab svg {
     flex: none;
-    width: 14px;
-    height: 14px;
-  }
-  /* 最前面是图标：图形（不是方框）对在内边距的线上，照图标钮的办法把图标自己的留白（--ll-ink-l，icons/ink.css 里每个库的图标一份，
-     不是库里的图标由用的地方写在图标上）挪掉；药丸因此窄一点（设计稿「对话」72.14，不挪是 74）。
-     只管最前面的图标：文字不算子元素，选不出「最后一个是图标」（后面跟着字的图标也是 :last-child），图标在最后的标签由用的地方自己挪 */
-  .ll-tab > svg:first-child {
-    margin-left: calc(var(--ll-ink-l, 0) * -14px);
+    width: 15px;
+    height: 15px;
   }
   @media (hover: hover) {
     .ll-tab:hover {
       color: var(--ll-fg);
-      background: var(--ll-ctl-bg);
     }
   }
   .ll-tab:is([aria-selected='true'], [aria-current='true']) {
     color: var(--ll-fg);
-    background: var(--ll-item-bg-on);
-    box-shadow: none;
   }
-  /* 行：右栏的标签页 */
   .ll-tabs-list[data-variant='row'] {
-    box-sizing: border-box;
     flex: none;
-    align-items: center;
-    gap: var(--ll-space-4);
-    height: var(--ll-col-head-h);
-    padding: 0 calc(var(--ll-col-inset) - var(--ll-row-bleed));
-    box-shadow: inset 0 -1px 0 var(--ll-line);
+    padding: 0 var(--ll-card-inset) var(--ll-space-8);
   }
-  .ll-tabs-list[data-variant='row'] > .ll-tab {
-    height: var(--ll-row-h-1);
-    gap: var(--ll-space-8);
-    padding: 0 var(--ll-row-bleed);
-    border-radius: var(--ll-radius-md);
-    background: transparent;
-    box-shadow: none;
-  }
-  @media (hover: hover) {
-    .ll-tabs-list[data-variant='row'] > .ll-tab:hover {
-      background: var(--ll-ctl-bg);
-    }
-  }
-  .ll-tabs-list[data-variant='row'] > .ll-tab:is([aria-selected='true'], [aria-current='true']) {
-    background: var(--ll-item-bg-on);
-  }
-  .ll-tabs-list[data-variant='row'] > .ll-tab > .ll-count {
-    margin-left: var(--ll-space-2);
-  }
-  /* 侧栏 */
   .ll-tabs-list[data-variant='side'] {
     flex-direction: column;
-    gap: var(--ll-space-2);
+    gap: 0;
   }
   .ll-tabs-list[data-variant='side'] > .ll-tab {
-    height: auto;
-    justify-content: flex-start;
-    padding: var(--ll-space-8) var(--ll-space-12);
-    border-radius: var(--ll-radius-md);
-    background: transparent;
-    box-shadow: none;
-    font-weight: 400;
+    width: 100%;
+    height: 38px;
+    margin-left: calc(var(--ll-space-14) * -1);
+    font-size: var(--ll-text-15);
     text-align: left;
   }
+  .ll-tabs-list[data-variant='title'] {
+    gap: var(--ll-space-24);
+  }
+  .ll-tabs-list[data-variant='title'] > .ll-tab {
+    height: 38px;
+    padding: 0;
+    border-radius: var(--ll-radius-8);
+    color: var(--ll-fg-dim);
+    font-size: var(--ll-text-18);
+    font-weight: 500;
+  }
   @media (hover: hover) {
-    .ll-tabs-list[data-variant='side'] > .ll-tab:hover {
-      color: var(--ll-fg);
-      background: var(--ll-ctl-bg);
+    .ll-tabs-list[data-variant='title'] > .ll-tab:hover {
+      color: var(--ll-fg-2);
     }
   }
-  .ll-tabs-list[data-variant='side'] > .ll-tab:is([aria-selected='true'], [aria-current='true']) {
+  .ll-tabs-list[data-variant='title'] > .ll-tab:is([aria-selected='true'], [aria-current='true']) {
     color: var(--ll-fg);
-    background: var(--ll-item-bg-on);
+    font-weight: 600;
   }
   /* 面板：里面没有能用 Tab 键走到的东西时面板自己能聚焦（Tabs.tsx），焦点框（base.css 统一的那种）画在面板里面 */
   .ll-tab-panel:focus-visible {

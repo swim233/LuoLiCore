@@ -1,5 +1,5 @@
 /* 表单项 .ll-form-field（FormField）和表单 .ll-form：标签 .ll-form-label、控件 .ll-form-ctl、说明 .ll-form-desc、错误 .ll-form-err。
-   样子沿用库的 .ll-field（controls/field.css）：标签 --ll-text-sm、--ll-fg-3，说明同字号同色；多了出错和横排的格子。
+   样子沿用库的 .ll-field（controls/field.css）：标签 --ll-text-13、--ll-fg-3，说明同字号同色；多了出错和横排的格子。
    - 竖排（默认）：标签、控件、说明、错误，一列，间距 6；
    - 横排（data-layout='row'）：两列的格子，左边标签（和控件第一行同高、垂直居中，--ll-fg-2）、下面说明（小一号、更淡），右边控件、下面错误；
      窄了放不下（容器宽 < 360）折成竖排；
@@ -24,7 +24,7 @@
   }
   .ll-form-label {
     color: var(--ll-fg-3);
-    font-size: var(--ll-text-sm);
+    font-size: var(--ll-text-13);
   }
   .ll-form-req {
     margin-left: var(--ll-space-2);
@@ -36,7 +36,7 @@
   .ll-form-desc {
     margin: 0;
     color: var(--ll-fg-3);
-    font-size: var(--ll-text-sm);
+    font-size: var(--ll-text-13);
     line-height: 1.5;
   }
   .ll-form-err {
@@ -45,7 +45,7 @@
     gap: var(--ll-space-6);
     margin: 0;
     color: var(--ll-danger);
-    font-size: var(--ll-text-sm);
+    font-size: var(--ll-text-13);
     line-height: 1.5;
     transition: opacity var(--ll-dur-hover);
   }
@@ -84,7 +84,7 @@
     .ll-form-field[data-layout='row'] > .ll-form-desc {
       grid-area: desc;
       color: var(--ll-fg-dim);
-      font-size: var(--ll-text-xs);
+      font-size: var(--ll-text-12);
     }
     .ll-form-field[data-layout='row'] > .ll-form-err {
       grid-area: err;

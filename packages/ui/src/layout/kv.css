@@ -10,19 +10,19 @@
   }
   .ll-kv > dt {
     color: var(--ll-fg-dim);
-    font-size: var(--ll-text-sm);
+    font-size: var(--ll-text-13);
     line-height: 1.55;
   }
   .ll-kv > dd {
     min-width: 0;
     margin: 0;
     color: var(--ll-fg);
-    font-size: var(--ll-text-md);
+    font-size: var(--ll-text-14);
     line-height: 1.55;
     overflow-wrap: anywhere;
   }
   .ll-kv > dd[data-mono] {
     font-family: var(--ll-font-mono);
-    font-size: var(--ll-text-sm);
+    font-size: var(--ll-text-13);
   }
 }

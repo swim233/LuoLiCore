@@ -52,7 +52,7 @@ function PausedMark({ until }: { until: string }) {
   useNow(1000, { wake: true });
   return (
     <span className="st-mark">
-      <Dot tone="warning" />
+      <Dot tone="warn" />
       暂停使用，约 {pauseMinutes(until, Date.now())} 分钟后重试
     </span>
   );

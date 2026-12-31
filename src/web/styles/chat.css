@@ -1,20 +1,7 @@
 /* ---------- 网页会话（widgets/chat/） ----------
-   - 「会话」里网页会话的时间线（sessions/Timeline.tsx、chat/items.tsx）：卡片和全屏一样，自己在右、洛璃在左（.cx-*）；
-   - 输入区（ChatInput.tsx，桌面卡片和全屏共用，.ci-*）：外框是库的输入区（forms/composer.css），这里是它周围的几样：提示、待发的图片、回复中的一行；
-   - 出错的回复下面一行（items.tsx 的 ReplyErr，.cx-err），卡片和全屏一样。
-   桌面卡片自己的排法在 card-sessions.css。 */
-
-/* 全屏「会话」的左栏：「新对话」钮占栏头下面的一行（不随列表滚），离栏边 24、离列表 10；图标 12 */
-.cx-new {
-  flex: none;
-  display: flex;
-  padding: 0 var(--ll-col-inset) var(--ll-space-10);
-}
-.cx-new > .ll-btn > svg {
-  width: 12px;
-  height: 12px;
-  margin-left: calc(var(--ll-ink-l, 0) * -12px); /* 图形（不是方框）离钮的内边距 10 */
-}
+   - 网页会话的时间线（sessions/Timeline.tsx、chat/items.tsx）：自己在右、洛璃在左（.cx-*）；
+   - 输入区（ChatInput.tsx，.ci-*）：外框是库的输入区（forms/composer.css），这里是它周围的几样：提示、待发的图片、回复中的一行；
+   - 出错的回复下面一行（items.tsx 的 ReplyErr，.cx-err）。 */
 
 /* 网页会话的时间线：自己的在右、洛璃在左（别的会话里相反）；气泡最宽按放它的地方定（--lm-max，库的气泡默认 78%）；洛璃的框按内容收紧，不撑满 */
 .cx-tl .ll-msg {
@@ -22,11 +9,6 @@
 }
 .cx-tl .ll-msg[data-side='start'] {
   align-self: flex-start;
-}
-/* 全屏里输入区在主栏最下面：左右离栏边 24（和栏头的标题同一条线），离下面 16 */
-.cx-bottom {
-  flex: none;
-  padding: 0 var(--ll-col-inset) var(--ll-space-16);
 }
 
 /* 出错的回复下面一行：「原因：…」（出错色）和 22 高的「重试」 */
@@ -36,7 +18,7 @@
   gap: var(--ll-space-8);
   min-width: 0;
   padding: 0 var(--ll-space-4);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   line-height: 1.3;
   color: var(--ll-danger);
 }
@@ -54,9 +36,9 @@
   flex-direction: column;
   gap: var(--ll-space-6);
 }
-/* 面板的全局焦点环（app.css，不在层里）会盖过库的 outline: 0，画在输入区里面的 <textarea> 上，和外壳自己的焦点样子叠成两圈：这里只留外壳的 */
-.ci .ll-composer-el:focus-visible {
-  outline: none;
+/* 提示那行小字画在输入区下沿外面（库的 composer.css），给它留出地方 */
+.ci > .ll-composer {
+  margin-bottom: var(--ll-space-10);
 }
 /* 拖着图片到输入区上面：同聚焦时的样子 */
 .ci[data-drop] .ll-composer {
@@ -70,7 +52,7 @@
   align-items: center;
   gap: var(--ll-space-4);
   padding: 0 var(--ll-space-2);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   color: var(--ll-fg-2);
 }
 .ci-live .ll-btn {
@@ -78,7 +60,7 @@
 }
 .ci-warn {
   padding: 0 var(--ll-space-2);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   color: var(--ll-fg-2);
 }
 .ci-warn[data-err] {
@@ -114,7 +96,7 @@
   inset: 0;
   display: grid;
   place-items: center;
-  border-radius: var(--ll-radius-sm);
+  border-radius: var(--ll-radius-8);
   background: color-mix(in srgb, var(--ll-black) 45%, transparent);
   color: var(--ll-fg);
   font-weight: 700;
@@ -134,10 +116,10 @@
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: var(--ll-glass-bg);
-  box-shadow: var(--ll-glass-edge);
+  background: var(--ll-pop);
+  box-shadow: var(--ll-edge);
   color: var(--ll-fg);
-  font-size: var(--ll-text-xs);
+  font-size: var(--ll-text-12);
   line-height: 1;
   cursor: pointer;
 }

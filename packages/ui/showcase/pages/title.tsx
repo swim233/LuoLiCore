@@ -1,6 +1,5 @@
 import { Title } from '../../src/controls';
 import type { TitleLevel, TitleProps } from '../../src/controls';
-import { PART_HUES } from '../data/part-hues';
 import { jsx } from './jsx';
 import { definePage, propsTable } from './types';
 import type { Control, ValuesOf } from './types';
@@ -30,10 +29,7 @@ const controls = [
 ] as const satisfies readonly Control[];
 export type TitleValues = ValuesOf<typeof controls>;
 
-/** 卡片的圆点的颜色（演示用：「数据统计」的部件色） */
-export const CARD_HUE = PART_HUES.stats;
-
-/** 用法的几行：只有小节有计数、折叠；只有卡片有部件色 */
+/** 用法的几行：只有小节有计数、折叠 */
 function titleUsage(v: TitleValues): string {
   const sec = v.level === 'sec';
   const attrs = [
@@ -41,7 +37,6 @@ function titleUsage(v: TitleValues): string {
     sec && v.count ? `count="${v.count}"` : null,
     sec && v.fold ? 'expanded={open}' : null,
     sec && v.fold ? 'onToggle={toggle}' : null,
-    v.level === 'card' ? `hue="${CARD_HUE}"` : null,
   ].filter((a) => a !== null);
   return jsx('Title', attrs, v.text || '标题');
 }
@@ -73,7 +68,6 @@ export const titlePage = definePage({
           count={sec && v.count ? v.count : undefined}
           expanded={sec && v.fold ? true : undefined}
           onToggle={() => set({ fold: v.fold })}
-          hue={level === 'card' ? CARD_HUE : undefined}
         >
           {v.text || '标题'}
         </Title>
@@ -88,7 +82,6 @@ export const titlePage = definePage({
         { name: 'level', type: `'page' | 'col' | 'sec' | 'nav' | 'card'` },
         { name: 'as', type: 'ElementType' },
         { name: 'count', type: 'ReactNode' },
-        { name: 'hue', type: 'string' },
         { name: 'expanded', type: 'boolean' },
         { name: 'onToggle', type: '() => void' },
       ],

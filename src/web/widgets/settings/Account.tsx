@@ -29,7 +29,7 @@ import {
 } from '../../model/auth-rules';
 import { useLinkPhase } from '../../model/link';
 import { logout } from '../../model/session';
-import { SecBlock, settingsHue } from './parts';
+import { SecBlock } from './parts';
 import { ErrLine, RowShell, StateMark } from './rows';
 import { groupOf } from './schema';
 import { TgRow } from './TgRow';
@@ -253,7 +253,7 @@ function PasswordDialog({
   };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="sm" hue={settingsHue()}>
+      <DialogContent size="sm">
         <DialogTitle>请输入当前密码</DialogTitle>
         <form className="ac-dialog-form" onSubmit={(e) => void submit(e)} noValidate>
           <PasswordInput
@@ -303,7 +303,7 @@ function PasskeySection() {
           aria-disabled={a.adding || undefined}
           onClick={() => setAsking(true)}
         >
-          {a.adding && <Spinner tone="state" />}添加通行密钥
+          {a.adding && <Spinner tone="accent" />}添加通行密钥
         </Button>
       }
     >
@@ -331,7 +331,6 @@ function PasskeySection() {
       )}
       <PasswordDialog open={asking} onOpenChange={setAsking} />
       <ConfirmDialog
-        hue={settingsHue()}
         open={!!deleting}
         onOpenChange={(o) => {
           if (!o) setDeleting(null);

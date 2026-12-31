@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { setRef } from '../set-ref';
 import { Button } from './Button';
 import type { ButtonProps } from './Button';
+import { coverPrev } from './confirm-cover';
+import type { Cover } from './confirm-cover';
 
 export interface ConfirmButtonProps extends Omit<ButtonProps, 'onClick' | 'pressed'> {
   /** 第二次点（确认）时调用 */
@@ -11,32 +13,52 @@ export interface ConfirmButtonProps extends Omit<ButtonProps, 'onClick' | 'press
   armedLabel?: ReactNode;
   /** 等待确认多久（毫秒，默认 3000），过了就恢复 */
   timeout?: number;
+  /** 会推开前面那颗钮的才用，写了就不看 armedLabel：等待确认时原来的字不动，前面多出这几个字，盖住前面紧挨着的那颗钮
+      （它先淡掉，盖着的时候点不到、Tab 走不到、读屏读不到）。children 只能是文字 */
+  armedPrefix?: string;
 }
 
-/** 变成等待确认的样子以后，这么久（毫秒）内的点击不算确认：双击、连点的第二下不会立刻执行 */
-export const CONFIRM_GUARD_MS = 300;
-/** 这一下点击算不算确认：变样（armedAt）以后过了 CONFIRM_GUARD_MS 才算 */
-export const confirmAccepts = (armedAt: number, now: number): boolean =>
-  now - armedAt >= CONFIRM_GUARD_MS;
+const GUARD_MS = 300;
+/** 逐下问：这一下点击是变成等待确认（arm）、确认（confirm），还是不算（null）。
+    变样以后 300 毫秒内的不算，双击、连点的第二下不会立刻执行；执行过一次以后要停手满 300 毫秒，下一下才算第一次点，一直快点只执行一次 */
+export function createConfirmClicks() {
+  let armedAt = 0;
+  /* 执行的那一下，和接着没停手的最后一下 */
+  let busyAt = -Infinity;
+  return (armed: boolean, now: number): 'arm' | 'confirm' | null => {
+    if (armed) {
+      if (now - armedAt < GUARD_MS) return null;
+      busyAt = now;
+      return 'confirm';
+    }
+    if (now - busyAt < GUARD_MS) {
+      busyAt = now;
+      return null;
+    }
+    armedAt = now;
+    return 'arm';
+  };
+}
 
-/* 两步确认的按钮：第一次点，变成等待确认的样子（danger，加 data-armed，底下一条细线在 timeout 里走完），字换成 armedLabel；
-   变样以后 300 毫秒内的点击不算（双击、连点），之后到 timeout 内再点才调用 onConfirm；超时、点了别处、焦点离开，按钮都恢复原样。
-   键盘一样：回车或空格点一下，再按一次确认；按住回车时浏览器自动重复带来的点击不算（从别处按住、焦点移过来的也是）。样式是按钮的 danger 加 [data-armed]（controls/button.css）。 */
+/* 两步确认的按钮：第一次点，变成等待确认的样子（data-armed：字是提醒色，底下一条细线在 timeout 里走完），字换成 armedLabel；
+   之后到 timeout 内再点才调用 onConfirm，点得太快的不算（createConfirmClicks）；超时、点了别处、焦点离开，按钮都恢复原样。
+   键盘一样：回车或空格点一下，再按一次确认；按住回车只算一次（repeat-guard.ts）。样式见 controls/button.css。
+   换字以后钮会变宽：旁边没有别的钮，摆成右沿不动、往左长；会推开前面那颗钮的写 armedPrefix（confirm-cover.ts）。 */
 export function ConfirmButton({
   onConfirm,
   armedLabel = '再点一次',
   timeout = 3000,
+  armedPrefix,
   variant,
   children,
   onBlur,
-  onKeyDown,
   style,
   ref,
   ...rest
 }: ConfirmButtonProps) {
   const [armed, setArmed] = useState(false);
   const own = useRef<HTMLButtonElement | null>(null);
-  const armedAt = useRef(0);
+  const [read] = useState(createConfirmClicks);
   useEffect(() => {
     if (!armed) return;
     const timer = setTimeout(() => setArmed(false), timeout);
@@ -49,6 +71,19 @@ export function ConfirmButton({
       document.removeEventListener('pointerdown', away, true);
     };
   }, [armed, timeout]);
+  const covers = armedPrefix !== undefined;
+  const more = useRef<HTMLSpanElement>(null);
+  const cover = useRef<Cover | null>(null);
+  useLayoutEffect(() => {
+    if (!covers) return;
+    const c = coverPrev(own.current!, more.current!);
+    cover.current = c;
+    return () => {
+      cover.current = null;
+      c.end();
+    };
+  }, [covers]);
+  useLayoutEffect(() => cover.current?.show(armed), [armed]);
   /* 合并外面传进来的 ref：函数要稳定（依赖 ref），不然每次渲染都是新的函数，React 会先传 null 再传元素 */
   const setRefs = useCallback(
     (el: HTMLButtonElement | null) => {
@@ -61,30 +96,32 @@ export function ConfirmButton({
     <Button
       {...rest}
       ref={setRefs}
-      variant={armed ? 'danger' : variant}
+      variant={variant}
       data-armed={armed ? '' : undefined}
       style={armed ? ({ '--ll-confirm-ms': `${timeout}ms`, ...style } as CSSProperties) : style}
       onBlur={(e) => {
         setArmed(false);
         onBlur?.(e);
       }}
-      onKeyDown={(e) => {
-        // 拦下默认行为，这一下重复的回车就不会变成点击
-        if (e.key === 'Enter' && e.repeat) e.preventDefault();
-        onKeyDown?.(e);
-      }}
       onClick={() => {
-        if (!armed) {
-          armedAt.current = Date.now();
-          setArmed(true);
-          return;
-        }
-        if (!confirmAccepts(armedAt.current, Date.now())) return;
-        setArmed(false);
-        onConfirm();
+        const click = read(armed, Date.now());
+        if (!click) return;
+        setArmed(click === 'arm');
+        if (click === 'confirm') onConfirm();
       }}
     >
-      {armed ? armedLabel : children}
+      {covers ? (
+        <span>
+          <span ref={more} hidden>
+            {armedPrefix}
+          </span>
+          {children}
+        </span>
+      ) : armed ? (
+        armedLabel
+      ) : (
+        children
+      )}
     </Button>
   );
 }

@@ -56,7 +56,7 @@
 /* 下次触发的时刻：强调色（任务窗口的粉），任务不是洛璃本人，不用金色 */
 .tk-next {
   color: var(--ll-accent);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   font-weight: 500;
   line-height: 1.3;
   font-variant-numeric: tabular-nums;
@@ -64,7 +64,7 @@
 }
 /* 会话右栏里窄，小一档（11） */
 .tk-next[data-size='sm'] {
-  font-size: var(--ll-text-xs);
+  font-size: var(--ll-text-12);
 }
 
 /* 右栏：详情。能滚的是上面的内容，「取消任务」固定在最下面，上面一道细线 */
@@ -81,7 +81,7 @@
 .tk-det-title {
   margin: 0;
   color: var(--ll-fg);
-  font-size: var(--ll-text-lg);
+  font-size: var(--ll-text-16);
   font-weight: 600;
   line-height: 1.55;
   overflow-wrap: anywhere;
@@ -105,7 +105,7 @@
 }
 .tk-foot {
   flex: none;
-  padding: var(--ll-space-12) var(--ll-col-inset);
+  padding: var(--ll-space-12) var(--ll-page-inset);
   border-top: 1px solid var(--ll-line);
 }
 /* 详情里「描述原文」的箭头挂在线的外面（和折叠的小节标题一样），字对在线上 */
@@ -113,7 +113,7 @@
   position: relative;
   padding: 0;
   color: var(--ll-fg-3);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   line-height: 1.3;
 }
 .tk-det .tp-desc-head > .ll-chev {

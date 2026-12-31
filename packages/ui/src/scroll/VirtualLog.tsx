@@ -10,6 +10,7 @@ import {
   sliderOf,
 } from '../slide';
 import { decayPush, leadOf } from './bottom-align';
+import { createPark, foldTap, PARK_SETTLE_MS } from './park';
 import { isWheeling, WHEEL_EVENT, wheelDir } from '../wheel';
 import { toLocalPx, zoomOf } from '../zoom';
 
@@ -19,6 +20,8 @@ import { toLocalPx, zoomOf } from '../zoom';
    - 新条目进来时如果本来就在底部附近（距底 < 80px）就滑过去：贴底、内容往上推，约 0.18 秒（动画开着时；../slide.ts）；
      内容变高（逐字、气泡外框的补间、折叠展开）时，原本贴底的在同一帧里继续贴底（见下面「同一帧」）；
    - 顶上多了条目（往上翻取回了更早的消息）：画面停在原来看的那一条（跳过标了 loose 的），不跳（瞬间）；
+   - 贴着底时用户点开了条目里的折叠（<details> 的头、带 aria-expanded 的钮，鼠标、手指、键盘都算）：点的那一行停在原处，多出来的往下长，
+     从这时起不再贴底，onScrollState 报 parked（用的地方据此出「到底部」的钮），滚回最底下才接着跟。自己变高的照旧贴底。用的地方什么都不用接；规矩在 park.ts；
    - unstickKey 加一（和这一次的条目增减一起给）：不再贴底，画面停在原处（在原地展开几条时用，不然贴着底的会把点的那一行推上去）。
      内容不满一屏（贴底排）时内容上面的空也留着，多出来的往下长、可以滚到；滚回底部或内容缩回去时照常；
    - jumpKey 加一（对话里发出了消息）：不管现在滚到哪里，回到最底下，之后新来的内容照常贴底。离得远时滑过去
@@ -31,7 +34,7 @@ import { toLocalPx, zoomOf } from '../zoom';
 
    同一帧：条目是绝对定位的，容器高度和各条的位置原本要等虚拟器的 ResizeObserver、再等 React 重渲染才更新，贴底的 scrollTop 在 useEffect 里改，
    气泡每多一行都有一帧最后一条的下沿伸到输入框下面、下一帧才被拉回来。现在自己也观察每一条的高度（watchRow）：
-   量到变了就在同一个 ResizeObserver 回调里（布局之后、绘制之前）把新高度交给虚拟器、直接写容器的高度和各条的 transform、
+   量到变了就在同一个 ResizeObserver 回调里（布局之后、绘制之前）把新高度交给虚拟器、直接写容器的高度和各条的 top、
    贴底时把 scrollTop 滚到底，这一帧画出来的就是对好的。React 之后渲染出的是同样的值。
    滑动（上推、发出后回到底部）正在进行时 scrollTop 由滑动写，这里只更新位置与高度，滑动的目标（每帧重取「最底下」）自己会跟上。
 
@@ -74,6 +77,8 @@ export interface ScrollState {
   /** 离最底下还差多少 px（滚动区的内容到底、再算上下面浮层的那一段），和滚动区可见的高度（px）：用的地方据此决定「到底部」的钮出不出现 */
   fromBottom: number;
   viewH: number;
+  /** 用户点开了东西、停在原处，不再跟着新内容走（滚回最底下为止）：「到底部」的钮这时不管离底多远都该出来，新来的一条也不会自己露出来 */
+  parked?: boolean;
   /** 现在看着的第一条（顶边在滚动区顶边下面的第一条，不在最底下时才有）和它的顶边离滚动区顶边多少 px：
       用的地方记下来，下次打开时当 anchorKey、anchorTop 给回来，就停在原来看的地方 */
   view?: { key: string; top: number };
@@ -130,6 +135,8 @@ function settle(c: HTMLElement, find: () => number | null, onDone?: () => void) 
     两边用同一个量法，高度就只有一个 */
 const rowSize = (el: Element, entry?: ResizeObserverEntry) =>
   entry?.borderBoxSize?.[0]?.blockSize ?? (el as HTMLElement).offsetHeight;
+/** 离最底下还差多少 px */
+const belowOf = (c: HTMLElement) => c.scrollHeight - c.scrollTop - c.clientHeight;
 const elOf = (c: HTMLElement, key: string | number) =>
   c.querySelector<HTMLElement>(`[data-key="${CSS.escape(String(key))}"]`);
 /** 条目的顶边比「想要的位置」低多少（正数：要往下滚）。想要的位置每帧重读（浮层的高度可能刚量好）；
@@ -239,7 +246,7 @@ export function VirtualLog({
   });
   const nearBottom = () => {
     const c = scRef.current;
-    return !c || c.scrollHeight - c.scrollTop - c.clientHeight < 80;
+    return !c || belowOf(c) < 80;
   };
   /* 把虚拟器的位置对到滚动区此刻真实的 scrollTop，并马上重画。
      虚拟器的位置只靠滚动事件更新，事件要到下一帧才来：挂上这一刻（打开全屏时形变用的冻结副本就是这一刻的 DOM），
@@ -267,6 +274,24 @@ export function VirtualLog({
   anchorTopRef.current = anchorTop;
   const wantOf = (c: HTMLElement) => () => anchorTopRef.current ?? anchorAt(c)();
   const stick = useRef(true);
+  const [park] = useState(createPark);
+  /* 停着的又回到了最底下（用户滚回来、收起来了）：接着贴底。点的那一条还在变矮时等它停稳 */
+  const parkTimer = useRef(0);
+  const placePark = (c: HTMLElement) => {
+    const r = park.place(belowOf(c), performance.now());
+    if (r === 'follow') stick.current = true;
+    if (r !== 'later') return;
+    clearTimeout(parkTimer.current);
+    parkTimer.current = window.setTimeout(() => {
+      // 等的时候用户往上滚了：还停着
+      if (wheelDir(c) < 0 || !park.settle()) return;
+      stick.current = true;
+      // 等的时候又来了新内容：跟上
+      if (!isSliding(c) && belowOf(c) > 2) c.scrollTop = c.scrollHeight;
+      reportRef.current();
+    }, PARK_SETTLE_MS);
+  };
+  useEffect(() => () => clearTimeout(parkTimer.current), []);
   const sizer = useRef<HTMLDivElement>(null);
   /** 发出消息后的滑动正在进行（新条目进来时不换成上推的走法） */
   const sendSlide = useRef(false);
@@ -280,7 +305,7 @@ export function VirtualLog({
   const alignOn = useRef(false);
   /** 上一次看到的可见高度（见 absorbView） */
   const viewH = useRef(0);
-  /** unstickKey 之后：此刻不让 lead 变小 */
+  /** unstickKey、点开折叠之后：此刻不让 lead 变小 */
   const holdLead = useRef(false);
   const paintRes = () => {
     const a = align.current;
@@ -352,6 +377,17 @@ export function VirtualLog({
     const c = scRef.current,
       box = sizer.current;
     if (!c || !box) return;
+    /* 用户刚点开的那一条变高了：这一帧起不贴底，内容上面空着的也不让掉，点的那一行就不动 */
+    if (
+      park.change(
+        entries.map((e) => e.target),
+        performance.now(),
+      )
+    ) {
+      stick.current = false;
+      holdLead.current = true;
+      sliderOf(c).cancel();
+    }
     for (const e of entries) {
       const el = e.target as HTMLElement;
       const i = Number(el.dataset.index);
@@ -363,7 +399,7 @@ export function VirtualLog({
     const pt = padTopRef.current;
     for (const el of box.children as HTMLCollectionOf<HTMLElement>) {
       const m = virt.measurementsCache[Number(el.dataset.index)];
-      if (m) el.style.transform = `translateY(${m.start - pt}px)`;
+      if (m) el.style.top = `${m.start - pt}px`;
     }
     const h = hold.current;
     if (h && !isWheeling(c)) {
@@ -376,6 +412,7 @@ export function VirtualLog({
       if (sl.active) sl.sync();
       else c.scrollTop = c.scrollHeight;
     }
+    placePark(c);
     // 各条的位置挪了、滚动位置也写完了（这里在布局之后、绘制之前）：交给用的地方（面板让气泡里垫的星空当场重新对齐，接下来几帧也每帧对一次）
     onRowsMoved?.();
   };
@@ -421,10 +458,11 @@ export function VirtualLog({
     if (!c) return;
     const on = () => {
       stick.current = nearBottom();
+      if (stick.current) park.clear();
     };
     c.addEventListener(SLIDE_DONE_EVENT, on);
     return () => c.removeEventListener(SLIDE_DONE_EVENT, on);
-  }, []);
+  }, [park]);
   /* 要赶在下面两个按「贴底」定位的 layout effect 之前 */
   const unstickSeen = useRef(unstickKey);
   useLayoutEffect(() => {
@@ -432,8 +470,9 @@ export function VirtualLog({
     unstickSeen.current = unstickKey;
     stick.current = false;
     holdLead.current = true;
+    park.spread(performance.now());
     if (scRef.current) sliderOf(scRef.current).cancel();
-  }, [unstickKey]);
+  }, [unstickKey, park]);
   const lastKey = useRef<string | null | undefined>(undefined);
   const prevCount = useRef(0);
   /** 上一次渲染时最后一条的 key：条数没变、最后一条换了（「正在回复」换成回复的气泡）也算新来了一条 */
@@ -470,7 +509,10 @@ export function VirtualLog({
   /* 在最底下：离滚到底还差的距离不超过滚动区自己的底部留白（再多一点，最后一条的下沿就到输入框下面去了） */
   const report = () => {
     const c = scRef.current;
-    if (!c || !onScrollState) return;
+    if (!c) return;
+    // 收起是把几条拿掉时，没有哪一条变高变矮，也不一定有滚动事件：每次报位置都看一眼是不是回到了最底下
+    if (park.on) placePark(c);
+    if (!onScrollState) return;
     const p = pads(c);
     const atBottom =
       c.scrollHeight - c.scrollTop - c.clientHeight <= Math.max(0, p.bottom - p.hb) + 1;
@@ -489,7 +531,8 @@ export function VirtualLog({
     onScrollState({
       atBottom,
       nearTop: c.scrollTop < 160,
-      fromBottom: Math.max(0, c.scrollHeight - c.scrollTop - c.clientHeight),
+      fromBottom: Math.max(0, belowOf(c)),
+      parked: park.on,
       viewH: c.clientHeight,
       view,
     });
@@ -546,7 +589,7 @@ export function VirtualLog({
         const pt = padTopRef.current;
         for (const el of box.children as HTMLCollectionOf<HTMLElement>) {
           const m = virt.measurementsCache[Number(el.dataset.index)];
-          if (m) el.style.transform = `translateY(${m.start - pt}px)`;
+          if (m) el.style.top = `${m.start - pt}px`;
         }
       }
     }
@@ -605,6 +648,7 @@ export function VirtualLog({
     const dm = pads(c).top - virt.options.scrollMargin;
     if (switched) {
       holdLead.current = false;
+      park.clear();
       stopSettle.current?.();
       stopSettle.current = null;
       sliderOf(c).cancel();
@@ -718,6 +762,7 @@ export function VirtualLog({
     stopSettle.current?.();
     stopSettle.current = null;
     stick.current = true;
+    park.clear();
     const sl = sliderOf(c);
     let dist = maxScrollTop(c) - c.scrollTop;
     if (!motionOn() || dist < 2) {
@@ -767,8 +812,17 @@ export function VirtualLog({
       onScroll={() => {
         const c = scRef.current!;
         // 程序自己在滑的时候离底部还远，不算用户往上翻了；用户的滚轮正往上滚时，哪怕离底部还不到 80px 也已经不贴底了
-        if (!isSliding(c)) stick.current = wheelDir(c) < 0 ? false : nearBottom();
+        if (!isSliding(c) && !park.on) stick.current = wheelDir(c) < 0 ? false : nearBottom();
         report();
+      }}
+      onClickCapture={(e) => {
+        const at = e.target as Element;
+        // 弹层挂在别处，React 仍把里面的点击送到这里：不在这个列表里的不算
+        const row = e.currentTarget.contains(at) && at.closest('[data-key]');
+        const tap = row ? foldTap(at) : null;
+        // 本来就往上翻着的，点开了什么都不改
+        if (tap === 'open' ? stick.current : tap && park.on)
+          park.tap(row, tap === 'open', performance.now());
       }}
       style={{ display: 'block' }}
     >
@@ -787,10 +841,10 @@ export function VirtualLog({
                 ref={watchRow}
                 style={{
                   position: 'absolute',
-                  top: 0,
+                  /* 用 top 不用 transform：滚动停着时文字的上级不留 transform，才是清晰的 */
+                  top: v.start - padTop,
                   left: 0,
                   right: 0,
-                  transform: `translateY(${v.start - padTop}px)`,
                   display: 'flex',
                   flexDirection: 'column',
                 }}

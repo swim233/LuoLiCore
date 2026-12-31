@@ -1,16 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
-import type { CSSProperties, PointerEvent, ReactNode } from 'react';
+import { useEffect, useState } from 'react';
+import type { PointerEvent, ReactNode } from 'react';
 import { Button, Chevron, Meter, Roll, Seg, Switch } from '../../src/controls';
 import { Select, Slider } from '../../src/forms';
-import { fx } from '../../src/fx';
-import { litFlash } from '../../src/lit';
 import { IconCheck } from '../../src/icons';
 import { useMotionOn } from '../../src/motion';
-import { LitDot, LitWin } from '../components/LitWin';
-import { PART_HUES } from '../data/part-hues';
 import { CATEGORIES, ENTRIES } from '../entries';
 import { categoryCounts, pointerInBox } from '../lib/home';
-import { CATEGORY_HUE } from '../lib/stage-lit';
 import { FIGURES, FIGURE_MAX, MODELS } from './data';
 
 /* 首页的六张格子。每张：上面是能玩的小演示，下面是名称（链接，后面一个小箭头，点了进那一页）。
@@ -98,38 +93,10 @@ function FormControls() {
   );
 }
 
-/* 第一张格子「光面」：一张小的光面卡片（面板窗口的样子：标题前一颗部件色的点、圆角 26、细线），
-   鼠标移上去入场（光涨开、亮边亮一档，不挪位置；样式在 home.css 的 .sp-lit-tile），「亮一下」钮放一次 litFlash。关动画时入场、亮一下直接到位（库的 still.css） */
-function LitTile() {
-  const card = useRef<HTMLDivElement>(null);
-  return (
-    <LitWin
-      ref={card}
-      hue={PART_HUES.now}
-      x="4%"
-      y="104%"
-      className="sp-lit-tile"
-      style={{ '--ll-lit-period': '11s' } as CSSProperties}
-    >
-      <div className="sp-lit-tile-head">
-        <LitDot />
-        此刻
-      </div>
-      <span>正在回复 2 个会话</span>
-      <Button size="sm" variant="glass" onClick={() => litFlash(card.current)}>
-        亮一下
-      </Button>
-    </LitWin>
-  );
-}
-
 export function Tiles() {
   const counts = categoryCounts(CATEGORIES);
   return (
     <section className="sp-bento">
-      <Bento tile="lit" title="光面" to="surfaces">
-        <LitTile />
-      </Bento>
       <Bento tile="button" title="按钮" to="button">
         <div className="sp-zoomed">
           <Button>保存</Button>
@@ -150,16 +117,6 @@ export function Tiles() {
       </Bento>
       <Bento tile="form" title="表单控件" to="select">
         <FormControls />
-      </Bento>
-      <Bento tile="dust" title="星尘" to="dust">
-        <LitWin
-          hue={CATEGORY_HUE.fx}
-          y="100%"
-          className="sp-burst"
-          onPointerDown={(e) => fx.burst(e.clientX, e.clientY, { n: 44, speed: 180 })}
-        >
-          <span>点击触发</span>
-        </LitWin>
       </Bento>
       <article className="sp-b sp-b-index" data-tile="index" onPointerMove={glowFollow}>
         <div className="sp-index">

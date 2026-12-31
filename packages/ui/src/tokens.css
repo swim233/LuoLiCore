@@ -1,56 +1,99 @@
-/* 组件库的设计变量：配色、字体、动画的曲线和时长、字号、间距、圆角、层级。
-   - 前缀一律 --ll-，按用途起名、不按颜色起名（以后换一套配色，名字不用变）；
-   - 都在 ll.tokens 这一层里（层的顺序见 styles.css）：使用方自己的、不在层里的样式天然盖过这里；
-   - 霓虹配色，只做深色：近黑的底，每个窗口、每张卡片一圈自己颜色的亮边，面靠细线、不靠底色。透明度的变体用 color-mix 从这些变量算出来。
-   别处（用到的项目）不要再写第二份这里的值。只有动画的那几个有两处（这里和 easing.ts），原因见下面「动画的曲线和时长」。 */
+/* 组件库的设计变量：颜色、材质、字体、动画、刻度、层级。
+   - 前缀一律 --ll-，都在 ll.tokens 层里（层的顺序见 styles.css），使用方不在层里的样式天然盖过这里；
+   - 只有深色。层次靠底色一层比一层亮一点（页面 → l1 → l2 → l3），加上缘亮、下缘暗的细边，不用影子、不用模糊；
+   - 只有一种靛蓝、一种提醒色、一种出错的红，不分窗口。 */
 @layer ll.tokens {
   :root {
     color-scheme: dark;
 
-    /* ---------- 配色 ---------- */
-    /* 页面 */
-    --ll-bg: #020308; /* 页面底 */
-    --ll-bg-glow: transparent; /* 页面右上、左侧的两团辉光（霓虹没有，留着变量，配色要有辉光时写这里） */
-    /* 文字 */
-    --ll-fg: #f6f8fb;
-    --ll-fg-2: #d2d7e0;
-    --ll-fg-3: #adb3c0;
-    --ll-fg-dim: #8d94a3;
-    /* 强调（现在是青）与上面的字；点睛色（现在是金）只给主角用。
-       强调色是「点中的、能操作的」：选中的底、按钮、开关、勾选、滑块、链接、聚焦的框、光标。上面的字（--ll-on-accent）一直是深色：换成的强调色都得是浅色。
-       某个窗口想用自己的强调色，在那一层元素上换，见下面「换强调色」。
-       状态色（--ll-state）是「现在是什么情况」：条件成立、未保存、正在请求、等待合并，由标签（Tag）、圆点（Dot）、转圈（Spinner）的 state 色调用。
-       和强调色分开，是因为一个窗口的强调色是窗口的颜色，用在每个控件上，状态得另有一种颜色才分得出来。默认就是强调色；出错的红、成功的绿、点睛的金各是各的，不归它 */
-    --ll-accent: #53e9f1;
-    --ll-on-accent: #031527;
-    --ll-state: var(--ll-accent);
-    --ll-star: #e9c987;
-    --ll-on-star: #1d1608;
+    /* ---------- 底 ---------- */
+    --ll-bg: #0a0b10; /* 页面最底下的颜色，也是要一个单色时用的 */
+    --ll-bg-page: linear-gradient(#131725, #0e1018 38%, #0a0b10);
+    --ll-bg-top: #121623; /* 页面顶上那一段的单色：盖在滚动内容上的渐变从它开始 */
+    --ll-sheet: linear-gradient(#161a28, #11131c 38%, #0d0e14); /* 对话、整页 */
+    --ll-sheet-top: #151926;
+    --ll-sheet-bot: #0d0e14;
+    --ll-l1: #14161d; /* 卡片 */
+    --ll-l1-hover: #181a22;
+    --ll-l2: #1b1d26; /* 控件、选中的行、分组的盒子、别人的气泡 */
+    --ll-l3: #272a36; /* 控件悬停、按下 */
+    --ll-chip: #262935; /* 放在 l2 上面的小钮、小块 */
+    --ll-chip-hover: #2e3240;
+    --ll-well: #12141b; /* 凹下去的：输入框、选择框、数字框、关着的开关 */
+    --ll-well-hover: #191c25;
+    --ll-pop: #20232e; /* 浮层：菜单、弹出框、提示条 */
+    --ll-tip: #262a37; /* 提示气泡 */
+    --ll-dialog: #1b1e28; /* 对话框 */
+    --ll-code: #0c0d13; /* 代码块 */
+    --ll-bar: #20263f; /* 排行的条 */
+    --ll-bar-hover: #2a3154;
+    --ll-hover: rgba(255, 255, 255, 0.035); /* 没有底的行、钮：悬停、按下 */
+    --ll-press: rgba(255, 255, 255, 0.055);
+
+    /* ---------- 细边 ----------
+       面的边由 .ll-face、.ll-ctl 的 ::after 画（surfaces/face.css）：从上缘的 hi 在 fall 这么高里落到 lo。
+       伪元素腾不出来、或者自己会滚的元素用 --ll-edge（画在 box-shadow 里的近似） */
+    --ll-edge-hi: rgba(255, 255, 255, 0.13);
+    --ll-edge-lo: rgba(255, 255, 255, 0.05);
+    --ll-edge-fall: 24px;
+    --ll-edge: inset 0 1px 0 rgba(255, 255, 255, 0.055), inset 0 0 0 1px rgba(255, 255, 255, 0.03);
+    --ll-edge-pop:
+      inset 0 1px 0 rgba(255, 255, 255, 0.1), inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+    --ll-line: rgba(255, 255, 255, 0.07); /* 分隔线 */
+    --ll-line-hi: rgba(255, 255, 255, 0.16);
+
+    /* ---------- 字 ---------- */
+    --ll-fg: #eceef4;
+    --ll-fg-2: #c9ccd8;
+    --ll-fg-3: #a3a6b5;
+    --ll-fg-dim: #7b7e8e;
+    --ll-fg-off: #565969; /* 不能用的控件 */
+
+    /* ---------- 靛蓝、提醒、出错、成功 ---------- */
+    --ll-accent: #4a5fd0; /* 只当底：主按钮、开关、未读数、图表 */
+    --ll-accent-hover: #5a6fe0;
+    --ll-accent-deep: #2f3b86; /* 自己的气泡 */
+    --ll-accent-text: #aab4ff; /* 当字：链接、正在进行、新消息的时间 */
+    --ll-accent-soft: color-mix(in srgb, var(--ll-accent) 22%, transparent);
+    --ll-on-accent: #ffffff;
+    --ll-moon: #cfd5ff;
+    --ll-warn: #e2b470;
+    --ll-danger: #e8928a;
+    --ll-danger-pale: #f4b0aa;
+    --ll-danger-solid: #8a3b3b; /* 危险操作的确认钮的底，上面是白字 */
+    --ll-danger-solid-hover: #9d4646;
+    --ll-danger-soft: color-mix(in srgb, var(--ll-danger) 18%, transparent);
+    --ll-danger-tint: color-mix(in srgb, var(--ll-danger) 9%, transparent);
     --ll-ok: #86cfa2;
-    --ll-danger: #e58a8a;
-    /* 中间色 */
-    --ll-star-pale: #f4e6c0;
-    --ll-star-dust: #e9d8a6;
-    --ll-star-deep: #c9a35a;
-    --ll-quote: #9cf0f6;
-    --ll-warning: #d9a35f; /* 重试中 */
-    --ll-danger-pale: #ffd9d9;
     --ll-white: #ffffff;
     --ll-black: #000000;
     --ll-mask: #000000; /* 只用于遮罩的不透明部分 */
-    /* 每人一个固定的颜色：按 uid 算下标 */
-    --ll-who-0: #8fb4ff;
-    --ll-who-1: #9fe0c8;
-    --ll-who-2: #f2a7c3;
-    --ll-who-3: #c3a6ff;
-    --ll-who-4: #ffab91;
-    --ll-who-5: #80deea;
-    --ll-who-6: #b5e48c;
-    --ll-who-7: #f48fb1;
-    --ll-who-8: #a0c4ff;
-    --ll-who-9: #ce93d8;
-    /* 她发出的文件（chat/files.css）：图标和图标底色，按种类（文档再按扩展名）。有几个恰好和上面的颜色同值（成功的绿、点睛的金、每人一个颜色里的几个），
-       不去引用它们：用途不同，改那边的配色不该带着文件的图标一起变 */
+
+    /* 图表的三种颜色：命中缓存、未命中、输出 */
+    --ll-c0: #4a5fd0;
+    --ll-c1: #8292f5;
+    --ll-c2: #d0813f;
+
+    /* 会话的种类 */
+    --ll-kind-group: #7fb4e6;
+    --ll-kind-private: #e79ac0;
+    --ll-kind-web: #a99be8;
+    --ll-kind-cli: #9fb0a8;
+
+    /* 没有图的头像的底，按 id 取一个；上面的字是 --ll-avatar-fg */
+    --ll-avatar-fg: #d5d8e6;
+    --ll-who-0: oklch(30% 0.032 205);
+    --ll-who-1: oklch(33% 0.032 229);
+    --ll-who-2: oklch(36% 0.032 253);
+    --ll-who-3: oklch(30% 0.032 277);
+    --ll-who-4: oklch(33% 0.032 301);
+    --ll-who-5: oklch(36% 0.032 325);
+    --ll-who-6: oklch(33% 0.032 205);
+    --ll-who-7: oklch(36% 0.032 229);
+    --ll-who-8: oklch(30% 0.032 253);
+    --ll-who-9: oklch(36% 0.032 277);
+
+    /* 她发出的文件（chat/files.css）：图标和图标底色，按种类 */
     --ll-file-pdf: #ef8f8f;
     --ll-file-word: #8fb4ff;
     --ll-file-sheet: #86cfa2;
@@ -60,261 +103,142 @@
     --ll-file-audio: #c3a6ff;
     --ll-file-video: #80deea;
     --ll-file-image: #8fb4ff;
-    /* 图片、视频上的小钮（下载、关闭、播放）和时长标签的底：靛黑加不透明度，后面的画面透上来；各件的不透明度不全一样。
-       每个写成整个颜色，不用 color-mix 配透明度：量过，GPU 绘制时有的不透明度（如 0.55）和字面值差 1 级，这里要和原来逐像素相同 */
-    --ll-media-btn-bg: rgba(8, 12, 30, 0.58); /* 下载钮、关闭钮、时长标签 */
-    --ll-media-dl-bg-hover: rgba(8, 12, 30, 0.8); /* 下载钮悬停 */
-    --ll-media-close-bg-hover: rgba(8, 12, 30, 0.85); /* 关闭钮悬停 */
-    --ll-media-play-bg: rgba(8, 12, 30, 0.55); /* 播放钮 */
-    --ll-media-play-bg-hover: rgba(8, 12, 30, 0.78); /* 播放钮悬停 */
-    /* 线：分隔、描边用的淡线，亮一档 */
-    --ll-line: rgba(246, 248, 251, 0.12);
-    --ll-line-hi: rgba(246, 248, 251, 0.24);
-    /* 嵌进去的面（设置的分组、输入框、折叠的内容、数字格子）：比窗口更深的底加一道细线。
-       输入框、选择框、分段这类控件的线是 --ll-inset-line（.12）；嵌进去的面（.ll-inset、统计方格）、格子、代码标签的线是 --ll-cell-line（.14） */
-    --ll-inset-bg: #04050b;
-    --ll-inset-line: rgba(246, 248, 251, 0.12);
-    /* 抬起的一层：顶栏的标签、终端里洛璃和工具的行的底 */
-    --ll-raised: #10131e;
-    /* 按钮、开关、分段控件的底：实色；默认的按钮另有一圈细线 --ll-ctl-line */
-    --ll-ctl-bg: #161a28;
-    --ll-ctl-bg-hover: #1f2435;
-    /* --ll-ctl-bg-on（选中的按钮、开着的图标钮的底）在下面「换强调色」那一条规则里：它由强调色算出来 */
-    --ll-ctl-line: rgba(255, 255, 255, 0.16);
-    /* 格子（抬起的小块）：一圈细线，悬停时垫一层淡白的底；--ll-cell-line 也是嵌进去的面、统计方格、代码标签的细线 */
-    --ll-cell-bg-hover: rgba(255, 255, 255, 0.07);
-    --ll-cell-line: rgba(255, 255, 255, 0.14);
-    /* 选中的样子，到处一种：强调色 15% 的实底，叠在没有底的项上（列表行、设置行、标签页、侧栏的项）；底本身（--ll-item-bg-on）在下面「换强调色」那一条规则里，
-       这里是占的成数：不在窗口里、不能换强调色的地方（顶栏的标签条）要从别的颜色算同样的底，用同一个数 */
-    --ll-item-on-mix: 15%;
-    /* 键盘焦点的框：2 像素强调色，离元素 2 像素，圆角跟着元素（base.css；输入框有自己的聚焦样子：强调色的线加一圈淡光） */
+    /* 图片、视频上的小钮和时长标签的底 */
+    --ll-media-btn-bg: rgba(10, 11, 16, 0.62);
+    --ll-media-btn-bg-hover: rgba(10, 11, 16, 0.84);
+
+    /* ---------- 气泡 ----------
+       她的回复没有气泡，字直接落在页面上；自己的靛蓝，别人的 l2 */
+    --ll-bubble-self-bg: var(--ll-accent-deep);
+    --ll-bubble-self-fg: var(--ll-fg);
+    --ll-bubble-self-fg-2: #cdd3f2;
+    --ll-bubble-self-fg-3: #b0b8e2;
+    --ll-bubble-self-link: #d3d9ff;
+    --ll-bubble-self-edge: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    --ll-bubble-other-bg: var(--ll-l2);
+    --ll-bubble-other-fg: var(--ll-fg);
+    --ll-bubble-code-inline: rgba(0, 0, 0, 0.28);
+    --ll-bubble-code-block: rgba(0, 0, 0, 0.34);
+    --ll-bubble-text: 15px;
+    --ll-bubble-leading: 24px;
+    --ll-bubble-radius: 18px;
+
+    --ll-scrollbar: rgba(255, 255, 255, 0.12);
+
+    /* 键盘焦点的框 */
+    --ll-focus-c: var(--ll-accent-text);
     --ll-focus-w: 2px;
     --ll-focus-gap: 2px;
-    /* 禁用的控件：整个变淡 */
-    --ll-disabled-opacity: 0.5;
-    /* 玻璃：菜单、弹出框、提示条 */
-    --ll-glass-bg: rgba(20, 22, 31, 0.9);
-    --ll-glass-blur: blur(16px) saturate(1.2); /* 背后的模糊：整个库就这一档 */
-    --ll-glass-edge:
-      inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 1px rgba(255, 255, 255, 0.1),
-      0 18px 40px -10px rgba(0, 0, 0, 0.85);
-    /* 小件的投影色：toast 的阴影、文件播放条滑块的阴影 */
-    --ll-shadow-color: rgba(0, 0, 0, 0.5);
-    /* 光面（surfaces/lit.css、@luoli/ui/lit）：实的深色底，一种颜色的光从一个角漫进来，上面盖一层极淡的抖动。
-       光的颜色、圆心、挪动的时长由用的地方写在窗口上（--ll-lit-hue、--ll-lit-x、--ll-lit-y、--ll-lit-period、--ll-lit-delay，见 lit.css 开头），不在这里；
-       亮边（外面一圈加光晕、里面的细线）取这一种颜色；写了 var(--ll-lit-hue) 的变量只能写在窗口那一层里（写在这里会按根元素的颜色算），所以亮边的样子在 lit.css 里，这里只定浓淡 */
-    --ll-lit-base: #080a13; /* 底色：平的，不用渐变（渐变自己也会分级） */
-    --ll-lit-shadow: 0 22px 48px rgba(0, 0, 0, 0.7);
-    /* 亮边：每个光面一圈自己颜色（--ll-lit-hue）的线。窗口外面一圈 1 像素的线加一团光晕（lit.css 的 --ll-lit-halo），
-       里面（.ll-lit-line）上沿一道、四周一圈。下面都是「光的颜色占几成」（其余是透明），带 -in 的是入场时（data-lit-in） */
-    --ll-lit-halo-ring: 46%;
-    --ll-lit-halo-ring-in: 70%;
-    --ll-lit-halo-glow: 34%;
-    --ll-lit-halo-glow-in: 48%;
-    --ll-lit-line-top-hue: 60%;
-    --ll-lit-line-top-hue-in: 85%;
-    --ll-lit-line-ring-hue: 22%;
-    --ll-lit-line-ring-hue-in: 40%;
-    --ll-lit-bright: 0.42; /* 光的亮度系数：整层不透明度 = 下面两个值乘它 */
-    --ll-lit-rest: 0.7; /* 平时的整层不透明度（入场是 1） */
-    --ll-lit-grow: 1.5; /* 入场时光从圆心那个角放大的倍数 */
-    --ll-lit-grain: none; /* 抖动的贴图：用的项目启动时调 startLitGrain() 画好写进来（这里只是没有写时的默认） */
-    --ll-lit-grain-size: 256px; /* 贴图显示的大小：照 devicePixelRatio 算，让它和屏幕的像素一比一（startLitGrain() 写） */
-    /* 入场（光涨开）用的曲线，退场（带一点回弹）用的曲线；用到光面的东西（按钮、次要的内容）共用这两条 */
-    --ll-lit-ease-in: cubic-bezier(0.16, 1, 0.3, 1);
-    --ll-lit-ease-out: cubic-bezier(0.3, 1.4, 0.5, 1);
-    /* 光的入场放大、变亮，退场缩回、变暗各自的时长；细线换色的时长 */
-    --ll-lit-dur-grow-in: 1s;
-    --ll-lit-dur-fade-in: 0.5s;
-    --ll-lit-dur-grow-out: 1.3s;
-    --ll-lit-dur-fade-out: 1s;
-    --ll-lit-dur-line: 0.6s;
-    /* 暗着（lit.css 的 data-lit-dim，比如和后端的连接断了）：光的亮度是平时的几倍、过渡的时长、「暗着」的颜色（中性的灰，取字色最淡的一档，由用的地方写给 --ll-lit-hue） */
-    --ll-lit-dim-glow: 0.3;
-    --ll-lit-dur-dim: 0.9s;
-    --ll-lit-dim-hue: var(--ll-fg-dim);
-    /* 对话框窗体的光（DialogContent、ConfirmDialog 的 hue 没给时用）：不抢眼的中性灰（字色的第三档），比「暗着」的灰亮一点 */
-    --ll-dialog-hue: var(--ll-fg-3);
-    /* 流光（@luoli/ui/fx 的 edgeRun，一道光绕窗口边缘一圈）的亮头 */
-    --ll-sweep-hi: rgba(235, 240, 255, 0.95);
-    /* 悬停高亮（scroll/glide.css）：底是一团跟着鼠标的淡光，边是 1px 的一圈，离鼠标近的那段被照亮；两层各三段，由中心往外。
-       每段写成整个颜色，不用 color-mix 配透明度：量过，渐变里 color-mix 和字面值差 1 级，这里要和原来逐像素相同 */
-    --ll-glide-glow: rgba(140, 160, 255, 0.15);
-    --ll-glide-glow-mid: rgba(140, 160, 255, 0.045);
-    --ll-glide-glow-far: rgba(140, 160, 255, 0.03);
-    --ll-glide-rim: rgba(215, 225, 255, 0.85);
-    --ll-glide-rim-mid: rgba(215, 225, 255, 0.12);
-    --ll-glide-rim-far: rgba(215, 225, 255, 0.06);
-    /* 全屏会话左边的列表暗一档 */
-    --ll-side-bg: rgba(4, 5, 11, 0.6);
-    /* 窗格的渐变的底 */
-    --ll-pane-tint: #080a13;
-    /* 气泡：群友、自己、洛璃（主角）。
-       群友的是实色的渐变灰，没有边；自己的是实色的靛蓝，一圈很淡的边（--ll-bubble-self-edge）；洛璃的是半透明的靛蓝配白字，没有边，
-       后面的画面被糊开（毛玻璃只给它用）。三种都是定值，不跟窗口的强调色变。
-       自己的、洛璃的气泡里，字的几档（次要的、说明的、最淡的）和链接、@、数字、引用的竖线用的强调色，换成在这层底上读得清的颜色
-       （由底和字色算出来、写成定值，对比度都在 4.5 以上；洛璃的底半透明，按它叠在深色的窗口底上算）；
-       工具行、引号里的话、点睛色（提到洛璃）用全局的语义色，在这两层底上也读得清 */
-    --ll-bubble-other-bg: linear-gradient(#141826, #10131e);
-    --ll-bubble-other-fg: var(--ll-fg);
-    --ll-bubble-self-bg: #2a4279;
-    --ll-bubble-self-fg: #e4e9f4;
-    --ll-bubble-self-fg-2: #c6cee0;
-    --ll-bubble-self-fg-3: #a8b4cd;
-    --ll-bubble-self-link: #fcfdfe;
-    --ll-bubble-self-edge: #2c3550;
-    --ll-bubble-assistant-bg: rgba(65, 69, 124, 0.4);
-    --ll-bubble-assistant-fg: #ffffff;
-    --ll-bubble-assistant-fg-2: #dbdce1;
-    --ll-bubble-assistant-fg-3: #b8b9c3;
-    --ll-bubble-assistant-fg-dim: #9d9fad;
-    --ll-bubble-assistant-link: #ffffff;
-    /* 气泡里的代码：比气泡更深一点的底（黑加透明度） */
-    --ll-bubble-code-inline: rgba(0, 0, 0, 0.34);
-    --ll-bubble-code-block: rgba(0, 0, 0, 0.38);
-    /* 派生的语义色 */
-    --ll-tool: #74ecf3;
-    --ll-star-glow: color-mix(in srgb, var(--ll-star) 70%, transparent);
-    --ll-danger-glow: color-mix(in srgb, var(--ll-danger) 55%, transparent);
-    --ll-danger-soft: color-mix(in srgb, var(--ll-danger) 24%, transparent);
-    --ll-danger-tint: color-mix(in srgb, var(--ll-danger) 10%, transparent);
-    /* 滚动条的颜色（配 scrollbar-color: var(--ll-scrollbar) transparent 用；窗格的滚动区已经带着，别的滚动区加 .ll-scrollbar） */
-    --ll-scrollbar: rgba(173, 179, 192, 0.4);
 
     /* ---------- 字体 ---------- */
     /* 已加载的思源黑体排在系统黑体（含雅黑）前面，避免本机只有粗体时全变粗 */
     --ll-font-ui:
       -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC Variable',
       'Noto Sans SC', 'Noto Sans CJK SC', 'Source Han Sans SC', system-ui, sans-serif;
-    /* 等宽（终端、日志、代码、路径；短的数字读数如钟点、耗时、token 数用界面字）：英文数字用 JetBrains Mono，中文用 JetBrains Maple Mono（装了才有，一个汉字占 1.2 个字宽），没装的落到思源黑体 */
+    /* 等宽（日志、代码、路径）：英文数字用 JetBrains Mono，中文用 JetBrains Maple Mono（装了才有），没装的落到思源黑体 */
     --ll-font-mono:
       'JetBrains Mono', 'JetBrains Maple Mono', 'Noto Sans SC Variable', 'Noto Sans SC',
       ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace;
-    /* 等宽的英文数字加界面字体的中文（没有 JetBrains Maple Mono 的那一份）：给要打中文、读中文的输入框、编辑框、小读数和终端的名字用，汉字的字形和宽度和界面字一样 */
+    /* 等宽的英文数字加界面字体的中文：给要打中文、读中文的输入框、编辑框用 */
     --ll-font-mono-ui:
       'JetBrains Mono', 'Noto Sans SC Variable', 'Noto Sans SC', ui-monospace, 'SF Mono', Menlo,
       Consolas, 'DejaVu Sans Mono', monospace;
 
-    /* ---------- 动画的曲线和时长 ----------
-       出处是 easing.ts（@luoli/ui/easing）：TS 里直接用那里的常量；它在加载时把这几个写进 <head> 里一个不在层里的
-       <style>，有 JS 时以那里写的为准（盖过这里）。这里静态地再写一份同样的值，只引样式、没有加载 easing 的项目也能用。
-       两处的值必须一样：改一处要改另一处。 */
+    /* ---------- 动画 ----------
+       两条弹簧：soft 用在位移（阻尼 .86、劲度 300），pop 用在弹出来的小东西（.68、340）。
+       准确的曲线由 easing.ts 在加载时算好写进 <head>（linear(…) 太长，不在这里重抄），这里是没有 JS 时的近似 */
+    --ll-ease-soft: cubic-bezier(0.3, 0.2, 0.2, 0.95);
+    --ll-ease-soft-6: var(--ll-ease-soft); /* 带字的、挪固定这么多像素的，见 easing.ts */
+    --ll-ease-soft-8: var(--ll-ease-soft);
+    --ll-ease-soft-10: var(--ll-ease-soft);
+    --ll-ease-soft-14: var(--ll-ease-soft);
+    --ll-ease-soft-22: var(--ll-ease-soft);
+    --ll-ease-soft-34: var(--ll-ease-soft);
+    --ll-dur-soft: 309ms;
+    --ll-ease-pop: cubic-bezier(0.3, 0.5, 0.1, 1.3);
+    --ll-dur-pop: 423ms;
     --ll-ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
-    --ll-ease-morph: cubic-bezier(0.35, 0.2, 0.15, 1);
     --ll-dur-hover: 200ms;
-    --ll-dur-card: 300ms;
-    --ll-dur-morph: 500ms;
-    --ll-dur-glide: 300ms;
-    --ll-dur-glide-in: 140ms;
-    --ll-dur-glide-out: 250ms;
-    --ll-dur-blur-in: 200ms;
+    --ll-dur-tip: 150ms;
+    --ll-dur-dim: 200ms;
+    --ll-dur-dialog-out: 140ms;
+    --ll-dur-pop-out: 110ms; /* 菜单、弹出框收起时的淡出 */
 
     /* ---------- 刻度 ----------
-       字号、字重、间距、圆角、控件高度、版面的尺寸都只取这里的档。pnpm lint 里的检查（scripts/check-css.ts）查字号、字重、圆角、间距，
-       它不读这个文件：字号、圆角只认这里的变量名；间距的档在 scripts/css-check.ts 里另写了一份，改这里的间距档要一起改；字重的四档
-       （400、500、600、700）只写在那边。控件的高度、版面的尺寸没法按属性查，由用它们的零件保证。 */
-    /* 字号 */
-    --ll-text-xs: 11px;
-    --ll-text-sm: 12px;
-    --ll-text-md: 13px;
-    --ll-text-lg: 15px;
-    --ll-text-xl: 17px;
-    /* 间距：名字里的数就是像素 */
+       pnpm lint 里的检查（scripts/check-css.ts）查字号、字重、圆角、间距：字号、圆角只认这里的变量名，
+       间距的档和字重的四档写在 scripts/css-check.ts 里，改这里的间距要一起改。名字里的数就是像素 */
+    --ll-text-11: 11px; /* 种类标签 */
+    --ll-text-12: 12px; /* 时间、说明 */
+    --ll-text-13: 13px; /* 预览、控件、次要的正文 */
+    --ll-text-14: 14px; /* 卡片里的正文、小节标题 */
+    --ll-text-15: 15px; /* 正文 */
+    --ll-text-16: 16px; /* 会话的标题 */
+    --ll-text-18: 18px; /* 整页的标题 */
+    --ll-text-figure-sm: 26px;
+    --ll-text-figure: 30px;
+
     --ll-space-2: 2px;
+    --ll-space-3: 3px;
     --ll-space-4: 4px;
+    --ll-space-5: 5px;
     --ll-space-6: 6px;
     --ll-space-8: 8px;
     --ll-space-10: 10px;
     --ll-space-12: 12px;
     --ll-space-14: 14px;
     --ll-space-16: 16px;
+    --ll-space-18: 18px;
     --ll-space-20: 20px;
     --ll-space-24: 24px;
-    /* 圆角 */
-    --ll-radius-xs: 4px;
-    --ll-radius-sm: 6px;
-    --ll-radius-md: 10px;
-    --ll-radius-lg: 12px;
-    --ll-radius-xl: 16px;
+    --ll-space-28: 28px;
+
+    --ll-radius-3: 3px;
+    --ll-radius-5: 5px; /* 种类标签、行内代码 */
+    --ll-radius-8: 8px;
+    --ll-radius-14: 14px; /* 小的行、提示气泡 */
+    --ll-radius-16: 16px; /* 图片、整页里的行 */
+    --ll-radius-18: 18px; /* 会话的行、气泡、代码块 */
+    --ll-radius-20: 20px; /* 菜单、任务 */
+    --ll-radius-22: 22px; /* 卡片、分组的盒子 */
+    --ll-radius-24: 24px; /* 对话、整页、对话框 */
+    --ll-radius-26: 26px; /* 对话的输入框 */
     --ll-radius-full: 999px;
-    --ll-radius-window: 22px; /* 窗口的圆角：专用值 */
-    --ll-radius-lit: 26px; /* 光面的圆角：专用值 */
-    /* 控件的高度：四档（按钮、输入框、选择框、分段同档） */
-    --ll-ctl-h-xs: 18px;
-    --ll-ctl-h-sm: 22px;
-    --ll-ctl-h-md: 28px;
-    --ll-ctl-h-lg: 32px;
-    /* 版面：栏里字和图形的边缘离栏边（卡片里是 20）、看不见边的行的底往外多出的、栏头的高、全屏的左栏和右栏的宽、时间线两边留的 */
-    --ll-col-inset: 24px;
-    --ll-card-inset: 20px;
+
+    /* 控件的高度 */
+    --ll-ctl-h-xs: 24px;
+    --ll-ctl-h-sm: 30px;
+    --ll-ctl-h-md: 34px;
+    --ll-ctl-h-lg: 38px;
+    /* 版面：整页的内容离边、卡片的内容离边、看不见边的行的底往外多出的、整页的头高 */
+    --ll-page-inset: 28px;
+    --ll-card-inset: 18px;
     --ll-row-bleed: 10px;
+    --ll-page-head-h: 78px;
+    /* 栏（Col）：左栏、右栏的宽，栏头的高。放栏的地方不到 1280 宽时两边跟着变窄，880 时是 188 和 284，主栏留 408。
+       cqw 按外面最近的容器算：整页的 .view-in、库的窗口 .ll-win-body */
+    --ll-col-left-w: clamp(188px, 28cqw - 58.4px, 300px);
+    --ll-col-right-w: clamp(284px, 29cqw + 28.8px, 400px);
     --ll-col-head-h: 56px;
-    --ll-col-left-w: 300px;
-    --ll-col-right-w: 400px;
-    --ll-timeline-inset: 60px;
-    /* 小箭头（Chevron）：盒 12；图形（3.8 × 6.8）在盒里居中，离盒的左右各 4.1，朝上下时各 2.6（放在行首、行尾要让图形的边对线时往外挪这么多） */
-    --ll-chev-size: 12px;
-    --ll-chev-ink: 4.1px;
-    --ll-chev-ink-v: 2.6px; /* 朝上、朝下时图形（6.8 宽）离盒的左右各这么多 */
-    /* 窗口的标题栏高、滚动条的宽（滚动区预留的位置，内容右边的留白要把它算进去）、左右栏的底（比窗口更暗的一层）、
-       名称和值里名称一列的宽、设置行右边输入框的宽、输入区的最小高 */
-    --ll-win-head-h: 48px;
+    --ll-disabled-opacity: 0.5;
+    /* 滚动条的宽（滚动区预留的位置）、名称和值里名称一列的宽、设置行右边输入框的宽 */
     --ll-sb: 8px;
-    --ll-veil: rgba(4, 5, 11, 0.6);
     --ll-kv-w: 88px;
     --ll-set-ctl-w: 300px;
-    --ll-composer-h: 72px;
-    /* 列表行的高：两行的 56（最小）、一行的 36 */
-    --ll-row-h-2: 56px;
-    --ll-row-h-1: 36px;
-    /* 层级：以后的浮层（画在页面最上层）用 */
+    /* 小箭头（Chevron）：盒的边长；图形在盒里离左右各这么多（放在行首、行尾要让图形对线时往外挪） */
+    --ll-chev-size: 15px;
+    --ll-chev-ink: 5.6px;
+    --ll-chev-ink-v: 3.8px;
+
+    /* ---------- 浮层 ---------- */
     --ll-z-popover: 1000;
     --ll-z-dialog: 1100;
     --ll-z-toast: 1200;
     --ll-z-tooltip: 1300;
-    /* ---------- 浮层 ----------
-       进出场的时长（曲线都是 --ll-ease-out）：弹出框和菜单、提示气泡、对话框的遮罩、对话框的窗体（进、出）、toast */
-    --ll-dur-pop-in: 140ms;
-    --ll-dur-pop-out: 100ms;
-    --ll-dur-tip: 100ms;
-    --ll-dur-dim: 200ms;
-    --ll-dur-dialog-in: 200ms;
-    --ll-dur-dialog-out: 140ms;
-    --ll-dur-toast: 250ms;
-    /* 「长开」（用下拉钮打开的菜单和弹出框，钮的底长成浮层的底）的时长，曲线写在 overlay/grow.css 里：
-       面长开、内容出来、关时面缩回、关时内容淡掉、起点样子的颜色过渡（鼠标进出钮时，面起点的底色、细线、字色换成钮此刻的样子） */
-    --ll-dur-grow-in: 480ms;
-    --ll-dur-grow-content-in: 440ms;
-    --ll-dur-grow-out: 340ms;
-    --ll-dur-grow-content-out: 180ms;
-    --ll-dur-grow-tint: 300ms;
-    /* 对话框后面的遮罩：只压暗（页面底 74%），不模糊 */
-    --ll-dim: color-mix(in srgb, var(--ll-bg) 74%, transparent);
-    /* 提示气泡的底：比玻璃深一点的小块 */
-    --ll-tip-bg: rgba(1, 2, 5, 0.95);
-    /* toast 离视口底边的距离（面板要避开底部的输入区时自己改） */
-    --ll-toast-bottom: 24px;
-    /* 专门调过的值：气泡的字号、行高、圆角、收尖的角 */
-    --ll-bubble-text: 13.5px;
-    --ll-bubble-leading: 1.6;
-    --ll-bubble-radius: 16px;
-    --ll-bubble-radius-tail: 5px;
-    /* 专门调过的值：气泡的毛玻璃（气泡后面的画面被糊开） */
-    --ll-bubble-blur: blur(20px) saturate(1.3);
-    /* 专门调过的值：统计数字（数据统计里的大数字）：数字格里的 28px、头条的 42px */
-    --ll-text-figure: 28px;
-    --ll-text-figure-lg: 42px;
-  }
-
-  /* ---------- 换强调色 ----------
-     在一个元素上写 --ll-accent（和 --ll-state），加上类 ll-accent-scope，它里面的东西就都用这个强调色（和状态色）：
-     直接写 var(--ll-accent) 的样式自己会跟着变；下面这几个是由强调色算出来的，写在 :root 上会按根元素的强调色算死，所以在这一层重新算一遍。
-     字（--ll-on-accent）不换，一直是深色。@luoli/ui/accent 里的 accentStyle() 给出要写的变量，AccentProvider 让挂在页面最外层的浮层
-     （选择框的下拉、菜单、弹出框、对话框）也用打开它的地方的颜色。提示气泡和 toast 不跟，不在任何窗口里的东西也不跟。 */
-  :root,
-  .ll-accent-scope {
-    --ll-ctl-bg-on: color-mix(in srgb, var(--ll-accent) 42%, #161a28);
-    --ll-item-bg-on: color-mix(in srgb, var(--ll-accent) var(--ll-item-on-mix), transparent);
-    --ll-accent-soft: color-mix(in srgb, var(--ll-accent) 22%, transparent);
+    --ll-dim: rgba(5, 6, 9, 0.66); /* 对话框后面的遮罩 */
+    --ll-viewer-bg: rgba(5, 6, 9, 0.965); /* 看图层后面 */
+    /* 提示条在哪一块的中间、离视口底边多少：要对着页面上的某一块时，写在通知区上（<Toaster ref>） */
+    --ll-toast-left: 0px;
+    --ll-toast-right: 0px;
+    --ll-toast-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
   }
 }

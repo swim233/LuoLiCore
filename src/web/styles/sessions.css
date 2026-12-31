@@ -1,9 +1,9 @@
-/* ---------- 全屏「会话」（widgets/sessions/Sessions.tsx、ConvList.tsx、Timeline.tsx） ----------
-   三栏的骨架（窗口、栏、栏头、滚动区）是库的 layout/window.css，这里只写会话自己的：会话的一行（桌面卡片的左边也用）。
-   时间线、栏头里的标题和没有内容时的一块，桌面卡片和全屏共用，在 log-parts.css。 */
+/* ---------- 左列的会话列表（widgets/sessions/ConvList.tsx） ----------
+   左列的头、滚动区、搜索框在 shell.css；时间线的零件在 log-parts.css。 */
 
-/* 会话的一行（.conv-row，库的两行的行）：全屏的列表和桌面卡片的列表共用 */
+/* 会话的一行（.conv-row，库的两行的行） */
 .conv-row {
+  padding-right: var(--ll-space-12);
   cursor: pointer;
 }
 /* 键盘焦点的框画在行里面（列表会裁切行外面的一圈） */
@@ -14,22 +14,76 @@
   color: var(--ll-fg-dim);
 }
 .conv-row .ll-row-meta[data-tone='run'] {
-  color: var(--ll-star);
+  color: var(--ll-accent-text);
 }
 .conv-row .ll-row-meta[data-tone='err'] {
   color: var(--ll-danger);
 }
-/* 全屏的列表：行外面包一层做进入、收起的动画（高度 0 → 实际高度），要裁切 */
+/* 右边一列和两行字一样高；时间和名字一条基线：前面垫一个和名字同字号、同行高的空字 */
+.conv-row > .ll-row-side {
+  align-self: center;
+  gap: 0;
+  height: 44px;
+}
+.conv-row .ll-row-meta {
+  line-height: 0;
+}
+.conv-row .ll-row-meta::before {
+  content: '';
+  font-size: var(--ll-text-15);
+  line-height: 24px;
+}
+/* 有未读的：名字和预览亮一档，时间用强调色 */
+.conv-row[data-new] .ll-row-title {
+  color: var(--ll-fg);
+  font-weight: 600;
+}
+.conv-row[data-new] :is(.ll-row-sub, .conv-event) {
+  color: var(--ll-fg-3);
+}
+.conv-row[data-new] .ll-time {
+  color: var(--ll-accent-text);
+}
+
+/* 行怎么动见 widgets/sessions/list-slide.ts：行高定死，和那里的 PITCH 是一组数 */
+.conv-list {
+  position: relative;
+  isolation: isolate;
+}
+/* 会话多了，列表里大半看不见：屏幕外的行让浏览器跳过，按行高占位，列表总高、滚动条不变 */
 .li-wrap {
   flex: none;
+  height: 64px;
   overflow: hidden;
-}
-/* 屏幕外的行让浏览器跳过：会话多了，列表里大半看不见，形变的每一帧还在为它们花时间。平时就开着（只在形变里开，开关本身有成本，交接那一帧也会变样）。
-   套在行外面那一层（全屏的 .li-wrap、桌面卡片的 listitem）。跳过的行按行高占位，和画出来的一样高，列表总高、滚动条不变 */
-.conv-list > .li-wrap,
-.dk-sess-list > [role='listitem'] {
   content-visibility: auto;
-  contain-intrinsic-block-size: auto var(--ll-row-h-2);
+}
+.li-wrap[data-hide] {
+  display: none;
+}
+/* 没有了的，留在原处淡出 */
+.li-wrap[data-out] {
+  display: block;
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+}
+/* 选中的底：只有一块，画在各行下面。整页开着时暗下去 */
+.ls-mark {
+  position: absolute;
+  z-index: -1;
+  left: 0;
+  right: 0;
+  height: 64px;
+  border-radius: var(--ll-radius-18);
+  pointer-events: none;
+  transition: opacity 0.25s;
+}
+.fs-open .ls-mark {
+  opacity: 0.45;
+}
+.ls-mark[data-none] {
+  display: none;
 }
 /* 有新用户消息进来的行，整行亮一下（1.4 秒，强调色的底和外圈淡出） */
 @keyframes lit {

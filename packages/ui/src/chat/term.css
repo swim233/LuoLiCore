@@ -1,6 +1,6 @@
 /* 终端 .ll-term 和终端的一行 .ll-trow（Term、TermRow）：等宽字（--ll-font-mono，后面跟界面字）13、行高 1.6，一行是一排四格：
    时间（5 个字符宽）、名字（宽 --ll-term-who-w，默认 3.4em，不换行，超出时末尾带省略号、截在整字上；字体是等宽加界面字的中文，见下面）、记号（1em 宽、居中）、正文（占满剩下的、能换行、界面字）；格间 8，左右内边距 10，圆角 4。
-   - 种类（data-kind）：user 群友（名字是 --ll-term-who，用的地方给）；luoli 洛璃、tool 工具调用：名字和记号是金色，带抬起的面（--ll-raised）；
+   - 种类（data-kind）：user 群友（名字是 --ll-term-who，用的地方给）；luoli 洛璃、tool 工具调用：名字和记号是金色，带抬起的面（--ll-l2）；
      dim 状态、统计：没有名字，正文第三档；data-tone='danger' 的 dim 正文用危险色；
    - 时间、记号是最淡的（记号是内联的 SVG，见下面）；名字字重 500；
    - 正文里的小件：.ll-term-tool 工具名（工具色、加粗）、.ll-term-sum 摘要（第三档）、.ll-term-result 结果（成功色，data-bad 是危险色，界面字，不用等宽）；
@@ -18,7 +18,7 @@
     flex-direction: column;
     margin-inline: calc(var(--ll-row-bleed) * -1);
     font:
-      400 var(--ll-text-md) / 1.6 var(--ll-font-mono),
+      400 var(--ll-text-14) / 1.6 var(--ll-font-mono),
       var(--ll-font-ui);
   }
   .ll-trow {
@@ -27,12 +27,12 @@
     align-items: baseline;
     column-gap: var(--ll-space-8);
     padding: 0 var(--ll-row-bleed);
-    border-radius: var(--ll-radius-xs);
+    border-radius: var(--ll-radius-5);
     color: var(--ll-fg);
   }
   .ll-trow[data-kind='luoli'],
   .ll-trow[data-kind='tool'] {
-    background: var(--ll-raised);
+    background: var(--ll-l2);
   }
   .ll-trow-time {
     color: var(--ll-fg-dim);
@@ -42,7 +42,7 @@
      名字一格里字间距太大（用户定的）；换了以后一个汉字占 1 个字宽，6 个字的一格放得下 6 个汉字。只管名字一格，时间一格仍是等宽 */
   .ll-trow-who {
     overflow: hidden;
-    color: var(--ll-term-who, inherit);
+    color: var(--ll-term-who, var(--ll-fg-2));
     font-family: var(--ll-font-mono-ui);
     font-weight: 500;
     text-overflow: ellipsis;
@@ -80,7 +80,7 @@
     vertical-align: 0.26em;
   }
   .ll-trow:is([data-kind='luoli'], [data-kind='tool']) > :is(.ll-trow-who, .ll-trow-mark) {
-    color: var(--ll-star);
+    color: var(--ll-accent-text);
   }
   .ll-trow-body {
     min-width: 0;
@@ -126,11 +126,11 @@
     flex: none;
     margin-inline: var(--ll-space-12);
     font-family: var(--ll-font-ui);
-    font-size: var(--ll-text-sm);
+    font-size: var(--ll-text-13);
     white-space: nowrap;
   }
   .ll-term-tool {
-    color: var(--ll-tool);
+    color: var(--ll-fg-3);
     font-weight: 600;
   }
   .ll-term-sum {

@@ -45,7 +45,7 @@ const USAGE: Readonly<Record<string, string>> = {
     '  <Chevron />',
     '</Button>',
   ].join('\n'),
-  fresh: '<Badge tone="accent">新</Badge>',
+  fresh: '<Badge>新</Badge>',
   queued: '<Tag>排队中</Tag>',
 };
 
@@ -76,7 +76,7 @@ function SmallStage({ v }: { v: SmallValues }) {
       return (
         <div className="sp-small-line">
           <b className="sp-small-title">会话</b>
-          <Badge tone="accent">新</Badge>
+          <Badge>新</Badge>
         </div>
       );
     case 'queued':

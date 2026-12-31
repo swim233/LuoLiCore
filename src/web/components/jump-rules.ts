@@ -9,9 +9,10 @@ export const JUMP_LAND = 1;
 /** 平滑滚到底的时长（毫秒），ease-out 三次曲线 */
 export const JUMP_MS = 350;
 
-/** 出不出现：fromBottom 是离最底下还差多少 px，viewH 是滚动区可见的高度 */
-export const jumpShown = (fromBottom: number, viewH: number): boolean =>
-  viewH > 0 && fromBottom > viewH * JUMP_SHOW;
+/** 出不出现：fromBottom 是离最底下还差多少 px，viewH 是滚动区可见的高度。
+    parked：用户贴着底时点开了折叠，停在原处、不再跟着新内容走（长列表报的 ScrollState.parked），这时只要没在最底下就出现 */
+export const jumpShown = (fromBottom: number, viewH: number, parked = false): boolean =>
+  viewH > 0 && (parked || fromBottom > viewH * JUMP_SHOW);
 
 /** 点了以后先直接往下跳多少 px（0 是不用跳，直接平滑滚）：离底超过两屏的，先跳到离底一屏的地方 */
 export const jumpHop = (fromBottom: number, viewH: number): number =>

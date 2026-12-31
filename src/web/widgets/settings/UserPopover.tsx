@@ -11,7 +11,6 @@ import { useSettings, valueOf } from '../../model/settings';
 import { setSingle } from '../../model/users';
 import { isContacted, nameOf, personOf, popRows, shownCount } from '../../model/users-rules';
 import type { Person } from '../../model/users-rules';
-import { settingsHue } from './parts';
 import { PickHead } from './pick-head';
 import { ListStatus, useUserList } from './pick-shared';
 import type { FieldDef } from './schema';
@@ -61,7 +60,6 @@ function OwnerConfirm({
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      hue={settingsHue()}
       title={ask.id ? `将所有者设为 ${ask.who}？` : '撤销所有者？'}
       description={<KeptNames text={text.current.body} names={text.current.names} />}
       confirmLabel={ask.id ? '更改' : '撤销'}
@@ -211,6 +209,9 @@ const HEAD_HEIGHT = { set: 60, empty: 40 };
 /** 头以外的部分整块的高度（搜索框、八行） */
 const BODY_HEIGHT = 460;
 
+/** 上下都放不下时留在原来那一侧、名单在里面滚，不翻到左右 */
+const UP_OR_DOWN = { fallbackAxisSide: 'none' } as const;
+
 /** 小面板离设置窗口的边留多少 */
 const EDGE = 10;
 
@@ -296,26 +297,25 @@ export function UserPopover({ f, children }: { f: FieldDef; children: ReactNode 
         side={place.side}
         collisionBoundary={place.win}
         collisionPadding={EDGE}
+        collisionAvoidance={UP_OR_DOWN}
         align="end"
         data-still={still ? '' : undefined}
-        headWide
-        head={
-          <PickHead
-            name={f.name}
-            label={f.label}
-            disabled={down}
-            // 手指没有「动过」可看（见 useStill），刚打开时点「撤销」不算；键盘的 detail 是 0，不受限
-            onRevoke={(who, byPointer) => {
-              if (byPointer && performance.now() - openedAt.current < 400) return;
-              revoke(who);
-            }}
-          />
-        }
         initialFocus={() => search.current?.querySelector('input') ?? true}
       >
         <div className="us-popbody" ref={search}>
           <Panel f={f} ask={ask} setAsk={setAsk} close={close} />
         </div>
+        {/* 看着在最上面（users.css），排在后面是为了从搜索框按 Tab 走得到「撤销」 */}
+        <PickHead
+          name={f.name}
+          label={f.label}
+          disabled={down}
+          // 手指没有「动过」可看（见 useStill），刚打开时点「撤销」不算；键盘的 detail 是 0，不受限
+          onRevoke={(who, byPointer) => {
+            if (byPointer && performance.now() - openedAt.current < 400) return;
+            revoke(who);
+          }}
+        />
       </PopoverContent>
     </Popover>
   );

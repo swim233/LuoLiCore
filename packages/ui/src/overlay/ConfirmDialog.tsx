@@ -6,11 +6,11 @@ import { DialogContent, DialogDescription, DialogFooter, DialogTitle } from './D
 
 /* 确认框：Base UI 的 AlertDialog 打底（和对话框同一套窗体，区别：点遮罩不关、role="alertdialog"，Esc 照样能关），样子和进出场同 DialogContent。
    - 受控：open + onOpenChange(open, details)；不受控：defaultOpen，加 trigger（一个 React 元素，它自己就是打开的按钮）；
-   - 点「确认」先调 onConfirm 再关；点「取消」、按 Esc 只关；
+   - 点「确认」先调 onConfirm 再关；点「取消」、按 Esc 只关；关了以后不再认，连按两下回车只确认一次（closed-guard.ts）；
    - 打开时的焦点：危险的（tone="danger"）落在「取消」上，普通的落在「确认」上（误按回车不会删东西；不算危险、但后果重的给 focusCancel，也落在「取消」上）；关了回到触发的按钮；
    - 库已有的两步确认按钮（ConfirmButton）不动，两样并存：行内的小操作用两步按钮，要说清后果的用确认框；
    - 在对话框里再开确认框（嵌套）能用，下面那层会退后变暗；
-   - container、hue 同 DialogContent（hue 是窗体里光的颜色，没给时用 --ll-dialog-hue）；children 是标题、说明下面多放的内容。 */
+   - container 同 DialogContent；children 是标题、说明下面多放的内容。 */
 export interface ConfirmDialogProps {
   open?: boolean;
   defaultOpen?: boolean;
@@ -47,7 +47,6 @@ export function ConfirmDialog({
   focusCancel = tone === 'danger',
   onConfirm,
   container,
-  hue,
   children,
 }: ConfirmDialogProps) {
   const cancel = useRef<HTMLButtonElement | null>(null);
@@ -55,12 +54,7 @@ export function ConfirmDialog({
   return (
     <BaseAlertDialog.Root open={open} defaultOpen={defaultOpen} onOpenChange={onOpenChange}>
       {trigger && <BaseAlertDialog.Trigger render={trigger} />}
-      <DialogContent
-        size="sm"
-        container={container}
-        hue={hue}
-        initialFocus={focusCancel ? cancel : confirm}
-      >
+      <DialogContent size="sm" container={container} initialFocus={focusCancel ? cancel : confirm}>
         <DialogTitle>{title}</DialogTitle>
         {description != null && <DialogDescription>{description}</DialogDescription>}
         {children}

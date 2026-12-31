@@ -90,7 +90,7 @@ export function List({
                     <span className="cp-meta">
                       <span className="cp-area">{areas.get(row.area) ?? row.area}</span>
                       {row.change && <Tag tone="accent">已修改</Tag>}
-                      {unsaved.has(row.key) && <Tag tone="state">未保存</Tag>}
+                      {unsaved.has(row.key) && <Tag tone="accent">未保存</Tag>}
                       {row.entry?.locked !== undefined && <Tag>不可修改</Tag>}
                     </span>
                   }

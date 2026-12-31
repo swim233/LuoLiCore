@@ -25,7 +25,7 @@ export interface BaselineEntry {
    字重的四档只写在这里。字号、圆角只认变量名（--ll-text-…、--ll-radius-…），不看值 */
 
 /** 间距的档（px），负的也算 */
-const SPACE_SCALE = [0, 2, 4, 6, 8, 10, 12, 14, 16, 20, 24];
+const SPACE_SCALE = [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48];
 /** 字重 */
 const WEIGHTS = [400, 500, 600, 700];
 

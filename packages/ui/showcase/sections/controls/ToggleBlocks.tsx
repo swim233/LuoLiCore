@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ComponentProps } from 'react';
-import { ConfirmButton, Seg, Switch } from '../../../src/controls';
+import { Button, ConfirmButton, Seg, Switch } from '../../../src/controls';
 import { Stage } from '../../components/Stage';
 import { Group, Matrix, useStageKind } from '../shared';
 
@@ -107,6 +107,10 @@ export function ConfirmBlock() {
             data-live-btn2=""
           >
             删除（5 秒）
+          </ConfirmButton>
+          <Button size="sm">替换</Button>
+          <ConfirmButton onConfirm={() => setN(n + 1)} armedPrefix="再点一次" size="sm">
+            清除
           </ConfirmButton>
           <span className="sc-note" style={{ margin: 0 }}>
             已确认 <b data-confirm-count="">{n}</b> 次

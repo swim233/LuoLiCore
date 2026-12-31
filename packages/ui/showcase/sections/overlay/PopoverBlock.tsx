@@ -134,10 +134,7 @@ export function PopoverBlock() {
             <span className="sc-ov-cap">行的滑动高亮</span>
             <Popover>
               <PopoverButton data-pop="glide">任务列表</PopoverButton>
-              <PopoverContent
-                glide=".ll-row"
-                style={{ width: 300, '--ll-popover-pad': '6px' } as CSSProperties}
-              >
+              <PopoverContent style={{ width: 300, '--ll-popover-pad': '6px' } as CSSProperties}>
                 {[
                   ['提醒大家周日晚上聊聊这周读到的章节', '每周日 20:00'],
                   ['提醒大家周六下午 3 点聚会', '11-16 10:00'],

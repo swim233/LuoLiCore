@@ -25,7 +25,7 @@
   gap: var(--ll-space-4);
   min-width: 0;
   color: var(--ll-fg);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   line-height: 1.55;
 }
 .tp-last > p {
@@ -54,7 +54,7 @@
   padding: var(--ll-space-6) 0 var(--ll-space-2);
   overflow: auto;
   font-family: var(--ll-font-mono);
-  font-size: var(--ll-text-xs);
+  font-size: var(--ll-text-12);
   line-height: 1.5;
   color: var(--ll-fg-2);
 }
@@ -67,6 +67,6 @@
 }
 .tp-err {
   color: var(--ll-danger);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   line-height: 1.55;
 }

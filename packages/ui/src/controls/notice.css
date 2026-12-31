@@ -1,23 +1,21 @@
-/* 提示条 .ll-notice：玻璃的小药丸，一句话，后面可以带一个按钮（.ll-btn）。
-   data-size：sm（默认，时间线顶上的小提示）、lg（大的提示条：字大一点、四周留得宽，末尾是按钮时右边收成 8）；
-   data-tone：不写是平常的字，danger 是危险色的字。
-   位置（贴顶、居中）、进出场动画由用的地方定。 */
+/* 提示条 .ll-notice：浮在内容上的小药丸，一句话，后面可以带一个按钮（.ll-btn）。
+   data-size：sm（默认，最小高 28）、lg（字大一点、四周留得宽，末尾是按钮时右边收成 8）；data-tone='danger' 是出错的红字。
+   位置（贴顶、居中）、进出场由用的地方定。 */
 @layer ll.controls {
   .ll-notice {
+    --ll-btn-bg: var(--ll-chip-hover);
+    --ll-btn-bg-hover: var(--ll-l3);
     box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     gap: var(--ll-space-8);
-    /* 控件自己的最小高度：sm 24 */
-    min-height: 24px;
-    padding: 0 var(--ll-space-12);
+    min-height: 28px;
+    padding: 0 var(--ll-space-14);
     border-radius: var(--ll-radius-full);
-    background: var(--ll-glass-bg);
-    -webkit-backdrop-filter: var(--ll-glass-blur);
-    backdrop-filter: var(--ll-glass-blur);
-    box-shadow: var(--ll-glass-edge);
+    background: var(--ll-pop);
+    box-shadow: var(--ll-edge-pop);
     color: var(--ll-fg-2);
-    font-size: var(--ll-text-sm);
+    font-size: var(--ll-text-13);
   }
   .ll-notice[data-tone='danger'] {
     color: var(--ll-danger);
@@ -27,8 +25,9 @@
     justify-content: center;
     gap: var(--ll-space-12);
     min-height: 0;
-    padding: var(--ll-space-8) var(--ll-space-16);
-    font-size: var(--ll-text-md);
+    padding: var(--ll-space-8) var(--ll-space-18);
+    border-radius: var(--ll-radius-26);
+    font-size: var(--ll-text-14);
   }
   .ll-notice[data-size='lg']:has(> .ll-btn:last-child) {
     padding-right: var(--ll-space-8);

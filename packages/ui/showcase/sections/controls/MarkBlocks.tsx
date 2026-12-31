@@ -58,9 +58,7 @@ export function BadgeBlock() {
         name="badge"
         rows={[['badge', '徽标']]}
         cols={[
-          ['star', 'star'],
-          ['accent', 'accent'],
-          ['state', 'state'],
+          ['accent', '默认'],
           ['neutral', 'neutral'],
           ['many', '三位数'],
           ['empty', '没有内容'],
@@ -71,7 +69,7 @@ export function BadgeBlock() {
           ) : c === 'empty' ? (
             <Badge />
           ) : (
-            <Badge tone={c === 'star' ? undefined : (c as 'accent' | 'state' | 'neutral')}>3</Badge>
+            <Badge tone={c === 'neutral' ? 'neutral' : undefined}>3</Badge>
           )
         }
       />
@@ -113,12 +111,6 @@ export function SpinnerBlock() {
           </span>
           <span>
             accent <Spinner tone="accent" />
-          </span>
-          <span>
-            state <Spinner tone="state" />
-          </span>
-          <span>
-            tool <Spinner tone="tool" />
           </span>
           <span>
             dim <Spinner tone="dim" />

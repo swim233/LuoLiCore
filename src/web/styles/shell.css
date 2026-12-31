@@ -1,0 +1,481 @@
+/* 面板的版面（shell/Shell.tsx、ListHead.tsx、SideCard.tsx）：左列、中间的对话、右列。
+   三列之间、和窗口的边都隔 12；左列没有底，直接落在页面上，字往左多出 4。整页盖在中间和右列上面，在 view.css */
+.app {
+  --gap: var(--ll-space-12);
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  gap: var(--gap);
+  min-width: 1200px;
+  height: 100vh;
+  padding: var(--gap);
+  padding-top: calc(env(safe-area-inset-top, 0px) + var(--gap));
+  background: var(--ll-bg-page);
+  overflow: hidden;
+}
+
+/* ---------- 左列 ---------- */
+.list {
+  position: relative;
+  flex: none;
+  width: clamp(288px, 18vw, 332px);
+  margin-left: calc(var(--ll-space-4) * -1);
+  container-type: inline-size;
+}
+/* 头和下面的搜索框、新对话浮在列表上，列表从它们下面滚过去 */
+.ls {
+  --head: 122px;
+  --foot: 96px;
+  position: absolute;
+  inset: calc(var(--gap) * -1) 0;
+  padding: var(--head) 0 var(--foot) var(--ll-space-4);
+  scroll-padding: var(--head) 0 var(--foot); /* 键盘走到的行不停在头和脚底下 */
+  scrollbar-width: none;
+  overflow-anchor: none; /* 次序变了以后停在哪由 list-slide.ts 定 */
+}
+.ls > .conv-list {
+  margin: 0;
+}
+/* 加载中、读取失败、没有会话：上下居中 */
+.ls > .conv-list:has(> .ll-empty) {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+.list-top {
+  position: absolute;
+  z-index: 3;
+  inset: calc(var(--gap) * -1) 0 auto;
+  box-sizing: border-box;
+  height: 130px;
+  background: linear-gradient(var(--ll-bg-top) 84%, transparent);
+  pointer-events: none;
+}
+.lt {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-8);
+  height: 74px;
+  padding: var(--gap) var(--ll-space-12) 0 var(--ll-space-14);
+  pointer-events: auto;
+}
+/* 筛选和未读数（widgets/sessions/ConvFilter.tsx）：字的左边和下面的头像、右边和下面的时间一条线。
+   给「999+ 条未读」一直留着地方，未读数变了左边的几项不挪；左列窄的时候几项挤紧一点才放得下 */
+.lf {
+  --pad: var(--ll-space-10);
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0 var(--ll-space-12) 0 calc(var(--ll-space-14) - var(--pad));
+}
+.lf-tabs {
+  gap: var(--ll-space-4);
+  pointer-events: auto;
+}
+.lf-tabs > .ll-tab {
+  padding: 0 var(--pad);
+}
+.lf-unread {
+  pointer-events: auto; /* 点在字上不算点空处（shell/Shell.tsx） */
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+  line-height: 20px;
+  white-space: nowrap;
+}
+@container (max-width: 331px) {
+  .lf {
+    --pad: var(--ll-space-6);
+  }
+  .lf-tabs {
+    gap: var(--ll-space-2);
+  }
+}
+.lt-name {
+  flex: none;
+  margin: 0;
+  font-size: var(--ll-text-18);
+  font-weight: 600;
+  line-height: 26px;
+}
+/* 状态的字：换的时候旧的淡出、新的浮上来（components/Swap.tsx、swap.css），叠在同一格里 */
+.lt-state {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-13);
+  transition: color 0.3s;
+}
+.lt-state > .sw-i > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 0;
+}
+/* 和「洛璃」一条基线：垫一个和名字同字号、同行高的空字 */
+.lt-state > .sw-i > span::before {
+  content: '';
+  font-size: var(--ll-text-18);
+  line-height: 26px;
+}
+.lt[data-kind='work'] .lt-state {
+  color: var(--ll-accent-text);
+}
+.lt:is([data-kind='error'], [data-kind='down']) .lt-state {
+  color: var(--ll-danger);
+}
+@container (max-width: 316px) {
+  .lt-idle {
+    display: none;
+  }
+}
+/* 点名字和状态打开「此刻」：一个透明的钮盖在这一块上，「立即重连」「设置」在它上面 */
+.lt-hit {
+  position: absolute;
+  --gear: 46px; /* 右边让出「设置」的钮 */
+  inset: var(--ll-space-20) var(--gear) var(--ll-space-8) var(--ll-space-6);
+  border: 0;
+  border-radius: var(--ll-radius-full);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color var(--ll-dur-hover);
+}
+@media (hover: hover) {
+  .lt-hit:hover {
+    background: var(--ll-hover);
+  }
+}
+.lt-hit:active {
+  background: var(--ll-press);
+}
+.lt-retry,
+.lt-gear {
+  position: relative;
+}
+/* 图标是面板自己的（components/icons.tsx），库的留白表里没有：图形离图标右边这么多，edge 要用 */
+.lt-gear {
+  --ll-ink-r: 0.1146;
+}
+
+/* 记号（components/Moon.tsx） */
+.moon {
+  position: relative;
+  flex: none;
+  width: var(--moon);
+  height: var(--moon);
+  pointer-events: none;
+}
+.moon > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: var(--ll-moon);
+  transition:
+    opacity 0.4s,
+    fill 0.4s,
+    transform var(--ll-dur-soft) var(--ll-ease-soft);
+}
+.moon:not([data-look='star'], [data-look='error']) > .moon-x {
+  opacity: 0;
+  transform: scale(0.4) rotate(-40deg);
+}
+.moon:is([data-look='star'], [data-look='error']) > .moon-m {
+  opacity: 0;
+  transform: scale(0.4) rotate(40deg);
+}
+.moon[data-look='error'] > .moon-x,
+.moon[data-look='down'] > .moon-m {
+  fill: var(--ll-danger);
+}
+.moon[data-look='offline'] > .moon-m {
+  fill: var(--ll-fg-dim);
+  opacity: 0.6;
+}
+
+/* 下面浮着的搜索框和「新对话」：背后往下渐渐成页面的底色，列表从它们下面滚过去 */
+.dock {
+  position: absolute;
+  z-index: 3;
+  inset: auto 0 calc(var(--gap) * -1) var(--ll-space-4);
+  box-sizing: border-box;
+  display: flex;
+  gap: var(--ll-space-8);
+  height: 96px;
+  padding-top: 36px;
+  background: linear-gradient(transparent, var(--ll-bg) 68%);
+  pointer-events: none;
+}
+.dock > * {
+  pointer-events: auto;
+}
+.dock-find {
+  --ll-fc-h: 48px;
+  --ll-fc-px: var(--ll-space-16);
+  --ll-fc-ic: 20px;
+  --ll-fc-fs: var(--ll-text-15);
+  flex: 1;
+  background: var(--ll-l2);
+}
+/* 右端的个数：和搜索框里的字一条基线 */
+.dock-find > .ll-input-aff:last-child {
+  display: block;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-13);
+  line-height: 0;
+}
+.dock-find > .ll-input-aff:last-child::before {
+  content: '';
+  font-size: var(--ll-text-15);
+  line-height: 48px;
+}
+.dock-find > .ll-input-btn {
+  --ll-fc-h: 38px;
+  --ll-fc-ic: 16px;
+  margin: 0 calc(var(--ll-space-6) * -1);
+}
+.dock-add {
+  width: 48px;
+  height: 48px;
+  background: var(--ll-l2);
+  box-shadow: var(--ll-edge);
+}
+@media (hover: hover) {
+  .dock-add:hover {
+    background: var(--ll-l3);
+  }
+}
+
+/* ---------- 中间和右列 ---------- */
+.desk {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: var(--gap);
+}
+/* 整页停稳以后：看不见、点不到，但版面还在（时间线的位置、虚拟列表量到的高都不变） */
+.desk[data-away] {
+  visibility: hidden;
+}
+.sheet {
+  --ll-edge-fall: 40px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: var(--ll-radius-24);
+  background: var(--ll-sheet);
+  container-type: inline-size;
+  display: flex;
+}
+.sheet:focus-visible,
+.sheet:focus {
+  outline: none;
+}
+.side {
+  position: relative;
+  flex: none;
+  width: clamp(304px, 21vw, 392px);
+}
+.pane {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  transition:
+    transform var(--ll-dur-soft) var(--ll-ease-soft),
+    opacity 0.25s,
+    visibility 0s;
+}
+.pane[data-off] {
+  visibility: hidden;
+  opacity: 0;
+  transition-delay: 0s, 0s, 0.25s;
+}
+.pane[data-pane='cards'] {
+  transition-timing-function: var(--ll-ease-soft-22), ease, ease;
+}
+.pane[data-pane='info'] {
+  transition-timing-function: var(--ll-ease-soft-34), ease, ease;
+}
+.pane[data-pane='cards'][data-off] {
+  transform: translateX(-22px);
+}
+.pane[data-pane='info'][data-off] {
+  transform: translateX(34px);
+}
+/* 动画关掉时不滑。过渡连 0.01 秒也不能有：visibility 在它里面，收回整页时卡片会晚一帧才看得见，接不住焦点 */
+.still .side .pane[data-pane] {
+  transform: none;
+  transition: none !important;
+}
+/* 资料是打开时才挂上的：从右边滑进来 */
+@starting-style {
+  .pane[data-pane='info']:not([data-off]) {
+    opacity: 0;
+    transform: translateX(34px);
+  }
+}
+.info {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--ll-radius-22);
+  background: var(--ll-l1);
+}
+.info-hd {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-12);
+  padding: var(--ll-space-12) var(--ll-card-inset);
+}
+.info-x {
+  margin-left: auto;
+}
+/* 里面用的是整页的右栏（库的 Col）：在这里占满这一列，列表自己滚，左边不用分隔线 */
+.info > .ll-col {
+  flex: 1;
+  width: auto;
+  box-shadow: none;
+}
+
+/* ---------- 卡片 ---------- */
+.card {
+  box-sizing: border-box;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: var(--ll-space-14) var(--ll-card-inset);
+  overflow: hidden;
+  border-radius: var(--ll-radius-22);
+  background: var(--ll-l1);
+  cursor: pointer;
+  transition: background-color 0.25s;
+}
+.card[data-away] {
+  visibility: hidden;
+}
+@media (hover: hover) {
+  .card:hover {
+    --ll-edge-hi: rgba(255, 255, 255, 0.2);
+    background: var(--ll-l1-hover);
+  }
+}
+.card[data-card='now'] {
+  flex: 1;
+}
+.card[data-card='stats'] {
+  height: clamp(270px, 34vh, 340px);
+}
+.card[data-card='tasks'] {
+  height: clamp(196px, 27.8vh, 276px);
+}
+.card-hd {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-10);
+  height: 26px;
+  margin-bottom: var(--ll-space-8);
+}
+.card-t {
+  flex: none;
+  margin: 0;
+  font-size: var(--ll-text-14);
+  font-weight: 600;
+  line-height: 22px;
+}
+.card-open {
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ll-radius-5);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.card-sub {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+  line-height: 20px;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 自己的控件：右边一直留出斜箭头的地方，不等指着才让（钮在鼠标下面挪开会点错） */
+.card-btns {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-6);
+  margin-right: var(--ll-space-18);
+}
+.card-btns:empty {
+  display: none;
+}
+/* 右上角的斜箭头：指着卡片、键盘走到名字时出现，小字往左让开（用内边距：停着时字的上级不留 transform） */
+.card-sub {
+  transition: padding-right var(--ll-dur-soft) var(--ll-ease-soft);
+}
+.card-xp {
+  position: absolute;
+  right: calc(var(--ll-space-3) * -1);
+  top: var(--ll-space-6);
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: var(--ll-fg-3);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0;
+  transform: translate(-5px, 5px);
+  pointer-events: none;
+  transition:
+    opacity 0.2s,
+    transform var(--ll-dur-soft) var(--ll-ease-soft);
+}
+.card:has(.card-open:focus-visible) .card-xp {
+  opacity: 1;
+  transform: none;
+}
+.card:has(.card-open:focus-visible) .card-sub {
+  padding-right: var(--ll-space-20);
+}
+@media (hover: hover) {
+  .card:hover .card-xp {
+    opacity: 1;
+    transform: none;
+  }
+  .card:hover .card-sub {
+    padding-right: var(--ll-space-20);
+  }
+}
+.card-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* 没有内容时的提示（加载中、读取失败、没有任务） */
+.dk-note {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+}

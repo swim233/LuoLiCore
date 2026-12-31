@@ -35,8 +35,7 @@ function Clamp({ children, L, tone }: { children: ReactNode; L: ViewerLabels; to
       </p>
       {(over || open) && (
         <Button
-          size="xs"
-          variant="ghost"
+          variant="link"
           className="ll-viewer-more"
           aria-expanded={open}
           onClick={() => setOpen((o) => !o)}
@@ -55,21 +54,19 @@ function Who({ item }: { item: ViewerImage }) {
     <span className="ll-viewer-who">
       {who.avatar && (
         <Avatar
-          size={28}
+          size={32}
           name={who.name}
           src={who.avatar.src}
           color={who.avatar.color}
           aria-hidden="true"
         />
       )}
-      <b className="ll-viewer-name" style={who.color ? { color: who.color } : undefined}>
-        {who.name}
-      </b>
+      <b className="ll-viewer-name">{who.name}</b>
     </span>
   );
 }
 
-function Desc({ item, L }: { item: ViewerImage; L: ViewerLabels }) {
+function Desc({ item, L, late }: { item: ViewerImage; L: ViewerLabels; late: boolean }) {
   const d = item.description;
   if (!d) return null;
   const body =
@@ -79,7 +76,12 @@ function Desc({ item, L }: { item: ViewerImage; L: ViewerLabels }) {
         ? L.descriptionPending
         : L.descriptionFailed;
   return (
-    <section className="ll-viewer-sec" data-kind="description" data-state={d.state}>
+    <section
+      className="ll-viewer-sec"
+      data-kind="description"
+      data-state={d.state}
+      data-late={late ? '' : undefined}
+    >
       <h3 className="ll-viewer-sec-title">{L.description}</h3>
       <Clamp L={L} tone={d.state === 'done' ? undefined : 'dim'}>
         {body}
@@ -109,13 +111,16 @@ export interface ViewerInfoProps {
 }
 
 export function ViewerInfo({ item, L, canCopy, onCopy, onClose, container }: ViewerInfoProps) {
+  /* 这张图刚显示时还没有描述、之后才取到的，淡进来：图还没让开，字会先叠在图上 */
+  const [first, setFirst] = useState({ key: item.key, had: !!item.description });
+  if (first.key !== item.key) setFirst({ key: item.key, had: !!item.description });
   return (
     <aside className="ll-viewer-info">
       {(item.text || item.description) && (
         // 按图重建：换了图，文字和描述都从收起开始。同一张图的描述写好了不重建。焦点在里面时由 ImageViewer 在翻页前挪走
         <div className="ll-viewer-secs" key={item.key}>
           <Text item={item} L={L} />
-          <Desc item={item} L={L} />
+          <Desc item={item} L={L} late={!first.had} />
         </div>
       )}
       <div className="ll-viewer-bar">

@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
 import { Seg } from '@luoli/ui/controls';
-import { Star4 } from '@luoli/ui/icons';
 import { motionOn } from '@luoli/ui/motion';
 import { EASE_OUT_CSS } from '@luoli/ui/easing';
 import { refreshHistoryStatus } from '../model/history';
@@ -20,7 +19,7 @@ import { devUi, toggleDemo, useDevUi } from './demo-state';
 import type { Dataset } from './demo-state';
 import type { TodayPreset } from './today-preset';
 
-/* 右下角一个可以收起的小面板，用模拟事件检验自适应和动画。点演示控制不抢焦点（pointerdown 里 preventDefault）：
+/* 左下角一个可以收起的小面板，用模拟事件检验自适应和动画。点演示控制不抢焦点（pointerdown 里 preventDefault）：
    比如在对话里打字时点「洛璃被触发」，焦点仍留在输入框里，模拟的就是「正在打字时有人叫洛璃」 */
 export function DemoPanel() {
   const open = useDevUi((s) => s.open);
@@ -413,13 +412,10 @@ export function DemoPanel() {
         type="button"
         aria-expanded={open}
         aria-controls="demo-panel"
+        aria-label="演示控制"
+        title="演示控制"
         onClick={() => toggleDemo()}
-      >
-        <i>
-          <Star4 className="st4" />
-        </i>
-        <span>演示控制</span>
-      </button>
+      />
     </div>
   );
 }

@@ -95,7 +95,7 @@ function PersonCardInner({
       trigger={trigger(DETAIL_TEXT.openProfile(name))}
       avatar={
         <Avatar
-          size={80}
+          size={64}
           name={shownName}
           src={avatarSrc}
           color={colorOf(personId)}
@@ -180,7 +180,7 @@ function GroupCardInner({
       trigger={trigger(DETAIL_TEXT.openProfile(conv.title))}
       avatar={
         <Avatar
-          size={80}
+          size={64}
           name={conv.title}
           src={conv.avatar}
           color={colorOf(conv.id)}
@@ -204,7 +204,7 @@ export function ConvProfileAvatar({
   className,
 }: {
   conv: Conversation;
-  size: 22 | 28;
+  size: number;
   className?: string;
 }) {
   const pid = conv.platformConversationId;
@@ -269,7 +269,7 @@ function MentionCard({
       trigger={<span className={`${className} pf-at`}>{children}</span>}
       avatar={
         <Avatar
-          size={80}
+          size={64}
           name={card?.name || username}
           src={avatarSrc}
           color={colorOf(card?.id || username)}

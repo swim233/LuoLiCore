@@ -222,7 +222,7 @@ export function ReplyChart({ surface, frame, hour, enter, range }: Props) {
         <ChartTip
           x={g.left + g.cell * (hv + 0.5)}
           width={g.width}
-          hue="var(--ll-lit-hue)"
+          hue="var(--ll-accent-text)"
           texts={[readout(hv)]}
         />
       )}

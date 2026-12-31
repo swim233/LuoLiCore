@@ -111,7 +111,7 @@ function Body({ d }: { d: WorkerDetail }) {
     <>
       <DialogTitle className="wk-dlg-title">{head.title ?? '分派 worker'}</DialogTitle>
       <div className="wk-dlg-meta">
-        <Tag tone={head.status === 'completed' ? 'ok' : active ? 'state' : 'danger'}>
+        <Tag tone={head.status === 'completed' ? 'ok' : active ? 'accent' : 'danger'}>
           {WORKER_STATE[head.status]}
         </Tag>
         <span>

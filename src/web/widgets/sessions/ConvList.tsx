@@ -1,11 +1,9 @@
-import { useEffect, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { memo, useLayoutEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Avatar, Badge, Empty, RowButton, Time } from '@luoli/ui/controls';
 import { ReadFailed } from '../../components/ReadFailed';
 import { colorOf } from '@luoli/ui/chat';
-import { DUR_VANISH, EASE_OUT } from '@luoli/ui/easing';
-import { motionOn as motionNow, useMotionOn } from '@luoli/ui/motion';
-import { morphStore } from '../../shell/morph';
+import { motionOn } from '@luoli/ui/motion';
 import { db } from '../../model/db';
 import type { LinkPhase } from '../../model/link';
 import { useBusRev } from '../../model/rev';
@@ -15,9 +13,10 @@ import { useAssistantName } from '../../model/who';
 import type { Conversation, ConvKind } from '../../model/types';
 import { ConvName } from '../../components/ConvName';
 import { convNameOf, spokenName } from '../../model/conv-kind';
+import { SEARCH_ID } from './list-filter';
+import { createListSlide } from './list-slide';
 
-/* 会话的列表：全屏「会话」的左栏、桌面上「会话」卡片的左边用同一种行（库的两行的行：头像 34、标题、最后一条的预览、右边时间和未读数）。
-   一行的写法在 ConvRowButton；全屏里的列表（ConvList，全屏左栏用）另外带新条目进入、删除收起、顺序变了位移的动画。 */
+/* 会话的列表（左列）：两行的行（头像、标题、最后一条的预览、右边时间和未读数）。 */
 /** 列表里显示的会话：取到过就是手上的（连不上时也是，顶栏说过了，这里不另写），没取到过是空的。
     取到过没有看数据统计在不在（数据层整批换进来时它和会话一起到，见 sync.ts 的 applyReset） */
 const loaded = (phase: LinkPhase): boolean => convsLoaded(phase, db.today !== null);
@@ -44,21 +43,8 @@ export function emptyOf(
   );
 }
 
-/** 头像：有图是会话那一行里的图（群的头像、私聊对方的头像），没有的时候命令行会话是 >_，别的是标题的第一个字。颜色按会话 id 定 */
-function ConvAvatar({ conv, size }: { conv: Conversation; size: 22 | 34 }) {
-  return (
-    <Avatar
-      size={size}
-      name={convNameOf(conv.title, conv.kind)}
-      src={conv.avatar}
-      mark={conv.kind === 'cli' ? '>_' : undefined}
-      color={colorOf(conv.id)}
-      aria-hidden="true"
-    />
-  );
-}
-
-/** 同上，只有会话的编号和名称的地方（「此刻」的左栏、任务的左栏、数据统计的排行）：头像按编号从会话列表里取，会话那一行变了（头像换了、没了）跟着变 */
+/** 会话的头像，给只有编号和名称的地方用（「此刻」的左栏、任务的左栏、数据统计的排行）：有图是会话那一行里的图（群的头像、私聊对方的头像），没有的时候命令行会话是 >_，
+    别的是标题的第一个字，颜色按编号定。图按编号从会话列表里取，会话那一行变了（头像换了、没了）跟着变 */
 export function ConvIdAvatar({
   convId,
   name,
@@ -85,144 +71,181 @@ export function ConvIdAvatar({
   );
 }
 
-/** 一行：整行是按钮。右边正在回复、出错时写「回复中」「出错」，别的是最后一条消息的时间；未读数是徽标 */
-export function ConvRowButton({
-  conv,
-  className,
-  selected,
-  onClick,
-  onDoubleClick,
-}: {
-  conv: Conversation;
-  className?: string;
-  selected?: boolean;
-  onClick: () => void;
-  onDoubleClick?: () => void;
-}) {
-  useAssistantName(); // 助手的名字变了，预览里的名字跟着变
-  const n = conv.unread;
-  const last = db.previewOf(conv) || '尚无消息';
-  const st = status.conv.get(conv.id);
+interface RowProps {
+  id: string;
+  title: string;
+  kind: ConvKind;
+  avatar: string | undefined;
+  preview: string;
+  event: boolean;
+  lastAt: string;
+  unread: number;
+  state: 'run' | 'error' | undefined;
+  selected: boolean;
+  /** 被筛选、搜索挡掉了：元素留着，不占位置，换回来时不用重建 */
+  hidden: boolean;
+  /** 今天是哪天：跨过零点时时间的写法要变 */
+  day: string;
+  rows: Map<string, HTMLElement>;
+  onPick: (id: string) => void;
+}
+/** 一行：整行是按钮。右边正在回复、出错时写「回复中」「出错」，别的是最后一条消息的时间；未读数是徽标。
+    要写的都从外面传进来，没变的行不重画：会话多的时候，来一条消息、打一个字才不用重画几百行 */
+const ConvRow = memo(function ConvRow(c: RowProps) {
   return (
-    <RowButton
-      className={'conv-row' + (className ? ' ' + className : '')}
-      data-conv={conv.id}
-      selected={selected}
-      aria-label={`${spokenName(conv.title, conv.kind)}，${n ? n + ' 条新消息，' : ''}${last}`}
-      onClick={onClick}
-      onDoubleClick={onDoubleClick}
-      lead={<ConvAvatar conv={conv} size={34} />}
-      title={<ConvName title={conv.title} kind={conv.kind} />}
-      sub={conv.last?.event ? <span className="conv-event">{last}</span> : last}
-      side={
-        <>
-          {st ? (
-            <span className="ll-row-meta" data-tone={st.state === 'error' ? 'err' : 'run'}>
-              {st.state === 'error' ? '出错' : '回复中'}
-            </span>
-          ) : (
-            <Time className="ll-row-meta" value={Date.parse(conv.lastAt)} />
-          )}
-          <Badge>{n ? (n > 99 ? '99+' : String(n)) : ''}</Badge>
-        </>
-      }
-    />
+    <div
+      ref={(el) => {
+        if (el) c.rows.set(c.id, el);
+      }}
+      className="li-wrap"
+      role="listitem"
+      data-id={c.id}
+      data-mark=""
+      data-hide={c.hidden ? '' : undefined}
+    >
+      <RowButton
+        className="conv-row"
+        data-conv={c.id}
+        data-new={c.unread ? '' : undefined}
+        selected={c.selected}
+        aria-label={`${spokenName(c.title, c.kind)}，${c.unread ? c.unread + ' 条新消息，' : ''}${c.preview}`}
+        onClick={() => c.onPick(c.id)}
+        lead={
+          <Avatar
+            size={44}
+            name={convNameOf(c.title, c.kind)}
+            src={c.avatar}
+            mark={c.kind === 'cli' ? '>_' : undefined}
+            color={colorOf(c.id)}
+            aria-hidden="true"
+          />
+        }
+        title={<ConvName title={c.title} kind={c.kind} />}
+        sub={c.event ? <span className="conv-event">{c.preview}</span> : c.preview}
+        side={
+          <>
+            {c.state ? (
+              <span className="ll-row-meta" data-tone={c.state === 'error' ? 'err' : 'run'}>
+                {c.state === 'error' ? '出错' : '回复中'}
+              </span>
+            ) : (
+              <Time className="ll-row-meta" value={Date.parse(c.lastAt)} />
+            )}
+            <Badge>{c.unread ? (c.unread > 99 ? '99+' : String(c.unread)) : ''}</Badge>
+          </>
+        }
+      />
+    </div>
   );
-}
+});
 
-/* 全屏窗口在放大的过程中，列表行的 layout 投影会让整个窗口每帧重新栅格（第一次进全屏的头 400 ms 掉到 12–20 ms 一帧）。
-   所以挂载在全屏形变里的列表先不开 layout，形变结束后再开；平时（桌面、形变之外挂载）照常开 */
-function useLayoutAfterMorph(motionOn: boolean) {
-  const [lateOn, setLateOn] = useState(() => !document.body.classList.contains('fs-open'));
-  useEffect(() => {
-    if (lateOn) return;
-    let seen = false;
-    const check = () => {
-      const busy = morphStore.get().list.some((m) => !m.dead);
-      if (busy) seen = true;
-      else if (seen) {
-        off();
-        setLateOn(true);
-      }
-    };
-    const off = morphStore.subscribe(check);
-    const t = setTimeout(() => {
-      off();
-      setLateOn(true);
-    }, 1500);
-    return () => {
-      off();
-      clearTimeout(t);
-    };
-  }, [lateOn]);
-  return motionOn && lateOn;
-}
-
-/* 列表：新条目进入（高度 0 → 实际高度、淡入、从左 −16px 滑入，420 ms）；删掉的条目收起（高度 → 0、淡出、向右 16px，320 ms ease-in）；
-   顺序变了位移 FLIP 420 ms；首次渲染和动画关掉时无动画。
-   行里读的是数据层的当前值，行自己不订阅，父组件重渲染时一起重画。放在栏的滚动区（库的 ColScroll）里，是库的 RowList 的样子（字对在栏的线上、底往外多出 10） */
+/* 列表：convs 是全部会话，shown 是筛选、搜索留下的（都按同一个次序）。行怎么动见 list-slide.ts，选中的底（.ls-mark）只有一块，在行之间滑。
+   行里读的是数据层的当前值，父组件重渲染时一起算。 */
 export function ConvList({
   convs,
+  shown,
+  filter,
   selectedId,
   onPick,
   label,
   empty,
 }: {
-  convs: Conversation[];
-  selectedId?: string | null;
+  convs: readonly Conversation[];
+  shown: readonly Conversation[];
+  /** 现在的筛选和搜索；换了列表就回到顶上 */
+  filter: string;
+  selectedId: string | null;
   onPick: (id: string) => void;
   label: string;
-  empty?: React.ReactNode;
+  /** shown 是空的时显示什么 */
+  empty: ReactNode;
 }) {
-  const motionOn = useMotionOn();
-  const layoutOn = useLayoutAfterMorph(motionOn);
+  useAssistantName(); // 助手的名字变了，预览里的名字跟着变
+  const ref = useRef<HTMLDivElement>(null);
+  const rows = useRef(new Map<string, HTMLElement>()).current;
+  const pick = useRef(onPick);
+  pick.current = onPick;
+  const [onRow] = useState(() => (id: string) => pick.current(id));
+
+  const slide = useRef<ReturnType<typeof createListSlide> | null>(null);
+  slide.current?.peek();
+  useLayoutEffect(() => {
+    const list = ref.current!;
+    slide.current = createListSlide(list, list.closest<HTMLElement>('.ls')!);
+    return () => slide.current?.dispose();
+  }, []);
+  const was = useRef({ filter, ids: [] as string[] });
+  /** 焦点在哪一行 */
+  const focusAt = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const ids = shown.map((c) => c.id);
+    slide.current!.update(
+      { ids, selected: selectedId, refiltered: was.current.filter !== filter },
+      (id) => rows.get(id),
+      (id) => db.bulk.has(id),
+    );
+    /* 焦点所在的那一行没有了：给原来那个位置上的，一行都没有就给搜索框 */
+    const id = focusAt.current;
+    if (id && !ids.includes(id)) {
+      focusAt.current = null;
+      const next = ids[Math.min(was.current.ids.indexOf(id), ids.length - 1)];
+      const to = next && rows.get(next)?.querySelector<HTMLElement>('.conv-row');
+      (to || document.getElementById(SEARCH_ID))?.focus({ preventScroll: true });
+    }
+    was.current = { filter, ids };
+    if (rows.size > convs.length) {
+      const all = new Set(convs.map((c) => c.id));
+      for (const k of [...rows.keys()]) if (!all.has(k)) rows.delete(k);
+    }
+  });
+
+  const keep = new Set(shown);
+  const day = new Date().toDateString();
   return (
-    <div className="ll-row-list conv-list" role="list" aria-label={label}>
-      <AnimatePresence initial={false}>
-        {convs.map((c) => (
-          <motion.div
-            key={c.id}
-            layout={layoutOn ? 'position' : false}
-            className="li-wrap"
-            role="listitem"
-            data-id={c.id}
-            initial={motionOn && !db.bulk.has(c.id) ? { height: 0, opacity: 0, x: -16 } : false}
-            animate={{ height: 'auto', opacity: 1, x: 0 }}
-            exit={
-              motionOn
-                ? {
-                    height: 0,
-                    opacity: 0,
-                    x: 16,
-                    transition: { duration: DUR_VANISH / 1000, ease: 'easeIn' },
-                  }
-                : { opacity: 0, transition: { duration: 0 } }
-            }
-            transition={{
-              duration: 0.42,
-              ease: EASE_OUT,
-              layout: { duration: 0.42, ease: EASE_OUT },
-            }}
-          >
-            <ConvRowButton
-              conv={c}
-              selected={selectedId === undefined ? undefined : c.id === selectedId}
-              onClick={() => onPick(c.id)}
-            />
-          </motion.div>
-        ))}
-      </AnimatePresence>
-      {!convs.length && empty}
+    <div
+      ref={ref}
+      className="ll-row-list conv-list"
+      role="list"
+      aria-label={label}
+      onFocus={(e) => {
+        focusAt.current = e.target.closest<HTMLElement>('.li-wrap')?.dataset.id ?? null;
+      }}
+      onBlur={() => (focusAt.current = null)}
+    >
+      <i className="ls-mark ll-ctl" data-none="" aria-hidden="true" />
+      {convs.map((c) => (
+        <ConvRow
+          key={c.id}
+          id={c.id}
+          title={c.title}
+          kind={c.kind}
+          avatar={c.avatar}
+          preview={db.previewOf(c) || '尚无消息'}
+          event={!!c.last?.event}
+          lastAt={c.lastAt}
+          unread={c.unread}
+          state={toneOf(status.conv.get(c.id)?.state)}
+          selected={c.id === selectedId}
+          hidden={!keep.has(c)}
+          day={day}
+          rows={rows}
+          onPick={onRow}
+        />
+      ))}
+      {!shown.length && empty}
     </div>
   );
 }
-/* 有新用户消息进来的行，整行亮一下（1.4 秒，强调色的底和外圈淡出）；全屏列表、桌面卡片里的行都一样。
+const toneOf = (state: string | undefined) =>
+  state === undefined ? undefined : state === 'error' ? 'error' : 'run';
+
+/* 有新用户消息进来的行，整行亮一下（1.4 秒，强调色的底和外圈淡出）。
    到时间要摘掉 is-lit：屏幕外的行浏览器跳过不画（sessions.css），它上面的动画等画出来才开始，类一直挂着的话，过了多久滚到它都会亮，像刚来的消息。
    定时器比动画（sessions.css 的 1.4 秒）稍长一点：动画从下一帧起算，掐着点摘会少最后一两帧 */
 const LIT_MS = 1500;
 const litTimers = new WeakMap<Element, ReturnType<typeof setTimeout>>();
 export function lightUp(convId: string) {
-  if (!motionNow()) return;
+  if (!motionOn()) return;
   for (const b of document.querySelectorAll(`.conv-row[data-conv="${convId}"]`)) {
     b.classList.remove('is-lit');
     void (b as HTMLElement).offsetWidth;

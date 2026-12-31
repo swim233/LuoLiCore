@@ -91,7 +91,6 @@ export const TASKS_DEF: WidgetDef = {
   id: 'tasks',
   name: '任务',
   icon: IconTasks,
-  lit: { hue: '#f29fd0', x: '100%', y: '0%', period: '12.5s', delay: '-9s' },
   refreshOn: ['tasks:update', 'data:reset', 'link', 'today:update'],
   /* 标题后面的小字：进行中的任务数（卡片和全屏都写，见 card-rules.ts 的 titleCount） */
   sub() {

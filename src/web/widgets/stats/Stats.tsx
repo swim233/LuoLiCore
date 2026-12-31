@@ -51,12 +51,7 @@ function StatsFull({ handle }: ViewProps) {
           )}
         </ColScroll>
       </Col>
-      <StatsRank
-        view={stats.view}
-        range={range}
-        handle={handle}
-        empty={view !== 'data' || state !== 'ready'}
-      />
+      <StatsRank view={stats.view} range={range} empty={view !== 'data' || state !== 'ready'} />
     </AnimCtx.Provider>
   );
 }
@@ -64,7 +59,6 @@ export const STATS_DEF: WidgetDef = {
   id: 'stats',
   name: '数据统计',
   icon: IconStats,
-  lit: { hue: '#5eead4', x: '98%', y: '-6%', period: '13s', delay: '-7s' },
   refreshOn: ['today:update', 'data:reset', 'link'],
   headBtns: () => <RangeSeg className="st-title" />,
   Card: StatsCard,

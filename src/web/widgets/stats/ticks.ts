@@ -208,8 +208,8 @@ export const lookOf = (level: number): TickLook => ({ alpha: level, white: 0 });
 /** 看得见的颜色：部件色掺上 white 的白 */
 export const tickColor = (white: number) =>
   white > 0.005
-    ? `color-mix(in srgb, var(--ll-white) ${(white * 100).toFixed(1)}%, var(--ll-lit-hue))`
-    : 'var(--ll-lit-hue)';
+    ? `color-mix(in srgb, var(--ll-white) ${(white * 100).toFixed(1)}%, var(--ll-accent-text))`
+    : 'var(--ll-accent-text)';
 
 /** 悬停的那一根、「现在」那一根的样子：都不透明，掺一些白 */
 export const HOVER_LOOK: TickLook = { alpha: 1, white: 0.35 };
@@ -246,7 +246,7 @@ export function rangeWidths(cell: number, d: number, surface: Surface) {
 
 /* ---------- 悬停长高 ----------
    鼠标移进卡片（卡片入场，.w-card[data-lit-in]）时过去的竖条一根接一根长高，带一点回弹（照以前任务卡片刻度的悬停）：
-   - 整排扫过去的总时长 WAVE_SWEEP_MS（以前 60 格 × 9 毫秒），每根错开 WAVE_SWEEP_MS ÷ 根数，前面整体晚 0.08 秒（styles/stats-anim.css 里写的），每根 0.6 秒，曲线是库的 --ll-lit-ease-out（会冲过头再回来）；移走一起缩回，0.5 秒，不错开；
+   - 整排扫过去的总时长 WAVE_SWEEP_MS（以前 60 格 × 9 毫秒），每根错开 WAVE_SWEEP_MS ÷ 根数，前面整体晚 0.08 秒（styles/stats-anim.css 里写的），每根 0.6 秒，曲线是库的 --ll-ease-soft（会冲过头再回来）；移走一起缩回，0.5 秒，不错开；
    - 每一根按同一个倍数（liftScale）从底线往上长，数越大长得越多；纵轴的横线和数跟着按同一个倍数挪（不错开，0.6 秒、同一条曲线），读起来仍然对得上；底线、横轴的钟点不动；
    - 过去的、有回复的竖条长（含「现在」那一根）；数是 0 的和还没到的不长；
    - 用 CSS 的 transform（竖条是 scaleY、原点在底，横线和数是 translateY）做，不动版面；样式在 styles/stats-anim.css。

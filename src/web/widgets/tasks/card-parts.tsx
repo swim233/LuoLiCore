@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { RowButton, Tag } from '@luoli/ui/controls';
 import { scheduleLine } from '../../model/tasks';
 import type { TaskRow } from '../../model/types';
-import { showConvOnDesk } from '../../state/actions';
+import { showConv } from '../../state/actions';
 import { ConvName } from '../../components/ConvName';
 import { ConvIdAvatar } from '../sessions/ConvList';
 import { scheduleParts, untilText } from './card-rules';
@@ -92,7 +92,7 @@ export function TaskInline({
     <div id={id} className="detail-grow" data-open={open ? '' : undefined} inert={!open}>
       {shown && (
         <div className="detail-grow-in ll-inset" data-size="sm">
-          <TaskKv task={task} now={now} scope="all" onOpenConv={showConvOnDesk} />
+          <TaskKv task={task} now={now} scope="all" onOpenConv={showConv} />
           <TaskLastRun task={task} now={now} />
           <TaskDescription task={task} />
           <div className="detail-grow-foot">

@@ -1,8 +1,7 @@
 import { useRef } from 'react';
 import type { RefObject } from 'react';
-import { Avatar, IconButton } from '@luoli/ui/controls';
+import { Avatar } from '@luoli/ui/controls';
 import { colorOf } from '@luoli/ui/chat';
-import { IconPlus } from '@luoli/ui/icons';
 import { jumpToBottom } from '../../components/JumpDown';
 import type { Conversation } from '../../model/types';
 import { ChatInput } from '../chat/ChatInput';
@@ -12,21 +11,12 @@ import { KindTag } from '../../components/ConvName';
 import { convNameOf } from '../../model/conv-kind';
 import { newConv } from './sessionsState';
 
-/* 当前会话那一块里卡片和全屏共用的几样：「新对话」钮、标题行（头像、标题、种类）、输入区、「到底部」钮的点击。 */
+/* 当前会话那一块的零件：标题行（头像、标题、种类）、输入区、「到底部」钮的点击。 */
 
-/** 点「新对话」：右边换成一个空的新对话，输入框得到焦点（发出第一句才建会话）。id 是输入框的 id（卡片和全屏各一个） */
+/** 点「新对话」：右边换成一个空的新对话，输入框得到焦点（发出第一句才建会话）。id 是输入框的 id */
 export function startNewChat(id: string) {
   newConv();
   setTimeout(() => document.getElementById(id)?.focus());
-}
-
-/** 卡片标题栏上的「新对话」钮 */
-export function NewChatButton({ id }: { id: string }) {
-  return (
-    <IconButton size="sm" title="新对话" aria-label="新对话" onClick={() => startNewChat(id)}>
-      <IconPlus />
-    </IconButton>
-  );
 }
 
 /** 标题行里的名字；写新对话时（conv 是 null）是「新对话」，旁边的标识是「网页」 */
@@ -36,11 +26,11 @@ export function ConvHeadTitle({ conv, isNew }: { conv: Conversation | undefined;
   return (
     <>
       {conv ? (
-        <ConvProfileAvatar conv={conv} size={22} />
+        <ConvProfileAvatar conv={conv} size={38} />
       ) : (
-        isNew && <Avatar size={22} name="新对话" color={colorOf('new-conv')} aria-hidden="true" />
+        isNew && <Avatar size={38} name="新对话" color={colorOf('new-conv')} aria-hidden="true" />
       )}
-      <h3 className="dk-pv-name" title={conv && headNameOf(conv)}>
+      <h3 className="ch-name" title={conv && headNameOf(conv)}>
         {headNameOf(conv)}
       </h3>
       {(conv || isNew) && <KindTag kind={conv?.kind ?? 'web'} title={conv?.title} />}
@@ -63,7 +53,7 @@ function useInputKey(cur: string | null) {
 export const hasInput = (conv: Conversation | undefined, isNew: boolean) =>
   isNew || conv?.platform === 'web';
 
-/** 输入区（网页会话、新对话）；别的会话没有，返回 null。同一个输入区卡片和全屏都用，打了一半的字、待发的图片按会话分，两边共用 */
+/** 输入区（网页会话、新对话）；别的会话没有，返回 null。打了一半的字、待发的图片按会话分 */
 export function ConvInput({
   conv,
   isNew,

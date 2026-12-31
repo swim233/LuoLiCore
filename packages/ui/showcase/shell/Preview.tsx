@@ -19,18 +19,7 @@ import type { PageState } from './usePageState';
    用户接手（演示停下）、关动画以后跟着内容走；「重播」、缩放变了从头记，换页、切标签时这一页卸载，自然重新记。
    舞台里的组件能把值写回来（set）：用户操作的让演示停下，演示自己点的那几下（clicking 为 true 的那一刻）不停；
    用户直接在舞台里按下、按键（真的事件）也让演示停，所以用键盘操作舞台里的组件同样算 */
-export function Preview({
-  id,
-  category,
-  page,
-  state,
-}: {
-  id: string;
-  /** 条目所在类别的 id（舞台的光按类别取色） */
-  category: string;
-  page: PageDef;
-  state: PageState;
-}) {
+export function Preview({ id, page, state }: { id: string; page: PageDef; state: PageState }) {
   const box = useRef<HTMLDivElement>(null);
   const motion = useMotionOn();
   const zoom = useZoom();
@@ -84,7 +73,6 @@ export function Preview({
         <div className="sp-col-main">
           <DemoStage
             page={page}
-            category={category}
             values={state.values}
             boxRef={box}
             run={state.run}

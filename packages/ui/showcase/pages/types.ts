@@ -223,7 +223,7 @@ interface PageSpec<C extends readonly Control[]> {
   /** 预设按钮前面小圆点的颜色，按选项的值给；不写就没有小圆点 */
   dots?: Partial<Record<OptionValues<C>, PresetDot>>;
   /** 这一页的光的颜色和强弱，跟着当前的值算：写 rgba，颜色去掉透明度当光面的光的颜色，透明度折成亮度（0.3 算平常的亮）；
-      不写的页按类别取色（lib/stage-lit.ts） */
+      现在没有地方用 */
   glow?: (v: ValuesOf<C>) => string;
   /** 舞台里摆的东西自己是光面（窗口）：舞台只留一个暗的底、不放光，窗口的边界才看得出 */
   plain?: true;

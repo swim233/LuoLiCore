@@ -1,12 +1,13 @@
-/* 开关 .ll-switch：一个 role="switch" 的按钮，里面是轨道（.ll-switch-track）和可选的文字（.ll-switch-label，13、第二档）。
-   关着：轨道是控件的底加一圈 .16 的细线，钮是最淡的字色；开着（aria-checked='true'）：轨道是强调色、没有线，钮是第一档的字色。
-   两种用法：只有轨道；加上 data-boxed，外面是按钮的底（高度 md 28 或 lg 32，用 data-size 选；现在顶栏的动画开关就是 lg）。 */
+/* 开关 .ll-switch：一个 role="switch" 的按钮，里面是轨道（.ll-switch-track，44×26，钮 18）和可选的文字（.ll-switch-label）。
+   关着：轨道是凹下去的底加细边，钮是最淡的字色；开着（aria-checked='true'）：轨道靛蓝、钮白，钮用弹簧滑过去。
+   加上 data-boxed，外面是按钮的底（高度 md 34 或 lg 38，用 data-size 选）。 */
 @layer ll.controls {
   .ll-switch {
     box-sizing: border-box;
     display: inline-flex;
+    flex: none;
     align-items: center;
-    gap: var(--ll-space-8);
+    gap: var(--ll-space-10);
     margin: 0;
     padding: 0;
     border: 0;
@@ -14,79 +15,82 @@
     background: transparent;
     color: var(--ll-fg-2);
     font: inherit;
-    font-size: var(--ll-text-md);
-    line-height: 1;
+    font-size: var(--ll-text-14);
+    line-height: 1.3;
     white-space: nowrap;
     cursor: pointer;
     appearance: none;
   }
-  /* 轨道 28×16、钮 12×12、钮离边 2px：控件自己的尺寸 */
   .ll-switch-track {
     position: relative;
     flex: none;
-    width: 28px;
-    height: 16px;
+    width: 44px;
+    height: 26px;
     border-radius: var(--ll-radius-full);
-    background: var(--ll-ctl-bg);
-    box-shadow: inset 0 0 0 1px var(--ll-ctl-line);
+    background: var(--ll-well);
+    box-shadow:
+      inset 0 1px 0 var(--ll-line-hi),
+      inset 0 0 0 1px var(--ll-edge-lo);
     transition: background-color var(--ll-dur-hover);
   }
   .ll-switch-track::after {
     content: '';
     position: absolute;
-    left: 2px;
-    top: 2px;
-    width: 12px;
-    height: 12px;
+    left: 4px;
+    top: 4px;
+    width: 18px;
+    height: 18px;
     border-radius: 50%;
     background: var(--ll-fg-dim);
     transition:
-      transform var(--ll-dur-hover) var(--ll-ease-out),
+      transform var(--ll-dur-pop) var(--ll-ease-pop),
       background-color var(--ll-dur-hover);
   }
   .ll-switch[aria-checked='true'] .ll-switch-track {
     background: var(--ll-accent);
-    box-shadow: none;
   }
   .ll-switch[aria-checked='true'] .ll-switch-track::after {
-    transform: translateX(12px);
-    background: var(--ll-fg);
+    transform: translateX(18px);
+    background: var(--ll-on-accent);
   }
-
-  /* 外面是按钮的底：高度和按钮的 md（28）、lg（32）一样 */
   .ll-switch[data-boxed] {
     height: var(--ll-ctl-h-md);
-    padding: 0 var(--ll-space-12) 0 var(--ll-space-8);
-    background: var(--ll-ctl-bg);
-    color: var(--ll-fg-2);
-    font-size: var(--ll-text-sm);
+    padding: 0 var(--ll-space-14) 0 var(--ll-space-4);
+    background: var(--ll-btn-bg);
+    font-size: var(--ll-text-13);
     transition:
       background-color var(--ll-dur-hover),
       color var(--ll-dur-hover);
   }
   .ll-switch[data-boxed][data-size='lg'] {
     height: var(--ll-ctl-h-lg);
-    padding: 0 var(--ll-space-14) 0 var(--ll-space-8);
-    font-size: var(--ll-text-md);
+    padding-left: var(--ll-space-6);
   }
-  /* 键盘焦点的框只围轨道，不围文字（设计稿如此）；带底的（boxed）整个钮是一个框，仍围整个钮（库统一的框，base.css） */
+  /* 键盘焦点的框只围轨道，不围文字；带底的（boxed）围整个钮（base.css） */
   .ll-switch:not([data-boxed]):focus-visible {
     outline: none;
   }
   .ll-switch:not([data-boxed]):focus-visible > .ll-switch-track {
-    outline: var(--ll-focus-w) solid var(--ll-accent);
+    outline: var(--ll-focus-w) solid var(--ll-focus-c);
     outline-offset: var(--ll-focus-gap);
   }
-  /* 禁用：不透明度 .4（设计稿的 --dim，别的控件是 --ll-disabled-opacity .5） */
-  .ll-switch:disabled,
-  .ll-switch[aria-disabled='true'] {
-    opacity: 0.4;
-    cursor: default;
-  }
   @media (hover: hover) {
-    .ll-switch[data-boxed]:not(:disabled):not([aria-disabled='true']):hover {
-      background: var(--ll-ctl-bg-hover);
+    .ll-switch[data-boxed]:hover {
+      background: var(--ll-btn-bg-hover);
       color: var(--ll-fg);
     }
+  }
+  .ll-switch:is(:disabled, [aria-disabled='true']) {
+    color: var(--ll-fg-off);
+    cursor: default;
+  }
+  .ll-switch:is(:disabled, [aria-disabled='true']) .ll-switch-track::after {
+    background: var(--ll-fg-off);
+  }
+  .ll-switch[aria-checked='true']:is(:disabled, [aria-disabled='true']) .ll-switch-track {
+    background: var(--ll-accent-deep);
+  }
+  .ll-switch[aria-checked='true']:is(:disabled, [aria-disabled='true']) .ll-switch-track::after {
+    background: var(--ll-fg-3);
   }
 }

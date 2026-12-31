@@ -19,14 +19,14 @@
 }
 /* ---------- 鼠标移进卡片时，过去的竖条一根接一根长高（token 图里是每小时的两根一起长；数怎么来的见 widgets/stats/ticks.ts 里 WAVE_*、liftScale）----------
    .w-card[data-lit-in] 是卡片入场（鼠标移进来、键盘焦点进来，触屏点按不算，由 shell/lit.ts 加、去掉）；有回复的竖条（data-up，含「现在」那一根）长高，
-   延迟是各自的 --tk-n（行内写，毫秒）加 80 毫秒，曲线 --ll-lit-ease-out 会冲过头再回来；移走（去掉 data-lit-in）一起缩回，0.5 秒不错开。
+   延迟是各自的 --tk-n（行内写，毫秒）加 80 毫秒，曲线 --ll-ease-soft 会冲过头再回来；移走（去掉 data-lit-in）一起缩回，0.5 秒不错开。
    长到多高是 --tk-k（svg 上写的，一张图一个倍数）：竖条按它从底线往上长，纵轴的横线和数（每条一个 <g data-lift>，--tk-dy 是它离底线的距离，往上为负）
    和悬停那一格的底按同一个倍数挪，读起来仍对得上；底线、横轴的钟点不动。
    用 transform（竖条是 scaleY、原点在底，横线和数是 translateY）：不动版面，形变复制时能带上走到一半的值。--tk-slow 是调试用的放慢倍数（地址上的 ?slow=）。 */
 .tc-bar,
 .tc-slot,
 .tc-chart g[data-lift] {
-  transition: transform calc(0.5s * var(--tk-slow, 1)) var(--ll-lit-ease-out);
+  transition: transform calc(0.5s * var(--tk-slow, 1)) var(--ll-ease-soft);
 }
 .tc-bar,
 .tc-slot {
@@ -34,14 +34,14 @@
   transform-origin: 50% 100%;
 }
 .w-card[data-lit-in] .tc-bar[data-up] {
-  transition: transform calc(0.6s * var(--tk-slow, 1)) var(--ll-lit-ease-out)
+  transition: transform calc(0.6s * var(--tk-slow, 1)) var(--ll-ease-soft)
     calc((var(--tk-n, 0ms) + 80ms) * var(--tk-slow, 1));
   transform: scaleY(var(--tk-k, 1));
 }
 /* 横线、数和悬停那一格的底不错开：同样晚 80 毫秒起步（比最前面的竖条早到，它们是整体挪），0.6 秒，同一条曲线 */
 .w-card[data-lit-in] .tc-slot,
 .w-card[data-lit-in] .tc-chart g[data-lift] {
-  transition: transform calc(0.6s * var(--tk-slow, 1)) var(--ll-lit-ease-out)
+  transition: transform calc(0.6s * var(--tk-slow, 1)) var(--ll-ease-soft)
     calc(80ms * var(--tk-slow, 1));
 }
 .w-card[data-lit-in] .tc-slot {

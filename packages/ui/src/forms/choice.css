@@ -1,16 +1,10 @@
 /* 复选框、单选 .ll-check（一个选项是一个 <label>：框 .ll-check-box 加文字 .ll-check-label；单选多一个 .ll-radio，框是圆的）和一组的容器 .ll-choice-group。
-   框 16×16（sm 14、lg 18，--ll-fc-box），复选框圆角 --ll-radius-xs，单选是圆；平时是槽的样子（--ll-inset-bg 的底加细线），悬停亮一档。
-   选中（Base UI 给框 data-checked，半选 data-indeterminate）：强调色实心，里面的勾（点）是深色（--ll-on-accent）；
-   勾（或半选的一横）、单选的点是 .ll-check-mark 里的东西：没选时透明、缩小，选中时淡入放大（--ll-dur-hover）。
-   焦点（键盘）：库统一的焦点框（画在框外面）。出错（框上有 data-invalid 或 aria-invalid）：细线变危险色。禁用：整个变淡。
-   和输入框一样，各状态只改外壳上的变量（--_bg、--_line、--_mark、--_ring、--_glow）。 */
+   框 18（sm 16，--ll-fc-box）：没选是一圈 1.5 的灰线，悬停线亮一档；选中（Base UI 给框 data-checked，半选 data-indeterminate）是靛蓝实心、白勾。
+   勾（或半选的一横）、单选的点是 .ll-check-mark 里的东西：没选时透明、缩小，选中时淡入放大。
+   焦点（键盘）：库统一的焦点框。出错（框上有 data-invalid 或 aria-invalid）：线变危险色。禁用：线和字变暗。 */
 @layer ll.controls {
   .ll-check {
-    --_bg: var(--ll-inset-bg);
-    --_line: var(--ll-inset-line);
-    --_mark: var(--ll-on-accent);
-    --_ring: var(--ll-accent);
-    --_glow: inset 0 0 0 0 transparent;
+    --_line: var(--ll-fg-dim);
     display: inline-flex;
     align-items: center;
     gap: var(--ll-space-8);
@@ -31,12 +25,10 @@
     margin: 0;
     padding: 0;
     border: 0;
-    border-radius: var(--ll-radius-xs);
-    background: var(--_bg);
-    box-shadow:
-      inset 0 0 0 1px var(--_line),
-      var(--_glow);
-    color: var(--_mark);
+    border-radius: var(--ll-radius-5);
+    background: transparent;
+    box-shadow: inset 0 0 0 1.5px var(--_line);
+    color: var(--ll-on-accent);
     cursor: inherit;
     outline: 0;
     appearance: none;
@@ -83,37 +75,35 @@
     min-width: 0;
   }
 
-  /* 选中：强调色实心 */
   .ll-check-box:is([data-checked], [data-indeterminate]) {
-    --_bg: var(--ll-accent);
-    --_line: var(--ll-accent);
+    background: var(--ll-accent);
+    box-shadow: none;
   }
-  /* 悬停（用 :where 压低优先级：出错、焦点的规则盖得过它） */
   @media (hover: hover) {
-    .ll-check:where(:not(:has(.ll-check-box:is([data-disabled], [data-readonly]))):hover)
-      .ll-check-box {
-      --_bg: var(--ll-ctl-bg);
-      --_line: var(--ll-line-hi);
+    .ll-check:not(:has(.ll-check-box:is([data-disabled], [data-readonly]))):hover {
+      --_line: var(--ll-fg-3);
     }
-    .ll-check:where(:not(:has(.ll-check-box:is([data-disabled], [data-readonly]))):hover)
-      .ll-check-box:is([data-checked], [data-indeterminate]) {
-      --_bg: color-mix(in srgb, var(--ll-accent) 86%, var(--ll-white));
-      --_line: color-mix(in srgb, var(--ll-accent) 86%, var(--ll-white));
+    .ll-check:hover .ll-check-box:is([data-checked], [data-indeterminate]):not([data-disabled]) {
+      background: var(--ll-accent-hover);
     }
   }
   /* 焦点（键盘）：库统一的焦点框（base.css 里的粗细和间距；框自己写了 outline: 0，这里要写回来） */
   .ll-check-box:focus-visible {
-    outline: var(--ll-focus-w) solid var(--ll-accent);
+    outline: var(--ll-focus-w) solid var(--ll-focus-c);
     outline-offset: var(--ll-focus-gap);
   }
   /* 出错、禁用、只读 */
   .ll-check-box:is([data-invalid], [aria-invalid='true']) {
     --_line: var(--ll-danger);
-    --_ring: var(--ll-danger);
   }
   .ll-check:has(.ll-check-box[data-disabled]) {
-    opacity: var(--ll-disabled-opacity);
+    --_line: var(--ll-fg-off);
+    color: var(--ll-fg-off);
     cursor: default;
+  }
+  .ll-check-box[data-disabled]:is([data-checked], [data-indeterminate]) {
+    background: var(--ll-l3);
+    color: var(--ll-fg-dim);
   }
   .ll-check:has(.ll-check-box[data-readonly]) {
     cursor: default;

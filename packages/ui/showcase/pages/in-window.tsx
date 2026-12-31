@@ -9,8 +9,7 @@ import {
   PopoverContent,
   PopoverDescription,
 } from '../../src/overlay';
-import { LitDot, LitWin } from '../components/LitWin';
-import { CATEGORY_HUE } from '../lib/stage-lit';
+import { LitWin } from '../components/LitWin';
 import { jsx, jsxOpen } from './jsx';
 import { definePage } from './types';
 import type { Control, ValuesOf } from './types';
@@ -101,19 +100,9 @@ export const inWindowPage = definePage({
     const win = useRef<HTMLDivElement>(null);
     return (
       <div className="sp-ovl-win">
-        <LitWin
-          ref={win}
-          hue={CATEGORY_HUE.overlay}
-          y="100%"
-          scale={1.1}
-          className="sc-ov-win"
-          style={{ height: v.height }}
-        >
+        <LitWin ref={win} className="sc-ov-win" style={{ height: v.height }}>
           <div className="sc-ov-win-bar">
-            <b>
-              <LitDot />
-              窗口标题
-            </b>
+            <b>窗口标题</b>
             {v.which === 'menu' ? (
               <Menu open={v.open} onOpenChange={(open) => set({ open })}>
                 <MenuButton kind="slot">星空观测站</MenuButton>

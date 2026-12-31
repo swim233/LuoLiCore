@@ -1,17 +1,8 @@
-/* 对话框 .ll-dialog（DialogContent、ConfirmDialog）：遮罩 .ll-dialog-dim、定位容器 .ll-dialog-view、窗体 .ll-dialog。
+/* 对话框（DialogContent、ConfirmDialog）：遮罩 .ll-dialog-dim、定位容器 .ll-dialog-view、窗体 .ll-dialog。
    - 层级：整个对话框（Portal 的那层 .ll-dialog-portal）是 --ll-z-dialog；嵌套的对话框的 Portal 排在后面，盖在上面；
-   - 遮罩：只压暗（--ll-dim），不模糊。淡入淡出（--ll-dur-dim）是它自己的透明度；
-   - 定位容器：铺满视口、窗体居中、四周留 16（窗体不超过视口减 32）；内容再多也不超出视口：窗体最高 100%，DialogBody 在里面滚；
-   - 窗体：宽度 sm 360、md 480、lg 640（data-size，上限视口减 32），内边距 24，标题 --ll-text-lg、说明 --ll-text-md --ll-fg-2，内容区和按钮区上面留 16；
-     面是光面（.ll-lit，圆角 --ll-radius-lit）：Dialog.tsx 在窗体里放光和抖动两层（LitLayers）、最后放一个 .ll-lit-line 画四周的细线；
-     光的参数写在窗体上：左上角（--ll-lit-x、--ll-lit-y 为 0%）、大小 --ll-lit-scale（lg 大一些）、亮度 --ll-lit-bright 0.3；
-     不入场，所以平时的整层不透明度 --ll-lit-rest 直接取 1；窗体上有 data-lit-still，光不挪；
-     光的颜色 --ll-lit-hue 没传 hue 时取 --ll-dialog-hue，传了的话 DialogContent 写在窗体的行内样式里；换颜色时跟着 --ll-lit-dur-dim 过渡；
-     细线是上沿一道亮线加一圈光的颜色（和卡片入场时的细线一个样）；
-   - 进出场：窗体透明度加缩放 0.96→1、从下面上来 8，进 --ll-dur-dialog-in、出 --ll-dur-dialog-out。过渡写在窗体自己身上，
-     不写在外层；用单独的 translate、scale 属性，和嵌套时的退后叠得起来；
-   - 嵌套：窗体里再开对话框时，Base UI 在它身上写 --nested-dialogs（里面开着几层）和 data-nested-dialog-open：每多一层往上挪 12、缩小 5%，
-     再盖一层遮罩色的 ::before 变暗。（后面那层的遮罩 Base UI 不渲染，所以只有这一层变暗，不会越叠越黑。）
+   - 遮罩只压暗，淡入淡出；
+   - 定位容器铺满视口、窗体居中、四周留 16；内容再多也不超出视口：窗体最高 100%，DialogBody 在里面滚；
+   - 窗体：实底加细边（.ll-face），圆角 24，宽 sm 420、md 480、lg 640；里面的按钮亮一档（底是 l2 那么亮的，不亮一档分不开）；进出场是透明度加从下面上来 14，只平移不缩放，停下以后什么都不留；
    关动画时的规则在 still.css。 */
 @layer ll.controls {
   .ll-dialog-portal {
@@ -40,6 +31,8 @@
   }
   .ll-dialog {
     --ll-dialog-w: 480px;
+    --ll-btn-bg: var(--ll-chip);
+    --ll-btn-bg-hover: var(--ll-chip-hover);
     position: relative;
     box-sizing: border-box;
     display: flex;
@@ -47,51 +40,31 @@
     width: min(var(--ll-dialog-w), 100%);
     min-height: 0;
     max-height: 100%;
-    padding: var(--ll-space-24);
+    padding: var(--ll-space-24) var(--ll-space-24) var(--ll-space-18);
+    border-radius: var(--ll-radius-24);
+    background: var(--ll-dialog);
     color: var(--ll-fg-2);
-    font-size: var(--ll-text-md);
+    font-size: var(--ll-text-14);
     outline: 0;
-    /* 光面的光：从左上角漫进来，不挪（data-lit-still 写在窗体上）、不入场，所以平时的亮度直接取到「入场」时的 1；
-       颜色没传 hue 时取 --ll-dialog-hue，传了的话 DialogContent 把 --ll-lit-hue 写在窗体的行内样式上，盖过这一行 */
-    --ll-lit-hue: var(--ll-dialog-hue);
-    --ll-lit-x: 0%;
-    --ll-lit-y: 0%;
-    --ll-lit-scale: 1;
-    --ll-lit-bright: 0.3;
-    --ll-lit-rest: 1;
-    translate: 0 calc(var(--nested-dialogs, 0) * -12px);
-    scale: calc(1 - 0.05 * var(--nested-dialogs, 0));
     transition:
-      opacity var(--ll-dur-dialog-in) var(--ll-ease-out),
-      translate var(--ll-dur-dialog-in) var(--ll-ease-out),
-      scale var(--ll-dur-dialog-in) var(--ll-ease-out),
-      --ll-lit-hue var(--ll-lit-dur-dim) ease;
+      opacity var(--ll-dur-dim) var(--ll-ease-out),
+      translate var(--ll-dur-soft) var(--ll-ease-soft-14);
   }
   .ll-dialog[data-size='sm'] {
-    --ll-dialog-w: 360px;
+    --ll-dialog-w: 420px;
   }
   .ll-dialog[data-size='lg'] {
     --ll-dialog-w: 640px;
-    --ll-lit-scale: 1.3;
   }
   .ll-dialog[data-starting-style],
   .ll-dialog[data-ending-style] {
     opacity: 0;
-    translate: 0 calc(8px - 12px * var(--nested-dialogs, 0));
-    scale: calc(0.96 - 0.05 * var(--nested-dialogs, 0));
+    translate: 0 14px;
   }
   .ll-dialog[data-ending-style] {
     transition-duration: var(--ll-dur-dialog-out);
   }
-
-  /* 四周的细线：光面的 .ll-lit-line 盖在内容上面（窗体里最后一个子元素），上沿一道亮线加一圈光的颜色（和卡片入场时的细线一个样） */
-  .ll-dialog > .ll-lit-line {
-    box-shadow:
-      inset 0 1px 0 color-mix(in srgb, var(--ll-lit-hue) var(--ll-lit-line-top-hue-in), transparent),
-      inset 0 0 0 1px
-        color-mix(in srgb, var(--ll-lit-hue) var(--ll-lit-line-ring-hue-in), transparent);
-  }
-  /* 嵌套时后面那层变暗 */
+  /* 里面又开了一层对话框时，后面这层盖一层遮罩色变暗（它的遮罩 Base UI 不渲染，所以不会越叠越黑） */
   .ll-dialog::before {
     content: '';
     position: absolute;
@@ -101,7 +74,7 @@
     background: var(--ll-dim);
     opacity: 0;
     pointer-events: none;
-    transition: opacity var(--ll-dur-dialog-in) var(--ll-ease-out);
+    transition: opacity var(--ll-dur-dim) var(--ll-ease-out);
   }
   .ll-dialog[data-nested-dialog-open]::before {
     opacity: 1;
@@ -116,19 +89,19 @@
   .ll-dialog-title {
     margin: 0;
     color: var(--ll-fg);
-    font-size: var(--ll-text-lg);
+    font-size: var(--ll-text-16);
     font-weight: 600;
-    line-height: 1.4;
+    line-height: 24px;
   }
   .ll-dialog[data-closable] .ll-dialog-title {
-    /* 给右上角的关闭按钮让出位置（30 加它离边的 12 减窗体的内边距 24，再留 8） */
-    padding-right: 26px;
+    /* 给右上角的关闭按钮让出位置 */
+    padding-right: 28px;
   }
   .ll-dialog-desc {
     margin: var(--ll-space-8) 0 0;
-    color: var(--ll-fg-2);
-    font-size: var(--ll-text-md);
-    line-height: 1.6;
+    color: var(--ll-fg-3);
+    font-size: var(--ll-text-14);
+    line-height: 22px;
   }
   .ll-dialog-body {
     flex: 1 1 auto;
@@ -142,12 +115,15 @@
   .ll-dialog-body:focus-visible {
     outline-offset: var(--ll-space-2);
   }
+  .ll-dialog-footer > .ll-btn {
+    padding-inline: var(--ll-space-18);
+  }
   .ll-dialog-footer {
     flex: none;
     display: flex;
     justify-content: flex-end;
     align-items: center;
     gap: var(--ll-space-8);
-    margin-top: var(--ll-space-16);
+    margin-top: var(--ll-space-20);
   }
 }

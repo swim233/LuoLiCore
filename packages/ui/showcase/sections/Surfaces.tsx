@@ -1,214 +1,66 @@
-import { useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
-import { Button, Switch } from '../../src/controls';
-import { LitLayers, litFlash } from '../../src/lit';
-import { LitDot } from '../components/LitWin';
+import type { ReactNode } from 'react';
+import { Button } from '../../src/controls';
+import { Input } from '../../src/forms';
 import { Stage } from '../components/Stage';
-import { LIT_PRESETS, LIT_SAMPLES } from '../data/lit-samples';
-import type { LitSample } from '../data/lit-samples';
-import { litDemoState } from '../lib/lit-demo';
 import { Group } from './shared';
 
-/* 「面」页：三种面（玻璃面板、半透明面板、光面），主要是 CSS：前两种直接写类名；光面是类名加两层（库的 LitLayers）。
-   玻璃要垫在有东西的底上才看得出模糊，所以摆在光面上（面板里玻璃面板、半透明面板也都落在光面窗口里）；光面自己有底，摆在页面底上。 */
+/* 「面」页：四种面都是类名（src/surfaces/face.css），摆在页面底上 */
 
-const INDEX: readonly (readonly [string, string])[] = [
-  ['surf-glass', '玻璃面板'],
-  ['surf-inset', '半透明面板'],
-  ['surf-lit', '光面'],
-];
-
-const SAMPLE = '一块面：圆角、底、边光都由类名给。';
-
-function GlassBlock() {
+function Face({
+  id,
+  title,
+  cls,
+  children,
+}: {
+  id: string;
+  title: string;
+  cls: string;
+  children: ReactNode;
+}) {
   return (
-    <Group id="surf-glass" title="玻璃面板" sub=".ll-glass">
-      <Stage kind="lit">
-        <div
-          className="sc-pill-row"
-          style={{ alignItems: 'flex-start', minHeight: 110 }}
-          data-demo="glass"
-        >
-          <div
-            className="ll-glass"
-            style={{ width: 240, padding: '12px 16px' }}
-            data-demo="glass-default"
-          >
-            {SAMPLE}
-          </div>
-        </div>
-      </Stage>
+    <Group id={id} title={title} sub={`.${cls}`}>
+      <Stage kind="page">{children}</Stage>
     </Group>
   );
 }
 
-function InsetBlock() {
-  return (
-    <Group id="surf-inset" title="半透明面板" sub=".ll-inset">
-      <Stage kind="lit">
-        <div className="sc-pill-row" style={{ alignItems: 'flex-start' }} data-demo="inset">
-          <div
-            className="ll-inset"
-            style={{ width: 240, padding: '10px 14px' }}
-            data-demo="inset-default"
-          >
-            {SAMPLE}
-          </div>
-          <div
-            className="ll-inset"
-            data-size="sm"
-            style={{ width: 240, padding: '8px 10px' }}
-            data-demo="inset-sm"
-          >
-            小一号：嵌在别的东西里面。
-          </div>
-        </div>
-      </Stage>
-    </Group>
-  );
-}
-
-/* ---------- 光面 ----------
-   都是真的 .ll-lit 加 <LitLayers /> 加 .ll-lit-line，大小接近面板里的 1×1 卡片。光的颜色、圆心、挪动的时长写在卡片上（--ll-lit-hue 等）。
-   抖动的贴图由 main.tsx 启动时画好（startLitGrain）；动画开关关着时光不挪、入场和亮一下直接到位由库的 still.css 管，
-   换色的过渡是这里自己写的（showcase.css 的 .sc-lit-live），关着时也直接换。 */
-const css = (o: Record<string, string>) => o as CSSProperties;
-
-function LitSampleCard({ s }: { s: LitSample }) {
-  return (
-    <div
-      className="ll-lit sc-lit-card"
-      style={css({
-        '--ll-lit-hue': s.hue,
-        '--ll-lit-x': s.x,
-        '--ll-lit-y': s.y,
-        '--ll-lit-period': s.period,
-        '--ll-lit-delay': s.delay,
-      })}
-      data-demo={`lit-${s.id}`}
-    >
-      <LitLayers />
-      <div className="sc-lit-head">
-        <LitDot />
-        <span>{s.name}</span>
-      </div>
-      <code className="sc-lit-sub">
-        圆心 {s.x} {s.y}
-      </code>
-      <i className="ll-lit-line" aria-hidden="true" />
-    </div>
-  );
-}
-
-function LitPlay() {
-  const card = useRef<HTMLDivElement>(null);
-  const [hover, setHover] = useState(false);
-  const [dim, setDim] = useState(false);
-  const [hue, setHue] = useState(LIT_PRESETS[0].hue);
-  const st = litDemoState({ hover, dim, hue });
-  return (
-    <div className="sc-lit-play" data-demo="lit-play">
-      <div
-        ref={card}
-        className="ll-lit sc-lit-card sc-lit-live"
-        style={css({
-          '--ll-lit-hue': st.hue,
-          '--ll-lit-x': '4%',
-          '--ll-lit-y': '104%',
-          '--ll-lit-period': '11s',
-        })}
-        data-lit-in={st.entered ? '' : undefined}
-        data-lit-dim={dim ? '' : undefined}
-        onPointerEnter={() => setHover(true)}
-        onPointerLeave={() => setHover(false)}
-        data-demo="lit-live"
-      >
-        <LitLayers />
-        <div className="sc-lit-head">
-          <LitDot />
-          <span>光面</span>
-        </div>
-        <code className="sc-lit-sub" data-lit-state="">
-          {st.label}
-        </code>
-        <i className="ll-lit-line" aria-hidden="true" />
-      </div>
-      <div className="sc-lit-ctl">
-        <div className="sc-lit-ctl-row">
-          <span className="sc-lit-ctl-label">入场</span>
-          <span className="sc-dim">悬停</span>
-        </div>
-        <div className="sc-lit-ctl-row">
-          <Button size="sm" onClick={() => litFlash(card.current)} data-demo="lit-flash">
-            亮一下
-          </Button>
-        </div>
-        <div className="sc-lit-ctl-row">
-          <Switch checked={dim} onChange={setDim} label="暗着" data-demo="lit-dim" />
-        </div>
-        <div className="sc-lit-ctl-row">
-          <span className="sc-lit-ctl-label">颜色</span>
-          <div className="sc-lit-sws" role="group" aria-label="颜色">
-            {LIT_PRESETS.map((p) => (
-              <button
-                key={p.hue}
-                type="button"
-                className="sc-lit-sw"
-                style={css({ '--sw': p.hue })}
-                aria-label={p.name}
-                title={p.name}
-                aria-pressed={p.hue === hue}
-                onClick={() => setHue(p.hue)}
-                data-swatch={p.name}
-              />
-            ))}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function LitBlock() {
-  return (
-    <Group id="surf-lit" title="光面" sub=".ll-lit · .ll-lit-line">
-      <Stage kind="page">
-        <div className="sc-stage-tag">六种颜色</div>
-        <div className="sc-lit-row" data-demo="lit-six">
-          {LIT_SAMPLES.map((s) => (
-            <LitSampleCard key={s.id} s={s} />
-          ))}
-        </div>
-      </Stage>
-      <Stage kind="page">
-        <div className="sc-stage-tag">入场、亮一下、暗着、换色</div>
-        <LitPlay />
-      </Stage>
-    </Group>
-  );
-}
+const SAMPLE = '一块面：底、圆角、细边都由类名给。';
 
 export function Surfaces() {
   return (
     <>
-      <div className="sc-ctl-bar">
-        <nav className="sc-ctl-index" aria-label="这一页里的块" data-index="">
-          {INDEX.map(([id, name]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() =>
-                document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-              }
-            >
-              {name}
-            </button>
-          ))}
-        </nav>
-      </div>
-      <GlassBlock />
-      <InsetBlock />
-      <LitBlock />
+      <Face id="surf-face" title="卡片" cls="ll-face">
+        <div
+          className="ll-face"
+          data-demo="face"
+          style={{
+            width: 260,
+            padding: '16px 20px',
+            borderRadius: 'var(--ll-radius-22)',
+            background: 'var(--ll-l1)',
+          }}
+        >
+          {SAMPLE}
+        </div>
+      </Face>
+      <Face id="surf-ctl" title="控件" cls="ll-ctl">
+        <div style={{ width: 260 }} data-demo="ctl">
+          <Input aria-label="输入框" placeholder="聚焦时边亮起来" />
+        </div>
+      </Face>
+      <Face id="surf-box" title="分组的盒子" cls="ll-box">
+        <div className="ll-box" style={{ width: 260 }} data-demo="box">
+          {SAMPLE}
+          <p>
+            <Button size="sm">按钮</Button>
+          </p>
+        </div>
+      </Face>
+      <Face id="surf-pop" title="浮层" cls="ll-pop">
+        <div className="ll-pop" style={{ width: 260, padding: '12px 16px' }} data-demo="pop">
+          {SAMPLE}
+        </div>
+      </Face>
     </>
   );
 }

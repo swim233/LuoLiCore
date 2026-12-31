@@ -1,11 +1,6 @@
 import type { CSSProperties, ReactNode } from 'react';
-import { LitLayers } from '../../src/lit';
 
-/* 舞台：对比块、示例的底。两种：
-   - page：页面底（--ll-bg）；
-   - lit：光面（库的 .ll-lit 加两层加细线），面板里的窗口现在是这个，示例默认摆在它上面。不挪的光面：一页里小舞台有十几二十个，光都在挪太吵、也费。
-   光面的抖动贴图由 main.tsx 启动时调 startLitGrain() 画好。
-   舞台自己的圆角、不要外阴影、光面的参数写在 showcase.css 里 */
+/* 舞台：对比块、示例的底。两种：page 是页面底（--ll-bg），lit 是一块面（库的 .ll-face），面板里的卡片是这个，示例默认摆在它上面 */
 export type StageKind = 'page' | 'lit';
 
 export function Stage({
@@ -21,14 +16,11 @@ export function Stage({
 }) {
   return (
     <div
-      className={`sc-stage is-${kind}${kind === 'lit' ? ' ll-lit' : ''} ${className}`}
+      className={`sc-stage is-${kind}${kind === 'lit' ? ' ll-face' : ''} ${className}`}
       data-stage={kind}
-      data-lit-still={kind === 'lit' ? '' : undefined}
       style={style}
     >
-      {kind === 'lit' && <LitLayers />}
       {children}
-      {kind === 'lit' && <i className="ll-lit-line" aria-hidden="true" />}
     </div>
   );
 }

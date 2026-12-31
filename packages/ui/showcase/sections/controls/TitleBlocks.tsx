@@ -3,7 +3,6 @@ import { Time, Title } from '../../../src/controls';
 import type { TitleLevel } from '../../../src/controls';
 import { Stage } from '../../components/Stage';
 import { DEMO_NOW } from '../../pages/time';
-import { CARD_HUE } from '../../pages/title';
 import { Group, Matrix, useStageKind } from '../shared';
 
 /* 「标题」「时间」两块 */
@@ -26,9 +25,7 @@ export function TitleBlock() {
         rows={LEVELS.map(([id, label]) => [id, label] as const)}
         cols={[['title', '标题']]}
         render={(r) => (
-          <Title level={r as TitleLevel} hue={r === 'card' ? CARD_HUE : undefined}>
-            {LEVELS.find(([id]) => id === r)?.[2]}
-          </Title>
+          <Title level={r as TitleLevel}>{LEVELS.find(([id]) => id === r)?.[2]}</Title>
         )}
       />
       <h4 className="sc-h4">小节：计数和折叠</h4>

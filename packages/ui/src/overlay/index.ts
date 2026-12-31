@@ -19,7 +19,7 @@ export type {
   PopoverProps,
   PopoverTitleProps,
 } from './Popover';
-export type { DropdownKind, DropdownSize } from './grow';
+export type { DropdownKind, DropdownSize } from './dropdown';
 export {
   Menu,
   MenuButton,
@@ -66,6 +66,7 @@ export type {
   DialogSize,
   DialogTitleProps,
 } from './Dialog';
+export { frontDialog } from './front-dialog';
 export { ConfirmDialog } from './ConfirmDialog';
 export type { ConfirmDialogProps } from './ConfirmDialog';
 export { Toaster, toast } from './toast';

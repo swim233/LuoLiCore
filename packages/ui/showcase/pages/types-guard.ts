@@ -1,5 +1,4 @@
 import type { ButtonProps } from '../../src/controls';
-import type { fx } from '../../src/fx';
 import type { toast } from '../../src/overlay';
 import type { ComponentEntry, Entry } from '../entries';
 import { definePage, methodsTable, named, propsTable, typing } from './types';
@@ -7,6 +6,9 @@ import { definePage, methodsTable, named, propsTable, typing } from './types';
 /* 页面定义的类型守卫，只给类型检查用（pnpm typecheck）：没有文件引用它，不会运行。
    下面每一行 @ts-expect-error 都是一处故意写错的地方，类型检查必须在那里报错；没有这个标记的是写对的写法，守卫不能把它们拦掉。
    守卫失效（比如属性表的名字不再受检）时，那一行没有错可报，类型检查会反过来说「没用到的 @ts-expect-error」。 */
+
+/** 只有方法、自己不能调用的一个对象 */
+type Fx = { burst(x: number, y: number): void };
 
 const base = {
   zoom: 1,
@@ -25,7 +27,7 @@ const controls = [
   /* 写对的名字照常通过 */
   {
     propsTable<ButtonProps>([{ name: 'variant', type: 'string' }], 'Rest');
-    methodsTable<typeof fx, 'fx'>([{ name: 'burst', sig: 'fx.burst(x, y)', type: 'T' }]);
+    methodsTable<Fx, 'fx'>([{ name: 'burst', sig: 'fx.burst(x, y)', type: 'T' }]);
   }
 
   /* 属性名写错：ButtonProps 里没有 varient */
@@ -45,19 +47,19 @@ const controls = [
     // @ts-expect-error toast 里没有 hide 这个方法
     methodsTable<typeof toast, 'toast'>([{ name: 'hide', sig: 'toast.hide(id)', type: '' }]);
     // @ts-expect-error fx 不能被调用，没有「调用本身」这一行
-    methodsTable<typeof fx, 'fx'>([{ name: 'fx', sig: 'fx(x)', type: '' }]);
+    methodsTable<Fx, 'fx'>([{ name: 'fx', sig: 'fx(x)', type: '' }]);
   }
 
   /* 方法名写错：fx 里没有 brust */
   {
     // @ts-expect-error 方法名写错
-    methodsTable<typeof fx, 'fx'>([{ name: 'brust', sig: 'fx.brust(x, y)', type: '' }]);
+    methodsTable<Fx, 'fx'>([{ name: 'brust', sig: 'fx.brust(x, y)', type: '' }]);
   }
 
   /* 显示用的写法和方法名对不上 */
   {
     // @ts-expect-error burst 的写法不能是 fx.scatter(
-    methodsTable<typeof fx, 'fx'>([{ name: 'burst', sig: 'fx.scatter(rect)', type: '' }]);
+    methodsTable<Fx, 'fx'>([{ name: 'burst', sig: 'fx.scatter(rect)', type: '' }]);
   }
 }
 

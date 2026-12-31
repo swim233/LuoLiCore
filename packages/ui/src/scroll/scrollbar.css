@@ -1,7 +1,16 @@
-/* 细滚动条加库的颜色（--ll-scrollbar，强调色 35%）：窗格的滚动区已经带着，别的滚动区（菜单、横向滚的代码块……）加这个类。 */
+/* 细滚动条 .ll-scrollbar：鼠标在滚动区上才看得见。窗格的滚动区已经带着，别的滚动区（菜单、横向滚的代码块……）加这个类。
+   .ll-scroll：竖着滚的一块，再加上不把滚动传给外面 */
 @layer ll.controls {
-  .ll-scrollbar {
+  .ll-scrollbar,
+  .ll-scroll {
     scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+  :is(.ll-scrollbar, .ll-scroll):hover {
     scrollbar-color: var(--ll-scrollbar) transparent;
+  }
+  .ll-scroll {
+    overflow: hidden auto;
+    overscroll-behavior: contain;
   }
 }

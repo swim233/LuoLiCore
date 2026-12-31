@@ -1,81 +1,56 @@
-/* toast .ll-toast（Toaster）：底部居中，一条是一块玻璃（.ll-glass）加一圈 .14 的细线。
-   - 通知区 .ll-toaster（Base UI 的 Viewport）：固定在底部居中，宽度 min(420px, 视口减 32)，离底 --ll-toast-bottom（加安全区），层级 --ll-z-toast；
-     自己不接鼠标（pointer-events: none），每条 toast 接；每条 toast 自己是绝对定位、贴着通知区的底，位置见下；
-   - 一条的样子：一句话是高 36 的药丸（字 13、行高 18、上下内边距 9、左右 16；带按钮的上下 6、右边 8，最小高 36，按钮是 22 高的幽灵钮，和字隔 12）；
-     带标题（data-block）、或者字多到折了两行以上，是圆角 --ll-radius-xl 的块，上下内边距 12。
-     折没折行 CSS 看不出来：用 Base UI 量出来的 --toast-height 做一个「台阶」：高度不到 46 的圆角取最大（药丸形），超过 46 的取 xl。
-     （实测高度：一行 36，两行 54；46 离两边都有 8 以上的余量。）字 --ll-text-md、--ll-fg，
-     标题加粗，有标题时说明降到 --ll-fg-2；出错的（data-type='danger'）左边有一个库的危险色的点；
-   - 没有关闭的按钮：到时间自己消失，Esc 关聚焦的那条，往下划掉、往右划掉；
-   - 键盘焦点环：用 ll.base 的统一焦点环（.ll-toast 在那份清单里，Tab 到一条 toast 上才画，鼠标点上去不画），这里不能写 outline（层靠后，会盖掉它）；
-   - 叠法：一条条排开，从下往上，间隔 --ll-toast-gap（8），每条都看得全，最新的在最下面；
-   - 进出场：从下面上来 12 加淡入，--ll-dur-toast（0.25 秒）、--ll-ease-out；消失时淡出加往下；往下划掉、往右划掉时顺着划的方向飞出去；
-     超出 limit 的（data-limited）淡出、不接鼠标。过渡写在每条 toast 自己身上（毛玻璃元素自己）。
+/* toast .ll-toast（Toaster）：底部居中，一条是一块浮层的面（.ll-pop）。
+   - 通知区 .ll-toaster（Base UI 的 Viewport）：固定在底部，在 --ll-toast-left 和 --ll-toast-right 之间居中（默认整个视口），最宽 560、两边至少留 16，离底 --ll-toast-bottom，层级 --ll-z-toast；
+     位置变了直接到位；带着 data-glide 的滑过去，先等底下走开的东西（「到底部」的钮）淡完；
+     自己不接鼠标，每条 toast 接；每条自己是绝对定位、贴着通知区的底；
+   - 最小高 44、圆角 22：一句话就是药丸，折行了是圆角的块；出错的左边一个警告图标；按钮是一段链接的字；
+   - 叠法：一条条排开，从下往上，间隔 --ll-toast-gap（8），最新的在最下面。位置写在 bottom 上，不用 transform：停着的字上面不能留变形；
+   - 进出场：从下面一点点（6）上来加淡入（translate，停下以后是 none）；消失时淡出加往下 6：比提示条离下面东西的最小空隙（8）小，进出的路上也碰不到；往下、往右划掉时顺着划的方向飞出去；超出 limit 的（data-limited）淡出、不接鼠标；
+   - 键盘焦点环用 ll.base 的统一焦点环，这里不能写 outline（层靠后，会盖掉它）。
    关动画时的规则在 still.css。 */
 @layer ll.controls {
   .ll-toaster {
     --ll-toast-gap: 8px;
     position: fixed;
     z-index: var(--ll-z-toast);
-    inset-inline: 0;
-    bottom: calc(var(--ll-toast-bottom) + env(safe-area-inset-bottom, 0px));
+    left: var(--ll-toast-left);
+    right: var(--ll-toast-right);
+    bottom: var(--ll-toast-bottom);
     box-sizing: border-box;
-    width: min(420px, calc(100vw - 32px));
+    width: min(560px, calc(100vw - var(--ll-toast-left) - var(--ll-toast-right) - 32px));
     height: 0;
     margin-inline: auto;
     pointer-events: none;
   }
+  .ll-toaster[data-glide] {
+    transition: bottom var(--ll-dur-soft) var(--ll-ease-soft) var(--ll-dur-hover);
+  }
   .ll-toast {
-    /* 位置：--ll-rest-y 是停下来时的竖向位置（下面排开时算）；--ll-enter、--ll-enter-x 是进出场时多出来的位移 */
-    --ll-swipe-x: var(--toast-swipe-movement-x, 0px);
-    --ll-swipe-y: var(--toast-swipe-movement-y, 0px);
-    --ll-rest-y: 0px;
-    --ll-enter: 0px;
-    --ll-enter-x: 0px;
     position: absolute;
     inset-inline: 0;
-    bottom: 0;
+    bottom: calc(var(--toast-offset-y, 0px) + var(--toast-index, 0) * var(--ll-toast-gap));
     z-index: calc(1000 - var(--toast-index, 0));
     box-sizing: border-box;
     width: fit-content;
     display: flex;
     align-items: center;
-    min-height: 36px;
+    min-height: 44px;
     max-width: 100%;
     height: var(--toast-height, auto);
     margin-inline: auto;
-    padding: var(--ll-space-8) var(--ll-space-16);
-    box-shadow:
-      inset 0 0 0 1px var(--ll-cell-line),
-      0 8px 24px var(--ll-shadow-color);
-    border-radius: clamp(
-      var(--ll-radius-xl),
-      calc((46px - var(--toast-height, 0px)) * 100),
-      var(--ll-radius-full)
-    );
+    padding: var(--ll-space-10) var(--ll-space-20);
+    border-radius: var(--ll-radius-22);
     color: var(--ll-fg);
-    font-size: var(--ll-text-md);
-    line-height: 18px;
+    font-size: var(--ll-text-14);
+    line-height: 24px;
     pointer-events: auto;
     user-select: none;
-    transform: translate(
-      calc(var(--ll-swipe-x) + var(--ll-enter-x)),
-      calc(var(--ll-swipe-y) + var(--ll-rest-y) + var(--ll-enter))
-    );
     transition:
-      transform var(--ll-dur-toast) var(--ll-ease-out),
-      opacity var(--ll-dur-toast) var(--ll-ease-out),
+      translate var(--ll-dur-soft) var(--ll-ease-soft),
+      bottom var(--ll-dur-soft) var(--ll-ease-soft),
+      opacity var(--ll-dur-dim) var(--ll-ease-out),
       height 150ms var(--ll-ease-out);
   }
-  .ll-toast:has(.ll-toast-action) {
-    padding-block: var(--ll-space-6);
-    padding-right: var(--ll-space-8);
-  }
-  .ll-toast[data-block] {
-    padding-block: var(--ll-space-12);
-    border-radius: var(--ll-radius-xl);
-  }
-  /* 手伸进两条之间（展开时）不要掉出通知区：每条往下多伸一小截看不见的地方 */
+  /* 手伸进两条之间不要掉出通知区：每条往下多伸一小截看不见的地方 */
   .ll-toast::after {
     content: '';
     position: absolute;
@@ -84,28 +59,39 @@
     width: 100%;
     height: calc(var(--ll-toast-gap) + 1px);
   }
-  .ll-toast[data-starting-style],
-  .ll-toast[data-ending-style] {
-    --ll-enter: 12px;
+  .ll-toast[data-swiping] {
+    translate: var(--toast-swipe-movement-x, 0px) var(--toast-swipe-movement-y, 0px);
+    transition-property: opacity, height;
+  }
+  /* 进场的位移不用过渡：划到一半松手也是这条过渡，挪的距离不定，用不了一格一格走的曲线 */
+  .ll-toast {
+    animation: ll-toast-in var(--ll-dur-soft) var(--ll-ease-soft-6);
+  }
+  @keyframes ll-toast-in {
+    from {
+      translate: 0 6px;
+    }
+  }
+  .ll-toast[data-starting-style] {
     opacity: 0;
   }
+  .ll-toast[data-ending-style] {
+    opacity: 0;
+    translate: 0 6px;
+  }
+  .ll-toast[data-ending-style]:not([data-swipe-direction]) {
+    transition-timing-function:
+      var(--ll-ease-soft-6), var(--ll-ease-soft), var(--ll-ease-out), var(--ll-ease-out);
+  }
   .ll-toast[data-ending-style][data-swipe-direction='down'] {
-    --ll-enter: 150%;
+    translate: 0 150%;
   }
   .ll-toast[data-ending-style][data-swipe-direction='right'] {
-    --ll-enter: 0px;
-    --ll-enter-x: 150%;
+    translate: 150% 0;
   }
   .ll-toast[data-limited] {
     opacity: 0;
     pointer-events: none;
-  }
-
-  /* 一条条排开 */
-  .ll-toast {
-    --ll-rest-y: calc(
-      var(--toast-offset-y, 0px) * -1 - var(--toast-index, 0) * var(--ll-toast-gap)
-    );
   }
 
   .ll-toast-content {
@@ -113,8 +99,14 @@
     min-width: 0;
     display: flex;
     align-items: center;
-    gap: var(--ll-space-12);
-    transition: opacity var(--ll-dur-toast) var(--ll-ease-out);
+    gap: var(--ll-space-14);
+  }
+  .ll-toast-bad {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin-right: calc(var(--ll-space-6) * -1);
+    color: var(--ll-danger);
   }
   .ll-toast-text {
     flex: 1 1 auto;
@@ -127,7 +119,7 @@
   .ll-toast-title {
     margin: 0;
     color: var(--ll-fg);
-    font-size: var(--ll-text-md);
+    font-size: var(--ll-text-14);
     font-weight: 600;
   }
   .ll-toast-msg {
@@ -138,6 +130,7 @@
     color: var(--ll-fg-2);
   }
   .ll-toast-action {
-    flex: none;
+    font-size: var(--ll-text-14);
+    line-height: 24px;
   }
 }

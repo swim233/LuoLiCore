@@ -18,7 +18,7 @@ html {
 body {
   min-height: 100vh;
   margin: 0;
-  font: var(--ll-text-md)/1.6 var(--ll-font-ui);
+  font: var(--ll-text-14)/1.6 var(--ll-font-ui);
   color: var(--ll-fg);
   -webkit-font-smoothing: antialiased;
 }
@@ -39,11 +39,11 @@ a:not(.ll-link) {
   outline: 2px solid var(--ll-accent);
   outline-offset: 2px;
 }
-/* 动画关掉（含「减少动态效果」）：展示页自己的动画收掉，过渡缩短到 0.12 秒（照面板 .still * 的约定）；曲线的「播放」另外看 motionOn()。
+/* 动画关掉（含「减少动态效果」）：展示页自己的动画收掉，过渡直接到位（照面板 .still * 的约定）；曲线的「播放」另外看 motionOn()。
    下面清单里的几种库的控件的过渡不在这里管，由库自己的 still.css 管（按钮、图标按钮、开关、轨道、小箭头、能量槽的填充、分段里没写类名的按钮，
    浮层：弹出框、菜单、提示气泡、对话框和它的遮罩、toast）；
-   清单只是库的 still.css 管的控件里的一部分（没列的如 .ll-tab、.ll-input、.ll-check-box、.ll-dd，在这里也收成 0.12 秒）。
-   别的元素（含库的面、提示条之类，库的 still.css 不管它们）和面板一样都收成 0.12 秒。
+   清单只是库的 still.css 管的控件里的一部分（没列的如 .ll-tab、.ll-input、.ll-check-box、.ll-dd，在这里也直接到位）。
+   别的元素（含库的面、提示条之类，库的 still.css 不管它们）和面板一样都直接到位。
    伪元素不能放进 :is()、:not() 的清单里，所以用嵌套写：元素本身和它的 ::before、::after 用同一份清单 */
 .still *,
 .still *::before,
@@ -69,7 +69,7 @@ a:not(.ll-link) {
   &,
   &::before,
   &::after {
-    transition-duration: 0.12s !important;
+    transition-duration: 0.01s !important;
     transition-delay: 0s !important;
   }
 }
@@ -103,7 +103,7 @@ a:not(.ll-link) {
 }
 .sc-bar-label {
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
 }
 .sc-seg {
   display: inline-flex;
@@ -111,17 +111,17 @@ a:not(.ll-link) {
   max-width: 100%;
   gap: 2px;
   padding: 2px;
-  border-radius: var(--ll-radius-md);
-  background: var(--ll-ctl-bg);
+  border-radius: var(--ll-radius-14);
+  background: var(--ll-l2);
 }
 .sc-seg button {
   height: 28px;
   padding: 0 10px;
   border: 0;
-  border-radius: var(--ll-radius-sm);
+  border-radius: var(--ll-radius-8);
   background: transparent;
   color: var(--ll-fg-3);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   white-space: nowrap;
   cursor: pointer;
   transition:
@@ -132,21 +132,21 @@ a:not(.ll-link) {
   color: var(--ll-fg);
 }
 .sc-seg button[aria-pressed='true'] {
-  background: var(--ll-ctl-bg-on);
+  background: var(--ll-l3);
   color: var(--ll-fg);
 }
 .sc-btn {
   height: 28px;
   padding: 0 14px;
   border: 0;
-  border-radius: var(--ll-radius-md);
-  background: var(--ll-ctl-bg);
-  font-size: var(--ll-text-md);
+  border-radius: var(--ll-radius-14);
+  background: var(--ll-l2);
+  font-size: var(--ll-text-14);
   cursor: pointer;
   transition: background-color var(--ll-dur-hover);
 }
 .sc-btn:hover {
-  background: var(--ll-ctl-bg-hover);
+  background: var(--ll-l3);
 }
 
 .sc-body {
@@ -166,30 +166,30 @@ a:not(.ll-link) {
   align-items: baseline;
   gap: 10px;
   margin: 0 0 6px;
-  font-size: var(--ll-text-xl);
+  font-size: var(--ll-text-18);
   font-weight: 600;
 }
 .sc-h4 {
   margin: 24px 0 10px;
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   font-weight: 600;
   color: var(--ll-fg-2);
 }
 .sc-count {
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   font-weight: 400;
   color: var(--ll-fg-dim);
 }
 .sc-more {
   margin-left: auto;
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   font-weight: 400;
 }
 .sc-note {
   margin: 0 0 14px;
   max-width: 100ch;
   color: var(--ll-fg-3);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
 }
 .sc-summary {
   display: flex;
@@ -197,9 +197,9 @@ a:not(.ll-link) {
   align-items: center;
   gap: 8px 16px;
   padding: 10px 14px;
-  border-radius: var(--ll-radius-md);
-  background: var(--ll-inset-bg);
-  font-size: var(--ll-text-md);
+  border-radius: var(--ll-radius-14);
+  background: var(--ll-well);
+  font-size: var(--ll-text-14);
   color: var(--ll-fg-2);
 }
 .sc-summary b {
@@ -223,30 +223,30 @@ a:not(.ll-link) {
   padding: 0 10px;
   border: 0;
   border-radius: var(--ll-radius-full);
-  background: var(--ll-ctl-bg);
+  background: var(--ll-l2);
   color: var(--ll-fg-2);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   cursor: pointer;
   transition: background-color var(--ll-dur-hover);
 }
 .sc-chip:hover {
-  background: var(--ll-ctl-bg-hover);
+  background: var(--ll-l3);
   color: var(--ll-fg);
 }
 .sc-alert {
   margin: 4px 0 16px;
   padding: 12px 16px;
-  border-radius: var(--ll-radius-md);
+  border-radius: var(--ll-radius-14);
   background: color-mix(in srgb, var(--ll-danger) 16%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ll-danger) 45%, transparent);
   color: var(--ll-danger-pale);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
 }
 .sc-alert ul {
   margin: 6px 0 0;
   padding-left: 20px;
   font-family: var(--ll-font-mono-ui);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
 }
 
 /* ---------- 变量的卡片 ---------- */
@@ -261,8 +261,8 @@ a:not(.ll-link) {
   gap: 6px;
   min-width: 0;
   padding: 10px;
-  border-radius: var(--ll-radius-lg);
-  background: var(--ll-inset-bg);
+  border-radius: var(--ll-radius-16);
+  background: var(--ll-well);
 }
 .sc-name-wrap {
   display: inline-flex;
@@ -277,27 +277,27 @@ a:not(.ll-link) {
   background: none;
   color: var(--ll-fg);
   font-family: var(--ll-font-mono-ui);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   text-align: left;
   overflow-wrap: anywhere;
   cursor: copy;
 }
 .sc-name:hover {
-  color: var(--ll-star-pale);
+  color: var(--ll-accent-text);
   text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--ll-star) 50%, transparent);
+  text-decoration-color: color-mix(in srgb, var(--ll-accent-text) 50%, transparent);
   text-underline-offset: 3px;
 }
 .sc-copied {
   flex: none;
   min-width: 3.4em;
   color: var(--ll-ok);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
 }
 .sc-value {
   display: block;
   color: var(--ll-fg-3);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -312,13 +312,13 @@ a:not(.ll-link) {
 }
 .sc-var-note {
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
 }
 /* 颜色：左边垫页面底，右边垫棋盘格，半透明的颜色看得出透明度 */
 .sc-sw {
   position: relative;
   height: 44px;
-  border-radius: var(--ll-radius-md);
+  border-radius: var(--ll-radius-14);
   background: var(--ll-bg);
   overflow: hidden;
   isolation: isolate;
@@ -344,7 +344,7 @@ a:not(.ll-link) {
 .sc-fillbox {
   position: relative;
   height: 44px;
-  border-radius: var(--ll-radius-md);
+  border-radius: var(--ll-radius-14);
   overflow: hidden;
   isolation: isolate;
 }
@@ -353,59 +353,59 @@ a:not(.ll-link) {
   box-shadow: inset 0 0 0 1px var(--ll-line);
 }
 .sc-fillbox.is-lit {
-  background: var(--ll-lit-base);
+  background: var(--ll-l1);
 }
 .sc-shadowbox {
   display: grid;
   place-items: center;
   height: 64px;
-  border-radius: var(--ll-radius-md);
+  border-radius: var(--ll-radius-14);
   background: color-mix(in srgb, var(--ll-fg) 9%, var(--ll-bg));
 }
 .sc-shadowbox i {
   width: 96px;
   height: 36px;
-  border-radius: var(--ll-radius-md);
+  border-radius: var(--ll-radius-14);
   background: var(--ll-bg);
 }
 .sc-fontlook {
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .sc-lenbox {
   height: 12px;
-  border-radius: var(--ll-radius-sm);
-  background: var(--ll-ctl-bg);
+  border-radius: var(--ll-radius-8);
+  background: var(--ll-l2);
   overflow: hidden;
 }
 .sc-lenbox i {
   display: block;
   height: 100%;
   min-width: 2px;
-  border-radius: var(--ll-radius-sm);
+  border-radius: var(--ll-radius-8);
   background: var(--ll-accent);
 }
 .sc-lenbox.is-time i {
-  background: var(--ll-star);
+  background: var(--ll-accent-text);
 }
 
 /* ---------- 表 ---------- */
 .sc-scroll {
   overflow-x: auto;
-  border-radius: var(--ll-radius-lg);
-  background: var(--ll-inset-bg);
+  border-radius: var(--ll-radius-16);
+  background: var(--ll-well);
 }
 .sc-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
 }
 .sc-table th {
   padding: 8px 14px;
   color: var(--ll-fg-3);
   font-weight: 500;
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   text-align: left;
   white-space: nowrap;
   box-shadow: 0 1px 0 var(--ll-line-hi);
@@ -440,7 +440,7 @@ a:not(.ll-link) {
 }
 .sc-missing {
   color: var(--ll-danger);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
 }
 .sc-var.is-missing,
 .sc-curve.is-missing {
@@ -454,9 +454,9 @@ a:not(.ll-link) {
   display: inline-block;
   padding: 0 8px;
   border-radius: var(--ll-radius-full);
-  background: var(--ll-ctl-bg);
+  background: var(--ll-l2);
   color: var(--ll-fg-3);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   line-height: 18px;
   white-space: nowrap;
 }
@@ -465,8 +465,8 @@ a:not(.ll-link) {
   color: var(--ll-fg-2);
 }
 .sc-tag.is-ded {
-  background: color-mix(in srgb, var(--ll-star) 16%, transparent);
-  color: var(--ll-star-pale);
+  background: color-mix(in srgb, var(--ll-accent-text) 16%, transparent);
+  color: var(--ll-accent-text);
 }
 
 /* ---------- 舞台 ---------- */
@@ -475,7 +475,7 @@ a:not(.ll-link) {
   isolation: isolate;
   min-width: 0;
   padding: 16px;
-  border-radius: var(--ll-radius-lg);
+  border-radius: var(--ll-radius-16);
   overflow: hidden;
 }
 .sc-stage > * {
@@ -489,12 +489,12 @@ a:not(.ll-link) {
 /* 光面的底：库的 .ll-lit 加 LitLayers 加盖在上面的细线（Stage.tsx）。这里是不挪的一档（Stage.tsx 在窗口上写 data-lit-still）：光的颜色、圆心、大小、亮度在下面，一页里小舞台有十几二十个，光都在挪太吵也费；
    舞台自己的外阴影去掉；光、抖动画在内容下面，细线盖在内容上面 */
 .sc-stage.is-lit {
-  --ll-lit-hue: #9fb0ff;
+  --ll-accent-text: #9fb0ff;
   --ll-lit-x: 0%;
   --ll-lit-y: 0%;
   --ll-lit-scale: 1.3;
   --ll-lit-bright: 0.28;
-  border-radius: var(--ll-radius-lit);
+  border-radius: var(--ll-radius-22);
   box-shadow: none;
 }
 .sc-stage.is-lit > .ll-lit-glow,
@@ -524,14 +524,14 @@ a:not(.ll-link) {
   height: 7px;
   flex: none;
   border-radius: 50%;
-  background: var(--ll-lit-hue);
-  box-shadow: 0 0 10px var(--ll-lit-hue);
+  background: var(--ll-accent-text);
+  box-shadow: 0 0 10px var(--ll-accent-text);
 }
 .sc-stage-tag {
   margin-bottom: 8px;
   color: var(--ll-fg-dim);
   font-family: var(--ll-font-mono-ui);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
 }
 
 /* ---------- 变量页里的示例 ---------- */
@@ -557,7 +557,7 @@ a:not(.ll-link) {
   flex: none;
   width: 8.2em;
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
 }
 .sc-accent-demo {
   display: grid;
@@ -596,7 +596,7 @@ a:not(.ll-link) {
   align-items: center;
   gap: 6px;
   color: var(--ll-fg-2);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
 }
 .sc-faces {
   display: flex;
@@ -609,8 +609,8 @@ a:not(.ll-link) {
   min-width: 96px;
   height: 34px;
   padding: 0 16px;
-  border-radius: var(--ll-radius-md);
-  font-size: var(--ll-text-md);
+  border-radius: var(--ll-radius-14);
+  font-size: var(--ll-text-14);
 }
 .sc-face.is-pill {
   border-radius: var(--ll-radius-full);
@@ -618,14 +618,14 @@ a:not(.ll-link) {
 .sc-inset {
   max-width: 460px;
   padding: 12px 14px;
-  border-radius: var(--ll-radius-lg);
-  background: var(--ll-inset-bg);
-  box-shadow: inset 0 0 0 1px var(--ll-inset-line);
+  border-radius: var(--ll-radius-16);
+  background: var(--ll-well);
+  box-shadow: inset 0 0 0 1px var(--ll-line);
 }
 .sc-inset-title {
   margin-bottom: 8px;
   color: var(--ll-fg-2);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   font-weight: 600;
 }
 .sc-inset-row {
@@ -634,16 +634,16 @@ a:not(.ll-link) {
   justify-content: space-between;
   gap: 12px;
   padding: 6px 0;
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
 }
 .sc-inset-input,
 .sc-inset-fold {
   padding: 4px 12px;
-  border-radius: var(--ll-radius-md);
-  background: var(--ll-inset-bg);
-  box-shadow: inset 0 0 0 1px var(--ll-inset-line);
+  border-radius: var(--ll-radius-14);
+  background: var(--ll-well);
+  box-shadow: inset 0 0 0 1px var(--ll-line);
   color: var(--ll-fg-3);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
 }
 .sc-glass-stage {
   position: relative;
@@ -653,7 +653,7 @@ a:not(.ll-link) {
   flex-wrap: wrap;
   min-height: 188px;
   padding: 16px 20px;
-  border-radius: var(--ll-radius-lg);
+  border-radius: var(--ll-radius-16);
   background: var(--ll-bg);
   box-shadow: inset 0 0 0 1px var(--ll-line);
   overflow: hidden;
@@ -672,17 +672,15 @@ a:not(.ll-link) {
   z-index: 1;
   width: 240px;
   padding: 6px;
-  border-radius: var(--ll-radius-lg);
-  background: var(--ll-glass-bg);
-  box-shadow: var(--ll-glass-edge);
-  -webkit-backdrop-filter: blur(16px) saturate(1.2);
-  backdrop-filter: blur(16px) saturate(1.2);
+  border-radius: var(--ll-radius-16);
+  background: var(--ll-pop);
+  box-shadow: var(--ll-edge);
 }
 .sc-glass-item {
   padding: 6px 12px;
-  border-radius: var(--ll-radius-md);
+  border-radius: var(--ll-radius-14);
   color: var(--ll-fg-2);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
 }
 .sc-glass-item.is-on {
   background: color-mix(in srgb, var(--ll-accent) 15%, transparent);
@@ -693,7 +691,7 @@ a:not(.ll-link) {
   align-self: flex-end;
   margin-left: auto;
   padding: 8px 16px;
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
 }
 .sc-win-demo {
   display: flex;
@@ -701,7 +699,7 @@ a:not(.ll-link) {
   align-items: flex-start;
   gap: 16px;
   padding: 16px;
-  border-radius: var(--ll-radius-lg);
+  border-radius: var(--ll-radius-16);
   background: var(--ll-bg);
   box-shadow: inset 0 0 0 1px var(--ll-line);
 }
@@ -712,8 +710,8 @@ a:not(.ll-link) {
   width: 440px;
   max-width: 100%;
   height: 210px;
-  border-radius: var(--ll-radius-window);
-  background: var(--ll-lit-base);
+  border-radius: var(--ll-radius-24);
+  background: var(--ll-l1);
   box-shadow: var(--ll-lit-shadow);
   overflow: hidden;
   isolation: isolate;
@@ -729,17 +727,17 @@ a:not(.ll-link) {
 }
 .sc-win-side {
   padding: calc(var(--ll-space-20) * 2) 14px 14px;
-  background: var(--ll-side-bg);
+  background: var(--ll-l1);
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
 }
 .sc-win-main {
   padding: 16px 20px;
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
 }
 .sc-win-title {
   margin-bottom: 4px;
-  font-size: var(--ll-text-lg);
+  font-size: var(--ll-text-16);
   font-weight: 600;
 }
 .sc-win-tint {
@@ -752,7 +750,7 @@ a:not(.ll-link) {
     color-mix(in srgb, var(--ll-pane-tint) 78%, transparent)
   );
   color: var(--ll-fg-3);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   text-align: right;
 }
 .sc-chat {
@@ -774,32 +772,32 @@ a:not(.ll-link) {
 }
 .sc-msg-name {
   color: var(--ll-fg-3);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
 }
 .sc-msg.is-assistant .sc-msg-name {
-  color: var(--ll-star);
+  color: var(--ll-accent-text);
 }
 .sc-bubble {
   padding: 8px 12px;
   border-radius: var(--ll-bubble-radius) var(--ll-bubble-radius) var(--ll-bubble-radius)
-    var(--ll-bubble-radius-tail);
+    var(--ll-bubble-radius);
   font-size: var(--ll-bubble-text);
   line-height: var(--ll-bubble-leading);
 }
 .sc-msg.is-self .sc-bubble {
-  border-radius: var(--ll-bubble-radius) var(--ll-bubble-radius) var(--ll-bubble-radius-tail)
+  border-radius: var(--ll-bubble-radius) var(--ll-bubble-radius) var(--ll-bubble-radius)
     var(--ll-bubble-radius);
 }
 .sc-code-in {
   padding: 2px 6px;
-  border-radius: var(--ll-radius-sm);
+  border-radius: var(--ll-radius-8);
   font-size: 0.92em;
 }
 .sc-code-bk {
   margin: 6px 0 2px;
   padding: 8px 12px;
-  border-radius: var(--ll-radius-md);
-  font-size: var(--ll-text-md);
+  border-radius: var(--ll-radius-14);
+  font-size: var(--ll-text-14);
   line-height: 1.5;
 }
 .sc-who {
@@ -810,7 +808,7 @@ a:not(.ll-link) {
 }
 .sc-fontdemo p {
   margin: 0 0 6px;
-  font-size: var(--ll-text-lg);
+  font-size: var(--ll-text-16);
 }
 
 /* ---------- 动画：曲线 ---------- */
@@ -825,8 +823,8 @@ a:not(.ll-link) {
   gap: 16px;
   min-width: 0;
   padding: 14px;
-  border-radius: var(--ll-radius-lg);
-  background: var(--ll-inset-bg);
+  border-radius: var(--ll-radius-16);
+  background: var(--ll-well);
 }
 .sc-curve-main {
   display: flex;
@@ -843,17 +841,17 @@ a:not(.ll-link) {
 }
 .sc-curve-name {
   font-family: var(--ll-font-mono-ui);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
 }
 .sc-curve-nums {
   color: var(--ll-fg-3);
   font-family: var(--ll-font-mono-ui);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   overflow-wrap: anywhere;
 }
 .sc-curve-usage {
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
 }
 .sc-curve-ctl {
   display: flex;
@@ -863,14 +861,14 @@ a:not(.ll-link) {
 }
 .sc-unit {
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
 }
 .sc-rail {
   --sc-puck: 24px;
   position: relative;
   height: 32px;
-  border-radius: var(--ll-radius-md);
-  background: var(--ll-ctl-bg);
+  border-radius: var(--ll-radius-14);
+  background: var(--ll-l2);
 }
 .sc-puck {
   position: absolute;
@@ -878,11 +876,11 @@ a:not(.ll-link) {
   left: 0;
   width: var(--sc-puck);
   height: 24px;
-  border-radius: var(--ll-radius-sm);
+  border-radius: var(--ll-radius-8);
   background: var(--ll-accent);
 }
 .sc-puck[data-state='done'] {
-  background: var(--ll-star);
+  background: var(--ll-accent-text);
 }
 .sc-graph {
   flex: none;
@@ -891,7 +889,7 @@ a:not(.ll-link) {
   display: grid;
   place-items: center;
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
 }
 .sc-graph-box {
   fill: color-mix(in srgb, var(--ll-fg) 4%, transparent);
@@ -912,7 +910,7 @@ a:not(.ll-link) {
   stroke-linecap: round;
 }
 .sc-graph-pt {
-  fill: var(--ll-star);
+  fill: var(--ll-accent-text);
 }
 
 /* ---------- 刻度 ---------- */
@@ -927,8 +925,8 @@ a:not(.ll-link) {
   align-items: center;
   gap: 14px;
   padding: 10px 14px;
-  border-radius: var(--ll-radius-lg);
-  background: var(--ll-inset-bg);
+  border-radius: var(--ll-radius-16);
+  background: var(--ll-well);
 }
 .sc-tier-name {
   display: flex;
@@ -939,7 +937,7 @@ a:not(.ll-link) {
 .sc-px {
   color: var(--ll-fg-3);
   font-family: var(--ll-font-mono-ui);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
 }
 .sc-tier-samples {
   display: grid;
@@ -969,7 +967,7 @@ a:not(.ll-link) {
 }
 .sc-space-cap {
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
 }
 .sc-gap-demo {
   display: flex;
@@ -980,16 +978,16 @@ a:not(.ll-link) {
   flex: none;
   width: 24px;
   height: 24px;
-  border-radius: var(--ll-radius-sm);
-  background: var(--ll-ctl-bg-on);
+  border-radius: var(--ll-radius-8);
+  background: var(--ll-l3);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ll-accent) 55%, transparent);
 }
 .sc-bar-fill {
   display: block;
   height: 100%;
   min-width: 1px;
-  border-radius: var(--ll-radius-sm);
-  background: var(--ll-ctl-bg-on);
+  border-radius: var(--ll-radius-8);
+  background: var(--ll-l3);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ll-accent) 55%, transparent);
 }
 .sc-tiers.is-squares {
@@ -1008,11 +1006,11 @@ a:not(.ll-link) {
 .sc-square {
   width: 80px;
   height: 56px;
-  background: var(--ll-ctl-bg-on);
+  background: var(--ll-l3);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ll-accent) 55%, transparent);
 }
 .sc-square.is-window {
-  background: var(--ll-lit-base);
+  background: var(--ll-l1);
   box-shadow: inset 0 0 0 1px var(--ll-line-hi);
 }
 .sc-square.is-bubble {
@@ -1062,8 +1060,8 @@ a:not(.ll-link) {
   gap: 8px;
   min-width: 220px;
   padding: 12px 16px;
-  border-radius: var(--ll-radius-lg);
-  background: var(--ll-inset-bg);
+  border-radius: var(--ll-radius-16);
+  background: var(--ll-well);
 }
 .sc-figure b {
   font-weight: 600;
@@ -1094,13 +1092,13 @@ a:not(.ll-link) {
   padding: 0 10px;
   border: 0;
   border-radius: var(--ll-radius-full);
-  background: var(--ll-ctl-bg);
+  background: var(--ll-l2);
   color: var(--ll-fg-3);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   cursor: pointer;
 }
 .sc-ctl-index button:hover {
-  background: var(--ll-ctl-bg-hover);
+  background: var(--ll-l3);
   color: var(--ll-fg);
 }
 .sc-row {
@@ -1128,13 +1126,13 @@ a:not(.ll-link) {
 }
 .sc-ctl-col {
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   white-space: nowrap;
 }
 .sc-ctl-rowlabel {
   color: var(--ll-fg-3);
   font-family: var(--ll-font-mono-ui);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
 }
 .sc-ctl-cell {
   display: flex;
@@ -1156,7 +1154,7 @@ a:not(.ll-link) {
   padding: 0 12px;
   border: 0;
   border-radius: var(--ll-radius-full);
-  background: var(--ll-ctl-bg);
+  background: var(--ll-l2);
   color: var(--ll-fg-2);
   cursor: pointer;
 }
@@ -1172,9 +1170,9 @@ a:not(.ll-link) {
   gap: 6px;
   min-width: 0;
   padding: 12px;
-  border-radius: var(--ll-radius-lg);
-  background: var(--ll-inset-bg);
-  box-shadow: inset 0 0 0 1px var(--ll-inset-line);
+  border-radius: var(--ll-radius-16);
+  background: var(--ll-well);
+  box-shadow: inset 0 0 0 1px var(--ll-line);
 }
 .sc-icon-pic {
   display: flex;
@@ -1188,7 +1186,7 @@ a:not(.ll-link) {
 }
 .sc-icon-note {
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
 }
 .sc-strokes {
   display: flex;
@@ -1203,11 +1201,11 @@ a:not(.ll-link) {
 }
 .sc-stroke em {
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   font-style: normal;
 }
 .sc-stroke[data-source='Lucide'] em {
-  color: var(--ll-star-pale);
+  color: var(--ll-accent-text);
 }
 
 /* ---------- 演示用的版面：面板里这些控件所在的环境，和面板里留着的那些布局 ----------
@@ -1274,7 +1272,7 @@ a:not(.ll-link) {
 }
 .sc-m-skel-live > b {
   font-weight: 600;
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   color: var(--ll-fg-2);
 }
 .sc-m-skel-live > b {
@@ -1326,14 +1324,14 @@ a:not(.ll-link) {
   margin: 0 12px;
   padding: 6px 12px;
   border-radius: var(--ll-radius-full);
-  background: var(--ll-glass-bg);
-  box-shadow: var(--ll-glass-edge);
-  font-size: var(--ll-text-md);
+  background: var(--ll-pop);
+  box-shadow: var(--ll-edge);
+  font-size: var(--ll-text-14);
   color: var(--ll-fg-2);
 }
 .sc-scr-composer {
   margin-bottom: 12px;
-  border-radius: var(--ll-radius-lg);
+  border-radius: var(--ll-radius-16);
   padding: 12px;
 }
 .sc-scr-body {
@@ -1347,8 +1345,6 @@ a:not(.ll-link) {
 }
 /* 大动画期间关掉模糊（库对外的约定）：对模糊层写 backdrop-filter: none，渐变的底（.ll-pane-tn）照旧 */
 .sc-scr-noblur .ll-pane-ov > i:not(.ll-pane-tn) {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
   transition: none;
 }
 .sc-scr-ctl {
@@ -1362,10 +1358,10 @@ a:not(.ll-link) {
 }
 .sc-scr-msg {
   padding: 8px 12px;
-  border-radius: var(--ll-radius-lg);
+  border-radius: var(--ll-radius-16);
   background: var(--ll-bubble-other-bg);
   color: var(--ll-fg);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   line-height: 1.5;
 }
 /* 悬停高亮的演示：列表是定位的、能滚的容器（高亮定位在它里面） */
@@ -1377,9 +1373,9 @@ a:not(.ll-link) {
   display: flex;
   flex-direction: column;
   padding: 8px;
-  border-radius: var(--ll-radius-xl);
-  background: var(--ll-glass-bg);
-  box-shadow: var(--ll-glass-edge);
+  border-radius: var(--ll-radius-20);
+  background: var(--ll-pop);
+  box-shadow: var(--ll-edge);
 }
 .sc-scr-rows {
   width: 360px;
@@ -1398,7 +1394,7 @@ a:not(.ll-link) {
   height: 32px;
   padding: 0 12px;
   border: 0;
-  border-radius: var(--ll-radius-md);
+  border-radius: var(--ll-radius-14);
   background: transparent;
   color: var(--ll-fg);
   font: inherit;
@@ -1414,8 +1410,8 @@ a:not(.ll-link) {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 12px 16px;
-  border-radius: var(--ll-radius-lg);
-  background: var(--ll-inset-bg, rgba(255, 255, 255, 0.05));
+  border-radius: var(--ll-radius-16);
+  background: var(--ll-well, rgba(255, 255, 255, 0.05));
   color: var(--ll-fg-2);
 }
 .sc-scr-loose {
@@ -1433,8 +1429,8 @@ a:not(.ll-link) {
   gap: 12px;
   overflow-x: auto;
   padding: 12px 16px;
-  border-radius: var(--ll-radius-lg);
-  background: var(--ll-inset-bg, rgba(255, 255, 255, 0.05));
+  border-radius: var(--ll-radius-16);
+  background: var(--ll-well, rgba(255, 255, 255, 0.05));
   color: var(--ll-fg-2);
   white-space: nowrap;
 }
@@ -1458,7 +1454,7 @@ a:not(.ll-link) {
 }
 .sc-ov-cap {
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
 }
 /* 对话框「光的颜色」一行：四个格子，每格里一扇非模态的窗体（DialogContent 的 container 指到格子里）；
    库里铺满视口的遮罩和定位容器改成铺满格子，遮罩不要（窗体直接摆在舞台上） */
@@ -1569,7 +1565,7 @@ a:not(.ll-link) {
 .sc-ov-win {
   position: relative;
   width: 100%;
-  border-radius: var(--ll-radius-lit);
+  border-radius: var(--ll-radius-22);
   transform: translate3d(0, 0, 0);
   transition: transform 0.4s var(--ll-ease-out);
 }
@@ -1595,7 +1591,7 @@ a:not(.ll-link) {
 .sc-ov-win-body {
   padding: 0 14px;
   color: var(--ll-fg-3);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
 }
 .sc-ov-win-body p {
   margin: 0 0 8px;
@@ -1629,14 +1625,14 @@ a:not(.ll-link) {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   color: var(--ll-fg-2);
 }
 .sc-lit-sub {
   display: block;
   margin-top: 6px;
   font-family: var(--ll-font-mono-ui);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   color: var(--ll-fg-dim);
 }
 .sc-lit-play {
@@ -1648,7 +1644,7 @@ a:not(.ll-link) {
 }
 /* 换颜色的过渡：0.9 秒（和面板里部件色换色一样）；动画关着时直接换。点和光跟着变 */
 .sc-lit-live {
-  transition: --ll-lit-hue 0.9s ease;
+  transition: --ll-accent-text 0.9s ease;
 }
 .still .sc-lit-live {
   transition-property: none;
@@ -1668,7 +1664,7 @@ a:not(.ll-link) {
 }
 .sc-lit-ctl-label {
   min-width: 2.5em;
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   color: var(--ll-fg-2);
 }
 .sc-lit-sws {
@@ -1710,7 +1706,7 @@ a:not(.ll-link) {
   height: 440px;
   overflow: hidden;
   border: 1px solid var(--ll-line);
-  border-radius: var(--ll-radius-lg);
+  border-radius: var(--ll-radius-16);
 }
 .sc-iv-thumbs {
   display: flex;
@@ -1738,7 +1734,7 @@ a:not(.ll-link) {
   padding: var(--ll-space-12);
   overflow: hidden;
   border: 1px solid var(--ll-line);
-  border-radius: var(--ll-radius-lg);
+  border-radius: var(--ll-radius-16);
 }
 .sc-pc-anchor {
   display: flex;

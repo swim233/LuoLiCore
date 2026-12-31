@@ -1,10 +1,10 @@
 /* 滑块 .ll-slider：一条轨道（.ll-slider-track）、填充（.ll-slider-fill，从左到当前值）、把手（.ll-slider-thumb），右边是当前值（.ll-slider-val）。
    轨道、填充、把手的位置是 Base UI 写的（行内的 left、width），这里只管样子。整个控件高 --ll-fc-h（和输入框同高，一行里放在一起是齐的），轨道在中间。
-   粗一点的轨（8），填充是强调色到点睛色的渐变（和能量槽 Meter 一家）；把手是一道竖条（4 宽，比轨高 12），圆角 2，悬停放大一点、按住缩回一点。
-   焦点（把手里的 range 输入在键盘焦点）：库统一的焦点框（画在把手外面）。禁用：整个变淡。 */
+   轨 4 高，填充是靛蓝；把手是 18 的白圆，和开关的圆钮一家。
+   焦点（把手里的 range 输入在键盘焦点）：库统一的焦点框（画在把手外面）。禁用：填充、把手、数字变暗。 */
 @layer ll.controls {
   .ll-slider {
-    --_th: 8px;
+    --_th: 4px;
     display: flex;
     align-items: center;
     gap: var(--ll-space-12);
@@ -29,25 +29,20 @@
     width: 100%;
     height: var(--_th);
     border-radius: var(--ll-radius-full);
-    background: var(--ll-ctl-bg);
+    background: var(--ll-l3);
   }
   .ll-slider-fill {
     border-radius: inherit;
-    background: linear-gradient(90deg, var(--ll-accent), var(--ll-star));
+    background: var(--ll-accent);
   }
   .ll-slider-thumb {
     box-sizing: border-box;
-    width: 4px;
-    height: calc(var(--_th) + 12px);
-    border-radius: var(--ll-radius-xs);
-    background: var(--ll-fg);
-    box-shadow:
-      0 0 0 1px color-mix(in srgb, var(--ll-black) 35%, transparent),
-      0 2px 6px color-mix(in srgb, var(--ll-black) 45%, transparent);
+    width: 18px;
+    height: 18px;
+    border-radius: var(--ll-radius-full);
+    background: var(--ll-white);
     outline: 0;
-    transition:
-      scale var(--ll-dur-hover) var(--ll-ease-out),
-      box-shadow var(--ll-dur-hover);
+    transition: scale var(--ll-dur-pop) var(--ll-ease-pop);
   }
   .ll-slider-thumb[data-dragging] {
     scale: 0.94;
@@ -59,7 +54,7 @@
   }
   /* 焦点（键盘）：库统一的焦点框，画在把手上；把手里隐藏的 range 输入自己不画（浏览器默认给它一圈细框，会和这一圈叠成两圈） */
   .ll-slider-thumb:has(input:focus-visible) {
-    outline: var(--ll-focus-w) solid var(--ll-accent);
+    outline: var(--ll-focus-w) solid var(--ll-focus-c);
     outline-offset: var(--ll-focus-gap);
   }
   .ll-slider-thumb input:focus-visible {
@@ -74,8 +69,11 @@
     text-align: right;
     white-space: nowrap;
   }
-  .ll-slider[data-disabled] {
-    opacity: var(--ll-disabled-opacity);
+  .ll-slider[data-disabled] :is(.ll-slider-fill, .ll-slider-thumb) {
+    background: var(--ll-fg-off);
+  }
+  .ll-slider[data-disabled] .ll-slider-val {
+    color: var(--ll-fg-off);
   }
   .ll-slider[data-disabled] .ll-slider-ctl {
     cursor: default;

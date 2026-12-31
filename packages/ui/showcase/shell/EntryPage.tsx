@@ -58,7 +58,7 @@ export function EntryPage({
                 value={stage}
                 items={[
                   ['page', '页面底'],
-                  ['lit', '光面'],
+                  ['lit', '卡片'],
                 ]}
                 onPick={onStage}
               />
@@ -69,14 +69,7 @@ export function EntryPage({
       {entry.Whole ? (
         body
       ) : (
-        <ComponentTabs
-          id={entry.id}
-          category={category.id}
-          page={entry.page}
-          tab={tab}
-          onTab={onTab}
-          states={body}
-        />
+        <ComponentTabs id={entry.id} page={entry.page} tab={tab} onTab={onTab} states={body} />
       )}
     </div>
   );

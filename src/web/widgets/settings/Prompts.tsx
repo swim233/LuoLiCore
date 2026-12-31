@@ -77,7 +77,7 @@ function PromptRow({ item }: { item: PromptItem }) {
       sub={copy.use}
       side={
         <>
-          {draft && <Tag tone="state">未保存</Tag>}
+          {draft && <Tag tone="accent">未保存</Tag>}
           <Chevron edge="end" />
         </>
       }
@@ -150,7 +150,7 @@ function EditorHead({ item }: { item: PromptItem }) {
         <Title level="page" className="set-ed-title">
           <span title={copy.name}>{copy.name}</span>
         </Title>
-        {dirty && <Tag tone="state">未保存</Tag>}
+        {dirty && <Tag tone="accent">未保存</Tag>}
       </div>
     </ColHead>
   );
@@ -194,7 +194,7 @@ function PromptBar({ item }: { item: PromptItem }) {
       className="set-ed-bar"
     >
       <span className="st-bar-title">
-        <Dot tone="state" />
+        <Dot tone="accent" />
         未保存的修改
       </span>
       <span className="st-bar-note" role="status">

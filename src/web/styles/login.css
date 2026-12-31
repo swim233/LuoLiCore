@@ -38,7 +38,7 @@
 .lg-title {
   margin: 0;
   color: var(--ll-fg);
-  font-size: var(--ll-text-lg);
+  font-size: var(--ll-text-16);
   font-weight: 600;
   line-height: 1.4;
   text-align: center;
@@ -62,7 +62,7 @@
 }
 /* 提示：留一行的位置，出现、消失时面不变高 */
 .lg-hint-slot {
-  min-height: calc(var(--ll-text-sm) * 1.5);
+  min-height: calc(var(--ll-text-13) * 1.5);
 }
 .lg-hint-slot .ll-form-err {
   justify-content: center;
@@ -71,13 +71,13 @@
 .lg-note {
   margin: 0;
   color: var(--ll-fg-2);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   line-height: 1.5;
   text-align: center;
 }
 .lg-note {
   margin-top: var(--ll-space-12);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   line-height: 1.6;
 }
 
@@ -97,7 +97,7 @@
   }
 }
 .motion .lg-face {
-  animation: lg-in var(--ll-dur-dialog-in) var(--ll-ease-out) both;
+  animation: lg-in var(--ll-dur-soft) var(--ll-ease-out) both;
 }
 .motion .lg[data-leaving] .lg-face {
   animation: lg-out 0.28s var(--ll-ease-out) forwards;

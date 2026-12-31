@@ -92,7 +92,7 @@ function TextRow({ f, name }: { f: FieldDef; name: Exclude<HistoryName, typeof E
       desc={f.desc}
       state={
         <>
-          {dirty && <Tag tone="state">未保存</Tag>}
+          {dirty && <Tag tone="accent">未保存</Tag>}
           {kind === 'default' && <Tag>默认</Tag>}
           {prefix && kind !== 'default' && (
             <Button
@@ -223,7 +223,7 @@ function KeyRow({ f }: { f: FieldDef }) {
       desc={f.desc}
       state={
         <>
-          {dirty && <Tag tone="state">未保存</Tag>}
+          {dirty && <Tag tone="accent">未保存</Tag>}
           {shown && (set ? <Tag>已设置</Tag> : <Tag>未设置</Tag>)}
         </>
       }
@@ -240,7 +240,7 @@ function ProbeNote({ drafted }: { drafted: boolean }) {
   if (probe.phase === 'busy') {
     return (
       <>
-        <Spinner tone="state" /> 正在请求…
+        <Spinner tone="accent" /> 正在请求…
       </>
     );
   }
@@ -320,9 +320,9 @@ function StatusLine({ unavailable }: { unavailable: boolean }) {
     <p className="st-hstatus">
       <span className="st-probe-note" role="status">
         {line.tone === 'busy' ? (
-          <Spinner tone="state" />
+          <Spinner tone="accent" />
         ) : (
-          <Dot tone={line.tone === 'ok' ? 'ok' : line.tone === 'warn' ? 'warning' : undefined} />
+          <Dot tone={line.tone === 'ok' ? 'ok' : line.tone === 'warn' ? 'warn' : undefined} />
         )}
         {line.text}
       </span>

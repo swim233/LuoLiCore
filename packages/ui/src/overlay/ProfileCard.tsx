@@ -143,17 +143,15 @@ export function ProfileCard({
             <div className="ll-profile-head">
               {avatar && <div className="ll-profile-av">{avatar}</div>}
               <div className="ll-profile-who">
-                <h2 className="ll-profile-name">{name}</h2>
-                {tag && <Tag>{tag}</Tag>}
-              </div>
-            </div>
-            {rows && rows.length > 0 && (
-              <div className="ll-profile-rows">
-                {rows.map((r, i) => (
+                <div className="ll-profile-line">
+                  <h2 className="ll-profile-name">{name}</h2>
+                  {tag && <Tag>{tag}</Tag>}
+                </div>
+                {rows?.map((r, i) => (
                   <Row key={i} row={r} L={L} />
                 ))}
               </div>
-            )}
+            </div>
             <Stats status={status} stats={stats} onRetry={onRetry} L={L} />
           </>
         )}

@@ -3,7 +3,6 @@ import { Pane } from '../../../src/scroll';
 import { Switch } from '../../../src/controls';
 import { LitWin } from '../../components/LitWin';
 import { Stage } from '../../components/Stage';
-import { CATEGORY_HUE } from '../../lib/stage-lit';
 import { Group } from '../shared';
 
 /* 「窗格」一块：放在光面的窗口里，标题、选会话那一行、输入框浮在内容上面，内容滚进去的部分由浅到深地糊。
@@ -16,8 +15,6 @@ const SHORT = ['窗口里的内容：第 1 行', '窗口里的内容：第 2 行
 function Win({ lines, noBlur, name }: { lines: string[]; noBlur: boolean; name: string }) {
   return (
     <LitWin
-      hue={CATEGORY_HUE.scroll}
-      scale={1.1}
       className={`sc-scr-win${noBlur ? ' sc-scr-noblur' : ''}`}
       data-demo={name}
       data-noblur={noBlur ? '' : undefined}

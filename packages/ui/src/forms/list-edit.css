@@ -1,4 +1,4 @@
-/* 列表编辑 .ll-listedit（ListEdit）：一行一个输入框（.ll-input）加删除钮（.ll-listedit-del，和输入框同高的方块，悬停变危险色），末尾一个「添加」按钮（库的 Button，ghost）。
+/* 列表编辑 .ll-listedit（ListEdit）：一行一个输入框（.ll-input）加删除钮（.ll-listedit-del，和输入框同高的圆钮，悬停变危险色），末尾一个「添加」按钮（库的 Button，ghost）。
    行的增、删有动画（纯 CSS 关键帧，不引 JS 动画库）：每一行外面包两层：
    - .ll-listedit-item：grid，只有一行，行高是 1fr；动画把这一行的高在 0fr 和 1fr 之间走（Chrome 能走 grid-template-rows 的 fr），同时淡入淡出；
    - .ll-listedit-item-in：min-height: 0（让行能缩到 0），动画期间 overflow: hidden（不然收到 0 高时内容还露在外面）；平时是 visible，
@@ -87,13 +87,12 @@
     height: var(--ll-fc-ic);
   }
   .ll-listedit-del:disabled {
-    opacity: var(--ll-disabled-opacity);
+    color: var(--ll-fg-off);
     cursor: default;
   }
   @media (hover: hover) {
     .ll-listedit-del:not(:disabled):hover {
-      background: var(--ll-danger-soft);
-      color: var(--ll-danger-pale);
+      color: var(--ll-danger);
     }
   }
   .ll-listedit-add {

@@ -1,17 +1,7 @@
 import { useEffect, useMemo } from 'react';
 import type { ReactNode } from 'react';
-import {
-  DUR_LAYER,
-  DUR_MORPH,
-  DUR_VANISH,
-  EASE_GLIDE_BACK,
-  EASE_GLIDE_GO,
-  EASE_MORPH,
-  GLIDE_OVERSHOOT,
-  GLIDE_PEAK,
-  LAYER_SHIFT,
-  cssBezier,
-} from '../../src/easing';
+import { DUR_VANISH, SPRING_POP, SPRING_SOFT, SPRING_VIEW } from '../../src/easing';
+import type { Spring } from '../../src/easing';
 import { motionOn } from '../../src/motion';
 import { CurvePlay } from '../components/CurvePlay';
 import type { CurveSpec } from '../components/CurvePlay';
@@ -26,7 +16,6 @@ import { cssVar, useCssRev } from '../lib/css-read';
 import { describeDiff, diffTokens } from '../lib/token-diff';
 import { tokenNames } from '../lib/tokens-src';
 import {
-  AccentDemo,
   BubbleDemo,
   CtlDemo,
   FontDemo,
@@ -45,7 +34,6 @@ import {
 
 const DEMOS: Record<string, () => ReactNode> = {
   text: TextDemo,
-  accent: AccentDemo,
   ctl: CtlDemo,
   inset: InsetDemo,
   glass: GlassDemo,
@@ -60,47 +48,20 @@ const listed = TOKEN_GROUPS.flatMap((g) => g.items.map((i) => i.name));
 /** 最近一次报过的说明：同样的说明只报一次（样式热更新、重新渲染都不重复报；改好了再坏会再报） */
 let reported = '';
 
-/* 曲线：分组里登记的 CSS 变量曲线（名字从分组的数据来，tokens.css 里没有的会标红），加上 easing.ts 里没有 CSS 变量的几条 TS 常量 */
+/* 曲线：分组里登记的 CSS 变量曲线（名字从分组的数据来，tokens.css 里没有的会标红） */
 function curves(cssCurves: TokenItem[]): CurveSpec[] {
-  return [
-    ...cssCurves.map((item): CurveSpec => ({
-      id: item.name.replace(/^--ll-/, ''),
-      name: item.name,
-      source: 'css',
-      usage: item.note ?? '',
-      bezier: parseBezier(cssVar(item.name)),
-      easing: () => cssVar(item.name),
-      defaultMs: 300,
-    })),
-    {
-      id: 'morph',
-      name: 'EASE_MORPH',
-      source: 'ts',
-      usage: '外框形变、其他卡片让位',
-      bezier: EASE_MORPH,
-      easing: () => cssBezier(EASE_MORPH),
-      defaultMs: DUR_MORPH,
-    },
-    {
-      id: 'glide-go',
-      name: 'EASE_GLIDE_GO',
-      source: 'ts',
-      usage: '悬停高亮滑向另一行',
-      bezier: EASE_GLIDE_GO,
-      easing: () => cssBezier(EASE_GLIDE_GO),
-      defaultMs: Math.round(GLIDE_PEAK * 300),
-    },
-    {
-      id: 'glide-back',
-      name: 'EASE_GLIDE_BACK',
-      source: 'ts',
-      usage: '悬停高亮回到目标',
-      bezier: EASE_GLIDE_BACK,
-      easing: () => cssBezier(EASE_GLIDE_BACK),
-      defaultMs: Math.round((1 - GLIDE_PEAK) * 300),
-    },
-  ];
+  return cssCurves.map((item): CurveSpec => ({
+    id: item.name.replace(/^--ll-/, ''),
+    name: item.name,
+    source: 'css',
+    usage: item.note ?? '',
+    bezier: parseBezier(cssVar(item.name)),
+    easing: () => cssVar(item.name),
+    defaultMs: 300,
+  }));
 }
+
+const spring = ({ damping, stiffness }: Spring) => `阻尼 ${damping}，劲度 ${stiffness}`;
 
 function MotionBody({ g }: { g: TokenGroup }) {
   const check = useAnimCheck();
@@ -147,12 +108,10 @@ function MotionBody({ g }: { g: TokenGroup }) {
           </thead>
           <tbody>
             {[
-              ['DUR_MORPH', `${DUR_MORPH} ms`, '外框形变'],
-              ['DUR_VANISH', `${DUR_VANISH} ms`, '消失：部件的空壳、「新」标记、被移除的条目'],
-              ['DUR_LAYER', `${DUR_LAYER} ms`, '会话部件两层的切换'],
-              ['LAYER_SHIFT', `${LAYER_SHIFT} px`, '两层切换时的平移'],
-              ['GLIDE_PEAK', String(GLIDE_PEAK), '悬停高亮回弹到最远的位置'],
-              ['GLIDE_OVERSHOOT', `${GLIDE_OVERSHOOT} px`, '悬停高亮回弹的过冲'],
+              ['SPRING_VIEW', spring(SPRING_VIEW), '整页的展开和收起；快到时匀减速停下，不冲过头'],
+              ['SPRING_SOFT', spring(SPRING_SOFT), '位移；快到时匀减速停下，不冲过头'],
+              ['SPRING_POP', spring(SPRING_POP), '弹出来的小东西；冲过头一次，回来时匀减速停下'],
+              ['DUR_VANISH', `${DUR_VANISH} ms`, '被移除的条目消失'],
             ].map(([name, value, note]) => (
               <tr key={name}>
                 <td className="sc-mono">{name}</td>

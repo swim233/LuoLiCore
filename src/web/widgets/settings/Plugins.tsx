@@ -50,7 +50,7 @@ import { fieldOfItem, groupProbeTool } from '../../model/tools-rules';
 import { useToolsData } from '../../model/tools';
 import { useStore } from '@luoli/ui/store';
 import { DetailBar, DetailShell } from './Detail';
-import { SecBlock, settingsHue } from './parts';
+import { SecBlock } from './parts';
 import { usePick } from './pick';
 import { ErrLine, SettingRow } from './rows';
 import { CredsSection, ProbeNote, ServiceCredsSection } from './ToolDetail';
@@ -84,7 +84,7 @@ function PluginMark({ p }: { p: SettingsPlugin }) {
   return (
     <span className="st-mark" data-warn={st.warn ? '' : undefined}>
       {st.spin && <Spinner tone="dim" />}
-      {st.warn && <Dot tone="warning" />}
+      {st.warn && <Dot tone="warn" />}
       {st.text}
     </span>
   );
@@ -497,7 +497,6 @@ function focusAfterForget(at: number) {
 export function PluginDialogs() {
   const { uninstalling, forgetting } = usePluginsUi();
   const { plugins, services, kept } = useSettings();
-  const hue = settingsHue();
   const p = uninstalling ? plugins.find((x) => x.id === uninstalling) : undefined;
   const k = forgetting ? kept.find((x) => keptId(x) === forgetting) : undefined;
   const pText = useRef({ title: '', description: '' });
@@ -507,7 +506,6 @@ export function PluginDialogs() {
   return (
     <>
       <ConfirmDialog
-        hue={hue}
         open={!!p}
         onOpenChange={(o) => {
           if (!o) cancelUninstall();
@@ -522,7 +520,6 @@ export function PluginDialogs() {
         }}
       />
       <ConfirmDialog
-        hue={hue}
         open={!!k}
         onOpenChange={(o) => {
           if (!o) cancelForget();

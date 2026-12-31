@@ -57,7 +57,6 @@ const controls = [
     init: 'start',
   },
   { key: 'hover', label: '悬停打开', kind: 'switch', init: false },
-  { key: 'wide', label: '头随面变宽', kind: 'switch', init: false },
   {
     key: 'content',
     label: '内容',
@@ -72,11 +71,7 @@ const controls = [
 ] as const satisfies readonly Control[];
 type PopoverValues = ValuesOf<typeof controls>;
 
-/** 会长开：用下拉钮点开、不是悬停打开、往上或往下开 */
-const grows = (v: PopoverValues): boolean =>
-  v.trigger === 'button' && !v.hover && (v.side === 'top' || v.side === 'bottom');
-
-/** 用法的几行：和默认值一样的属性不写（方向 bottom；对齐长开时是 start、不长开时是 center） */
+/** 用法的几行：和默认值一样的属性不写（方向 bottom；对齐 center） */
 function popoverUsage(v: PopoverValues): string {
   const hover = v.hover ? ['openOnHover'] : [];
   const trigger =
@@ -88,9 +83,8 @@ function popoverUsage(v: PopoverValues): string {
           '  </PopoverTrigger>',
         ];
   const content = [
-    v.wide && grows(v) ? 'headWide' : null,
     v.side === 'bottom' ? null : `side="${v.side}"`,
-    v.align === (grows(v) ? 'start' : 'center') ? null : `align="${v.align}"`,
+    v.align === 'center' ? null : `align="${v.align}"`,
   ].filter((a) => a !== null);
   return [
     '<Popover>',
@@ -154,7 +148,6 @@ export const popoverPage = definePage({
               side={v.side as PopoverContentProps['side']}
               align={v.align as PopoverContentProps['align']}
               container={box}
-              headWide={v.wide}
             >
               {v.content === 'full' && <PopoverTitle>此会话的任务</PopoverTitle>}
               <PopoverDescription>每天 08:00 说说天气</PopoverDescription>
@@ -221,10 +214,10 @@ export const popoverPage = definePage({
       propsTable<PopoverContentProps>(
         [
           { name: 'side', type: `'top' | 'right' | 'bottom' | 'left'`, def: `'bottom'` },
-          { name: 'align', type: `'start' | 'center' | 'end'`, def: `长开 'start'，否则 'center'` },
-          { name: 'sideOffset', type: 'number', def: '8' },
+          { name: 'align', type: `'start' | 'center' | 'end'`, def: `'center'` },
+          { name: 'sideOffset', type: 'number', def: '6' },
           { name: 'alignOffset', type: 'number' },
-          { name: 'collisionPadding', type: 'number | Padding', def: '8' },
+          { name: 'collisionPadding', type: 'number | Padding', def: '12' },
           { name: 'collisionAvoidance', type: 'CollisionAvoidance' },
           { name: 'collisionBoundary', type: 'Boundary' },
           { name: 'anchor', type: 'Element | VirtualElement | …' },
@@ -237,9 +230,6 @@ export const popoverPage = definePage({
             def: '<body>',
           },
           { name: 'passive', type: 'boolean', def: 'false' },
-          { name: 'glide', type: 'string' },
-          { name: 'head', type: 'ReactNode' },
-          { name: 'headWide', type: 'boolean' },
           { name: 'initialFocus', type: 'boolean | RefObject | (type) => …' },
           { name: 'finalFocus', type: 'boolean | RefObject | (type) => …' },
           { name: 'className', type: 'string' },

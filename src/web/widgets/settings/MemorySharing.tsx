@@ -34,7 +34,6 @@ import {
 } from '../../model/memory-sharing-rules';
 import { viewGroup } from '../../model/settings-nav';
 import { DSection } from './Detail';
-import { settingsHue } from './parts';
 
 /* 「工具与服务 → 记忆」右栏的「合并」一节和它的确认框（ADR-0042）。数据和操作在 model/memory-sharing.ts */
 
@@ -206,7 +205,6 @@ function Dialogs({
   return (
     <>
       <ConfirmDialog
-        hue={settingsHue()}
         open={dialog?.kind === 'join'}
         onOpenChange={close}
         title={d?.kind === 'join' ? joinTitle(d.onlyPrivate) : ''}
@@ -234,7 +232,6 @@ function Dialogs({
         )}
       </ConfirmDialog>
       <ConfirmDialog
-        hue={settingsHue()}
         open={dialog?.kind === 'undo'}
         onOpenChange={close}
         title={d?.kind === 'undo' ? `${undoName(d.onlyPrivate)}？` : ''}

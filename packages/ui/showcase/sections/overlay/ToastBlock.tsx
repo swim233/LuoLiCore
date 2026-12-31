@@ -1,19 +1,12 @@
 import { useRef } from 'react';
 import { Button } from '../../../src/controls';
 import { toast } from '../../../src/overlay';
-import { Seg } from '../../components/Seg';
 import { Stage } from '../../components/Stage';
-import {
-  TOAST_DURATIONS,
-  chooseToastDuration,
-  setToasterOn,
-  useToastDuration,
-} from '../../lib/overlay-prefs';
+import { setToasterOn } from '../../lib/overlay-prefs';
 import { Group } from '../shared';
 
-/* 「toast」一块：停留时间的试用、各种 toast、连发五条、原地更新、全部关掉、Toaster 挂上之前发的补得出来 */
+/* 「toast」一块：各种 toast、连发五条、原地更新、全部关掉、Toaster 挂上之前发的补得出来 */
 export function ToastBlock() {
-  const duration = useToastDuration();
   const n = useRef(0);
   const pre = () => {
     /* 卸掉 Toaster，在它不在的时候连发两条，再挂回去：这两条要补得出来 */
@@ -28,13 +21,9 @@ export function ToastBlock() {
     <Group id="ov-toast">
       <div className="sc-ov-lookbar">
         <b>停留时间</b>
-        <Seg<number>
-          label="toast 的停留时间"
-          value={duration}
-          items={TOAST_DURATIONS.map((d) => [d, `${d / 1000} 秒`] as const)}
-          onPick={chooseToastDuration}
-        />
-        <span className="sc-ov-cap">面板 2.6 秒 · 默认 4 秒</span>
+        <span className="sc-ov-cap">
+          12 字以内 2.6 秒 · 每多一字加 0.1 秒 · 最长 5 秒 · 带操作 6 秒
+        </span>
       </div>
       <Stage kind="page">
         <div className="sc-ov-row-demo" data-demo="toast-buttons">

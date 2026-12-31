@@ -14,25 +14,19 @@ export function WindowBlock() {
       <h4 className="sc-h4">三栏</h4>
       <Stage kind={kind}>
         <div className="sc-lay-win" data-demo="window-full">
-          <WindowDemo v={{ left: true, right: true, long: false, bare: false }} />
+          <WindowDemo v={{ left: true, right: true, long: false }} />
         </div>
       </Stage>
       <h4 className="sc-h4">没有左栏（数据统计）</h4>
       <Stage kind={kind}>
         <div className="sc-lay-win" data-demo="window-noleft">
-          <WindowDemo v={{ left: false, right: true, long: false, bare: false }} />
+          <WindowDemo v={{ left: false, right: true, long: false }} />
         </div>
       </Stage>
       <h4 className="sc-h4">内容很长（三栏都出滚动条）</h4>
       <Stage kind={kind}>
         <div className="sc-lay-win" data-demo="window-long">
-          <WindowDemo v={{ left: true, right: true, long: true, bare: false }} />
-        </div>
-      </Stage>
-      <h4 className="sc-h4">外框由外面画（bare）</h4>
-      <Stage kind={kind}>
-        <div className="sc-lay-win" data-demo="window-bare">
-          <WindowDemo v={{ left: true, right: true, long: false, bare: true }} />
+          <WindowDemo v={{ left: true, right: true, long: true }} />
         </div>
       </Stage>
     </Group>

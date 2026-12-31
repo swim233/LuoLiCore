@@ -19,7 +19,6 @@ import { useAssistantName, useWebAuthor } from '../../model/who';
 import type { ChatMessage } from '../../../server/types';
 import { newDivider } from '../sessions/LogParts';
 import { SegView, TypingView } from '../sessions/SegView';
-import { stardustAt } from '../now/stardust';
 import {
   awaitingReply,
   flightKey,
@@ -176,7 +175,6 @@ const ReplyBubble = memo(function ReplyBubble({
               streamId: convId,
               streaming,
               lingerUntil: req.lingerUntil,
-              onRevealed: req.how === 'end' ? (cursor) => stardustAt(convId, cursor) : undefined,
             }
           : undefined
       }

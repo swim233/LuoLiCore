@@ -11,8 +11,8 @@
 .ll-col[data-side='main'] > .ll-col-head.lg-head::before {
   bottom: calc(var(--ll-space-16) * -1);
   background: linear-gradient(
-    var(--ll-lit-base) calc(100% - var(--ll-space-16)),
-    color-mix(in srgb, var(--ll-lit-base) 55%, transparent) calc(100% - var(--ll-space-8)),
+    var(--ll-l1) calc(100% - var(--ll-space-16)),
+    color-mix(in srgb, var(--ll-l1) 55%, transparent) calc(100% - var(--ll-space-8)),
     transparent
   );
 }
@@ -93,11 +93,11 @@
   margin: 0;
   padding: var(--ll-space-2) var(--ll-space-6);
   border: 0;
-  border-radius: var(--ll-radius-sm);
+  border-radius: var(--ll-radius-8);
   background: transparent;
   color: var(--ll-fg-2);
   font: inherit;
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   line-height: 1.55;
   text-align: left;
   white-space: nowrap;
@@ -105,11 +105,11 @@
 }
 @media (hover: hover) {
   .lg-row:hover {
-    background: var(--ll-ctl-bg);
+    background: var(--ll-l2);
   }
 }
 .lg-row[data-picked] {
-  background: var(--ll-item-bg-on);
+  background: var(--ll-l2);
 }
 .lg-row > * {
   overflow: hidden;
@@ -139,7 +139,7 @@
 }
 .lg-row[data-level='40'] > .lg-level,
 .lg-row[data-level='40'] .lg-reason {
-  color: var(--ll-warning);
+  color: var(--ll-warn);
 }
 .lg-row[data-level='50'] > .lg-level,
 .lg-row[data-level='50'] .lg-reason,
@@ -172,7 +172,7 @@
   margin: 0;
   padding: var(--ll-space-4) 0;
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
 }
 .lg-mark[data-day]::before,
 .lg-mark[data-day]::after {
@@ -183,7 +183,7 @@
 /* 右下角的钮：放的位置同「到底部」 */
 .lg-wrap > .jump-down,
 .lg-wrap > .lg-new {
-  right: var(--ll-col-inset);
+  right: var(--ll-page-inset);
   bottom: var(--ll-space-12);
 }
 .lg-wrap > .lg-new {
@@ -204,20 +204,20 @@
 .lg-dtime {
   color: var(--ll-fg-3);
   font-family: var(--ll-font-mono);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
 }
 .lg-pre {
   margin: 0;
   color: var(--ll-fg);
   font-family: var(--ll-font-mono-ui);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
 }
 .lg-pre[data-level='40'] {
-  color: var(--ll-warning);
+  color: var(--ll-warn);
 }
 .lg-pre[data-level='50'] {
   color: var(--ll-danger);
@@ -228,7 +228,7 @@
   gap: var(--ll-space-6);
   margin: 0;
   font-family: var(--ll-font-mono-ui);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   line-height: 1.55;
   user-select: text;
 }

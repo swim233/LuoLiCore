@@ -1,4 +1,4 @@
-import { Button, Chevron, Tag } from '@luoli/ui/controls';
+import { Button, Tag } from '@luoli/ui/controls';
 import { storedValue } from '../../model/about-rules';
 import { useSettings } from '../../model/settings';
 import { PRIVATE_USERS } from '../../model/settings-rules';
@@ -6,8 +6,7 @@ import { useUsers } from '../../model/users';
 import { nameOf, personOf } from '../../model/users-rules';
 import { UserAvatar } from './user-parts';
 
-/* 小面板顶上那一行：现在设着的人（头像、名字、id、@用户名）和「撤销」。它是长开的头：收着时和钮上写的一样，展开时跟着面
-   变宽、变高（库的 headWide），样子跟着 --ll-grow-s 走，在 styles/users.css。写的和钮上一样，是存着的值 */
+/* 小面板顶上那一行：现在设着的人（头像、名字、id、@用户名）和「撤销」。写的和钮上一样，是存着的值。样式在 styles/users.css */
 
 export function PickHead({
   name,
@@ -71,7 +70,6 @@ export function PickHead({
       ) : (
         <span className="us-hd-none">未设置</span>
       )}
-      <Chevron dir="down" className="ll-dd-chev us-hd-chev" />
     </div>
   );
 }

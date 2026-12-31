@@ -4,7 +4,7 @@ import type { Pt, Size, View } from './zoom-math';
    一张图每一刻用一个「画面」（Frame）说清楚：
    - box：整张图画在哪、画多大（坐标是看图层自己的，左上角为原点，CSS 像素）；
    - vis：看得见的那一块窗口（图盒裁出来的）：静止时是图盒和舞台的交；小图是被裁的格子（相册里的格子、cover）时是那个格子；
-   - radius：窗口的圆角（小图的圆角，静止时是 0）。
+   - radius：窗口的圆角（小图的圆角，静止时是 REST_RADIUS）。
    打开、关闭都在两个画面之间插值：一头是小图（thumbFrame：图盖满小图那一块、按 cover 裁），一头是静止的画面（restFrame：此刻的视图）。
    盒、窗口、圆角各自线性插值：两头的窗口都在各自的盒里，线性插值以后窗口仍在盒里（凸组合），所以裁出来的边永远不会是负数。
    进度 e（0 在小图、1 在静止）由用的人给；打开到一半反向，e 从当前的值往回走，画面原路回去。 */
@@ -38,14 +38,30 @@ export function intersect(a: Rect, b: Rect): Rect {
     : { x: a.x, y: a.y, w: 0, h: 0 };
 }
 
-/** 小图一头的画面：图按 cover 盖满小图那一块（比例对得上时刚好，对不上时多出来的被裁掉），窗口就是小图那一块，圆角取小图的 */
-export function thumbFrame(thumb: Rect, radius: number, nat: Size): Frame {
+/** 看图层里静止时图的圆角 */
+const REST_RADIUS = 14;
+
+/** r 露在 seen 里的那一段；整个在外面时是贴着近的那条边、没有面积的一条，图就收进那条边里 */
+export function seenOf(r: Rect, seen: Rect): Rect {
+  const fit = (v: number, from: number, size: number) => Math.min(from + size, Math.max(from, v));
+  const x = fit(r.x, seen.x, seen.w);
+  const y = fit(r.y, seen.y, seen.h);
+  return {
+    x,
+    y,
+    w: fit(r.x + r.w, seen.x, seen.w) - x,
+    h: fit(r.y + r.h, seen.y, seen.h) - y,
+  };
+}
+
+/** 小图一头的画面：图按 cover 盖满小图那一块（比例对得上时刚好，对不上时多出来的被裁掉），窗口是小图在 seen 里露出来的那一段，圆角取小图的 */
+export function thumbFrame(thumb: Rect, radius: number, nat: Size, seen: Rect): Frame {
   const s = Math.max(thumb.w / nat.w, thumb.h / nat.h);
   const w = nat.w * s;
   const h = nat.h * s;
   const cx = thumb.x + thumb.w / 2;
   const cy = thumb.y + thumb.h / 2;
-  return { box: { x: cx - w / 2, y: cy - h / 2, w, h }, vis: { ...thumb }, radius };
+  return { box: { x: cx - w / 2, y: cy - h / 2, w, h }, vis: seenOf(thumb, seen), radius };
 }
 
 /** 静止的一头：图在视图（scale、cx、cy 是相对舞台的）里的样子，舞台在 stage（看图层自己的坐标）；窗口是图盒和舞台的交，没有圆角 */
@@ -53,7 +69,7 @@ export function restFrame(nat: Size, view: View, stage: Rect): Frame {
   const w = nat.w * view.scale;
   const h = nat.h * view.scale;
   const box = { x: stage.x + view.cx - w / 2, y: stage.y + view.cy - h / 2, w, h };
-  return { box, vis: intersect(box, stage), radius: 0 };
+  return { box, vis: intersect(box, stage), radius: REST_RADIUS };
 }
 
 /** 两个画面之间插值：e 是 0（a）到 1（b）的进度 */

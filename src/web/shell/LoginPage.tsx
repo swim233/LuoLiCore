@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { Button, Spinner } from '@luoli/ui/controls';
 import { Input } from '@luoli/ui/forms';
 import { IconAlert } from '@luoli/ui/icons';
-import { StaticBadge } from '../components/Badge';
+import { Moon } from '../components/Moon';
 import { HINT_TEXT, hintIsError } from '../model/auth-rules';
 import { useAuth } from '../model/auth';
 import { loginWithPasskey, loginWithPassword, startAutofill, stopAutofill } from '../model/session';
@@ -12,7 +12,7 @@ import { loginWithPasskey, loginWithPassword, startAutofill, stopAutofill } from
    内容：标题、密码框、「登录」「使用通行密钥登录」两个钮、一行提示（出错时）。拿不到助手的名字，标题只写「登录」。
    状态在 model/auth.ts：请求中（钮转圈、不能重复点）、各种提示、密码登录暂停（密码那一半变淡、不能用，通行密钥照常）、
    还没设密码（整块只剩标题和一句话）。登录被撤掉回来时提示是「登录已失效，请重新登录」。通行密钥的弹窗被用户自己取消时不提示。
-   样子：玻璃面，居中，360 宽，上面是顶栏状态钮里那枚徽记（静止的，不冒 z、不碎星尘），面下面没有别的字（用户定的，2026-12）。
+   样子：玻璃面，居中，360 宽，上面是弯月，面下面没有别的字（用户定的，2026-12）。
    密码框空着时点「登录」或按回车不发请求，焦点回到密码框；钮不按是否为空变淡：密码管理器自动填的密码在用户第一次操作页面前读不到，钮会一直淡着。提交时取框里此刻的值。
    「使用通行密钥登录」只在这个地址能用通行密钥、而且添加过至少一把时出（model/auth.ts 的 passkey）；没取到登录状态（连不上核心服务）时不出，取到以后按这条规矩出；密码框的自动填充里也列出通行密钥（浏览器支持时，见 session.ts 的 startAutofill）。
    键盘：打开时焦点在密码框（密码登录暂停时在「使用通行密钥登录」上）；Tab 的顺序是密码框、「登录」、「使用通行密钥登录」。
@@ -29,7 +29,7 @@ export function LoginPage({ leaving }: { leaving: boolean }) {
     >
       <section className="lg-face ll-glass" aria-labelledby="lg-title">
         <div className="lg-badge">
-          <StaticBadge size={44} />
+          <Moon size={44} />
         </div>
         <h1 className="lg-title" id="lg-title">
           登录
@@ -111,7 +111,7 @@ function LoginForm() {
           aria-disabled={busy !== null || undefined}
           onClick={() => void loginWithPasskey()}
         >
-          {busy === 'passkey' && <Spinner tone="state" />}使用通行密钥登录
+          {busy === 'passkey' && <Spinner tone="accent" />}使用通行密钥登录
         </Button>
       )}
       <div className="lg-hint-slot">

@@ -1,21 +1,45 @@
-/* 转圈 .ll-spin：一个字符轮着换（React 的 Spinner 管，所有转圈共用一个定时器；动画关掉时显示「⋯」）。
-   颜色默认点睛色，data-tone 换：accent（强调色）、state（状态色：「正在请求」这类说现在是什么情况的转圈）、tool、dim。左边的空隙（margin）是版面的事，不在这里。 */
+/* 正在进行 .ll-spin（Spinner）：三个点轮流亮。颜色跟着文字，data-tone 换：accent、dim；左边的空隙是版面的事。动画关掉时三个点停着不动 */
 @layer ll.controls {
   .ll-spin {
-    display: inline-block;
-    width: 1.2ch;
-    color: var(--ll-star);
+    display: inline-flex;
+    gap: var(--ll-space-3);
+    vertical-align: middle;
+  }
+  .ll-spin > i {
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: currentColor;
+    animation: ll-spin 1.1s infinite both;
+  }
+  .ll-spin > i:nth-child(2) {
+    animation-delay: 0.14s;
+  }
+  .ll-spin > i:nth-child(3) {
+    animation-delay: 0.28s;
+  }
+  @keyframes ll-spin {
+    0%,
+    70%,
+    100% {
+      opacity: 0.25;
+    }
+    35% {
+      opacity: 1;
+    }
   }
   .ll-spin[data-tone='accent'] {
-    color: var(--ll-accent);
-  }
-  .ll-spin[data-tone='state'] {
-    color: var(--ll-state);
-  }
-  .ll-spin[data-tone='tool'] {
-    color: var(--ll-tool);
+    color: var(--ll-accent-text);
   }
   .ll-spin[data-tone='dim'] {
     color: var(--ll-fg-dim);
+  }
+  :root.still .ll-spin > i {
+    animation: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :root:not(.motion) .ll-spin > i {
+      animation: none;
+    }
   }
 }

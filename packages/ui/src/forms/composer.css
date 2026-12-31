@@ -1,65 +1,171 @@
-/* 输入区 .ll-composer（Composer）：一块凹下去的面（--ll-inset-bg 加 --ll-inset-line 的细线，圆角 16），最小高 --ll-composer-h（72），内边距 12/14，里面竖着排、隔 8：
-   多行的框（.ll-composer-el，透明、没有边、13/1.55，最少 22 高，高度由 JS 按内容定，不能手动拖）、附件的位置（.ll-composer-atts）、下面一行（.ll-composer-foot：左边提示 .ll-composer-hint 11 最淡，右边一个钮）。
-   聚焦：框里有焦点（键盘焦点，鼠标点进去也算）时细线变强调色、外面一圈 2 像素的淡光（同输入框）。disabled：不能打字，光标是默认的。
-   外边距（对话里离栏边 24、离下面 16）由用的地方写。
-   紧凑的一行 .ll-mini-input（MiniInput）：药丸、高 36、左 14 右 6 的内边距，字 13 最淡（一行、放不下省略），右边一个 22 高的主要钮；同样的凹面和细线；里面放输入框时聚焦同输入区。 */
+/* 输入区 .ll-composer（Composer）：l2 的底加一圈细边（surfaces/face.css），圆角 26、内边距 5。
+   一行（.ll-composer-row）里是左边的钮、多行的框（.ll-composer-el，15/24，上下各 9，高度由 JS 按内容定）、右边的钮，都贴着下沿；
+   附件（.ll-composer-atts）在这一行上面；提示（.ll-composer-hint）在整条的下沿外面居中，不占高度。
+   外边距由用的地方写。
+   右边的圆钮 .ll-send（ComposerSend）：42，里面的圆底缩进 3；没东西可发时只有灰箭头，有东西时圆底弹出来、箭头变白，正在回复时圆底变灰、箭头换成方块。
+   紧凑的一行 .ll-mini-input（MiniInput）：药丸、高 38，右边一个小号的主要钮；凹下去的底。 */
 @layer ll.controls {
   .ll-composer {
     box-sizing: border-box;
     flex: none;
     display: flex;
     flex-direction: column;
-    gap: var(--ll-space-8);
-    min-height: var(--ll-composer-h);
-    padding: var(--ll-space-12) var(--ll-space-14);
-    border-radius: var(--ll-radius-xl);
-    background: var(--ll-inset-bg);
-    box-shadow:
-      inset 0 0 0 1px var(--ll-inset-line),
-      0 0 0 0 transparent;
-    transition: box-shadow var(--ll-dur-hover);
+    padding: var(--ll-space-5);
+    border-radius: var(--ll-radius-26);
+    background: var(--ll-l2);
   }
-  .ll-composer:has(.ll-composer-el:focus-visible) {
-    box-shadow:
-      inset 0 0 0 1px var(--ll-accent),
-      0 0 0 2px color-mix(in srgb, var(--ll-accent) 20%, transparent);
+  .ll-composer-row {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--ll-space-2);
+    min-height: 42px;
+  }
+  /* 左右放的是库里别的钮时：对着最后一行居中 */
+  .ll-composer-row > .ll-btn {
+    margin: 0 var(--ll-space-4) var(--ll-space-4);
+  }
+  .ll-composer-row > .ll-icon-btn {
+    margin-bottom: 1px;
   }
   .ll-composer-el {
     display: block;
+    flex: 1 1 auto;
     box-sizing: border-box;
     width: 100%;
-    min-height: var(--ll-ctl-h-sm);
+    min-width: 0;
+    min-height: 42px;
     margin: 0;
-    padding: 0;
+    /* 一行正好 42 高：和两边的圆钮一样 */
+    --_py: 9px;
+    padding: var(--_py) var(--ll-space-4);
     border: 0;
     background: transparent;
     color: var(--ll-fg);
     font: inherit;
-    font-size: var(--ll-text-md);
-    line-height: 1.55;
+    font-size: var(--ll-text-15);
+    line-height: 24px;
     outline: 0;
     resize: none;
+  }
+  .ll-composer-el:first-child {
+    padding-left: var(--ll-space-14);
   }
   .ll-composer-el::placeholder {
     color: var(--ll-fg-dim);
   }
   .ll-composer-el:disabled {
+    color: var(--ll-fg-off);
     cursor: default;
+  }
+  .ll-composer-atts {
+    padding: var(--ll-space-8) var(--ll-space-8) var(--ll-space-4) var(--ll-space-10);
   }
   .ll-composer-atts:empty {
     display: none;
   }
-  .ll-composer-foot {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--ll-space-12);
-  }
   .ll-composer-hint {
-    min-width: 0;
+    position: absolute;
+    top: calc(100% + var(--ll-space-4));
+    right: 0;
+    left: 0;
+    overflow: hidden;
     color: var(--ll-fg-dim);
-    font-size: var(--ll-text-xs);
-    line-height: 1.3;
+    font-size: var(--ll-text-12);
+    line-height: 18px;
+    text-align: center;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ll-send {
+    position: relative;
+    box-sizing: border-box;
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 42px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--ll-radius-full);
+    background: transparent;
+    color: var(--ll-on-accent);
+    cursor: pointer;
+  }
+  .ll-send::before {
+    content: '';
+    position: absolute;
+    inset: 3px;
+    border-radius: 50%;
+    background: var(--ll-accent);
+    opacity: 0;
+    transform: scale(0.6);
+    transition:
+      transform var(--ll-dur-pop) var(--ll-ease-pop),
+      opacity var(--ll-dur-hover),
+      background-color var(--ll-dur-hover);
+  }
+  .ll-send > :is(.ll-send-up, .ll-send-stop) {
+    position: relative;
+    grid-area: 1 / 1;
+    transition:
+      transform var(--ll-dur-pop) var(--ll-ease-pop),
+      opacity var(--ll-dur-hover),
+      color var(--ll-dur-hover);
+  }
+  .ll-send-up {
+    width: 19px;
+    height: 19px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    color: var(--ll-fg-dim);
+  }
+  .ll-send-stop {
+    width: 12px;
+    height: 12px;
+    border-radius: var(--ll-radius-3);
+    background: currentColor;
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  .ll-send[data-state]::before {
+    opacity: 1;
+    transform: none;
+  }
+  .ll-send[data-state='ready'] > .ll-send-up {
+    color: var(--ll-on-accent);
+  }
+  .ll-send[data-state='stop']::before {
+    background: var(--ll-l3);
+  }
+  .ll-send[data-state='stop'] > .ll-send-up {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  .ll-send[data-state='stop'] > .ll-send-stop {
+    opacity: 1;
+    transform: none;
+  }
+  .ll-send:not(:is(:disabled, [aria-disabled='true'])):active > .ll-send-up {
+    transform: scale(0.88);
+  }
+  .ll-send:is(:disabled, [aria-disabled='true']) {
+    cursor: default;
+  }
+  .ll-send:is(:disabled, [aria-disabled='true'])::before {
+    background: var(--ll-l3);
+  }
+  .ll-send:is(:disabled, [aria-disabled='true']) > .ll-send-up {
+    color: var(--ll-fg-off);
+  }
+  @media (hover: hover) {
+    .ll-send[data-state='ready']:not(:is(:disabled, [aria-disabled='true'])):hover::before {
+      background: var(--ll-accent-hover);
+    }
   }
 
   .ll-mini-input {
@@ -68,20 +174,13 @@
     display: flex;
     align-items: center;
     gap: var(--ll-space-8);
-    height: 36px;
-    padding: 0 var(--ll-space-6) 0 var(--ll-space-14);
+    height: 38px;
+    padding: 0 var(--ll-space-4) 0 var(--ll-space-16);
     border-radius: var(--ll-radius-full);
-    background: var(--ll-inset-bg);
-    box-shadow: inset 0 0 0 1px var(--ll-inset-line);
+    background: var(--ll-well);
+    box-shadow: var(--ll-edge);
     color: var(--ll-fg-dim);
-    font-size: var(--ll-text-md);
-    transition: box-shadow var(--ll-dur-hover);
-  }
-  /* 聚焦（里面的输入框在键盘焦点）：同输入区，细线变强调色、外面一圈 2 像素的淡光；里面的钮聚焦时是库统一的框，外层不动 */
-  .ll-mini-input:has(.ll-mini-input-el:focus-visible) {
-    box-shadow:
-      inset 0 0 0 1px var(--ll-accent),
-      0 0 0 2px color-mix(in srgb, var(--ll-accent) 20%, transparent);
+    font-size: var(--ll-text-14);
   }
   .ll-mini-input > :first-child {
     flex: 1;

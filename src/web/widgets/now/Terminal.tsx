@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 
 import type { RefObject } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { colorOf, Hl, Markdown, Pic, Term, TermDay, TermRow, Typed } from '@luoli/ui/chat';
+import { Hl, Markdown, Pic, Term, TermDay, TermRow, Typed } from '@luoli/ui/chat';
 import { bezierAt, EASE_OUT, EASE_OUT_CSS } from '@luoli/ui/easing';
 import { motionOn } from '@luoli/ui/motion';
 import { isSliding } from '@luoli/ui/slide';
@@ -23,7 +23,6 @@ import { PUSH_MS, UNSETTLED } from './grow';
 import { memoryToKeep, usableMemory } from './term-memory';
 import type { TermMemory } from './term-memory';
 import { withDays } from './term-days';
-import { stardustAt } from './stardust';
 
 /* 「此刻」的终端：一行是库的终端行（TermRow）：时间、名字、记号、正文四格；洛璃的回复 ✦、工具调用 ◇、状态和统计 ·，洛璃的行和工具的行带抬起的面。
    名字一列宽 6 个字（--ll-term-who-w，样式在 now-full.css；库默认 3.4 只够三个汉字；名字里的中文是界面字，全是汉字时放得下 6 个），超出时末尾带省略号、截在整字上，悬停看全名。新行进来时整体平滑上推，最上面的行滚到浮着的头部下面，在那里糊掉。
@@ -72,9 +71,6 @@ function StreamBody({
       streaming={!!line.streaming}
       lingerUntil={line.lingerUntil || 0}
       onSettled={onSettled}
-      onRevealed={(cursor) => {
-        if (line.completed) stardustAt(convId, cursor);
-      }}
     />
   );
 }
@@ -121,7 +117,6 @@ const TermLine = memo(function TermLine({
         className={cls}
         time={time}
         who={<span title={line.name}>{line.name}</span>}
-        whoColor={colorOf(line.uid || line.name || '')}
       >
         {mark && <span className="tl-mark">{mark}</span>}
         <Hl text={line.text || ''} hits />
@@ -617,10 +612,9 @@ export function Terminal({ session, host = 'pane' }: { session: Session; host?: 
                 ref={virt.measureElement}
                 style={{
                   position: 'absolute',
-                  top: 0,
+                  top: v.start - view.top,
                   left: 0,
                   right: 0,
-                  transform: `translateY(${v.start - view.top}px)`,
                 }}
               >
                 {'line' in item ? (

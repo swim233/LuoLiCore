@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import * as controls from './index';
 import { avatarStatus } from './Avatar';
 import type { AvatarRes } from './Avatar';
-import { CONFIRM_GUARD_MS, confirmAccepts } from './ConfirmButton';
+import { createConfirmClicks } from './ConfirmButton';
 import { activatesOnFocus } from './Tabs';
 
 /* React 这一层只是拼属性：用服务端渲染（不需要 DOM）看渲染出来的属性对不对。
@@ -21,12 +21,27 @@ describe('Avatar 的图的状态', () => {
   });
 });
 
+/* 在这些时刻（毫秒）各点一下，每一下算什么 */
+function clicksAt(...times: number[]) {
+  const read = createConfirmClicks();
+  let armed = false;
+  return times.map((now) => {
+    const click = read(armed, now);
+    if (click) armed = click === 'arm';
+    return click;
+  });
+}
+
 describe('ConfirmButton', () => {
   it('变样以后 300 毫秒内的点击不算确认（双击、连点），过了才算', () => {
-    expect(confirmAccepts(1000, 1000)).toBe(false);
-    expect(confirmAccepts(1000, 1000 + CONFIRM_GUARD_MS - 1)).toBe(false);
-    expect(confirmAccepts(1000, 1000 + CONFIRM_GUARD_MS)).toBe(true);
-    expect(confirmAccepts(1000, 3000)).toBe(true);
+    expect(clicksAt(0, 0, 299, 300)).toEqual(['arm', null, null, 'confirm']);
+    expect(clicksAt(0, 2000)).toEqual(['arm', 'confirm']);
+  });
+
+  it('执行以后要停手满 300 毫秒，下一下才算第一次点：一直快点只执行一次', () => {
+    const fast = clicksAt(...Array.from({ length: 30 }, (_, i) => i * 80));
+    expect(fast.filter((c) => c === 'confirm')).toHaveLength(1);
+    expect(clicksAt(0, 300, 550, 849, 1149)).toEqual(['arm', 'confirm', null, null, 'arm']);
   });
 });
 

@@ -1,11 +1,10 @@
-/* 小箭头 .ll-chev：一个 12 的盒（--ll-chev-size），里面一个 24 格画布上的 V 形（M9 6l6 6-6 6），线宽 1.6（盒里实际 0.8）、圆头圆角，颜色跟着文字（用 mask 把 currentColor 的底抠成 V 形，不靠字体，也不是 svg 元素，不会被「钮里的 svg」之类的规则波及）。
-   图形 3.8 × 6.8，在盒里正中，离盒的左右各 4.1（--ll-chev-ink）：朝上下时盒转 90 度，图形仍在盒正中，不用挪。
-   默认朝右；父元素 aria-expanded='true' 时、或放在展开着的折叠（.ll-fold[open]）的头里时转向下；data-dir（right、down、left、up）可以直接指定方向（指定了就不再跟着 aria-expanded）。
-   data-edge：放在行首（start）或行尾（end）时，往外挪那 4.1（朝上、朝下时是 2.6），让图形（不是盒）的边对在线上。
-   两边的空隙（margin）是版面的事，不在这里：放在按钮里时由按钮的 gap 隔开。 */
+/* 小箭头 .ll-chev：一个 15 的盒（--ll-chev-size），里面一个 V 形，线宽和图标一样，颜色跟着文字（用 mask 抠出来，不是 svg 元素，不会被「钮里的 svg」之类的规则波及）。
+   默认朝右；父元素 aria-expanded='true' 时、或放在展开着的折叠（.ll-fold[open]）的头里时用弹簧转向下；data-dir（right、down、left、up）直接指定方向，指定了就不再跟着 aria-expanded。
+   data-edge：放在行首（start）或行尾（end）时往外挪图形两边的留白，让图形（不是盒）的边对在线上。
+   两边的空隙是版面的事：放在按钮里时由按钮的 gap 隔开。 */
 @layer ll.controls {
   :root {
-    --ll-chev-shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 6l6 6-6 6'/%3E%3C/svg%3E");
+    --ll-chev-shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 6l6 6-6 6'/%3E%3C/svg%3E");
   }
   .ll-chev {
     display: inline-block;
@@ -15,7 +14,7 @@
     background: currentColor;
     -webkit-mask: var(--ll-chev-shape) center / 100% 100% no-repeat;
     mask: var(--ll-chev-shape) center / 100% 100% no-repeat;
-    transition: transform var(--ll-dur-hover);
+    transition: transform var(--ll-dur-pop) var(--ll-ease-pop);
   }
   .ll-chev[data-edge='start'] {
     margin-left: calc(var(--ll-chev-ink) * -1);
@@ -23,7 +22,6 @@
   .ll-chev[data-edge='end'] {
     margin-right: calc(var(--ll-chev-ink) * -1);
   }
-  /* 朝上、朝下：图形横着 6.8，离盒的左右各 2.6 */
   .ll-chev[data-edge='start']:is([data-dir='down'], [data-dir='up']) {
     margin-left: calc(var(--ll-chev-ink-v) * -1);
   }

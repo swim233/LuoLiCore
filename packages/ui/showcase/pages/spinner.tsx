@@ -16,8 +16,6 @@ const controls = [
     options: [
       ['default', '默认'],
       ['accent', 'accent'],
-      ['state', 'state'],
-      ['tool', 'tool'],
       ['dim', 'dim'],
     ],
     init: 'default',
@@ -39,14 +37,12 @@ export const spinnerPage = definePage({
   zoom: 3,
   controls,
   preset: 'tone',
-  dots: toneDots(['default', 'accent', 'state', 'tool', 'dim'], { default: 'var(--ll-star)' }),
+  dots: toneDots(['default', 'accent', 'dim'], { default: 'var(--ll-accent-text)' }),
   related: ['dot', 'skeleton', 'button'],
   glow: (v) => (v.tone === 'default' ? toneGlow('star') : toneGlow(v.tone)),
   Stage: ({ v }) => (
     <span className="sp-spin-line" style={{ fontSize: v.size }}>
-      <Spinner
-        tone={v.tone === 'default' ? undefined : (v.tone as 'accent' | 'state' | 'tool' | 'dim')}
-      />
+      <Spinner tone={v.tone === 'default' ? undefined : (v.tone as 'accent' | 'dim')} />
       正在请求…
     </span>
   ),
@@ -54,7 +50,7 @@ export const spinnerPage = definePage({
   usage: spinnerUsage,
   tables: [
     propsTable<SpinnerProps>(
-      [{ name: 'tone', type: `'accent' | 'state' | 'tool' | 'dim'` }],
+      [{ name: 'tone', type: `'accent' | 'dim'` }],
       'HTMLAttributes<HTMLSpanElement>',
     ),
   ],

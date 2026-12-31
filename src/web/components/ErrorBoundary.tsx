@@ -1,14 +1,12 @@
 import { Component, Fragment } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
 import { copyText } from '@luoli/ui/clipboard';
-import { Button, Empty, IconButton } from '@luoli/ui/controls';
-import { IconMin } from '@luoli/ui/icons';
+import { Button, Empty } from '@luoli/ui/controls';
+import { IconAlert } from '@luoli/ui/icons';
 import { toast } from '@luoli/ui/overlay';
 import { devSlot } from '../lib/dev-slot';
 import { focusWhileHeld, ignoreRepeat } from '../lib/held-key';
-import { closePop } from '../state/now-pop';
 import type { WidgetDef } from '../widgets/types';
-import { MOON_PATH } from './badge/geometry';
 import { errorReport } from './error-report';
 
 /* 出错兜底：组件在渲染、副作用里抛错时只换掉出错的那一块，不整页白屏。原因由 React 写进浏览器的控制台，不往外发。
@@ -44,7 +42,7 @@ type Props = {
   onError?: () => void;
   children: ReactNode;
 } & (
-  | { kind: 'card' | 'full' | 'pop'; title: string; note: string }
+  | { kind: 'card' | 'full'; title: string; note: string }
   | { kind: 'panel'; title?: never; note?: never }
 );
 interface State {
@@ -93,12 +91,10 @@ export class ErrorBoundary extends Component<Props, State> {
     this.setState({ componentStack: info.componentStack ?? '', again });
   }
 
-  /* 重新加载好了，焦点回到这一块上：全屏层、小窗自己能接焦点；卡片给「全屏」钮，整页给顶栏的状态钮 */
+  /* 重新加载好了，焦点回到这一块上：整页、对话自己能接焦点；卡片给展开的钮，最外层给左上角的状态 */
   private refocus() {
     const el = this.props.scope();
-    const to = el?.matches('[tabindex]')
-      ? el
-      : el?.querySelector('.dk-btns > :last-child, #top-status .sb-hit');
+    const to = el?.matches('[tabindex]') ? el : el?.querySelector('.card-open, #status');
     /* 回车可能还按着，接着的自动重复不能按下刚拿到焦点的钮 */
     if (to instanceof HTMLElement) focusWhileHeld(to, { preventScroll: true });
   }
@@ -129,15 +125,8 @@ export class ErrorBoundary extends Component<Props, State> {
       );
     const { kind } = this.props;
     const { title, note } = this.props.kind === 'panel' ? PANEL_TEXT : this.props;
-    const size = kind === 'card' ? 'sm' : 'md';
     return (
       <div className="err" data-kind={kind} role="alert" onKeyDown={ignoreRepeat}>
-        {/* 「此刻」小窗的「收起」钮在内容里，跟着内容一起没了，这里补一个 */}
-        {kind === 'pop' && (
-          <IconButton className="err-close" aria-label="收起" title="收起" onClick={closePop}>
-            <IconMin />
-          </IconButton>
-        )}
         <div
           className="err-box"
           tabIndex={-1}
@@ -145,9 +134,7 @@ export class ErrorBoundary extends Component<Props, State> {
             this.box = el;
           }}
         >
-          <svg className="err-moon" viewBox="-42 -34 80 80" aria-hidden="true">
-            <path d={MOON_PATH} />
-          </svg>
+          <IconAlert className="err-ic" aria-hidden="true" />
           <Empty
             flat
             title={title}
@@ -157,17 +144,14 @@ export class ErrorBoundary extends Component<Props, State> {
                   ref={(el) => {
                     this.main = el;
                   }}
-                  size={size}
-                  variant={kind === 'panel' ? 'primary' : 'soft'}
+                  variant="primary"
                   onClick={again ? this.reload : this.retry}
                   /* 不理的那几下点击也不让钮拿到焦点 */
                   onMouseDown={(e) => again && this.justAgain() && e.preventDefault()}
                 >
                   {again ? '刷新页面' : '重新加载'}
                 </Button>
-                <Button size={size} variant="ghost" onClick={() => void this.copy()}>
-                  复制错误信息
-                </Button>
+                <Button onClick={() => void this.copy()}>复制错误信息</Button>
               </div>
             }
           >

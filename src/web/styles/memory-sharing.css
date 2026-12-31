@@ -23,7 +23,7 @@
 }
 .ms-uid {
   margin-left: var(--ll-space-8);
-  font-size: var(--ll-text-xs);
+  font-size: var(--ll-text-12);
   color: var(--ll-fg-3);
 }
 .ms-uid[data-alone] {
@@ -33,7 +33,7 @@
 .ms-mini {
   margin-top: var(--ll-space-6);
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-xs);
+  font-size: var(--ll-text-12);
 }
 .ms-mini td {
   padding: var(--ll-space-2) var(--ll-space-8) var(--ll-space-2) 0;
@@ -48,7 +48,7 @@
 .ms-total {
   margin: var(--ll-space-6) 0 0;
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-xs);
+  font-size: var(--ll-text-12);
 }
 .ms-swap {
   display: grid;
@@ -80,7 +80,7 @@
   align-items: center;
   gap: var(--ll-space-4);
   margin: var(--ll-space-4) 0 0;
-  font-size: var(--ll-text-xs);
+  font-size: var(--ll-text-12);
   color: var(--ll-fg-3);
 }
 .ms-failed {
@@ -89,7 +89,7 @@
   gap: var(--ll-space-10);
 }
 .ms-dlg {
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   color: var(--ll-fg-2);
   line-height: 1.55;
 }
@@ -137,7 +137,7 @@
 .ms-which {
   margin: var(--ll-space-8) 0 0;
   color: var(--ll-fg-3);
-  font-size: var(--ll-text-xs);
+  font-size: var(--ll-text-12);
 }
 .ms-which + .st-prompt {
   margin-top: var(--ll-space-4);
@@ -151,7 +151,7 @@
 .ms-groups-h {
   margin: 0;
   padding: var(--ll-space-8) 0 var(--ll-space-4);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   font-weight: 600;
   color: var(--ll-fg-3);
 }

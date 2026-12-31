@@ -6,11 +6,10 @@ import { Col, ColHead, ColScroll } from '@luoli/ui/layout';
 import { usePrefs } from '../../lib/prefs';
 import type { StatsChartKind } from '../../lib/prefs';
 import { db } from '../../model/db';
-import { showConvOnDesk } from '../../state/actions';
+import { showConv } from '../../state/actions';
 import { ConvName } from '../../components/ConvName';
 import { spokenName } from '../../model/conv-kind';
 import { ConvIdAvatar } from '../sessions/ConvList';
-import type { WidgetHandle } from '../types';
 import { AnimNum } from './anim/AnimNum';
 import { useAnim, useTw } from './anim/engine';
 import type { Clock } from './anim/engine';
@@ -135,7 +134,6 @@ function Row({
   c,
   max,
   full,
-  handle,
   range,
   kind,
   appeared,
@@ -146,7 +144,6 @@ function Row({
   range: RangeKey;
   kind: StatsChartKind;
   appeared: boolean;
-  handle?: WidgetHandle;
 }) {
   const clock = useAnim();
   const { tl } = clock;
@@ -199,9 +196,7 @@ function Row({
           } as CSSProperties
         }
         aria-label={label}
-        onClick={() =>
-          full ? handle?.openFull('sessions', { convId: c.id }) : showConvOnDesk(c.id)
-        }
+        onClick={() => showConv(c.id)}
       >
         <span
           className="tr-cap"
@@ -241,12 +236,10 @@ function Row({
 export function StatsRank({
   view,
   range,
-  handle,
   empty,
 }: {
   view: StatsView;
   range: RangeKey;
-  handle: WidgetHandle;
   /** 还没有数据（加载中、读取失败）：栏里什么都不写 */
   empty?: boolean;
 }) {
@@ -274,7 +267,6 @@ export function StatsRank({
                   c={c}
                   max={max}
                   full
-                  handle={handle}
                   range={range}
                   kind={kind}
                   appeared={appeared(c.id)}

@@ -12,19 +12,19 @@
 .demo {
   position: fixed;
   z-index: 100;
-  /* 桌面把整个窗口排满，没有空地：演示控制放在顶栏里「设置」钮的左边（顶栏那一行的空处），不压住卡片和全屏窗口的内容；面板往下展开 */
-  top: calc(env(safe-area-inset-top, 0px) + 8px);
-  right: calc(max(24px, env(safe-area-inset-right, 0px)) + 90px);
+  /* 钮是贴着窗口左边的一小条，窄于左列离窗口的边，谁都不压；面板在它右边往上展开 */
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
+  left: 0;
   display: flex;
-  flex-direction: column-reverse;
-  align-items: flex-end;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 10px;
 }
 .demo-toggle {
-  width: 40px;
-  height: 40px;
+  width: 8px;
+  height: 72px;
   padding: 0;
-  border-radius: 999px;
+  border-radius: 0 6px 6px 0;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -33,25 +33,12 @@
   font-size: 13px;
   font-weight: 500;
   border: 1px solid var(--edge-gold);
-  background: color-mix(in srgb, var(--surface) 94%, transparent);
-  color: var(--ll-star-pale);
-  box-shadow:
-    0 10px 30px -10px color-mix(in srgb, var(--ll-black) 80%, transparent),
-    0 0 20px color-mix(in srgb, var(--ll-star) 15%, transparent);
-}
-.demo-toggle span {
-  display: none;
-}
-.demo-toggle i {
-  font-style: normal;
-  color: var(--ll-star);
-  display: inline-flex;
-}
-.demo-toggle i .st4 {
-  width: 15px;
-  height: 15px;
+  border-left: 0;
+  background: color-mix(in srgb, var(--ll-accent-text) 24%, var(--surface));
+  color: var(--ll-accent-text);
 }
 .demo-panel {
+  margin-left: 16px;
   width: 320px;
   max-width: calc(100vw - 32px);
   max-height: min(72vh, 640px);
@@ -106,7 +93,7 @@
 .dbtn[aria-pressed='true'] {
   border-color: var(--edge-gold);
   background: var(--gold-soft);
-  color: var(--ll-star-pale);
+  color: var(--ll-accent-text);
 }
 .dbtn.is-wide {
   grid-column: 1 / -1;

@@ -1,5 +1,6 @@
 import type { HTMLAttributes, ReactNode, Ref } from 'react';
 import { cx } from './cx';
+import { SlideMark } from './SlideMark';
 
 export interface SegProps<T extends string> extends Omit<
   HTMLAttributes<HTMLDivElement>,
@@ -12,6 +13,8 @@ export interface SegProps<T extends string> extends Omit<
   onPick: (value: T) => void;
   /** 整排按钮不能点（样式在 seg.css） */
   disabled?: boolean;
+  /** 不写是高 32；sm 高 28 */
+  size?: 'sm';
   /** 给读屏用的名字（直接写文字），或者用 labelledBy 指到页面上的一个标题 */
   label?: string;
   labelledBy?: string;
@@ -26,6 +29,7 @@ export function Seg<T extends string>({
   disabled,
   label,
   labelledBy,
+  size,
   className,
   ...rest
 }: SegProps<T>) {
@@ -35,8 +39,10 @@ export function Seg<T extends string>({
       aria-label={label}
       aria-labelledby={labelledBy}
       className={cx('ll-seg', className)}
+      data-size={size}
       {...rest}
     >
+      <SlideMark />
       {items.map(([v, text, title]) => (
         <button
           key={v}

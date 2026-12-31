@@ -1,19 +1,10 @@
-/* 输入框 .ll-input（单行 Input、密码、数字 NumberInput 的外壳、多行 Textarea）：「槽」的样子，和下拉钮的槽（overlay/dropdown.css 的 slot）是一家：
-   --ll-inset-bg 的底加 --ll-inset-line 的细线（画在阴影里，不占版面），圆角 --ll-fc-r（尺寸表在 size.css）。
+/* 输入框 .ll-input（单行 Input、密码、数字 NumberInput 的外壳、多行 Textarea）：凹下去的底 --ll-well 加一圈细边（surfaces/face.css），
+   单行是全圆角，多行圆角 18。宽度都由外面给：单行、多行撑满放它的格子；数字框默认贴身，给了宽度时加减钮在两头、数字在中间。
    外壳是个 span（或数字输入的 Group），里面依次是：前缀 .ll-input-aff、真正的 <input>（.ll-input-el）、小按钮 .ll-input-btn（清除、眼睛）、后缀 .ll-input-aff。
-   状态：
-   - 平时、悬停（底亮一档、线亮一档，写在 @media (hover: hover) 里；用 :where 压低优先级，焦点、出错的规则一定盖得过它）、
-     焦点（里面的 <input> 在键盘焦点，或鼠标点进去：输入框都显示）、有值（没有特别的样子）、占位（--ll-fg-dim）、禁用（变淡）、只读（没有底、线更淡、悬停不变）、出错；
-   - 焦点：细线变成强调色、外面一圈 2 像素的淡光（强调色 20%），不画键盘焦点的框（框里的小按钮——清除、眼睛、加减——是按钮，焦点是库统一的框）；
-   - 出错（外壳上有 data-invalid，或里面的 <input> 有 data-invalid、aria-invalid；放在 FormField 里由 Base UI 的 Field 给）：
-     细线变危险色、外面一圈 2 像素的淡红光（危险色 18%），焦点的线和光也变红；下面一行带图标的红字在 form-field.css。
-   状态的颜色写成外壳上的几个变量（--_bg、--_line、--_ring、--_glow），各状态只改变量，box-shadow 只写一处。 */
+   状态：悬停底亮一档；焦点（鼠标点进去也算）只是边亮起来，不画键盘焦点的框（框里的小按钮是按钮，焦点是库统一的框）；
+   禁用字变暗；只读没有底；出错（外壳上有 data-invalid，或里面的 <input> 有 data-invalid、aria-invalid；放在 FormField 里由 Base UI 的 Field 给）边变危险色。 */
 @layer ll.controls {
   .ll-input {
-    --_bg: var(--ll-inset-bg);
-    --_line: var(--ll-inset-line);
-    --_ring: var(--ll-accent);
-    --_glow: 0 0 0 0 transparent;
     position: relative;
     box-sizing: border-box;
     display: flex;
@@ -24,16 +15,11 @@
     height: var(--ll-fc-h);
     padding: 0 var(--ll-fc-px);
     border-radius: var(--ll-fc-r);
-    background: var(--_bg);
-    box-shadow:
-      inset 0 0 0 1px var(--_line),
-      var(--_glow);
+    background: var(--ll-well);
     color: var(--ll-fg);
     font-size: var(--ll-fc-fs);
     cursor: text;
-    transition:
-      background-color var(--ll-dur-hover),
-      box-shadow var(--ll-dur-hover);
+    transition: background-color var(--ll-dur-hover);
   }
   .ll-input-el {
     flex: 1 1 auto;
@@ -95,7 +81,7 @@
     margin: 0 calc(var(--ll-fc-px) / -2) 0 0;
     padding: 0;
     border: 0;
-    border-radius: calc(var(--ll-fc-r) - 3px);
+    border-radius: var(--ll-radius-full);
     background: transparent;
     color: var(--ll-fg-3);
     cursor: pointer;
@@ -111,7 +97,7 @@
     height: var(--ll-fc-ic);
   }
   .ll-input-btn:disabled {
-    opacity: var(--ll-disabled-opacity);
+    color: var(--ll-fg-off);
     cursor: default;
   }
   .ll-input-btn[aria-pressed='true'] {
@@ -123,12 +109,13 @@
     align-items: stretch;
     height: auto;
     padding: 0;
+    border-radius: var(--ll-radius-18);
   }
   .ll-input[data-multiline] > .ll-input-el {
     display: block;
     height: auto;
     padding: var(--ll-space-8) var(--ll-fc-px);
-    line-height: 1.55;
+    line-height: 22px;
     resize: none;
     overflow-y: hidden;
   }
@@ -147,48 +134,37 @@
   }
   .ll-input-count {
     position: absolute;
-    right: var(--ll-space-8);
-    bottom: var(--ll-space-4);
+    right: var(--ll-space-14);
+    bottom: var(--ll-space-6);
     color: var(--ll-fg-dim);
-    font-size: var(--ll-text-xs);
+    font-size: var(--ll-text-12);
     font-variant-numeric: tabular-nums;
     line-height: 1.4;
     pointer-events: none;
   }
 
-  /* 状态：悬停 */
   @media (hover: hover) {
-    .ll-input:where(:not(:has(.ll-input-el:is(:disabled, [readonly]))):hover) {
-      --_bg: var(--ll-ctl-bg);
-      --_line: var(--ll-line-hi);
+    .ll-input:not(:has(.ll-input-el:is(:disabled, [readonly]))):hover {
+      background: var(--ll-well-hover);
     }
   }
-  /* 焦点（里面的输入框在焦点）：底和线同悬停，细线变成强调色（出错时是红），里面一圈淡光，没有外圈 */
-  .ll-input:has(.ll-input-el:focus-visible) {
-    --_line: var(--_ring);
-    --_glow: 0 0 0 2px color-mix(in srgb, var(--_ring) 20%, transparent);
-  }
-  /* 禁用、只读 */
   .ll-input:has(.ll-input-el:disabled) {
-    opacity: var(--ll-disabled-opacity);
+    color: var(--ll-fg-off);
     cursor: default;
   }
   .ll-input:has(.ll-input-el[readonly]) {
-    --_bg: transparent;
-    --_line: var(--ll-line);
+    background: transparent;
     cursor: default;
   }
-  /* 出错：线变危险色、外面一圈淡红光，焦点的线和光也是红的；放在最后，盖过悬停、焦点 */
+  /* 出错：盖过焦点 */
   .ll-input:is([data-invalid], :has(.ll-input-el:is([data-invalid], [aria-invalid='true']))) {
-    --_line: var(--ll-danger);
-    --_ring: var(--ll-danger);
-    --_glow: 0 0 0 2px color-mix(in srgb, var(--ll-danger) 18%, transparent);
+    --ll-edge-hi: var(--ll-danger);
+    --ll-edge-lo: color-mix(in srgb, var(--ll-danger) 60%, transparent);
   }
 
-  /* 数字输入：外壳是 Group（.ll-num 里的 .ll-input），两头各一个 28 的加减钮（框里贴着边），数字居中；
-     宽度贴身（数字 64 宽，两个钮各比框矮 4——高 32 的框里是 28，内边距 2），放进网格、弹性盒不会被拉宽；
-     带单位的（里面有 .ll-input-aff）最小宽 116、数字长了变宽（不写死宽：300000 token 这样的长数字会把单位和加减钮挤出框外）；
-     数字和单位当一组居中：数字靠右贴着中线、单位靠左贴着中线，中间隔 4，组的两头各留 4（长数字时单位和钮之间仍有空） */
+  /* 数字输入：外壳是 Group（.ll-num 里的 .ll-input），两头各一个和框一样高的圆的加减钮，数字居中。
+     没给宽度时贴身（数字一栏 44）；带单位的（里面有 .ll-input-aff）数字长了自己变宽，不把单位和加减钮挤出框外；
+     数字和单位当一组居中：数字靠右贴着中线、单位靠左贴着中线，中间隔 4 */
   .ll-num {
     display: block;
     width: fit-content;
@@ -203,6 +179,7 @@
     margin: 0;
     padding: 0;
     border: 0;
+    border-radius: var(--ll-radius-full);
     background: transparent;
     color: var(--ll-fg-3);
     cursor: pointer;
@@ -211,34 +188,29 @@
       color var(--ll-dur-hover);
   }
   .ll-num-btn > svg {
-    width: 16px;
-    height: 16px;
+    width: 15px;
+    height: 15px;
   }
   .ll-num-btn:disabled {
-    opacity: 0.35;
+    color: var(--ll-fg-off);
     cursor: default;
   }
   .ll-num > .ll-input {
-    display: inline-flex;
-    width: auto;
-    padding: 0 var(--ll-space-2);
+    padding: 0;
     gap: 0;
   }
   .ll-num > .ll-input > .ll-num-btn {
-    width: calc(var(--ll-fc-h) - 4px);
-    height: calc(var(--ll-fc-h) - 4px);
-    border-radius: var(--ll-radius-md);
+    width: var(--ll-fc-h);
+    height: var(--ll-fc-h);
   }
   .ll-num > .ll-input > .ll-input-el {
-    flex: none;
-    width: 64px;
+    flex: 1 1 44px;
+    width: 44px;
     text-align: center;
     font-variant-numeric: tabular-nums;
   }
-  .ll-num > .ll-input:has(> .ll-input-aff) {
-    min-width: 116px;
-  }
   .ll-num > .ll-input:has(> .ll-input-aff) > .ll-input-el {
+    flex: none;
     width: auto;
     min-width: 1ch;
     margin-left: auto;
@@ -249,12 +221,14 @@
   .ll-num > .ll-input > .ll-input-aff {
     margin: 0 auto 0 var(--ll-space-4);
     padding-right: var(--ll-space-4);
-    font-size: var(--ll-text-sm);
+    font-size: var(--ll-text-13);
   }
   @media (hover: hover) {
-    .ll-num-btn:not(:disabled):hover,
+    .ll-num-btn:not(:disabled):hover {
+      color: var(--ll-fg);
+    }
     .ll-input-btn:not(:disabled):hover {
-      background: var(--ll-ctl-bg);
+      background: var(--ll-press);
       color: var(--ll-fg);
     }
   }

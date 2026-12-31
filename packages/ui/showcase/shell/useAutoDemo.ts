@@ -37,7 +37,7 @@ const TOP_SAFE = 64;
 const OVERLAY =
   '[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], .ll-menu, .ll-dialog';
 /** 舞台里的浮层（焦点在它们里面就说明还没回到钮上） */
-const STAGE_OVERLAY = `${OVERLAY}, .ll-popover, .ll-grow`;
+const STAGE_OVERLAY = `${OVERLAY}, .ll-popover`;
 /** 同一步里既换值又挪指针：等值换完、舞台重画（约一帧）以后再量目标的位置 */
 const DEFER = 16;
 /** 悬停的样子比指针晚到一点（指针挪过去要时间） */

@@ -195,7 +195,7 @@ export function ModelAdder({
         </Button>
         {busy && (
           <span className="set-probe-note" role="status">
-            <Spinner tone="state" /> 正在获取…
+            <Spinner tone="accent" /> 正在获取…
           </span>
         )}
         {st?.phase === 'fail' && (

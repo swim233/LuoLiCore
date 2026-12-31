@@ -13,7 +13,6 @@ const TABS: readonly PageTab[] = ['preview', 'code', 'states'];
 
 export function ComponentTabs({
   id,
-  category,
   page,
   tab,
   onTab,
@@ -21,8 +20,6 @@ export function ComponentTabs({
 }: {
   /** 条目的 id */
   id: string;
-  /** 条目所在类别的 id */
-  category: string;
   page: PageDef;
   tab: PageTab;
   onTab: (tab: PageTab) => void;
@@ -48,7 +45,7 @@ export function ComponentTabs({
         </TabList>
       </div>
       <TabPanel value="preview" className="sp-panel">
-        <Preview id={id} category={category} page={page} state={state} />
+        <Preview id={id} page={page} state={state} />
       </TabPanel>
       <TabPanel value="code" className="sp-panel">
         {imports && <CodeCard title="引入" code={imports} />}

@@ -666,7 +666,7 @@ function goSharing() {
 }
 
 /* ---------- 这一页 ---------- */
-export function MemoryTab({ convId, hue }: { convId: string; hue?: string }) {
+export function MemoryTab({ convId }: { convId: string }) {
   const key = useMemory((s) => listKey(s, convId));
   const list = useMemory((s) => s.lists[key]);
   const editing = useMemory((s) => s.editing[convId]);
@@ -839,9 +839,7 @@ export function MemoryTab({ convId, hue }: { convId: string; hue?: string }) {
         />
       )}
       {ready && !mem && <p className="rl-foot">{backupNote(list.limits.backupDays, assistant)}</p>}
-      {/* 确认框的窗体自己定了光的颜色（hue：这个部件此刻的颜色，由用的地方给），不继承窗口的（它落在页面的最外层） */}
       <ConfirmDialog
-        hue={hue}
         open={asking}
         onOpenChange={(o) => {
           if (!o) setAsking(false);

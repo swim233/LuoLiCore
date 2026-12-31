@@ -5,7 +5,6 @@ import { Button, Seg } from '../../../src/controls';
 import { LitWin } from '../../components/LitWin';
 import { logRow } from '../../components/LogRows';
 import { Stage } from '../../components/Stage';
-import { CATEGORY_HUE } from '../../lib/stage-lit';
 import { Group } from '../shared';
 
 /* 「长列表」一块：能加条目、贴底时上推、往上翻着时不被拉回、滚到底（jumpKey）、停在某一条（会话 B，anchorKey 是第 20 条）、顶部补条目后位置不动；
@@ -79,7 +78,7 @@ export function LogBlock() {
         </span>
       </div>
       <Stage kind="page">
-        <LitWin hue={CATEGORY_HUE.scroll} scale={1.1} className="sc-scr-win" data-demo="log-window">
+        <LitWin className="sc-scr-win" data-demo="log-window">
           <div className="sc-scr-title">时间线</div>
           <Pane
             top={<div className="sc-scr-bar">星空观测站</div>}

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
-import { DUR_MORPH } from '@luoli/ui/easing';
+import { SOFT } from '@luoli/ui/easing';
 import { maxScrollTop } from '@luoli/ui/slide';
 import { useStore } from '@luoli/ui/store';
 import { eventOf } from '../../model/events';
@@ -52,7 +52,7 @@ function useHoldSeen(wrap: RefObject<HTMLElement | null>, convId: string) {
         seen.current = {
           el,
           top: el.getBoundingClientRect().top,
-          until: performance.now() + DUR_MORPH + 100,
+          until: performance.now() + SOFT.ms + 100,
         };
         return;
       }

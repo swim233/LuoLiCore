@@ -44,8 +44,6 @@ body {
   background: color-mix(in srgb, var(--sh-bg) 78%, transparent);
   color: var(--sh-fg);
   font-family: var(--sh-font);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
 }
 /* 链接的颜色：showcase.css 有一条 a:not(.ll-link) 给链接上色，单个类名盖不过它，所以前面多写一层类名 */
 .sp-bar .sp-logo {
@@ -53,7 +51,7 @@ body {
   align-items: center;
   gap: 8px;
   color: var(--sh-fg);
-  font-size: var(--ll-text-lg);
+  font-size: var(--ll-text-16);
   font-weight: 600;
   letter-spacing: -0.01em;
   text-decoration: none;
@@ -61,7 +59,7 @@ body {
 .sp-logo svg {
   width: 18px;
   height: 18px;
-  fill: var(--ll-star);
+  fill: var(--ll-accent-text);
 }
 .sp-nav {
   display: flex;
@@ -69,7 +67,7 @@ body {
 }
 .sp-bar .sp-nav a {
   color: var(--sh-dim);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   font-weight: 500;
   text-decoration: none;
   transition: color var(--ll-dur-hover);
@@ -122,7 +120,7 @@ body {
   max-height: calc((100vh - var(--sc-bar-h)) / var(--sc-zoom, 1) - 36px);
   margin-top: 16px;
   padding: 12px 8px 8px 12px;
-  border-radius: var(--ll-radius-xl);
+  border-radius: var(--ll-radius-20);
   background: var(--sh-card);
   box-shadow: inset 0 0 0 1px var(--sh-line);
   color: var(--sh-fg);
@@ -143,7 +141,7 @@ body {
 .sp-side-label {
   margin: 16px 10px 6px;
   color: var(--sh-dim);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   font-weight: 500;
 }
 .sp-side-group:first-of-type .sp-side-label {
@@ -156,9 +154,9 @@ body {
   align-items: center;
   height: 32px;
   padding: 0 10px;
-  border-radius: var(--ll-radius-md);
+  border-radius: var(--ll-radius-14);
   color: var(--sh-fg2);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   text-decoration: none;
   transition: color var(--ll-dur-hover);
 }
@@ -177,7 +175,7 @@ body {
 .sp-side-empty {
   margin: 16px 10px;
   color: var(--sh-dim);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
 }
 
 /* ---------- 进一页：页首、内容依次升上来（关动画时没有） ----------
@@ -217,11 +215,11 @@ body {
   gap: 10px;
   margin-bottom: 8px;
   color: var(--sh-dim);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   font-weight: 500;
 }
 .sp-crumb code {
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   font-weight: 400;
 }
 .sp-title {

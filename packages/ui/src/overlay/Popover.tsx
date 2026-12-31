@@ -1,32 +1,16 @@
 import { Popover as BasePopover } from '@base-ui/react/popover';
-import { useCallback, useContext, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
-import { useAccentAttrs } from '../accent';
 import { cx } from '../controls/cx';
-import { useGlide } from '../scroll/glide';
-import { setRef } from '../set-ref';
-import {
-  DropdownFace,
-  GrowApiCtx,
-  GrowHead,
-  GrowLiveCtx,
-  GrowProviders,
-  overlapAnchor,
-  useGrowPopup,
-  useGrowRoot,
-  useRegisterFace,
-} from './grow';
-import { positionerInContainer } from './grow-math';
-import type { DropdownKind, DropdownSize } from './grow';
+import { closedGuard } from './closed-guard';
+import { DropdownFace } from './dropdown';
+import { positionerInContainer, renderPlaced } from './placed';
+import type { DropdownKind, DropdownSize } from './dropdown';
 
-/* 弹出框：点开（或悬停打开）的一小块内容，用来放说明、几个状态、一两个选项。Base UI 的 Popover 打底（焦点、Esc、点外面关、aria-expanded / aria-controls / role="dialog" 都是它给的），这里加类名、样子，和「长开」。
-   - Popover（根，不渲染元素）：自己管着 open（受控、不受控都认），其余 props 原样给 Base UI。hoverOnly：只认悬停，点击、键盘焦点都不打开；
-   - PopoverButton：库的下拉钮，点开弹出框用它（kind、size、icon、children 同 MenuButton，放在 <Popover> 里面）。
-     **用它点开的弹出框会「长开」**：钮自己的底长成弹出框的底，内容整块淡入（见 grow.css）。钮那一行在弹出框里再画一份当「头」，画的是同一份 children 的第二个实例，
-     所以 children 应当是不带自己状态的东西（字、图标）；PopoverContent 的 head 可以整个换掉头里的内容（箭头也要自己画）。
-     **不长开的**：悬停打开的（根的 hoverOnly、PopoverButton 的 openOnHover）、不接鼠标的（PopoverContent 的 passive）、触发按钮不在根里面或几个按钮共用一个弹出框的
-     （handle）、自己用 PopoverTrigger 加 render 给触发元素的：这些照老样子淡入加一点缩放。
-     长开只支持一个根（<Popover>）里一个下拉钮：一个根里放了不止一个 PopoverButton 时，这个根自动退回不长开（淡入加缩放，钮不藏、没有头），每个钮都能正常打开各自位置上的弹出框；卸到只剩一个又恢复长开（开着时也一样），从一个变成两个当场退回；
+/* 弹出框：点开（或悬停打开）的一小块内容，用来放说明、几个状态、一两个选项。Base UI 的 Popover 打底（焦点、Esc、点外面关、aria-expanded / aria-controls / role="dialog" 都是它给的），
+   这里加类名、样子。出现在触发元素旁边，淡入加平移 8。
+   - Popover（根，不渲染元素）：props 原样给 Base UI。hoverOnly：只认悬停，点击、键盘焦点都不打开；
+   - PopoverButton：库的下拉钮，点开弹出框用它（kind、size、icon、children 同 MenuButton，放在 <Popover> 里面）；
    - PopoverTrigger（渲染 <button>，没有样式：要库的按钮就 render={<Button … />}）、createPopoverHandle：原样转出；
    - 悬停打开只认「鼠标真的在动」：页面变了、触发按钮正好跑到不动的鼠标底下时（比如退出全屏），Chrome 会补发 pointerover / mouseover / mouseenter，
      Base UI 听的是 mouseenter，会当成鼠标移进来而打开；但补发的这一串后面没有带位移的 pointermove（movementX、movementY 都是 0），真的移进来时有
@@ -42,18 +26,14 @@ import type { DropdownKind, DropdownSize } from './grow';
      鼠标是在延迟过了以后才动的才派发补开（延迟没到就动，不拦、不派发，照常按延迟开）；
      补开派发的 mouseenter 是不可信的（isTrusted 为 false）：用的地方要是自己在这个触发元素上用 addEventListener('mouseenter') 挂了监听，会多收一次
      （Chrome 在布局变了以后先补发一次可信的、位移为 0 的，库再补一次不可信的）；React 的 onMouseEnter 是从 mouseover、mouseout 推出来的，不会多收；行为不改；
-   - PopoverContent：Portal、Positioner、Popup 合成一个。位置的 props（side、align、sideOffset 默认 8、alignOffset、collisionPadding 默认 8、
+   - PopoverContent：Portal、Positioner、Popup 合成一个。位置的 props（side、align、sideOffset 默认 6、alignOffset、collisionPadding 默认 12、
      collisionAvoidance、anchor……）给 Positioner，container 给 Portal，其余（className、children、initialFocus、finalFocus……）给 Popup；
-     长开的弹出框上边和钮的上边对齐（盖在钮上长开，sideOffset 不用），align 默认 start；长开的弹出框翻面只在上下之间：collisionAvoidance 没传时默认
-     { fallbackAxisSide: 'none' }（上下都放不下整块内容时留在原来那一侧、高度限在可用高度里、里面滚，不翻到左右；其余照 Base UI 的默认；不长开的弹出框不变）。
-     长开只支持上下，所以自己传 collisionAvoidance 的话（照你传的），别让它翻到左右；
-   - glide：里面是一列行（任务列表那种）时给行的选择器，悬停的滑动高亮就开在弹出框里（和菜单一样）；
    - 悬停打开：PopoverTrigger 的 openOnHover（delay 默认 300、closeDelay 默认 0），弹出框默认能移进去、不会马上关；
    - 挂在哪：默认挂到 <body>（Base UI 的默认）；container 指到某个元素里，浮层就留在那里面（被它裁、糊的是它里面的东西、它被复制时跟着走）。
-   样子（玻璃、圆角、宽高上限、进出场）见 popover.css、grow.css。入口加载时不碰 DOM。 */
+   样子（圆角、宽高上限、进出场）见 popover.css。入口加载时不碰 DOM。 */
 export type PopoverProps<Payload = unknown> = BasePopover.Root.Props<Payload> & {
   /** 只认悬停：点触发按钮、键盘焦点都不会打开（也不会让悬停打开的那个「粘住」不关）；
-      触屏上也就不出。悬停打开的状态说明（触发按钮自己另有点击的作用）用它。这样的弹出框不长开 */
+      触屏上也就不出。悬停打开的状态说明（触发按钮自己另有点击的作用）用它 */
   hoverOnly?: boolean;
 };
 
@@ -105,22 +85,19 @@ function allowHover(e: Event, close: () => void): boolean {
 /** 弹出框的根。hoverOnly：只认悬停（见上）；其余 props 原样给 Base UI 的 Popover.Root */
 export function Popover<Payload = unknown>({
   hoverOnly,
-  open,
-  defaultOpen,
   onOpenChange,
-  onOpenChangeComplete,
   actionsRef,
   ...rest
 }: PopoverProps<Payload>) {
   useEffect(watchPointer, []);
   const own = useRef<BasePopover.Root.Actions | null>(null);
   const actions = actionsRef ?? own;
-  const guard = useCallback(
+  const change = useCallback(
     (next: boolean, details: BasePopover.Root.ChangeEventDetails) => {
       /* 悬停打开后再点一下，Base UI 会让它「粘住」不关（stickIfOpen）：点击的作用是触发按钮自己的，弹出框不管 */
       if (hoverOnly && (details.reason === 'trigger-press' || details.reason === 'trigger-focus')) {
         details.cancel();
-        return false;
+        return;
       }
       if (
         next &&
@@ -128,61 +105,35 @@ export function Popover<Payload = unknown>({
         !allowHover(details.event, () => actions.current?.close())
       ) {
         details.cancel();
-        return false;
+        return;
       }
-      return true;
+      onOpenChange?.(next, details);
     },
-    [hoverOnly, actions],
+    [hoverOnly, actions, onOpenChange],
   );
-  const grow = useGrowRoot<BasePopover.Root.ChangeEventDetails>({
-    open,
-    defaultOpen,
-    onOpenChange,
-    onOpenChangeComplete,
-    enabled: rest.handle == null && !hoverOnly,
-    guard,
-  });
-  return (
-    <GrowProviders root={grow}>
-      <BasePopover.Root<Payload> actionsRef={actions} {...rest} {...grow.rootProps} />
-    </GrowProviders>
-  );
+  return <BasePopover.Root<Payload> actionsRef={actions} {...rest} onOpenChange={change} />;
 }
 
 export type PopoverButtonProps = Omit<BasePopover.Trigger.Props, 'className' | 'children'> & {
   /** pill 药丸（默认）、slot 槽 */
   kind?: DropdownKind;
-  /** 尺寸，和库的按钮一样四档：xs 18、sm 22、md 28（默认）、lg 32 */
   size?: DropdownSize;
   /** 钮上只有一个图标 */
   icon?: boolean;
   className?: string;
   children?: ReactNode;
 };
-/** 下拉钮：点开弹出框用，放在 <Popover> 里面。用它点开的弹出框会长开（悬停打开的除外：写了 openOnHover 就不长开） */
+/** 下拉钮：点开弹出框用，放在 <Popover> 里面。*/
 export function PopoverButton({
   kind = 'pill',
   size = 'md',
   icon,
   className,
   children,
-  ref,
   ...rest
 }: PopoverButtonProps) {
-  const setTrigger = useRegisterFace(
-    rest.openOnHover ? null : { kind, size, icon: !!icon, node: children },
-  );
-  const setRefs = useCallback(
-    (el: HTMLButtonElement | null) => {
-      setTrigger(el);
-      if (typeof ref === 'function') ref(el);
-      else if (ref) ref.current = el;
-    },
-    [setTrigger, ref],
-  );
   return (
     <BasePopover.Trigger
-      ref={setRefs}
       className={cx('ll-dd', className)}
       data-kind={kind}
       data-size={size}
@@ -213,103 +164,16 @@ export type PopoverContentProps = Omit<BasePopover.Popup.Props, 'className'> &
   Pick<BasePopover.Positioner.Props, PositionerKeys> &
   Pick<BasePopover.Portal.Props, 'container'> & {
     className?: string;
-    /** 不接鼠标（只是给人看的说明：悬停弹出的状态那种）：弹出框和它外面那层都不接，鼠标穿过去。这样的弹出框不长开 */
+    /** 不接鼠标（只是给人看的说明：悬停弹出的状态那种）：弹出框和它外面那层都不接，鼠标穿过去 */
     passive?: boolean;
-    /** 里面是一列行（任务列表那种）时给行的选择器：鼠标悬停的滑动高亮（库的 useGlide，第一个子元素是 .ll-glide）就开在弹出框里，
-        行要是库的 .ll-row（或带 .ll-glide-item）；不给就没有。弹出框自己滚时高亮跟着内容走 */
-    glide?: string;
-    /** 长开的弹出框里头（钮那一行）画什么：不给就是钮里的东西再画一份；给了就整个换掉（箭头也要自己画）。没有用下拉钮时没有头，这个也不起作用 */
-    head?: ReactNode;
-    /** 长开的弹出框：头和面一起变宽、变高，最后占整宽（高由 CSS 变量 --ll-dd-wide-h 定，不给就和钮一样高）。head 里可以放钮和能选的字，
-        点头不收起。head 按轨的大小排（从钮那么大长到整块头那么大），跟着 --ll-grow-s 变。往下开时头在 DOM 里排在内容后面（看着仍在上面），
-        焦点从内容里按 Tab 走得到头里的钮 */
-    headWide?: boolean;
   };
-
-const NO_REF = { current: null };
-
-/* 弹出框的窗体：useGlide 在列表元素出现时接上、卸掉时收拾，弹出框的内容打开时才挂上，所以放在 Positioner 里面的这一层，和 Popup 同一刻挂上（菜单同理） */
-function PopoverPopup({
-  glide,
-  className,
-  children,
-  ref,
-  head,
-  headWide,
-  passive,
-  growOk,
-  ...rest
-}: Omit<PopoverContentProps, 'container'> & { growOk: boolean }) {
-  const live = useContext(GrowLiveCtx);
-  const api = useContext(GrowApiCtx);
-  const face = growOk ? live.face : null;
-  const grow = face !== null && api !== null;
-  const g = useGlide(glide ?? '');
-  const popRef = useRef<HTMLDivElement | null>(null);
-  const hot = useGrowPopup(popRef, api?.triggerRef ?? NO_REF, face?.node, grow);
-  const setRefs = useCallback(
-    (el: HTMLDivElement | null) => {
-      popRef.current = el;
-      if (!grow) g.list.current = el;
-      setRef(ref, el);
-    },
-    [g.list, grow, ref],
-  );
-  const setBody = useCallback(
-    (el: HTMLElement | null) => {
-      g.list.current = el;
-    },
-    [g.list],
-  );
-  const setGlide = useCallback(
-    (el: HTMLElement | null) => {
-      g.glide.current = el;
-    },
-    [g.glide],
-  );
-  return (
-    <BasePopover.Popup
-      ref={setRefs}
-      className={cx(grow ? 'll-popover ll-grow' : 'll-glass ll-popover ll-scrollbar', className)}
-      data-passive={passive ? '' : undefined}
-      data-kind={face?.kind}
-      data-size={face?.size}
-      data-hot={grow && hot ? '' : undefined}
-      data-head-wide={grow && headWide ? '' : undefined}
-      {...rest}
-    >
-      {grow ? (
-        <>
-          <i className="ll-grow-surf" aria-hidden="true" />
-          {!headWide && <GrowHead face={face} head={head} />}
-          <div className="ll-popover-body ll-scrollbar" ref={setBody}>
-            {glide && <i className="ll-glide" ref={setGlide} aria-hidden="true" />}
-            {children}
-          </div>
-          {headWide && <GrowHead face={face} head={head} wide />}
-        </>
-      ) : (
-        <>
-          {glide && <i className="ll-glide" ref={setGlide} aria-hidden="true" />}
-          {children}
-        </>
-      )}
-    </BasePopover.Popup>
-  );
-}
-
-/** 长开的弹出框只支持往上、往下开：上下都放不下整块内容时留在原来那一侧、里面滚，不翻到左右（Base UI 弹出框的默认是可以翻到左右的，菜单的默认本来就不翻）。
-    用的地方自己传了 collisionAvoidance 的照它的 */
-const GROW_COLLISION: NonNullable<BasePopover.Positioner.Props['collisionAvoidance']> = {
-  fallbackAxisSide: 'none',
-};
 
 export function PopoverContent({
   side,
   align,
-  sideOffset = 8,
+  sideOffset = 6,
   alignOffset,
-  collisionPadding = 8,
+  collisionPadding = 12,
   collisionAvoidance,
   collisionBoundary,
   anchor,
@@ -318,36 +182,34 @@ export function PopoverContent({
   disableAnchorTracking,
   container,
   passive,
+  className,
   ...rest
 }: PopoverContentProps) {
-  const live = useContext(GrowLiveCtx);
-  const accent = useAccentAttrs();
-  /* 长开只管往下、往上开、锚点就是钮的、接鼠标的：往左右开、给了别的 anchor、不接鼠标的照老样子 */
-  const grow =
-    live.enabled &&
-    live.face !== null &&
-    !passive &&
-    (side === undefined || side === 'top' || side === 'bottom') &&
-    anchor === undefined;
   return (
     <BasePopover.Portal container={container}>
       <BasePopover.Positioner
-        className={cx('ll-popover-pos', accent.className)}
+        className="ll-popover-pos"
+        render={renderPlaced}
         data-passive={passive ? '' : undefined}
         side={side}
-        align={grow ? (align ?? 'start') : align}
-        sideOffset={grow ? overlapAnchor : sideOffset}
+        align={align}
+        sideOffset={sideOffset}
         alignOffset={alignOffset}
         collisionPadding={collisionPadding}
-        collisionAvoidance={collisionAvoidance ?? (grow ? GROW_COLLISION : undefined)}
+        collisionAvoidance={collisionAvoidance}
         collisionBoundary={collisionBoundary}
         anchor={anchor}
         sticky={sticky}
         positionMethod={positionMethod}
         disableAnchorTracking={disableAnchorTracking}
-        style={{ ...positionerInContainer(container, positionMethod), ...accent.style }}
+        style={positionerInContainer(container, positionMethod)}
       >
-        <PopoverPopup passive={passive} growOk={grow} {...rest} />
+        <BasePopover.Popup
+          className={cx('ll-pop ll-popover ll-scrollbar', className)}
+          data-passive={passive ? '' : undefined}
+          {...closedGuard}
+          {...rest}
+        />
       </BasePopover.Positioner>
     </BasePopover.Portal>
   );

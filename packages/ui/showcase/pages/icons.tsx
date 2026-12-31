@@ -9,7 +9,7 @@ import type { Control, ValuesOf } from './types';
 const COLORS = [
   ['fg', '默认', ''],
   ['accent', 'accent', 'var(--ll-accent)'],
-  ['star', 'star', 'var(--ll-star)'],
+  ['star', 'star', 'var(--ll-accent-text)'],
   ['danger', 'danger', 'var(--ll-danger)'],
 ] as const;
 

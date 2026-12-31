@@ -14,7 +14,6 @@ import { dialogPage } from './pages/dialog';
 import { imageViewerPage } from './pages/image-viewer';
 import { dotPage } from './pages/dot';
 import { dropdownPage } from './pages/dropdown';
-import { dustPage } from './pages/dust';
 import { iconButtonPage } from './pages/icon-button';
 import { emptyPage } from './pages/empty';
 import { fieldPage } from './pages/field';
@@ -42,7 +41,6 @@ import { meterPage } from './pages/meter';
 import { noticePage } from './pages/notice';
 import { bubblePage } from './pages/bubble';
 import { bubblePartsPage } from './pages/bubble-parts';
-import { glidePage } from './pages/glide';
 import { markdownPage } from './pages/markdown';
 import { typingPage } from './pages/typing';
 import { vlogPage } from './pages/vlog';
@@ -52,7 +50,6 @@ import { rollPage } from './pages/roll';
 import { rowPage } from './pages/row';
 import { segPage } from './pages/seg';
 import { skeletonPage } from './pages/skeleton';
-import { skyPage } from './pages/sky';
 import { smallPage } from './pages/small';
 import { spinnerPage } from './pages/spinner';
 import { statPage } from './pages/stat';
@@ -104,8 +101,6 @@ import {
 import { ListEditBlock } from './sections/forms/ListEditBlock';
 import { SampleBlock } from './sections/forms/SampleBlock';
 import { SelectBlock } from './sections/forms/SelectBlock';
-import { DustBlock } from './sections/fx/DustBlock';
-import { SkyBlock } from './sections/fx/SkyBlock';
 import { DialogBlock } from './sections/overlay/DialogBlock';
 import { ImageViewerBlock } from './sections/overlay/ImageViewerBlock';
 import { DropdownBlock } from './sections/overlay/DropdownBlock';
@@ -115,7 +110,6 @@ import { ProfileCardBlock } from './sections/overlay/ProfileCardBlock';
 import { ToastBlock } from './sections/overlay/ToastBlock';
 import { TooltipBlock } from './sections/overlay/TooltipBlock';
 import { WindowBlock } from './sections/overlay/WindowBlock';
-import { GlideBlock } from './sections/scroll/GlideBlock';
 import { LogBlock } from './sections/scroll/LogBlock';
 import { PaneBlock } from './sections/scroll/PaneBlock';
 import { WheelBlock } from './sections/scroll/WheelBlock';
@@ -350,7 +344,6 @@ export const CATEGORIES: readonly Category[] = [
     entries: [
       { id: 'pane', title: '窗格', name: 'Pane', States: PaneBlock, page: panePage },
       { id: 'vlog', title: '长列表', name: 'VirtualLog', States: LogBlock, page: vlogPage },
-      { id: 'glide', title: '悬停高亮', name: 'useGlide', States: GlideBlock, page: glidePage },
       { id: 'wheel', title: '滚轮缓动', name: 'installWheel', States: WheelBlock, page: wheelPage },
     ],
   },
@@ -377,15 +370,6 @@ export const CATEGORIES: readonly Category[] = [
       },
       { id: 'typed', title: '逐字输出', name: 'Typed', States: StreamBlock, page: typedPage },
       { id: 'term', title: '终端', name: 'Term', States: TermBlock, page: termPage },
-    ],
-  },
-  {
-    id: 'fx',
-    title: '特效',
-    from: '@luoli/ui/fx',
-    entries: [
-      { id: 'sky', title: '背景星空', name: 'sky', States: SkyBlock, page: skyPage },
-      { id: 'dust', title: '星尘', name: 'fx', States: DustBlock, page: dustPage },
     ],
   },
 ];

@@ -126,9 +126,9 @@ function NowLeft({
   );
 }
 
-/** 主栏栏头里的状态标签：进行中的金色，出错的红色，别的不上色 */
-function stateTag(s: Session): { text: string; tone?: 'star' | 'danger' } {
-  if (s.active) return { text: stateLabel(status.conv.get(s.convId)), tone: 'star' };
+/** 主栏栏头里的状态标签：进行中的靛蓝，出错的红色，别的不上色 */
+function stateTag(s: Session): { text: string; tone?: 'accent' | 'danger' } {
+  if (s.active) return { text: stateLabel(status.conv.get(s.convId)), tone: 'accent' };
   const text = outcomeText(s.result?.kind);
   return { text, tone: s.result?.kind === 'error' ? 'danger' : undefined };
 }

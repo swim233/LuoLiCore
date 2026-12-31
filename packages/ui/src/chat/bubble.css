@@ -1,7 +1,7 @@
 /* 聊天气泡 ChatBubble / ChatTyping（Bubble.tsx）。
    一条消息 .ll-msg：data-role（other、self、assistant）决定底色和名字的颜色，data-side（start、end）决定靠哪边、哪个下角收尖，
    data-blur（实时模糊）、data-new（刚出现，放出现动画）。里面：名字一行 .ll-msg-meta，气泡 .ll-bubble，（出错时）下面的东西。
-   气泡：没有边，圆角 --ll-bubble-radius，靠近说话人的那个下角收尖（--ll-bubble-radius-tail）；只有助手的底是半透明的，毛玻璃（气泡后面的画面被糊开）只对它有用，别人、自己的底是实色，模糊半径取 0；
+   气泡：没有边，圆角 --ll-bubble-radius，靠近说话人的那个下角收尖（--ll-bubble-radius）；只有助手的底是半透明的，毛玻璃（气泡后面的画面被糊开）只对它有用，别人、自己的底是实色，模糊半径取 0；
    实时模糊 backdrop-filter: var(--ll-bubble-blur)。
    backdrop-filter 的坑：祖先带 opacity < 1、filter、mask、clip-path、mix-blend-mode（或 will-change 这些）时，那个祖先就是「背景根」，
    气泡只拿得到它里面的画面，拿不到它外面，模糊就没有了，那层效果去掉的一瞬又突然糊上。所以气泡和它后面那层背景之间的祖先上不能有这些，
@@ -20,9 +20,9 @@
     align-self: flex-end;
     align-items: flex-end;
   }
-  /* 名字一行：名字每人一色、调淡（颜色取自 --ll-msg-who，ChatBubble 按 colorKey 写在 .ll-msg 上），助手的名字是点睛色 */
+  /* 名字一行：名字是次一档的字色（每人一色只在头像上：--ll-who-* 是深色的底），助手的名字是点睛色 */
   .ll-msg-meta {
-    font-size: var(--ll-text-sm); /* 名字一行：名字 12/600，行高 1.3（15.6）；时间小一档，11 */
+    font-size: var(--ll-text-13); /* 名字一行：名字 12/600，行高 1.3（15.6）；时间小一档，11 */
     line-height: 1.3;
     color: var(--ll-fg-dim);
     margin: 0 var(--ll-space-4);
@@ -32,13 +32,13 @@
   }
   .ll-msg-meta b {
     font-weight: 600;
-    color: color-mix(in srgb, var(--ll-msg-who, var(--ll-fg-2)) 55%, var(--ll-fg-2));
+    color: var(--ll-fg-2);
   }
   .ll-msg[data-role='assistant'] .ll-msg-meta b {
-    color: var(--ll-star);
+    color: var(--ll-accent-text);
   }
   .ll-msg-meta time {
-    font-size: var(--ll-text-xs);
+    font-size: var(--ll-text-12);
     font-variant-numeric: tabular-nums;
   }
 
@@ -48,7 +48,7 @@
     isolation: isolate;
     padding: 10px 14px; /* 气泡自己的内边距 */
     border-radius: var(--ll-bubble-radius) var(--ll-bubble-radius) var(--ll-bubble-radius)
-      var(--ll-bubble-radius-tail);
+      var(--ll-bubble-radius);
     min-width: 0;
     max-width: 100%;
     box-sizing: border-box;
@@ -71,15 +71,11 @@
     background: var(--ll-bubble-tint);
   }
   .ll-bubble[data-blur] {
-    -webkit-backdrop-filter: var(--ll-bubble-blur);
-    backdrop-filter: var(--ll-bubble-blur);
   }
   /* 别人、自己的气泡底是实色（只有助手的是半透明的）：后面糊开的画面被盖住，开关各截一张比过没有差别，所以模糊半径取 0，不再每帧做 20px 的模糊和加饱和。
      backdrop-filter 本身留着：它让气泡成为单独的合成层，去掉以后 125% 缩放下气泡里的图片会在合成层的分块处多出一条 1 像素的接缝，文字的抗锯齿也会变 */
   .ll-msg[data-role='other'] .ll-bubble[data-blur],
   .ll-msg[data-role='self'] .ll-bubble[data-blur] {
-    -webkit-backdrop-filter: blur(0px);
-    backdrop-filter: blur(0px);
   }
   /* 气泡里面的一层：平时只是个普通的块（装下所有内容，外框的大小就是它的大小）。
      内容自己变大变小时外框在补间（bubble-frame.ts）：外框的宽高写死、裁住内容（data-tw），内容脱离排版流、
@@ -95,19 +91,15 @@
     width: max-content;
   }
   .ll-msg[data-side='end'] .ll-bubble {
-    border-radius: var(--ll-bubble-radius) var(--ll-bubble-radius) var(--ll-bubble-radius-tail)
+    border-radius: var(--ll-bubble-radius) var(--ll-bubble-radius) var(--ll-bubble-radius)
       var(--ll-bubble-radius);
   }
   /* 助手：半透明的靛蓝配白字；自己：实色的靛蓝加一圈很淡的边。气泡里的 Markdown 在这层底上的调整：行内代码、代码块的底，加粗用白。
      气泡里字的几档和强调色（链接、@、数字、引用的竖线、思考的标签）换成这层底上读得清的颜色（定值在 tokens.css） */
   .ll-msg[data-role='assistant'] .ll-bubble {
-    --ll-bubble-tint: var(--ll-bubble-assistant-bg);
-    --ll-fg: var(--ll-bubble-assistant-fg);
-    --ll-fg-2: var(--ll-bubble-assistant-fg-2);
-    --ll-fg-3: var(--ll-bubble-assistant-fg-3);
-    --ll-fg-dim: var(--ll-bubble-assistant-fg-dim);
-    --ll-accent: var(--ll-bubble-assistant-link);
-    color: var(--ll-bubble-assistant-fg);
+    --ll-bubble-tint: transparent;
+    --ll-accent: var(--ll-accent-text);
+    color: var(--ll-fg);
   }
   .ll-msg[data-role='self'] .ll-bubble {
     --ll-bubble-tint: var(--ll-bubble-self-bg);
@@ -189,7 +181,7 @@
     gap: var(--ll-space-4);
     margin-bottom: var(--ll-space-6);
     contain: inline-size;
-    font-size: var(--ll-text-sm); /* 气泡自己的尺寸 */
+    font-size: var(--ll-text-13); /* 气泡自己的尺寸 */
     line-height: 1.45;
     white-space: nowrap;
     overflow-wrap: normal;
@@ -199,7 +191,7 @@
     --ll-quote-fg: var(--ll-bubble-self-fg);
   }
   .ll-msg[data-role='assistant'] .ll-quotes {
-    --ll-quote-fg: var(--ll-bubble-assistant-fg);
+    --ll-quote-fg: var(--ll-fg);
   }
   .ll-quote {
     min-width: 0;
@@ -218,7 +210,7 @@
     border-radius: 3px 8px 8px 3px;
   }
   .ll-quote[data-assistant] {
-    --ll-quote-who: var(--ll-star);
+    --ll-quote-who: var(--ll-accent-text);
   }
   .ll-quote-head,
   .ll-quote-text {
@@ -227,10 +219,10 @@
   }
   .ll-quote-head b {
     font-weight: 600;
-    color: color-mix(in srgb, var(--ll-quote-who) 55%, var(--ll-fg-2));
+    color: var(--ll-fg-2);
   }
   .ll-quote[data-assistant] .ll-quote-head b {
-    color: var(--ll-star);
+    color: var(--ll-accent-text);
   }
   .ll-quote-text {
     color: color-mix(in srgb, var(--ll-quote-fg) 78%, transparent);
@@ -240,7 +232,7 @@
   .ll-mark {
     display: block;
     margin-top: var(--ll-space-2);
-    font-size: var(--ll-text-sm);
+    font-size: var(--ll-text-13);
     font-style: italic;
     color: var(--ll-fg-dim);
   }
@@ -258,14 +250,14 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: var(--ll-text-xs);
+    font-size: var(--ll-text-12);
     color: var(--ll-fg-dim);
   }
 
   /* 思考、工具调用：折叠（库的 Fold，展开收起时气泡外框每帧跟着内容变）。思考是一颗强调色的小药丸（「思考了 3 秒」），工具是一行界面字（「◇ 抓取网页 · 网址 ✓ 0.6s」） */
   .ll-cfold {
     margin: 0 0 5px;
-    font-size: var(--ll-text-xs);
+    font-size: var(--ll-text-12);
     color: var(--ll-fg-3);
     white-space: normal;
   }
@@ -281,9 +273,9 @@
   }
   .ll-cfold[data-kind='tool'] summary {
     font-family: var(--ll-font-ui);
-    font-size: var(--ll-text-xs);
+    font-size: var(--ll-text-12);
     line-height: 1.6;
-    color: var(--ll-tool);
+    color: var(--ll-fg-3);
   }
   .ll-cfold[data-kind='tool'] summary > span:first-child {
     min-width: 0;
@@ -306,7 +298,7 @@
     margin-top: var(--ll-space-6);
     padding: var(--ll-space-8) var(--ll-space-10);
     color: var(--ll-fg-2);
-    font-size: var(--ll-text-sm);
+    font-size: var(--ll-text-13);
   }
   /* 思考的内容太长时在框里滚动（思考中展开着，跟着滚到最新的一行：Bubble.tsx 的 ThinkBody） */
   .ll-cfold[data-kind='think'] .ll-cfold-body {
@@ -322,7 +314,7 @@
   }
   /* 工具调用展开后：参数、结果、错误各一块，等宽字，太长在块里滚动 */
   .ll-cfold-k {
-    font-size: var(--ll-text-xs);
+    font-size: var(--ll-text-12);
     color: var(--ll-fg-3);
     margin: var(--ll-space-6) 0 var(--ll-space-2);
   }
@@ -338,7 +330,7 @@
     overflow: auto;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    font: var(--ll-text-sm)/1.5 var(--ll-font-mono);
+    font: var(--ll-text-13)/1.5 var(--ll-font-mono);
     color: var(--ll-fg-2);
     scrollbar-width: thin;
   }
@@ -371,7 +363,7 @@
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    background: var(--ll-star);
+    background: var(--ll-accent-text);
     opacity: 0.4;
   }
   @keyframes ll-typing {

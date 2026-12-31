@@ -1,48 +1,52 @@
-/* 分段选择 .ll-seg：一排互斥的按钮，aria-pressed='true' 的是当前项。整体高 28、圆角 10，凹下去的面加 .12 的线；
-   按钮高 24、圆角 6、字 12，平时是第三档的字，选中的是亮一档的底、第一档的字。只用在几选一上，开和关用开关。 */
+/* 分段选择 .ll-seg：一排互斥的药丸，aria-pressed='true' 的是当前项，底（SlideMark 的 .ll-slide-mark）在几项之间滑。
+   高 32、字 13、左右内边距 14；data-size='sm' 高 28。只用在几选一上，开和关用开关。 */
 @layer ll.controls {
   .ll-seg {
+    --ll-seg-h: 32px;
+    position: relative;
+    isolation: isolate;
     box-sizing: border-box;
     display: inline-flex;
+    flex: none;
     gap: var(--ll-space-2);
-    height: var(--ll-ctl-h-md);
-    padding: var(--ll-space-2);
-    border-radius: var(--ll-radius-md);
-    background: var(--ll-inset-bg);
-    box-shadow: inset 0 0 0 1px var(--ll-line);
+    height: var(--ll-seg-h);
+  }
+  .ll-seg[data-size='sm'] {
+    --ll-seg-h: 28px;
   }
   .ll-seg > button {
     box-sizing: border-box;
-    flex: 1 1 auto;
-    height: calc(var(--ll-ctl-h-md) - var(--ll-space-2) * 2);
+    flex: 1 0 auto;
+    height: var(--ll-seg-h);
     margin: 0;
-    padding: 0 var(--ll-space-10);
+    padding: 0 var(--ll-space-14);
     border: 0;
-    border-radius: var(--ll-radius-sm);
+    border-radius: var(--ll-radius-full);
     background: transparent;
     color: var(--ll-fg-3);
     font: inherit;
-    font-size: var(--ll-text-sm);
-    font-weight: 500;
+    font-size: var(--ll-text-13);
+    font-weight: 400;
     line-height: 1;
     white-space: nowrap;
     cursor: pointer;
+    user-select: none;
     appearance: none;
-    transition:
-      background-color var(--ll-dur-hover),
-      color var(--ll-dur-hover);
+    transition: color var(--ll-dur-hover);
+  }
+  .ll-seg[data-size='sm'] > button {
+    padding: 0 var(--ll-space-12);
   }
   .ll-seg > button[aria-pressed='true'] {
-    background: var(--ll-ctl-bg-hover);
     color: var(--ll-fg);
   }
-  .ll-seg > button:disabled {
-    opacity: var(--ll-disabled-opacity);
-    cursor: default;
-  }
   @media (hover: hover) {
-    .ll-seg > button:not(:disabled):hover {
+    .ll-seg > button:hover {
       color: var(--ll-fg);
     }
+  }
+  .ll-seg > button:disabled:is(*, :hover) {
+    color: var(--ll-fg-off);
+    cursor: default;
   }
 }

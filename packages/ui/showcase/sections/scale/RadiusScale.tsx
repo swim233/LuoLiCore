@@ -9,7 +9,7 @@ const px = (v: number | null) => (v == null ? '' : `${v}px`);
 
 export function RadiusScale() {
   const tiers = radiusTiers();
-  const litPx = parsePx(cssVar('--ll-radius-lit'));
+  const litPx = parsePx(cssVar('--ll-radius-22'));
   return (
     <section className="sc-group" id="scale-radius" data-group="scale-radius">
       <h3 className="sc-h3">
@@ -29,25 +29,22 @@ export function RadiusScale() {
 
       <h4 className="sc-h4">专用值</h4>
       <div className="sc-tiers is-squares is-special">
-        <div className="sc-tier" data-tier="--ll-radius-window">
+        <div className="sc-tier" data-tier="--ll-radius-24">
           <Stage kind="page" className="sc-square-stage">
-            <div
-              className="sc-square is-window"
-              style={{ borderRadius: 'var(--ll-radius-window)' }}
-            />
+            <div className="sc-square is-window" style={{ borderRadius: 'var(--ll-radius-24)' }} />
           </Stage>
           <div className="sc-tier-name">
-            <CopyName name="--ll-radius-window" />
+            <CopyName name="--ll-radius-24" />
             <span className="sc-px">22px</span>
           </div>
           <span className="sc-tag is-ded">专用，不在档上</span>
         </div>
-        <div className="sc-tier" data-tier="--ll-radius-lit">
+        <div className="sc-tier" data-tier="--ll-radius-22">
           <Stage kind="page" className="sc-square-stage">
-            <div className="sc-square" style={{ borderRadius: 'var(--ll-radius-lit)' }} />
+            <div className="sc-square" style={{ borderRadius: 'var(--ll-radius-22)' }} />
           </Stage>
           <div className="sc-tier-name">
-            <CopyName name="--ll-radius-lit" />
+            <CopyName name="--ll-radius-22" />
             <span className="sc-px">{px(litPx)}</span>
           </div>
           <span className="sc-tag is-ded">专用，不在档上</span>
@@ -58,7 +55,7 @@ export function RadiusScale() {
               className="sc-square is-bubble"
               style={{
                 borderRadius:
-                  'var(--ll-bubble-radius) var(--ll-bubble-radius) var(--ll-bubble-radius) var(--ll-bubble-radius-tail)',
+                  'var(--ll-bubble-radius) var(--ll-bubble-radius) var(--ll-bubble-radius) var(--ll-bubble-radius)',
               }}
             />
           </Stage>
@@ -67,7 +64,7 @@ export function RadiusScale() {
             <span className="sc-px">16px</span>
           </div>
           <div className="sc-tier-name">
-            <CopyName name="--ll-bubble-radius-tail" />
+            <CopyName name="--ll-bubble-radius" />
             <span className="sc-px">5px</span>
           </div>
           <span className="sc-tag is-ded">专用，不在档上</span>

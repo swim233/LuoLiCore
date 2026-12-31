@@ -184,7 +184,7 @@ export function CheckBrief({ task, now }: { task: TaskRow; now: number }) {
     );
   if (brief.kind === 'matching')
     return (
-      <Tag tone="state" title={brief.hint}>
+      <Tag tone="accent" title={brief.hint}>
         {brief.text}
       </Tag>
     );

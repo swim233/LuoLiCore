@@ -6,7 +6,6 @@ import type { LogItem, ScrollState } from '../../src/scroll';
 import { maxScrollTop, sliderOf } from '../../src/slide';
 import { LitWin } from '../components/LitWin';
 import { logRow } from '../components/LogRows';
-import { CATEGORY_HUE } from '../lib/stage-lit';
 import { jsx } from './jsx';
 import { definePage, named, propsTable } from './types';
 import type { Control, ValuesOf } from './types';
@@ -90,13 +89,7 @@ function VlogStage({ v }: { v: VlogValues }) {
     });
   }, [v.up]);
   return (
-    <LitWin
-      ref={win}
-      hue={CATEGORY_HUE.scroll}
-      scale={1.1}
-      className="sc-scr-win"
-      data-demo="vlog-window"
-    >
+    <LitWin ref={win} className="sc-scr-win" data-demo="vlog-window">
       <div className="sc-scr-title">时间线</div>
       <Pane
         top={<div className="sc-scr-bar">星空观测站</div>}
@@ -180,6 +173,7 @@ export const vlogPage = definePage({
         { name: 'nearTop', type: 'boolean' },
         { name: 'fromBottom', type: 'number' },
         { name: 'viewH', type: 'number' },
+        { name: 'parked', type: 'boolean' },
         { name: 'view', type: '{ key: string; top: number }' },
       ]),
     ),

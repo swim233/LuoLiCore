@@ -67,7 +67,7 @@ export function SmallBlock() {
         <PanelEnv>
           <div className="sc-env-whead">
             <h2 className="sc-m-wtitle">会话</h2>
-            <Badge tone="accent">新</Badge>
+            <Badge>新</Badge>
           </div>
         </PanelEnv>
       </Stage>

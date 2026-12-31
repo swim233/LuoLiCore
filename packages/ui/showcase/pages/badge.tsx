@@ -13,12 +13,10 @@ const controls = [
     label: '色调',
     kind: 'seg',
     options: [
-      ['star', 'star'],
-      ['accent', 'accent'],
-      ['state', 'state'],
+      ['accent', '默认'],
       ['neutral', 'neutral'],
     ],
-    init: 'star',
+    init: 'accent',
   },
   { key: 'n', label: '数字', kind: 'slider', min: 0, max: 120, init: 3 },
 ] as const satisfies readonly Control[];
@@ -29,9 +27,9 @@ export function badgeText(n: number): string {
   return n <= 0 ? '' : n > 99 ? '99+' : String(n);
 }
 
-/** 用法的几行：色调是 star（默认）时不写；没有数时是一个空的徽标 */
+/** 用法的几行：默认的色调不写；没有数时是一个空的徽标 */
 function badgeUsage(v: BadgeValues): string {
-  const attrs = v.tone !== 'star' ? [`tone="${v.tone}"`] : [];
+  const attrs = v.tone !== 'accent' ? [`tone="${v.tone}"`] : [];
   return jsx('Badge', attrs, badgeText(v.n) || undefined);
 }
 
@@ -39,31 +37,27 @@ export const badgePage = definePage({
   zoom: 4.4,
   controls,
   preset: 'tone',
-  dots: toneDots(['star', 'accent', 'state', 'neutral']),
+  dots: toneDots(['accent', 'neutral']),
   related: ['tag', 'dot', 'stat'],
   glow: (v) => toneGlow(v.tone),
   script: [
     { wait: 1200, set: { n: 12 } },
-    { wait: 1500, set: { tone: 'accent' } },
-    { wait: 1500, set: { tone: 'state' } },
     { wait: 1500, set: { n: 99 } },
     { wait: 1500, set: { n: 120 } },
     { wait: 1500, set: { tone: 'neutral', n: 7 } },
     { wait: 1500, set: { n: 0 } },
-    { wait: 1500, set: { tone: 'star', n: 24 } },
+    { wait: 1500, set: { tone: 'accent', n: 24 } },
     { wait: 1500, set: { n: 3 } },
     { wait: 1200 },
   ],
   Stage: ({ v }) => (
-    <Badge tone={v.tone === 'star' ? undefined : (v.tone as 'accent' | 'state' | 'neutral')}>
-      {badgeText(v.n)}
-    </Badge>
+    <Badge tone={v.tone === 'neutral' ? 'neutral' : undefined}>{badgeText(v.n)}</Badge>
   ),
   imports: () => `import { Badge } from '@luoli/ui/controls';`,
   usage: badgeUsage,
   tables: [
     propsTable<BadgeProps>(
-      [{ name: 'tone', type: `'star' | 'accent' | 'state' | 'neutral'`, def: `'star'` }],
+      [{ name: 'tone', type: `'neutral'` }],
       'HTMLAttributes<HTMLSpanElement>',
     ),
   ],

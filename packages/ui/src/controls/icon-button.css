@@ -1,14 +1,19 @@
-/* 图标按钮 .ll-icon-btn：方的、圆角 10、透明底，里面一个图标（@luoli/ui/icons）。必须有 aria-label（React 组件的类型上要求）。
-   三档大小（data-size）：sm 22（图标 14）、md 28（默认，图标 16）、lg 32（图标 16）。平时是最淡的字色，悬停亮一档、有底。
+/* 图标按钮 .ll-icon-btn：圆的、透明底，里面一个图标（@luoli/ui/icons）。必须有 aria-label（React 组件的类型上要求）。
+   三档大小（data-size）：sm 30（图标 16）、md 34（默认，图标 18）、lg 40（图标 20）。平时第三档字色，悬停亮起来、有淡底，按下时底实一点。
    data-edge：钮往外挪，让图标的图形（不是钮的框）对在栏的那条线上——start 是左边的线，end 是右边的线：
-   钮的框比图形大一圈（(钮 − 图标) / 2），图标自己又有留白（icons/ink.css 里每个图标的 --ll-ink-l、--ll-ink-r），挪掉这两样。
-   图形在钮里居中的补偿（留白左右上下不一样的图标）也在 icons/ink.css。 */
+   钮的框比图形大一圈（(钮 − 图标) / 2），图标自己又有留白（icons/ink.css 里每个图标的 --ll-ink-l、--ll-ink-r），挪掉这两样。 */
 @layer ll.controls {
   .ll-icon-btn {
     --ll-ib-w: var(--ll-ctl-h-md);
-    --ll-ib-icon: 16px;
+    --ll-ib-icon: 18px;
     --ll-ink-l: 0;
     --ll-ink-r: 0;
+    --ll-ib-out-l: calc(
+      (var(--ll-ib-w) - var(--ll-ib-icon)) / 2 + var(--ll-ink-l) * var(--ll-ib-icon)
+    );
+    --ll-ib-out-r: calc(
+      (var(--ll-ib-w) - var(--ll-ib-icon)) / 2 + var(--ll-ink-r) * var(--ll-ib-icon)
+    );
     box-sizing: border-box;
     display: inline-grid;
     flex: none;
@@ -18,9 +23,9 @@
     margin: 0;
     padding: 0;
     border: 0;
-    border-radius: var(--ll-radius-md);
+    border-radius: var(--ll-radius-full);
     background: transparent;
-    color: var(--ll-fg-dim);
+    color: var(--ll-fg-3);
     font: inherit;
     cursor: pointer;
     appearance: none;
@@ -30,23 +35,15 @@
   }
   .ll-icon-btn[data-size='sm'] {
     --ll-ib-w: var(--ll-ctl-h-sm);
-    --ll-ib-icon: 14px;
+    --ll-ib-icon: 16px;
   }
   .ll-icon-btn[data-size='lg'] {
-    --ll-ib-w: var(--ll-ctl-h-lg);
+    --ll-ib-w: 40px;
+    --ll-ib-icon: 20px;
   }
   .ll-icon-btn > svg {
     width: var(--ll-ib-icon);
     height: var(--ll-ib-icon);
-  }
-  /* 往外挪的量：(钮 − 图标) / 2 加图标自己的留白 */
-  .ll-icon-btn {
-    --ll-ib-out-l: calc(
-      (var(--ll-ib-w) - var(--ll-ib-icon)) / 2 + var(--ll-ink-l) * var(--ll-ib-icon)
-    );
-    --ll-ib-out-r: calc(
-      (var(--ll-ib-w) - var(--ll-ib-icon)) / 2 + var(--ll-ink-r) * var(--ll-ib-icon)
-    );
   }
   .ll-icon-btn[data-edge='start'] {
     margin-left: calc(var(--ll-ib-out-l) * -1);
@@ -54,23 +51,24 @@
   .ll-icon-btn[data-edge='end'] {
     margin-right: calc(var(--ll-ib-out-r) * -1);
   }
-  .ll-icon-btn[aria-pressed='true'] {
-    background: var(--ll-ctl-bg-on);
+  .ll-icon-btn[aria-pressed='true'],
+  .ll-icon-btn[aria-expanded='true'] {
+    background: var(--ll-press);
     color: var(--ll-fg);
   }
-  /* 不能用：原生的 disabled，或 aria-disabled（键盘焦点不丢，点了由用的地方不理；同 Button） */
-  .ll-icon-btn:disabled,
-  .ll-icon-btn[aria-disabled='true'] {
-    opacity: var(--ll-disabled-opacity);
-    cursor: default;
-  }
   @media (hover: hover) {
-    .ll-icon-btn:not(:disabled):not([aria-disabled='true']):hover {
-      background: var(--ll-ctl-bg);
+    .ll-icon-btn:hover {
+      background: var(--ll-press);
       color: var(--ll-fg);
     }
-    .ll-icon-btn[aria-pressed='true']:not(:disabled):not([aria-disabled='true']):hover {
-      background: var(--ll-ctl-bg-on);
-    }
+  }
+  .ll-icon-btn:active {
+    background: var(--ll-l3);
+  }
+  /* 不能用：原生的 disabled，或 aria-disabled（键盘焦点不丢，点了由用的地方不理；同 Button） */
+  .ll-icon-btn:is(:disabled, [aria-disabled='true']):is(*, :hover, :active) {
+    background: transparent;
+    color: var(--ll-fg-off);
+    cursor: default;
   }
 }

@@ -18,7 +18,7 @@
 }
 .sc-fm-cell > figcaption {
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
 }
 /* 三档尺寸三行 */
 .sc-fm-sizes {
@@ -34,7 +34,7 @@
   flex: none;
   width: 150px;
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
 }
 .sc-fm-size-ctl {
   flex: 0 1 260px;
@@ -58,12 +58,12 @@
 .sc-fm-cap {
   margin: 0 0 6px;
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
 }
 .sc-fm-out {
   color: var(--ll-fg-dim);
   font-family: var(--ll-font-mono-ui);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   overflow-wrap: anywhere;
 }
 .sc-fm-two {
@@ -78,7 +78,7 @@
 }
 .sc-fm-win-title {
   margin: 0 0 14px;
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
   color: var(--ll-fg-3);
 }
 .sc-fm-group {
@@ -92,7 +92,7 @@
 }
 .sc-fm-group-title {
   margin: 0;
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   font-weight: 600;
   letter-spacing: 0.06em;
   color: var(--ll-fg-3);
@@ -105,7 +105,7 @@
 }
 .sc-fm-saved {
   color: var(--ll-ok);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
 }
 @media (max-width: 520px) {
   .sc-fm-size-row {

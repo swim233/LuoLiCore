@@ -1,5 +1,5 @@
 /* ---------- 会话的消息的零件（widgets/sessions/LogParts.tsx） ----------
-   桌面卡片里的时间线（card-sessions.css 的 .dk-tl）和全屏的时间线（.lm-tl）共用：一条消息 .lm、群友的头像 .lm-av、「以下是新消息」.lm-new。
+   对话的时间线（.lm-tl）：一条消息 .lm、群友的头像 .lm-av、「以下是新消息」.lm-new。
    全屏主栏里还有：栏头里的标题 .lm-title、没有内容时的一块 .lm-note。
    留白、淡出的边由放它们的地方定；两处各自写的只有：
    - --lm-max：一条消息最宽多少（卡片 72cqw，全屏 62cqw，按放它们的栏的宽度算）；
@@ -36,17 +36,17 @@
   display: flex;
   align-items: center;
   gap: var(--ll-space-12);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   font-weight: 500;
   line-height: 1.3;
-  color: var(--ll-star);
+  color: var(--ll-accent-text);
 }
 .lm-new::before,
 .lm-new::after {
   content: '';
   flex: 1;
   height: 1px;
-  background: color-mix(in srgb, var(--ll-star) 30%, transparent);
+  background: color-mix(in srgb, var(--ll-accent-text) 30%, transparent);
 }
 
 /* 能点的头像和 @（资料卡的触发，components/Profile.tsx）：头像包在一个没有样子的按钮里，悬停手形，焦点环用全局的；@ 悬停有下划线 */
@@ -83,28 +83,22 @@
 .ll-head-line > :is(.ll-tag, .ll-count) {
   flex: none;
 }
-/* 全屏的时间线：它自己就是主栏的滚动区（库的 ll-col-scroll），两边各留 60：气泡的边在这条线上，头像（28）在左边留出的一条里；下面留 24。
-   右边留的 60 减去滚动条的宽度（预留的那一条在右边），出不出滚动条内容的右边缘都不动 */
+/* 对话的时间线：它自己就是窗格的滚动区，两边各留 60：气泡的边在这条线上，头像（28）在左边留出的一条里。上面、下面的留白在浮着的标题、输入区之外 */
 .lm-tl {
-  --ll-scroll-pb: var(--ll-space-24);
-  padding-left: var(--ll-timeline-inset);
-  padding-right: calc(var(--ll-timeline-inset) - var(--ll-sb));
-  --lm-max: 62cqw;
+  --ll-pane-sc-pt: var(--ll-space-8);
+  --ll-pane-sc-pb: var(--ll-space-20);
+  padding-left: calc(var(--ll-page-inset) + 32px);
+  padding-right: calc(var(--ll-page-inset) + 32px);
   --lm-gap: 14px;
+}
+.lm-tl.cx-tl {
+  --ll-pane-sc-pb: var(--ll-space-12);
 }
 /* 时间线顶上的小提示（「加载中」「重试」）要点得到 */
 .lm-tl .log-pill {
   pointer-events: auto;
 }
-/* 全屏主栏里时间线的外壳：时间线（滚动区）铺满它，「到底部」的钮（jump-down.css）浮在它的右下角；输入区在它下面 */
-.lm-wrap {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-/* 没有内容时的一块：居中的 Empty，也是主栏的滚动区 */
+/* 没有内容时的一块：居中的 Empty，也是滚动区 */
 .lm-note {
   display: flex;
   flex-direction: column;

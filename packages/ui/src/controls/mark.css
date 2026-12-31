@@ -1,0 +1,33 @@
+/* 选中项的底 .ll-slide-mark（SlideMark）：一排、一列里只有一块，在选中的几项之间滑。它画在各项下面（容器 isolation: isolate、它 z-index: -1），
+   位置和大小由 SlideMark 写；全圆角。刚出现、动画关掉时直接到位（data-still） */
+@layer ll.controls {
+  .ll-slide-mark {
+    position: absolute;
+    left: 0;
+    top: 0;
+    z-index: -1;
+    border-radius: var(--ll-radius-full);
+    background: var(--ll-mark-bg, var(--ll-btn-bg));
+    box-shadow: var(--ll-edge);
+    pointer-events: none;
+    transition:
+      transform var(--ll-dur-soft) var(--ll-ease-soft),
+      width var(--ll-dur-soft) var(--ll-ease-soft),
+      height var(--ll-dur-soft) var(--ll-ease-soft),
+      opacity var(--ll-dur-hover);
+  }
+  .ll-slide-mark[data-still] {
+    transition: none;
+  }
+  .ll-slide-mark[data-none] {
+    opacity: 0;
+  }
+  :root.still .ll-slide-mark {
+    transition: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :root:not(.motion) .ll-slide-mark {
+      transition: none;
+    }
+  }
+}

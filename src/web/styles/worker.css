@@ -15,7 +15,7 @@
   right: 0;
 }
 .wk-missed {
-  font-size: var(--ll-text-xs);
+  font-size: var(--ll-text-12);
   color: var(--ll-fg-3);
 }
 /* 一行放下：工作说明的开头放不下时截断，前后的字不截 */
@@ -98,7 +98,7 @@
   gap: var(--ll-space-6);
   margin-bottom: var(--ll-space-4);
   color: var(--ll-fg);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   font-weight: 600;
 }
 .wk-dim {
@@ -107,7 +107,7 @@
 }
 .wk-note {
   color: var(--ll-fg-3);
-  font-size: var(--ll-text-xs);
+  font-size: var(--ll-text-12);
 }
 .wk-text {
   white-space: pre-wrap;
@@ -175,7 +175,7 @@
   display: flex;
   align-items: baseline;
   gap: var(--ll-space-8);
-  color: var(--ll-tool);
+  color: var(--ll-fg-3);
 }
 .wk-tool-t {
   min-width: 0;
@@ -189,7 +189,7 @@
 .wk-k {
   margin: var(--ll-space-6) 0 var(--ll-space-2);
   color: var(--ll-fg-3);
-  font-size: var(--ll-text-xs);
+  font-size: var(--ll-text-12);
 }
 .wk-part > .wk-k:first-child {
   margin-top: 0;
@@ -200,7 +200,7 @@
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font: var(--ll-text-sm) / 1.55 var(--ll-font-mono-ui);
+  font: var(--ll-text-13) / 1.55 var(--ll-font-mono-ui);
   color: var(--ll-fg-2);
 }
 
@@ -216,7 +216,7 @@
   min-height: 24px;
   margin-top: var(--ll-space-8);
   color: var(--ll-fg-3);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   font-variant-numeric: tabular-nums;
 }
 .ll-dialog .wk-dlg-title {
@@ -224,7 +224,7 @@
 }
 .wk-dlg-sum {
   margin-top: var(--ll-space-10);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   line-height: 1.65;
   color: var(--ll-fg-2);
   overflow-wrap: anywhere;
@@ -263,7 +263,7 @@
 .wk-li-n {
   width: 2em;
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-xs);
+  font-size: var(--ll-text-12);
   font-variant-numeric: tabular-nums;
 }
 .wk-li .ll-row-side {
@@ -273,11 +273,11 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: var(--ll-space-14) var(--ll-space-8) var(--ll-space-8) var(--ll-space-20);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
 }
 .wk-view .wk-h {
   margin-bottom: var(--ll-space-12);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
 }
 .wk-view .wk-pre {
   max-height: 260px;
@@ -307,13 +307,13 @@
   flex: none;
 }
 .wk-now[data-where='pop'] {
-  margin: var(--ll-space-8) var(--ll-col-inset) 0;
+  margin: var(--ll-space-8) var(--ll-page-inset) 0;
   padding: var(--ll-space-8) 0 var(--ll-space-4);
   border-top: 1px solid var(--ll-line);
   border-bottom: 1px solid var(--ll-line);
 }
 .wk-now[data-where='side'] {
-  padding: var(--ll-space-12) var(--ll-col-inset) var(--ll-space-8);
+  padding: var(--ll-space-12) var(--ll-page-inset) var(--ll-space-8);
   border-top: 1px solid var(--ll-line);
 }
 .wk-now-list {
@@ -346,18 +346,18 @@
   padding: var(--ll-space-4) var(--ll-space-8);
   margin-left: calc(var(--ll-space-8) * -1);
   border: 0;
-  border-radius: var(--ll-radius-sm);
+  border-radius: var(--ll-radius-8);
   background: transparent;
   color: var(--ll-fg-2);
   font: inherit;
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   line-height: 1.5;
   text-align: left;
   cursor: pointer;
 }
 @media (hover: hover) {
   .wk-item-main:hover {
-    background: var(--ll-ctl-bg);
+    background: var(--ll-l2);
   }
 }
 .wk-item-t {
@@ -390,12 +390,12 @@
   flex: none;
   max-width: 14em;
   color: var(--ll-fg-3);
-  font-size: var(--ll-text-xs);
+  font-size: var(--ll-text-12);
 }
 .wk-end {
   flex: none;
   color: var(--ll-fg-3);
-  font-size: var(--ll-text-xs);
+  font-size: var(--ll-text-12);
 }
 .wk-end[data-status='failed'] {
   color: var(--ll-danger);
@@ -408,7 +408,7 @@
 .st-prompt-k {
   margin: var(--ll-space-8) 0 var(--ll-space-4);
   color: var(--ll-fg-3);
-  font-size: var(--ll-text-xs);
+  font-size: var(--ll-text-12);
 }
 
 /* 盖过全局那条关动画时压成 0.12 秒的：收起这一行直接到位 */

@@ -17,6 +17,7 @@ const controls = [
       ['danger', 'danger'],
       ['glass', 'glass'],
       ['ghost', 'ghost'],
+      ['link', 'link'],
     ],
     init: 'primary',
   },
@@ -56,6 +57,7 @@ const GLOW: Record<string, string> = {
   danger: 'rgba(229, 138, 138, 0.34)',
   glass: 'rgba(70, 110, 220, 0.4)',
   ghost: 'rgba(200, 210, 255, 0.1)',
+  link: 'rgba(200, 210, 255, 0.1)',
 };
 
 /** 预设按钮前面的小圆点：和各个样式的主色对应（两步确认页也用） */
@@ -65,6 +67,7 @@ export const VARIANT_DOTS: Readonly<Record<ButtonVariant, PresetDot>> = {
   danger: 'var(--ll-danger)',
   glass: { fill: '#3c4a8c', ring: 'rgba(160, 175, 240, 0.5)' },
   ghost: { fill: 'transparent', ring: 'var(--ll-fg-dim)' },
+  link: 'var(--ll-accent-text)',
 };
 
 /** 引入的几行：用到小箭头、前置图标时多引一个 */

@@ -1,0 +1,15 @@
+/* 「此刻」的卡片（widgets/now/NowCard.tsx）：终端铺满标题下面，往两边伸到卡片的边，上下在卡片的底色里淡掉 */
+.now-tabs {
+  flex-wrap: wrap;
+  margin-bottom: var(--ll-space-6);
+}
+.now-pane {
+  --ll-pane-tint-t: var(--ll-l1);
+  --ll-pane-tint-b: var(--ll-l1);
+  flex: 1;
+  margin: 0 calc(var(--ll-space-6) * -1);
+}
+.now-empty {
+  display: grid;
+  place-items: center;
+}

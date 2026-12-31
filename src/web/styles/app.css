@@ -1,58 +1,29 @@
-/* 布局：页面（顶栏上空出的位置）、全屏盖在变暗变模糊的桌面上（桌面的格子在 desk.css，「此刻」的小窗在 now-pop.css，顶栏在 top.css） */
-/* ---------- 配色：霓虹 ----------
-   配色、字体、动画的曲线和时长这些设计变量（--ll-*）在组件库里（packages/ui/src/tokens.css，入口 @luoli/ui/styles.css，main.tsx 先于这份样式引进来）。
-   取值：页面是近黑的底，部件是光面，每个窗口、每张卡片一圈自己部件颜色的亮边，面靠细线不靠底色；金色只给洛璃（名字、星星、未读数）。
-   这里只留面板自己的：全屏的暗层和外壳的布局尺寸。动画的曲线和时长（--ll-ease-out、--ll-dur-hover……）由 @luoli/ui/easing 在页面启动时再写进 <head> 里的 <style>（值和 tokens.css 里的一样，有 JS 时以它为准） */
-
-:root {
-  /* toast（库的 Toaster）离窗口底边 76px，安全区库自己再加 */
-  --ll-toast-bottom: 76px;
-  /* 全屏时盖在桌面上的暗层（另有固定半径的模糊） */
-  --scrim: color-mix(in srgb, var(--ll-bg) 62%, transparent);
-  /* 外壳的布局尺寸 */
-  --top-h: 56px;
-}
+/* 整个面板共用的：页面的底、全局的焦点框、终端和时间线里几处共用的零件、动画关掉时的规则。
+   版面在 shell.css，整页和形变在 view.css。颜色、字号、间距、曲线都是组件库的变量（@luoli/ui 的 tokens.css，main.tsx 先于这份样式引进来） */
 
 [hidden] {
   display: none !important;
 }
 
-/* 页面不给滚动条预留位置：平常桌面正好占满窗口、页面不滚，顶栏、桌面、全屏窗口都按窗口的全宽排，左右各 24，顶栏中间标签条的中线就是窗口的中线。
-   只有窗口矮到桌面的行高停在 200、页面要竖着滚时才出滚动条（那时内容让出滚动条的宽）。窗口窄于 1200 时页面横着滚（.app 的最小宽度），不另排。
-   全屏时锁住竖向滚动：有滚动条的话，lockScroll（state/actions.ts）按滚动条的宽度补一条右边的空（--lock-gutter），桌面不动 */
+/* 窗口窄于 1200 时整个横向滚动（.app 的最小宽度），不另排；竖向由各列自己滚 */
 html {
   height: 100%;
-  overflow-x: auto;
-  padding-right: var(--lock-gutter, 0px);
+  overflow: auto hidden;
   scrollbar-width: thin;
   scrollbar-color: var(--ll-scrollbar) transparent;
   background: var(--ll-bg);
 }
-
-/* 页面：近黑的底；配色里写了辉光的话，右上、左侧两团辉光（大小按视口算，和 1280×780 的演示页同样的比例） */
 body {
-  min-height: 100%;
+  height: 100%;
   margin: 0;
-  font: 14px/1.55 var(--ll-font-ui);
+  font: 400 var(--ll-text-15) / 1.6 var(--ll-font-ui);
+  font-feature-settings: 'tnum';
   color: var(--ll-fg);
-  background-color: var(--ll-bg);
-  background-image:
-    radial-gradient(86% 77% at 82% -14%, var(--ll-bg-glow), transparent 70%),
-    radial-gradient(
-      62% 67% at -10% 45%,
-      color-mix(in srgb, var(--ll-bg-glow) 55%, transparent),
-      transparent 70%
-    );
-  background-attachment: fixed;
+  background: var(--ll-bg);
   -webkit-font-smoothing: antialiased;
 }
-body::before {
-  content: '';
-  position: fixed;
-  inset: 0 0 auto;
-  height: env(safe-area-inset-top, 0px);
-  z-index: 70;
-  background: var(--ll-bg);
+#root {
+  height: 100%;
 }
 .sr-only {
   position: absolute;
@@ -65,47 +36,24 @@ body::before {
   white-space: nowrap;
   border: 0;
 }
-:where(
-  a[href],
-  button,
-  input,
-  select,
-  textarea,
-  summary,
-  [tabindex]:not([tabindex='-1'])
-):focus-visible {
-  outline: 2px solid var(--ll-accent);
-  outline-offset: 2px;
-}
-/* 开关的键盘焦点框只围轨道（库的 switch.css 画）：这条全局的规则不在层里，会盖过库的，所以这里让开关的整个钮不画框 */
-.ll-switch:not([data-boxed]):focus-visible {
-  outline: none;
-}
-.fs-win:focus,
-.fs-win:focus-visible {
-  outline: none;
+/* 键盘焦点的框。放在库的 base 层里：库的控件自己另有样子的（输入框、菜单项、开关）盖得过它 */
+@layer ll.base {
+  :where(
+    a[href],
+    button,
+    input,
+    select,
+    textarea,
+    summary,
+    [tabindex]:not([tabindex='-1'])
+  ):focus-visible {
+    outline: var(--ll-focus-w) solid var(--ll-focus-c);
+    outline-offset: var(--ll-focus-gap);
+  }
 }
 ::selection {
   background: color-mix(in srgb, var(--ll-accent) 45%, transparent);
   color: var(--ll-fg);
-}
-
-/* ---------- 背景星空（<canvas id="sky">，由库的 @luoli/ui/fx 在 Worker 里画）、特效画布 ---------- */
-.sky,
-.fx {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  display: block;
-}
-.sky {
-  z-index: 0;
-  overflow: hidden;
-}
-.fx {
-  z-index: 95;
 }
 
 /* 帧率显示（设置里的「外观」页打开） */
@@ -115,530 +63,23 @@ body::before {
   left: max(12px, env(safe-area-inset-left, 0px));
   bottom: calc(12px + env(safe-area-inset-bottom, 0px));
   padding: 6px 10px;
-  border-radius: var(--ll-radius-md);
+  border-radius: var(--ll-radius-14);
   pointer-events: none;
   white-space: pre;
-  font: var(--ll-text-sm)/1.45 var(--ll-font-mono-ui);
+  font: var(--ll-text-13) / 1.45 var(--ll-font-mono-ui);
   font-variant-numeric: tabular-nums;
   color: var(--ll-fg-2);
-  background: var(--ll-glass-bg);
-  box-shadow: var(--ll-glass-edge);
+  background: var(--ll-pop);
+  box-shadow: var(--ll-edge);
 }
 
-/* ---------- 页面 ---------- */
-.app {
-  position: relative;
-  z-index: 1;
-  min-width: 1200px;
-  min-height: 100%;
-  /* 顶栏（.top，styles/top.css）固定在窗口最上面，不占版面：这里空出它的高度 */
-  padding-top: calc(env(safe-area-inset-top, 0px) + var(--top-h));
-  box-sizing: border-box;
-}
-
-/* 全屏期间，桌面（.app）里循环不停的动画要停下（暗层盖着看不见，不用白白每帧重算）：按类名列，退出全屏（去掉 fs-open）就接着走。
-   清单是「会出现在桌面三张卡片里的循环动画」：卡片的光点（库的 .ll-lit-o1、.ll-lit-o2）、会话卡片里「正在输入」的三个点（.ll-typing i）和逐字输出的光标星（.ll-cursor-star）。
-   别处的循环动画（顶栏状态钮的光标 .sb-cursor、「此刻」里的工具名 .badge-tool 和终端的块光标）不在 .app 里，不需要。
-   新加的循环动画出现在桌面卡片里，要把类名加进来；开发模式下 dev/loop-anim-check.ts 在全屏期间查漏，漏了会在控制台报。
-   不用通配（.fs-open .app *）：那样 body 一加类，整棵桌面子树的每个元素都要重算样式；一两秒的一次性动画不管，在暗层后面跑完 */
-.fs-open .app :is(.ll-lit-o1, .ll-lit-o2, .ll-typing i, .ll-cursor-star) {
+/* 整页开着时，盖在下面的中间和右列（#desk）里循环不停的动画要停下（看不见，不用白白每帧重算）：按类名列，收回整页（去掉 fs-open）就接着走。
+   新加的循环动画出现在那里，要把类名加进来；开发模式下 dev/loop-anim-check.ts 查漏，漏了会在控制台报。
+   不用通配：那样 body 一加类，整棵子树的每个元素都要重算样式；一两秒的一次性动画不管，在后面跑完 */
+.fs-open #desk :is(.ll-typing i, .ll-cursor-star, .ll-spin i, .ll-term-cursor, .ll-cursor-bar) {
   animation-play-state: paused !important;
 }
-/* 触屏设备（平板）上，全屏开着时（从开始打开到还原走完）不画桌面卡片的光团和亮边：它们在暗层和模糊后面，看不见。
-   高 DPR 的触屏设备上，Chrome 给一个页面的贴片内存有上限，光面的几层把它顶满（库的光面在触屏上已经不挪、不画抖动贴图，见组件库 surfaces/lit.css）；
-   形变时桌面、形变的副本、全屏窗口三份东西同时在屏上，最容易超，超了开、还原全屏时内容会整块丢失。
-   不能等形变走完再不画，形变那一下照样闪，所以从 fs-open 一加就不画。用 visibility，不用 display: none：
-   后者会让光团的动画从头开始（电脑上光团有暂停着的动画；触屏上光团不动，写法两边一致）。电脑（鼠标）不受影响。 */
-@media (pointer: coarse) {
-  .fs-open .app :is(.ll-lit-o1, .ll-lit-o2, .ll-lit-line) {
-    visibility: hidden;
-  }
-}
 
-/* ---------- 全屏窗口的外壳：外框是光面（库的 .ll-lit），里面是库的窗口（Window bare）----------
-   .w 是外层，.w-card 是里面的光面（桌面上的卡片见 desk.css，那里 .w 还负责位置和光的颜色）。全屏窗口里：光和抖动（库的 <LitLayers />，在内容下面）< 窗口（库的 .ll-win：
-   标题栏一行，下面是内容）< 四周的细线（.w-vig，z 3）；窗格的模糊、浮层在窗口的内容里（各自的层次见 scroll/pane.css）。
-   .w-card 要 isolation: isolate（.ll-lit 带着），浮层的 z-index 才不会漏到全屏的暗层上面 */
-.w {
-  position: relative;
-  min-width: 0;
-  min-height: 0;
-  z-index: 1;
-}
-.w-card {
-  position: relative;
-  height: 100%;
-  box-sizing: border-box;
-  border: 0;
-  transform-style: flat;
-  /* 盖过光面的 overflow: hidden：光斑超出底边，hidden 的卡片仍是可滚的，scrollIntoView 能把整张卡片往上滚、标题栏看不见，
-     滚轮滚不回来。clip 照样裁掉，不产生滚动区 */
-  overflow: clip;
-}
-/* 全屏的窗口：光的颜色换色时过渡 0.9 秒（桌面卡片的在 .w 上，见 desk.css） */
-.fs-stage .w-card.ll-lit {
-  transition: --ll-lit-hue 0.9s ease;
-}
-
-/* 四周的细线（库的 .ll-lit-line 画）：画在内容上面，不跟着被糊开，这里只定它在第几层 */
-.w-vig {
-  z-index: 3;
-}
-
-/* 窗口的内容（部件的视图）：占满标题栏下面的整块，里面是几栏（库的 .ll-col，栏自己定宽、定怎么伸）。
-   --ll-lit-hue 在这里接成 --w-hue（WidgetWindow 写在窗口上：部件自己的颜色，不看连接，不注册、不过渡）：窗口上的 --ll-lit-hue 换色
-   （「此刻」换档、连接断开和恢复）时逐帧变，内容里的值不跟着变（换了就是新颜色，连接断开、恢复时根本不变），整棵内容树不用逐帧重算样式、重画 */
-.w-view {
-  --ll-lit-hue: var(--w-hue);
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-}
-
-/* ---------- 窗格（@luoli/ui/scroll 的 Pane）：留在面板里的 ----------
-   窗格本身的样子（滚动区、上下浮层、4 层模糊和渐变的底）是库的，在 @luoli/ui 的 scroll/pane.css，对外的约定也写在那里。
-   这里只有面板自己的：形变收尾时的过渡、大动画期间关模糊 */
-/* 形变结束、换回模糊时：模糊半径从 0 长到原样（库里写的同一条过渡）。
-   !important：形变收尾时 unmorph 用 .no-tr 关掉了所有过渡，这一个要留着（库里不写 !important，层里的 !important 会盖过下面形变时关模糊的那一条） */
-.ll-pane-ov > i {
-  transition: backdrop-filter var(--ll-dur-blur-in) ease-out !important;
-}
-/* 形变期间换成只有渐变的底：全屏打开与关闭（复制层 .is-morphing、全屏窗口 .is-morphing、桌面上被挪走的那份 [data-lifted]）。
-   停下来换回时模糊淡入（见上面的 transition）。窗口里别的带模糊的东西（时间线顶上的小提示、库的菜单和弹出框的面）同样关掉。
-   时间线里的气泡也关：每个气泡一块模糊、各占一层，一屏二十来个，形变的每一帧都在为它们花时间。气泡换回时不淡入，当场换（差别只有几级颜色） */
-:is(.is-morphing, [data-lifted])
-  :is(
-    .ll-pane-ov > i:not(.ll-pane-tn),
-    .log-pill,
-    .ll-menu,
-    .ll-popover,
-    .ll-grow-surf,
-    .jump-down,
-    .ll-bubble[data-blur]
-  ) {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-  transition: none !important;
-}
-
-/* ---------- 事件特效 ----------
-   有新消息时会话卡片的光亮一下是库的 litFlash（surfaces/lit.css 的 data-lit-flash）；出错是下面红色的脉冲 */
-/* 脉冲不能把元素自己的亮边盖掉：每一帧的阴影都先放元素平时的阴影（--pulse-base，用脉冲的元素各自写：状态钮、桌面卡片、全屏窗口），再叠红色的 */
-@keyframes err-pulse {
-  0% {
-    box-shadow:
-      var(--pulse-base, 0 0 0 0 transparent),
-      0 0 0 0 var(--ll-danger-glow),
-      0 0 0 0 var(--ll-danger-glow);
-  }
-  70% {
-    box-shadow:
-      var(--pulse-base, 0 0 0 0 transparent),
-      0 0 0 10px color-mix(in srgb, var(--ll-danger) 0%, transparent),
-      0 0 40px 4px color-mix(in srgb, var(--ll-danger) 25%, transparent);
-  }
-  100% {
-    box-shadow:
-      var(--pulse-base, 0 0 0 0 transparent),
-      0 0 0 0 color-mix(in srgb, var(--ll-danger) 0%, transparent),
-      0 0 0 0 color-mix(in srgb, var(--ll-danger) 0%, transparent);
-  }
-}
-.fx-err {
-  animation: err-pulse 0.9s ease-out 2;
-}
-
-/* ---------- 全屏 ---------- */
-/* 层次：暗层（固定半径的背景模糊，只动透明度）< 形变层（窗口外框 + 旧内容）< 窗口（切换栏 + 新内容）。
-   不要给 .fs 或它的祖先加 opacity / filter / will-change：那样暗层的 backdrop-filter 就看不到后面的桌面了 */
-.fs {
-  position: fixed;
-  inset: 0;
-  z-index: 80;
-}
-.fs-dim {
-  position: absolute;
-  inset: 0;
-  background: var(--scrim);
-  -webkit-backdrop-filter: blur(7px);
-  backdrop-filter: blur(7px);
-}
-.fs-morph {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-}
-/* 形变（morph.tsx）：.mf-wrap 是铺满屏幕的一层，里面是外框的小件（文件最后的 .fs-shell）和内容层 .mf-layers（旧内容的副本、新内容） */
-.mf-wrap {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-}
-.mf-layers {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-}
-.mf-layers > .w {
-  transform-origin: 0 0;
-}
-/* 形变中的内容层：外框交给 .fs-shell；自己裁掉模糊溢出的部分；不晃动、不过渡 */
-.is-morphing {
-  overflow: hidden !important;
-  transform-origin: 0 0 !important;
-  margin: 0 !important;
-}
-.w.is-morphing {
-  border-radius: var(--ll-radius-lit);
-}
-/* 复制层里的卡片：底色、边线、阴影交给外框画，自己不过渡、不动 */
-.is-morphing > .w-card {
-  background-color: transparent !important;
-  border-color: transparent !important;
-  box-shadow: none !important;
-  transform: none !important;
-  animation: none !important;
-  transition: none !important;
-}
-/* 形变期间只有外框画亮边（外面一圈、光晕在外框上，里面的细线也在外框的小件上）：里面这一层（全屏窗口、复制出来的卡片）的细线收掉，
-   不然中间帧外框里还套着一圈。形变结束、外框撤掉的同一帧里 is-morphing 也去掉，里面的细线接上。.w-vig 的透明度是内容层的（行内写），这里用 !important 压住 */
-.is-morphing > .w-card > .w-vig {
-  opacity: 0 !important;
-}
-/* 形变中的光面层：内容和光各淡各的，morph.tsx 的 applyLayer 直接写各直接子元素的行内 opacity。
-   真的窗口（全屏窗口）里光有 opacity 的过渡，不能让它慢半拍地追每帧写下去的值：形变期间直接子元素的过渡都关掉
-   （复制层里本来就关着，见 .is-frozen） */
-.is-morphing > .w-card > * {
-  transition: none !important;
-}
-/* 这几层的透明度形变里每帧都在写：提前让它们单独成层，改透明度时不用重画里面的内容。只给鼠标设备：
-   触屏设备上一个页面的贴片内存有上限，多出来的层会让内容整块丢失（见上面的 pointer: coarse）。走完随 is-morphing 一起撤掉 */
-@media not (pointer: coarse) {
-  .is-morphing > .w-card > * {
-    will-change: opacity;
-  }
-}
-/* 外面的光晕在 .w::before 上，复制层不带，形变的外框自己画亮边（shell.ts） */
-.is-morphing::before {
-  display: none;
-}
-/* 复制出来的那一份：动画都停在复制那一刻的样子 */
-.is-frozen,
-.is-frozen *,
-.is-frozen *::before,
-.is-frozen *::after {
-  animation: none !important;
-  transition: none !important;
-}
-/* 全屏期间，桌面上的那一份空出来，退出时外框正好落在这里 */
-[data-lifted],
-[data-lifted] * {
-  visibility: hidden !important;
-}
-.no-tr,
-.no-tr *,
-.no-tr::before {
-  transition: none !important;
-}
-.fs-stage.is-switching {
-  overflow: hidden;
-  border-radius: var(--ll-radius-lit);
-}
-.fs-win {
-  position: absolute;
-  top: calc(env(safe-area-inset-top, 0px) + var(--top-h) + 12px);
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 24px);
-  left: max(24px, env(safe-area-inset-left, 0px));
-  right: max(24px, env(safe-area-inset-right, 0px));
-  display: flex;
-  flex-direction: column;
-}
-.fs-stage {
-  position: relative;
-  flex: 1 1 auto;
-  min-height: 0;
-}
-.fs-stage > .w {
-  position: absolute;
-  inset: 0;
-}
-/* 全屏的窗口：同样的光面，光按窗口放大（两团光的直径 ×1.6，圆心照桌面上的），阴影更深、带一点部件色；没有入场、退场 */
-.fs-stage > .w > .w-card {
-  --ll-lit-scale: 1.6;
-  --pulse-base:
-    var(--ll-lit-halo), 0 40px 100px -30px rgba(0, 0, 0, 0.95),
-    0 0 50px color-mix(in srgb, var(--ll-lit-hue) 10%, transparent);
-  box-shadow: var(--pulse-base);
-}
-
-/* ---------- 状态徽记 ----------
-   待机是冷色弯月；工作时弯月散成星尘、聚成金色四角星，右上角有一颗绕着转的小卫星，几个会话同时回复时主星外面有伴星。
-   骨架在 components/Badge.tsx，动画由 components/badge/controller.ts 用 Web Animations 管（只动 transform 和 opacity，变亮用提亮层的透明度，不用 filter），
-   所以这里只有静态的样子：层的叠放、颜色、基准值。粒子画在每个徽记自己的小画布（.bd-fx）上，在星尘 Worker 里。 */
-:root {
-  --bd-moon-hi: #a3b3ee;
-  --bd-moon-lo: #5165b8;
-  --bd-moon-hi-hot: #dcf2ff;
-  --bd-moon-lo-hot: #6d88f8;
-}
-.bd {
-  position: relative;
-  display: inline-block;
-  vertical-align: top;
-  width: var(--s, 22px);
-  height: var(--s, 22px);
-  flex: none;
-  isolation: isolate;
-  /* 徽记自己常驻一层（不分设备）：冒 z、碎成星尘时不再临时新建、拆掉合成层。
-     没有它，冒 z 的那一下会新建一个整屏大的层，平板上贴片内存本来就紧（见上面的 pointer: coarse），开关全屏时更容易整块丢内容 */
-  will-change: transform;
-  --zc: var(--ll-quote);
-  --zg: color-mix(in srgb, #6e82d2 85%, transparent); /* z 的光晕用固定的蓝 */
-}
-.bd > *,
-.bd-fl,
-.bd-fl2,
-.bd-mo,
-.bd-mb,
-.bd-starw,
-.bd-sti,
-.bd-sw,
-.bd-sat,
-.bd-cloud,
-.bd-cmv,
-.bd-cpop {
-  position: absolute;
-  inset: 0;
-  display: block;
-  pointer-events: none;
-}
-/* 徽记里每一层 svg 都和徽记一样大。宽高写 !important：.ll-tab svg、.ll-btn > svg 这类
-   给「图标里的 svg」定固定大小的通用规则（不管特异性多高、写在前面还是后面）都不许改它，不靠尺寸碰巧相同 */
-.bd-svg {
-  position: absolute;
-  inset: 0;
-  width: 100% !important;
-  height: 100% !important;
-  overflow: visible;
-  display: block;
-}
-/* 弯月：浮动（.bd-fl）加轻摆（.bd-fl2），.bd-mb 是本体，上面叠着变亮、变暗的两层 */
-.bd-moon path {
-  fill: url(#g-bd-moon);
-}
-.bd-mhot,
-.bd-mdim,
-.bd-red,
-.bd-hot {
-  opacity: 0;
-}
-.bd-mhot path {
-  fill: url(#g-bd-moon-hot);
-}
-.bd-mdim path {
-  fill: var(--ll-bg);
-}
-/* 星星：.bd-starw 管出现和消失、给侧身一个透视；.bd-sti 管整颗的缩放、浮动、侧身；.bd-sw 是挂着摆的那一层。
-   红色层（出错）和提亮层（闪一下、再亮起）叠在星星上 */
-.bd-starw {
-  z-index: 2;
-  opacity: 0;
-  perspective: calc(var(--s) * 3.2);
-}
-.bd-sti {
-  z-index: 1;
-  transform-origin: 50% 55%;
-}
-.bd-sw {
-  transform-origin: 50% -28%;
-}
-.bd-star path {
-  fill: url(#g-bd-star);
-}
-.bd-red path {
-  fill: var(--ll-danger);
-}
-.bd-hot path {
-  fill: #fff6dc;
-}
-/* 小卫星：从星星里分出来单独一层，不跟星星的摇摆和侧身动；转到后面时压到星星下面（z-index 由控制器改） */
-.bd-glint {
-  opacity: 0.85;
-}
-.bd-glint path {
-  fill: var(--ll-star-pale);
-}
-/* 离线：云遮月 */
-.bd-cloud {
-  z-index: 3;
-  opacity: 0;
-}
-.bd-cloud-i {
-  position: absolute;
-  left: 2%;
-  top: 30%;
-  width: 96%;
-  height: 46%;
-  background:
-    radial-gradient(circle at 26% 62%, #39426e 0 21%, transparent 22%),
-    radial-gradient(circle at 48% 44%, #3d4776 0 27%, transparent 28%),
-    radial-gradient(circle at 72% 58%, #353e69 0 22%, transparent 23%),
-    radial-gradient(ellipse at 50% 74%, #333c66 0 40%, transparent 41%);
-  filter: blur(calc(var(--s) * 0.025));
-}
-/* 伴星：锚点（.bd-comp，徽记的 30%，在正中）> 自己的轨道（.bd-cmv）> 出现、离开（.bd-cpop）> 星星（自己闪） */
-.bd-comp {
-  inset: auto;
-  left: 35%;
-  top: 35%;
-  width: 30%;
-  height: 30%;
-  z-index: 4;
-}
-.bd-cpop {
-  opacity: 0;
-  transform: scale(0);
-}
-.bd-cstar path {
-  fill: var(--ll-star-pale);
-}
-/* 静态底子：徽记「现在该是什么样子」写在 .bd 的 data-look（主状态）、data-comps（伴星数）、data-offline 上（控制器一直维护，
-   看不见时也维护；cloneNode 复制出来的形变用的复制层会带着），这里按它画出静止的样子：弯月还是星星、哪一层亮、伴星在哪、有没有云。
-   动画和控制器写的行内样式都叠在它上面，所以新挂上的徽记、重新看得见的徽记、复制层不跑脚本，第一帧就是当前的样子。
-   各项的数值和 controller.ts 里的 POSE 一致（星星的浮动、摇摆等循环动作是动画，不在这里） */
-.bd:is(
-    [data-look='thinking'],
-    [data-look='replying'],
-    [data-look='tool'],
-    [data-look='retry'],
-    [data-look='linger']
-  )
-  .bd-starw {
-  opacity: 1;
-}
-/* 出错：星星已经碎了，弯月也不在（留一点红光是画布上的） */
-.bd:is(
-    [data-look='thinking'],
-    [data-look='replying'],
-    [data-look='tool'],
-    [data-look='retry'],
-    [data-look='linger'],
-    [data-look='error']
-  )
-  .bd-mo {
-  opacity: 0;
-}
-.bd[data-look='waiting'] .bd-mhot {
-  opacity: 1;
-}
-.bd[data-look='thinking'] .bd-sti {
-  transform: scale(0.88);
-}
-.bd[data-look='thinking'] .bd-glint {
-  opacity: 0.7;
-}
-.bd[data-look='replying'] .bd-hot {
-  opacity: 0.1;
-}
-.bd[data-look='tool'] .bd-hot {
-  opacity: 0.05;
-}
-.bd[data-look='linger'] .bd-hot {
-  opacity: 0.06;
-}
-.bd[data-offline] .bd-cloud {
-  opacity: 0.96;
-}
-.bd[data-offline] .bd-mdim {
-  opacity: 0.5;
-}
-/* 小卫星停在右上角（轨道的起点，geometry.ts 的 SAT_ORBIT） */
-.bd-sat {
-  z-index: 2;
-  transform: translate(36.31%, -24.84%) scale(0.8);
-  opacity: 0.62;
-}
-/* 伴星：停在轨道上 COMP_STATIC_TH 那个角度的位置；百分比是伴星自己（徽记的 30%）的大小，所以和徽记的尺寸无关 */
-.bd-c2 {
-  z-index: 1; /* 静止的位置在主星后面 */
-}
-.bd-c0 .bd-cmv {
-  transform: translate(184.64%, -23.1%) scale(0.937);
-  opacity: 0.844;
-}
-.bd-c1 .bd-cmv {
-  transform: translate(-192.17%, -38.15%) scale(0.956);
-  opacity: 0.88;
-}
-.bd-c2 .bd-cmv {
-  transform: translate(-137.68%, -106.6%) scale(0.729);
-  opacity: 0.455;
-}
-.bd[data-comps='1'] .bd-c0 .bd-cpop,
-.bd[data-comps='2'] .bd-c0 .bd-cpop,
-.bd[data-comps='3'] .bd-c0 .bd-cpop,
-.bd[data-comps='2'] .bd-c1 .bd-cpop,
-.bd[data-comps='3'] .bd-c1 .bd-cpop,
-.bd[data-comps='3'] .bd-c2 .bd-cpop {
-  opacity: 1;
-  transform: none;
-}
-/* 粒子的小画布：比徽记大一圈（边长 3 倍，位置由控制器定），粒子可以飞出徽记的范围 */
-.bd-fx {
-  position: absolute;
-  z-index: 3;
-  pointer-events: none;
-}
-/* zzz */
-.bd-zs {
-  inset: auto;
-  left: 50%;
-  top: 50%;
-  width: 0;
-  height: 0;
-  z-index: 4;
-}
-.z {
-  position: absolute;
-  left: 0;
-  top: 0;
-  font-weight: 700;
-  font-style: italic;
-  line-height: 1;
-  color: var(--zc);
-  text-shadow: 0 0 5px var(--zg);
-  white-space: nowrap;
-  opacity: 0;
-  font-family: var(--ll-font-ui);
-}
-.z.static {
-  opacity: 0.85;
-  transform: translate(-50%, -50%);
-}
-@keyframes b-blink {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.28;
-  }
-}
-.badge-tool {
-  font: 500 var(--ll-text-sm)/1 var(--ll-font-mono-ui);
-  color: var(--ll-tool);
-  white-space: nowrap;
-}
-.badge-tool:empty {
-  display: none;
-}
-.motion .badge-tool:not(:empty) {
-  animation: b-blink 0.8s ease-in-out infinite;
-}
-
-/* 「此刻」（全屏的三栏、小窗里的终端）的样式在 now-full.css、now-pop.css */
 /* 终端（now-full.css）里正文里的小件：转发自哪里的标记、转圈、摘要、缩略图、思考的展开，和洛璃的 Markdown 排版 */
 /* 用户消息转发自哪里、回复了哪一条：正文前面一小段淡的字（nowModel 的 quote，Terminal.tsx 的 markOf） */
 .tl-mark {
@@ -661,12 +102,12 @@ body::before {
 }
 .term .ll-trow-body .ll-pic {
   margin: 4px 6px 2px 0;
-  border-radius: var(--ll-radius-sm);
+  border-radius: var(--ll-radius-8);
 }
 .term .ll-trow-body .ll-pic[data-lost] {
   width: 84px;
   height: 58px;
-  font-size: var(--ll-text-xs);
+  font-size: var(--ll-text-12);
 }
 /* 思考行、工具行的行头（widgets/now/TermDetail.tsx）：能展开的是按钮，整行的字都能点；占一整块，内容排在它下面 */
 .tl-head {
@@ -696,9 +137,9 @@ button.tl-head:hover > .ll-chev {
 .tl-more:focus-visible {
   outline: var(--ll-focus-w) solid var(--ll-accent);
   outline-offset: var(--ll-focus-gap);
-  border-radius: var(--ll-radius-xs);
+  border-radius: var(--ll-radius-5);
 }
-/* 展开的内容：嵌进去的面（库的 .ll-inset 小号），字淡。比洛璃说的话淡，扫一眼先看到的仍是她的回复。
+/* 展开的内容：嵌进去的面，字淡。比洛璃说的话淡，扫一眼先看到的仍是她的回复。
    外层 .tl-grow、里层（grow.tsx）管高度过渡：里层 flow-root，内容的外边距算在高度里 */
 .tl-grow > div {
   display: flow-root;
@@ -720,7 +161,7 @@ button.tl-head:hover > .ll-chev {
   }
 }
 .tl-k {
-  font-size: var(--ll-text-xs);
+  font-size: var(--ll-text-12);
   font-weight: 500;
   color: var(--ll-fg-3);
 }
@@ -739,7 +180,7 @@ button.tl-head:hover > .ll-chev {
 }
 .tl-clip[data-mono] {
   font-family: var(--ll-font-mono-ui);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
 }
 .tl-clip[data-anchor='end'] {
   justify-content: flex-end;
@@ -758,7 +199,7 @@ button.tl-head:hover > .ll-chev {
   display: block;
   width: fit-content;
   cursor: pointer;
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   color: var(--ll-fg-3);
 }
 .tl-more:hover {
@@ -771,7 +212,7 @@ button.tl-head:hover > .ll-chev {
 .term .ll-trow-body .ll-md-h {
   margin: 0.3em 0 0.1em;
   font-size: 1em;
-  font-weight: 700;
+  font-weight: 600;
 }
 .term .ll-trow-body .ll-md-l {
   margin: 0.1em 0 0.2em;
@@ -789,20 +230,20 @@ button.tl-head:hover > .ll-chev {
 }
 .term .ll-trow-body .ll-md-code {
   margin: 0.25em 0 0.3em;
-  border-radius: var(--ll-radius-sm);
+  border-radius: var(--ll-radius-8);
 }
 .term .ll-trow-body .ll-md-code-bar {
   min-height: 20px;
   padding: 1px 4px 0 8px;
-  font-size: var(--ll-text-xs);
+  font-size: var(--ll-text-12);
 }
 .term .ll-trow-body .ll-md-copy {
   padding: 3px 6px;
-  font-size: var(--ll-text-xs);
+  font-size: var(--ll-text-12);
 }
 .term .ll-trow-body .ll-md-code pre {
   padding: 1px 14px 7px 8px;
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   line-height: 1.5;
 }
 .term .ll-trow-body .ll-md-ic {
@@ -813,7 +254,7 @@ button.tl-head:hover > .ll-chev {
   margin: 0.25em 0 0.3em;
 }
 .term .ll-trow-body .ll-md-t {
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
 }
 .term .ll-trow-body .ll-md-t th,
 .term .ll-trow-body .ll-md-t td {
@@ -846,7 +287,7 @@ button.tl-head:hover > .ll-chev {
   vertical-align: middle;
   width: var(--tw, 72px);
   height: var(--th, 50px);
-  border-radius: var(--ll-radius-sm);
+  border-radius: var(--ll-radius-8);
   margin: 4px 0 2px;
   max-width: 100%;
   background: center / cover no-repeat var(--img);
@@ -881,10 +322,10 @@ button.tl-head:hover > .ll-chev {
   min-height: 28px;
   max-width: min(92%, 640px);
   padding: var(--evt-pill);
-  border-radius: var(--ll-radius-md);
+  border-radius: var(--ll-radius-14);
   text-align: center;
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   line-height: 1.3;
   overflow-wrap: anywhere;
   user-select: text;
@@ -920,7 +361,7 @@ button.tl-head:hover > .ll-chev {
   margin: 0 auto;
   padding: var(--evt-pill);
   border: 0;
-  border-radius: var(--ll-radius-md);
+  border-radius: var(--ll-radius-14);
   background: none;
   color: inherit;
   font: inherit;
@@ -933,7 +374,7 @@ button.tl-head:hover > .ll-chev {
 }
 @media (hover: hover) {
   .evt-head:hover {
-    background: var(--ll-ctl-bg);
+    background: var(--ll-l2);
     color: var(--ll-fg-2);
   }
 }
@@ -964,7 +405,7 @@ button.tl-head:hover > .ll-chev {
   text-align: left;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   line-height: 1.55;
   color: var(--ll-fg-2);
 }
@@ -985,17 +426,12 @@ button.tl-head:hover > .ll-chev {
   display: flex;
   flex-direction: column;
   gap: var(--ll-space-8);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   line-height: 1.55;
   color: var(--ll-fg-2);
 }
 .detail-grow-foot {
   display: flex;
-}
-/* 代码块「复制」钮的键盘焦点环（库的 .ll-md-copy 自己写的，画在钮里面的一圈）：上面那条全局的 :focus-visible 不在层里，会盖过库里的，所以这里留一条 */
-.ll-md-copy:focus-visible {
-  outline: 2px solid var(--ll-accent);
-  outline-offset: -1px;
 }
 /* 时间线、对话顶上的小提示（样子是库的 .ll-notice）：外层 .ll-pane-ov 不收鼠标事件，这里要收，「重试」才点得到 */
 .log-pill {
@@ -1015,7 +451,7 @@ button.tl-head:hover > .ll-chev {
   align-items: center;
   gap: 12px;
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   line-height: 1.3;
 }
 .seg-line::before,
@@ -1054,33 +490,42 @@ button.tl-head:hover > .ll-chev {
 }
 /* 「以下是新消息」：金色的字和淡金的线 */
 .seg-line.is-new {
-  color: var(--ll-star);
+  color: var(--ll-accent-text);
 }
 .seg-line.is-new::before,
 .seg-line.is-new::after {
-  background: color-mix(in srgb, var(--ll-star) 30%, transparent);
+  background: color-mix(in srgb, var(--ll-accent-text) 30%, transparent);
 }
 .seg-sum {
   max-width: 560px;
   padding: 10px 14px;
   color: var(--ll-fg-2);
-  font-size: var(--ll-text-md);
+  font-size: var(--ll-text-14);
 }
 .seg-sum b {
   display: block;
   color: var(--ll-fg-3);
   font-weight: 500;
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   margin-bottom: 2px;
   letter-spacing: 0.06em;
 }
-/* ---------- 动画关掉（含「减少动态效果」）：去掉装饰性的动画 ---------- */
+/* ---------- 动画关掉（含「减少动态效果」）：全部直接到位 ---------- */
+/* 下面给所有元素写了过渡的时长，没写过要过渡什么的元素就变成「什么都过渡」。继承下来的 visibility 会一层等一层，
+   收回整页后中间的内容要过半秒多才一层层露出来。放在最低的层里，元素自己写的照旧 */
+@layer ll.base {
+  .still *,
+  .still *::before,
+  .still *::after {
+    transition-property: none;
+  }
+}
 .still *,
 .still *::before,
 .still *::after {
   animation-duration: 0.001s !important;
   animation-iteration-count: 1 !important;
-  transition-duration: 0.12s !important;
+  transition-duration: 0.01s !important;
   transition-delay: 0s !important;
   animation-delay: 0s !important;
 }
@@ -1089,78 +534,12 @@ button.tl-head:hover > .ll-chev {
 .still .evt.is-new {
   animation: none !important;
 }
-/* 光面卡片的入场、退场（亮边、光晕）：直接到位，不用上面统一的 0.12 秒过渡。光和细线的在库里（surfaces/still.css） */
-.still .w-card.ll-lit,
-.still .desk .w::before {
-  transition: none !important;
-}
-/* 监听事件展开的正文：高度是排版，关动画时直接到位，不用上面统一的 0.12 秒过渡 */
-.still .evt-body {
-  transition: none !important;
-}
-.still .detail-grow {
-  transition: none !important;
-}
-/* 「到底部」的钮：出现、消失直接到位，不用上面统一的 0.12 秒过渡 */
-.still .jump-down {
-  transition: none !important;
-}
-/* 部件色跟着状态变（「此刻」）：关动画时直接换，不过渡 --ll-lit-hue（全屏窗口的、桌面卡片外层的） */
-.still .fs-stage .w-card.ll-lit,
-.still .desk .w {
-  transition: none !important;
-}
-/* 窗格的滚动区、上下的渐变带、虚拟列表的总高和条目的位置：这些是排版，不是装饰，直接变，不用上面统一的 0.12 秒过渡。
-   窗口挂上后浮层的高度（--ll-pane-ht、--ll-pane-hb）要量一次才有，滚动区的内边距、条目的位置随之变；过渡会让它们在头 120 ms 里一边渐变、
-   一边被虚拟列表的定位逻辑校正，时间线里的内容来回挪（有动画时没有这个问题，因为那时没有这个过渡） */
+/* 过渡留着 0.01 秒，是为了照样收得到 transitionend；这几处连这一帧也不能有：展开的正文、详情（高度是排版）、「到底部」的钮、窗格的滚动区。
+   窗格挂上后浮层的高度要量一次才有，滚动区的内边距随之变；过渡会让它一边渐变、一边被虚拟列表的定位逻辑校正，时间线里的内容来回挪 */
+.still .evt-body,
+.still .detail-grow,
+.still .jump-down,
 .still .ll-pane > .ll-pane-sc,
 .still .ll-pane-ov {
   transition: none !important;
-}
-.still .fx-err {
-  animation: none !important;
-  border-color: var(--ll-danger) !important;
-}
-
-/* 调试：?bare=1 只显示形变的外框（量圆角、边线用） */
-html.bare .mf-layers,
-html.bare #fs-stage,
-html.bare .app {
-  visibility: hidden !important;
-}
-/* 调试：量各部分的成本（?dbg=noblur,nodim,nolayers,nopieces） */
-html.dbg-noblur #fs-stage > .w > .w-card,
-html.dbg-noblur .mf-layers > .w > .w-card {
-  filter: none !important;
-}
-html.dbg-nodim .fs-dim {
-  display: none !important;
-}
-
-/* 外框的小件（shell.ts）：容器是屏幕左上角的 0×0 的原点，小件各自用 transform 摆到屏幕上的位置 */
-.fs-shell {
-  position: fixed;
-  left: 0;
-  top: 0;
-  width: 0;
-  height: 0;
-  pointer-events: none;
-}
-.fs-shell > i {
-  position: absolute;
-  left: 0;
-  top: 0;
-  transform-origin: 0 0;
-  pointer-events: none;
-  will-change: transform;
-}
-html.dbg-nolayers .mf-layers > .w {
-  display: none !important;
-}
-html.dbg-nopieces .fs-shell {
-  display: none !important;
-}
-/* 外框外面的亮边（shell.ts 的 .fs-halo）：位置和大小每帧写，只画外面的阴影 */
-.fs-shell > .fs-halo {
-  will-change: auto;
 }

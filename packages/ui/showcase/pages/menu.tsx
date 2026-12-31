@@ -29,7 +29,7 @@ import type { Control, ValuesOf } from './types';
 
 /* 下拉菜单的页面定义：带浮层的组件，舞台里按原大小摆，菜单画在舞台里（container），舞台高一点、钮居中，上下左右都放得下。
    「展开」是受控的 open，是演示和舞台之间传的状态（hidden）；勾选、单选、当前会话也是舞台里的状态（hidden），用户在菜单里点了会写回。
-   自动演示：打开（长开）、指针在几项之间走（悬停的高亮跟着滑）、真的点一项收起；换成勾选的内容，打开、真的点两个勾选项和一个单选项（菜单不收），收起以后值回到开头。
+   自动演示：打开、指针在几项之间走（悬停的高亮跟着滑）、真的点一项收起；换成勾选的内容，打开、真的点两个勾选项和一个单选项（菜单不收），收起以后值回到开头。
    打开会把焦点放进菜单，收起以后回到钮：演示照下拉选择页的规矩（popup、restore）。 */
 
 const CONVS: readonly (readonly [string, string])[] = [
@@ -75,7 +75,7 @@ const controls = [
     ],
     init: 'start',
   },
-  { key: 'grow', label: '长开', kind: 'switch', init: true },
+  { key: 'grow', label: '下拉钮', kind: 'switch', init: true },
   { key: 'open', label: '展开', kind: 'switch', init: false, hidden: true },
   { key: 'time', label: '显示时间', kind: 'switch', init: true, hidden: true },
   { key: 'avatar', label: '显示头像', kind: 'switch', init: false, hidden: true },
@@ -104,9 +104,6 @@ type MenuValues = ValuesOf<typeof controls>;
 
 /** 钮上的字：当前项的菜单是选值的，钮上写当前会话；别的写「更多操作」 */
 const buttonText = (v: MenuValues): string => (v.content === 'current' ? v.conv : '更多操作');
-/** 会长开：打开着的是下拉钮、往上或往下开（不是下拉钮的触发元素、往左右开的照老样子淡入） */
-const grows = (v: MenuValues): boolean => v.grow && (v.side === 'top' || v.side === 'bottom');
-
 /** 菜单里的几项：和舞台里一一对上 */
 function itemsUsage(v: MenuValues): string[] {
   if (v.content === 'current')
@@ -157,7 +154,7 @@ function itemsUsage(v: MenuValues): string[] {
   ];
 }
 
-/** 用法的几行：和默认值一样的属性不写（方向 bottom；对齐长开时是 start、不长开时是 center） */
+/** 用法的几行：和默认值一样的属性不写（方向 bottom；对齐 start） */
 function menuUsage(v: MenuValues): string {
   const text = buttonText(v);
   const trigger = v.grow
@@ -173,7 +170,7 @@ function menuUsage(v: MenuValues): string {
       ];
   const content = [
     v.side === 'bottom' ? null : `side="${v.side}"`,
-    v.align === (grows(v) ? 'start' : 'center') ? null : `align="${v.align}"`,
+    v.align === 'start' ? null : `align="${v.align}"`,
   ].filter((a) => a !== null);
   const decls =
     v.content === 'current'
@@ -415,7 +412,6 @@ export const menuPage = definePage({
             type: 'HTMLElement | null | RefObject<HTMLElement | null>',
             def: '<body>',
           },
-          { name: 'head', type: 'ReactNode' },
           { name: 'className', type: 'string' },
         ],
         `Omit<Menu.Popup.Props, 'className'>`,

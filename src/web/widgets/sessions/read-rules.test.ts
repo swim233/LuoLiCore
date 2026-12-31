@@ -18,7 +18,7 @@ describe('什么时候把会话标成已读', () => {
     expect(readTarget(ready)).toBe(50);
   });
 
-  it('打开、切换过来、还原的形变还没走完（或这个时间线不是现在看得见的那个）：不标，哪怕已经在最底下', () => {
+  it('整页盖着、收回的形变还没走完：不标，哪怕已经在最底下', () => {
     expect(readTarget(with_({ settled: false }))).toBeNull();
   });
 
@@ -42,8 +42,9 @@ describe('什么时候把会话标成已读', () => {
 });
 
 describe('时间线停稳了没有', () => {
-  it('卡片的：开着全屏时被盖在下面，不算，不论开着的是哪个全屏', () => {
-    expect(settledOf('card', 'sessions', false)).toBe(false);
-    expect(settledOf('card', 'now', false)).toBe(false);
+  it('整页盖着时不算，收回的形变还没走完时也不算', () => {
+    expect(settledOf(true, false)).toBe(false);
+    expect(settledOf(false, true)).toBe(false);
+    expect(settledOf(false, false)).toBe(true);
   });
 });

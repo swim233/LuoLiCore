@@ -8,13 +8,13 @@
     gap: var(--ll-space-6);
   }
   .ll-field-label {
-    font-size: var(--ll-text-sm);
+    font-size: var(--ll-text-13);
     color: var(--ll-fg-3);
   }
   .ll-field-hint {
     margin: 0;
     min-height: 1.5em;
-    font-size: var(--ll-text-sm);
+    font-size: var(--ll-text-13);
     line-height: 1.5;
     color: var(--ll-fg-3);
   }

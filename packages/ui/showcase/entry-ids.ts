@@ -57,7 +57,6 @@ export const ENTRY_ID_LIST = [
   'toast',
   'pane',
   'vlog',
-  'glide',
   'wheel',
   'bubble',
   'bubble-parts',
@@ -65,8 +64,6 @@ export const ENTRY_ID_LIST = [
   'typing',
   'typed',
   'term',
-  'sky',
-  'dust',
 ] as const;
 
 export type EntryId = (typeof ENTRY_ID_LIST)[number];

@@ -26,6 +26,7 @@ import { Button } from '@luoli/ui/controls';
 - **字体配置**：本库仅声明 `--ll-font-ui`、`--ll-font-mono` 与 `--ll-font-mono-ui`（等宽西文数字叠加界面中文字体）变量，不附带字体文件。
 - **动画开关**：在启动及切换设置时调用 `setMotionMode()`，并依据 `motionOn()` 为根元素添加 `motion` 或 `still` 类名；本库不负责持久化用户选择。
 - **浮层挂载**：根元素须设置 `isolation: isolate`；使用 toast 时须在页面中挂载一次 `<Toaster />`。
+- **长按回车**：启动时调用一次 `installRepeatGuard()`，长按回车只触发一次；未调用时，长按会反复触发按钮与表单。
 - **滚轮缓动与气泡**：启动时各调用一次 `installWheel()` 与 `installBubbleFrame()`；页面正在播放大型动画时，通过 `busy` 参数传入对应状态。
 - **动态与视频贴纸**：默认自动播放。若需在大型动画或被遮挡期间暂停播放，请调用一次 `installPicMotion({ held })`，并在状态变化时调用 `refreshPicMotion()`；克隆页面作为动画内容层时，请调用 `freezePicMotion(原件, 副本)`。
 

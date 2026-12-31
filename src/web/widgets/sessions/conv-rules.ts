@@ -1,4 +1,7 @@
-/* 「会话」部件的纯逻辑，不碰界面：会话的数据取到过没有、未读数、当前会话是哪个、哪些消息带头像和名字。 */
+import { convNameOf } from '../../model/conv-kind';
+import type { ConvKind } from '../../model/types';
+
+/* 「会话」部件的纯逻辑，不碰界面：会话的数据取到过没有、未读数、左列的筛选和搜索、当前会话是哪个、哪些消息带头像和名字。 */
 
 /** 当前会话要用到的会话字段（列表是 db.sorted()：按最后一条消息的时间，新的在前） */
 interface PvConv {
@@ -11,9 +14,27 @@ interface PvConv {
 export const convsLoaded = (phase: 'loading' | 'ready' | 'down', hasData: boolean): boolean =>
   phase === 'ready' || hasData;
 
-/** 未读数：各会话的未读之和（卡片标题栏上的金色标签） */
+/** 未读数：各会话的未读之和 */
 export const unreadTotal = (convs: readonly { unread: number }[]): number =>
   convs.reduce((n, c) => n + c.unread, 0);
+
+/** 左列筛选的几项，按这个次序排。种类是「其他」的会话只在「全部」里 */
+export const FILTERS = ['all', 'group', 'private', 'web', 'cli'] as const;
+export type ConvFilter = (typeof FILTERS)[number];
+
+/** 左列里留哪些会话：种类合筛选，显示的名字里有搜索的字（不分大小写，搜索的字前后的空格不算）。次序不变 */
+export function filterConvs<C extends { title: string; kind: ConvKind }>(
+  convs: readonly C[],
+  { kind, text }: { kind: ConvFilter; text: string },
+): readonly C[] {
+  const word = text.trim().toLowerCase();
+  if (kind === 'all' && !word) return convs;
+  return convs.filter(
+    (c) =>
+      (kind === 'all' || c.kind === kind) &&
+      (!word || convNameOf(c.title, c.kind).toLowerCase().includes(word)),
+  );
+}
 
 /** 页面刚打开时选中哪个：列表里排在最前面、有未读的那个；都没有未读就是排在最前面（最近有消息）的那个；没有会话是 null */
 export function defaultConv(convs: readonly PvConv[]): string | null {

@@ -108,26 +108,25 @@ export const LogMsg = memo(function LogMsg({
   );
 });
 
-/** 没有内容时的一块：居中的一句话（Empty），也是主栏的滚动区（栏头盖在上面）。不写 title 时什么也不画（连不上、还没取到的时候）。
-    全屏的主栏和桌面卡片里（窗格）共用 */
+/** 没有内容时的一块：居中的一句话（Empty），也是滚动区。不写 title 时什么也不画（连不上、还没取到的时候）。放在栏里（栏头盖在上面）或窗格里 */
 export function LogNote({
   label,
   title,
   action,
   children,
-  host = 'full',
+  host = 'col',
 }: {
   label: string;
   title?: string;
   action?: ReactNode;
   children?: ReactNode;
-  /** 放在哪：全屏的主栏里（栏的滚动区），还是桌面卡片的窗格里（窗格的滚动区） */
-  host?: 'card' | 'full';
+  /** 放在哪：栏里（库的 Col），还是窗格里（库的 Pane） */
+  host?: 'pane' | 'col';
 }) {
   return (
     <div
-      className={host === 'card' ? 'll-pane-sc lm-note' : 'll-col-scroll lm-note'}
-      data-under-head={host === 'full' ? '' : undefined}
+      className={host === 'pane' ? 'll-pane-sc lm-note' : 'll-col-scroll lm-note'}
+      data-under-head={host === 'col' ? '' : undefined}
       role="log"
       aria-label={label}
     >

@@ -3,7 +3,6 @@ import type { ComponentProps } from 'react';
 import { Pane } from '../../src/scroll';
 import { maxScrollTop, sliderOf } from '../../src/slide';
 import { LitWin } from '../components/LitWin';
-import { CATEGORY_HUE } from '../lib/stage-lit';
 import { jsxOpen } from './jsx';
 import { definePage, propsTable } from './types';
 import type { Control, ValuesOf } from './types';
@@ -77,8 +76,6 @@ function PaneStage({ v }: { v: PaneValues }) {
   }, [v.scroll, v.amount]);
   return (
     <LitWin
-      hue={CATEGORY_HUE.scroll}
-      scale={1.1}
       className="sc-scr-win"
       style={{ '--ll-pane-head': `${v.top === 'none' ? 0 : HEAD}px` }}
       data-demo="pane-window"
@@ -104,7 +101,7 @@ export const panePage = definePage({
   stageHeight: 460,
   plain: true,
   blurb: '标题与输入框浮于内容之上',
-  related: ['vlog', 'glide', 'wheel'],
+  related: ['vlog', 'wheel'],
   script: [
     { wait: 1100, set: { scroll: 45 } },
     { wait: 2500, set: { scroll: 100 } },

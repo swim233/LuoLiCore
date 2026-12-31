@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { Chevron } from '@luoli/ui/controls';
-import { cssBezier, DUR_CARD, DUR_MORPH, EASE_MORPH } from '@luoli/ui/easing';
+import { SOFT } from '@luoli/ui/easing';
 import type { GoneText } from './gone-rules';
 
 /* 移出了上下文的消息的两个零件：收成的那一行，和消息本身外面那层。样式在 styles/gone.css */
@@ -36,8 +36,8 @@ export function GoneFold({
     const to = gone && shut ? SMALL : 'none';
     if (from === to || el.closest('.still')) return;
     anim.current = el.animate([{ transform: from }, { transform: to }], {
-      duration: el.closest('[data-tall]') ? DUR_MORPH : DUR_CARD,
-      easing: cssBezier(EASE_MORPH),
+      duration: SOFT.ms,
+      easing: SOFT.css,
     });
   }, [gone, shut]);
   return (

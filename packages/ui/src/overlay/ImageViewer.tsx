@@ -1,10 +1,8 @@
 import { Dialog as BaseDialog } from '@base-ui/react/dialog';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
-import { useAccentAttrs } from '../accent';
-import { cx } from '../controls/cx';
 import { IconButton } from '../controls/IconButton';
-import { EASE_MORPH, bezierAt } from '../easing';
+import { EASE_OUT, bezierAt } from '../easing';
 import { IconChevronLeft, IconChevronRight } from '../icons';
 import { motionOn } from '../motion';
 import { zoomOf } from '../zoom';
@@ -15,12 +13,13 @@ import { useViewerLabels } from './viewer/labels';
 import {
   morph,
   restFrame,
+  seenOf,
   styleOf,
   thumbFrame,
   toLocalRect,
   usableThumb,
 } from './viewer/morph-math';
-import type { Frame, Rect } from './viewer/morph-math';
+import type { Rect } from './viewer/morph-math';
 import type { ImageViewerProps, ViewerImage } from './viewer/types';
 import { ViewerInfo } from './viewer/ViewerInfo';
 import {
@@ -40,17 +39,17 @@ import type { Limits, Pt, Size, View, ZoomGoal } from './viewer/zoom-math';
    库不认识消息、文件、服务：一组图（items，每张写好发图的人、时间、文字、尺寸大小、描述、下载地址）和现在看哪张（index）都由用的地方给，类型见 viewer/types.ts。
    - 打开：图从小图（getThumb 给的元素）此刻的位置和大小连续地放大到中间，同一张图在变；暗层和信息淡入。
      关闭（open 变假，由 Esc、点图和信息以外的暗处、「关闭」钮发起，用 onOpenChange(false) 交给用的地方，用的地方再把 open 设成假）：缩回小图此刻的位置，暗层和信息淡出。
-     小图已经不在页面上（滚走、被删、没有面积、整个在视口外）、或者没有 getThumb 时，打开和关闭都改成淡入淡出。
+     途中列表滚了，每帧跟着小图走；小图被列表的边、浮着的标题挡住的那一段，图也裁掉，不浮到标题上面。
+     小图已经不在页面上（滚走、被删、没有面积、一点也没露出来）、或者没有 getThumb 时，打开和关闭都改成淡入淡出。
      做法：一个进度 p（0 在小图、1 在静止），图盒的位置、大小、裁剪（小图是被裁的格子时按 cover 裁，图不变形）、圆角都在小图和静止的样子之间插值（viewer/morph-math.ts）；
      p 每帧往目标走一点，中途反向就从此刻的 p 往回走，原路回去、不跳；关动画（motionOn() 为假）时直接到位。
      图是 transform 缩放的，所以放大时仍然清楚；量位置都除以 CSS zoom（zoomOf），放在缩放里也对得上；
    - 打开期间原来的小图藏起来（visibility: hidden，关闭动画走完、焦点还回去之前恢复）：图是从它那里「拿起来」的，不是复制一份；图还没加载好时先不藏，免得露出空洞；
    - 放大、拖动（viewer/zoom-math.ts）：滚轮以鼠标所在处为中心缩放（触控板捏合是带 Ctrl 的滚轮，同样处理），连续平滑地逼近目标；双击在适合窗口和原图大小之间切换；
      放大到超出舞台以后按住拖动（手形光标），图的边不能拖进舞台里面；最小是适合窗口，最大是原图的 4 倍，比舞台小的图按原图大小显示；换一张图、舞台大小变了回到适合窗口（舞台变了是平滑过去的）；
+     打开的路上描述才取到时，信息那一块变高、舞台变矮：图从此刻画着的地方接着走，不跳（Engine 的 lag）；
    - 翻页：同一组里有几张时，舞台两边的箭头钮、左右方向键、舞台上方「2 / 5」；到头不绕回（那边的箭头变淡、点不动）；只有一张时都不出；
    - 信息：viewer/ViewerInfo.tsx；复制图片钮只在浏览器让写剪贴板图片时出（copyImage 不给时自己判断，给 false 一律不出）；
-   - 面：直接压在暗层上（暗层 + 细线分隔的一条信息），不用玻璃、光面：后面是一张大图和模糊会让图的边发糊，也省一层模糊的开销；
-   - 颜色：强调色、状态色取打开它的地方的（useAccentAttrs）；
    - autoFocus 默认真：打开时焦点进看图层，关了回到小图（getThumb 给的元素里第一个能聚焦的，没有就是打开时有焦点的那个元素）；写 false 时焦点哪也不去（展示页的自动演示用）。
    - 关闭的动画是自己走的（不是 CSS 过渡），所以底下的 Dialog 是受控的、不用 Base UI 的 preventUnmountOnClose：open 变假时先走完缩回去的动画，
      走完才把 Dialog 关掉（焦点这时才回到小图），Base UI 没有 CSS 过渡，关了立刻卸载，onOpenChangeComplete 再通知外层卸掉整个看图层；
@@ -81,10 +80,15 @@ interface Engine {
   base: Size;
   stage: Size;
   stageRect: Rect;
+  /** 舞台因为下面的信息变高、变矮而挪了：画图用的舞台和真的差多少，很快收成 0 */
+  lag: Rect | null;
   rootSize: Size;
   origin: Pt;
   zoom: number;
-  thumb: { el: HTMLElement; frame: Frame } | null;
+  /** seen 是小图露得出来的范围：外面几层滚动区的交，去掉窗格上下浮着的 */
+  thumb: { el: HTMLElement; rect: Rect; radius: number; seen: Rect } | null;
+  /** 小图所在的列表滚了，下一帧重新量它在哪 */
+  scrolled: boolean;
   hidden: { el: HTMLElement; was: string } | null;
   /** 当前这张图的 key，和已经加载好的那张的 key：相等才算加载好（换了图不用重置） */
   key: string | undefined;
@@ -117,7 +121,6 @@ function Viewer({
   onClosed,
 }: ImageViewerProps & { onClosed: () => void }) {
   const L = useViewerLabels(labels);
-  const accent = useAccentAttrs();
   const item: ViewerImage | undefined = items[index];
   const [dlg, setDlg] = useState(true);
   const [popup, setPopup] = useState<HTMLDivElement | null>(null);
@@ -145,10 +148,12 @@ function Viewer({
     base: { w: 0, h: 0 },
     stage: { w: 0, h: 0 },
     stageRect: { x: 0, y: 0, w: 0, h: 0 },
+    lag: null,
     rootSize: { w: 0, h: 0 },
     origin: { x: 0, y: 0 },
     zoom: 1,
     thumb: null,
+    scrolled: false,
     hidden: null,
     key: undefined,
     loadedKey: null,
@@ -183,7 +188,7 @@ function Viewer({
     const root = popup;
     const box = boxRef.current;
     if (!root || !box) return;
-    const e = bezierAt(EASE_MORPH, E.p);
+    const e = bezierAt(EASE_OUT, E.p);
     root.style.setProperty('--ll-vp', String(e));
     const busy = E.p < 1 || E.target < 1;
     if (busy) root.setAttribute('data-busy', '');
@@ -192,8 +197,16 @@ function Viewer({
       box.style.opacity = '0';
       return;
     }
-    const rest = restFrame(E.nat, E.view, E.stageRect);
-    const f = E.thumb ? morph(E.thumb.frame, rest, e) : rest;
+    const { view, stageRect: at, lag } = E;
+    const rest = lag
+      ? restFrame(
+          E.nat,
+          { ...view, cx: view.cx + lag.w / 2, cy: view.cy + lag.h / 2 },
+          { x: at.x + lag.x, y: at.y + lag.y, w: at.w + lag.w, h: at.h + lag.h },
+        )
+      : restFrame(E.nat, view, at);
+    const t = E.thumb;
+    const f = t ? morph(thumbFrame(t.rect, t.radius, E.nat, t.seen), rest, e) : rest;
     const s = styleOf(f, E.base);
     box.style.transform = s.transform;
     box.style.clipPath = s.clipPath;
@@ -214,9 +227,33 @@ function Viewer({
     E.thumb = null;
     if (!el || !el.isConnected || !E.nat) return;
     const rect = toLocalRect(el.getBoundingClientRect(), E.origin, E.zoom);
-    if (!usableThumb(rect, { x: 0, y: 0, w: E.rootSize.w, h: E.rootSize.h })) return;
+    let seen: Rect = { x: 0, y: 0, w: E.rootSize.w, h: E.rootSize.h };
+    for (let q = el.parentElement; q; q = q.parentElement) {
+      const cs = getComputedStyle(q);
+      if (cs.overflowY === 'visible') continue;
+      const r = toLocalRect(q.getBoundingClientRect(), E.origin, E.zoom);
+      if (q.matches('.ll-pane-sc, [data-under-head]')) {
+        const top = parseFloat(cs.getPropertyValue('--ll-pane-ht')) || 0;
+        r.y += top;
+        r.h -= top + (parseFloat(cs.getPropertyValue('--ll-pane-hb')) || 0);
+      }
+      seen = seenOf(r, seen);
+    }
+    if (!usableThumb(rect, seen)) return;
     const radius = (parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0) / E.zoom;
-    E.thumb = { el, frame: thumbFrame(rect, radius, E.nat) };
+    E.thumb = { el, rect, radius, seen };
+  }, [E]);
+  /* 途中列表滚了（来了新消息也是滚）：小图此刻在哪。滚得太远被长列表拿掉了的，停在刚好看不见的地方 */
+  const followThumb = useCallback(() => {
+    const t = E.thumb;
+    E.scrolled = false;
+    if (!t) return;
+    if (t.el.isConnected) {
+      t.rect = toLocalRect(t.el.getBoundingClientRect(), E.origin, E.zoom);
+      return;
+    }
+    const up = t.rect.y + t.rect.h / 2 < t.seen.y + t.seen.h / 2;
+    t.rect = { ...t.rect, y: up ? t.seen.y - t.rect.h : t.seen.y + t.seen.h };
   }, [E]);
   /* 小图只在图加载好、画出来以后才藏（免得露出空洞）；换了一张图，前一张的小图还回来 */
   const syncHidden = useCallback(() => {
@@ -240,10 +277,18 @@ function Viewer({
       let again = false;
       let arrived = false;
       if (E.p !== E.target) {
+        if (E.scrolled) followThumb();
         const step = dt / (E.target === 1 ? OPEN_MS : CLOSE_MS);
         E.p = E.target === 1 ? Math.min(1, E.p + step) : Math.max(0, E.p - step);
         if (E.p === E.target) arrived = true;
         else again = true;
+      }
+      if (E.lag) {
+        const k = Math.exp(-dt / TAU_FIT);
+        const { x, y, w, h } = E.lag;
+        const off = { x: x * k, y: y * k, w: w * k, h: h * k };
+        E.lag = Object.values(off).some((v) => Math.abs(v) > 0.2) ? off : null;
+        again = true;
       }
       if (E.goal && E.view && E.limits && E.nat) {
         const r = stepZoom(E.view, E.goal, dt, E.goal.tau, E.limits, E.nat, E.stage);
@@ -260,7 +305,15 @@ function Viewer({
       }
     };
     E.raf = requestAnimationFrame(tick);
-  }, [E, render]);
+  }, [E, render, followThumb]);
+
+  useEffect(() => {
+    const mark = (e: Event) => {
+      if (E.thumb && (e.target as Node).contains(E.thumb.el)) E.scrolled = true;
+    };
+    document.addEventListener('scroll', mark, { capture: true, passive: true });
+    return () => document.removeEventListener('scroll', mark, { capture: true });
+  }, [E]);
 
   /** 往 target（1 打开、0 关闭）走；关动画时直接到位 */
   const run = useCallback(
@@ -282,6 +335,7 @@ function Viewer({
   /* ---------- 排版：舞台大小变了、换了图 ---------- */
   const relayout = useCallback(
     (initial: boolean) => {
+      const { stageRect: was, rootSize: root } = E;
       if (!measure()) return;
       const box = boxRef.current;
       if (!E.nat || !box) {
@@ -299,8 +353,21 @@ function Viewer({
       if (initial || !E.view || !motionOn()) {
         E.view = fit;
         E.goal = null;
+        E.lag = null;
       } else {
         // 舞台变了：平滑地回到适合窗口（当前的位置先夹进新的范围，再逼近）
+        const now = E.stageRect;
+        if (root.w === E.rootSize.w && root.h === E.rootSize.h) {
+          const old = E.lag ?? { x: 0, y: 0, w: 0, h: 0 };
+          E.lag = {
+            x: was.x + old.x - now.x,
+            y: was.y + old.y - now.y,
+            w: was.w + old.w - now.w,
+            h: was.h + old.h - now.h,
+          };
+          E.view.cx += (now.w - was.w) / 2;
+          E.view.cy += (now.h - was.h) / 2;
+        }
         E.view = clampView(E.view, E.nat, E.stage);
         E.goal = { scale: fit.scale, cx: fit.cx, cy: fit.cy, tau: TAU_FIT };
         schedule();
@@ -523,8 +590,7 @@ function Viewer({
       <BaseDialog.Portal container={container} className="ll-viewer-portal">
         <BaseDialog.Popup
           ref={setPopupRef}
-          className={cx('ll-viewer', accent.className)}
-          style={accent.style}
+          className="ll-viewer"
           data-contained={container ? '' : undefined}
           data-native-wheel=""
           aria-label={L.dialog}

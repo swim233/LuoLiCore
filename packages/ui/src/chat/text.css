@@ -8,18 +8,18 @@
   .ll-hi-at {
     background: color-mix(in srgb, var(--ll-accent) 16%, transparent);
     color: var(--ll-accent);
-    border-radius: var(--ll-radius-xs);
+    border-radius: var(--ll-radius-5);
     padding: 0 var(--ll-space-4);
   }
   .ll-hi-at.ll-hi-hit {
-    background: color-mix(in srgb, var(--ll-star) 16%, transparent);
+    background: color-mix(in srgb, var(--ll-accent-text) 16%, transparent);
   }
   .ll-hi-q {
-    color: var(--ll-quote);
+    color: var(--ll-fg-3);
     font-style: italic;
   }
   .ll-hi-hit {
-    color: var(--ll-star);
+    color: var(--ll-accent-text);
   }
 
   /* 逐字（Typed.tsx）：刚放出的字每一批包一个行内 span，从上方轻轻落下。
@@ -47,7 +47,7 @@
     position: relative;
     width: 0;
     height: 0;
-    color: var(--ll-star);
+    color: var(--ll-accent-text);
     line-height: 1;
     transition: opacity 0.5s;
   }
@@ -74,10 +74,10 @@
     width: 160px;
     height: 120px;
     max-width: 100%;
-    border-radius: var(--ll-radius-md);
+    border-radius: var(--ll-radius-14);
     overflow: hidden;
     vertical-align: middle;
-    background: var(--ll-inset-bg);
+    background: var(--ll-well);
     box-shadow: 0 6px 14px -6px color-mix(in srgb, var(--ll-black) 70%, transparent);
   }
   .ll-pic img {
@@ -131,8 +131,8 @@
     justify-content: center;
     width: 120px;
     height: 84px;
-    box-shadow: inset 0 0 0 1px var(--ll-inset-line);
+    box-shadow: inset 0 0 0 1px var(--ll-line);
     color: var(--ll-fg-3);
-    font-size: var(--ll-text-sm);
+    font-size: var(--ll-text-13);
   }
 }

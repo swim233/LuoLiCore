@@ -12,16 +12,16 @@
 }
 .sc-dd-states > span {
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   white-space: nowrap;
 }
 /* 静态摆出来的状态：强制悬停、强制焦点环（真的悬停、焦点由库的样式给，这里只是同样的样子写成类名，好并排看） */
 .ll-dd[data-kind='pill'].sc-dd-hover {
-  background: var(--ll-ctl-bg-hover);
+  background: var(--ll-l3);
   color: var(--ll-fg);
 }
 .ll-dd[data-kind='slot'].sc-dd-hover {
-  background: var(--ll-ctl-bg);
+  background: var(--ll-l2);
   color: var(--ll-fg);
   box-shadow: inset 0 0 0 1px var(--ll-line-hi);
 }
@@ -36,7 +36,7 @@
   width: min(100%, 520px);
   height: 300px;
   border: 1px dashed var(--ll-line-hi);
-  border-radius: var(--ll-radius-lg);
+  border-radius: var(--ll-radius-16);
 }
 .sc-dd-bound > .sc-dd-corner {
   position: absolute;
@@ -63,7 +63,7 @@
   top: 50%;
   translate: -50% -50%;
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
   text-align: center;
   pointer-events: none;
 }
@@ -80,5 +80,5 @@
 .sc-dd-sizes-row > span {
   width: 96px;
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-sm);
+  font-size: var(--ll-text-13);
 }

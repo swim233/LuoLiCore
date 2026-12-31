@@ -106,7 +106,7 @@ export const wheelPage = definePage({
   zoom: 1.4,
   controls,
   blurb: '滚轮滚动带缓动',
-  related: ['pane', 'vlog', 'glide'],
+  related: ['pane', 'vlog'],
   script: [
     { wait: 900, to: { sel: '.sp-wheel-box' } },
     { wait: 1100, set: { notch: 1 } },

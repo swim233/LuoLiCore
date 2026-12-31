@@ -1,0 +1,67 @@
+/* 面：一层实底加一圈细边，边从上缘的亮落到下缘的暗（--ll-edge-hi → --ll-edge-lo，落差 --ll-edge-fall）。不用影子、不用模糊。
+   - .ll-face：只画细边，底由用的地方写（卡片 --ll-l1、对话和整页 --ll-sheet）；
+   - .ll-ctl：控件那一层，底是 --ll-l2，落差 20；里面的输入框聚焦时边亮起来；
+   - .ll-box：分组的盒子，底 --ll-l2、圆角 22，不画边；data-size='sm' 圆角 16。
+   - 输入框（.ll-input）、输入区（.ll-composer）、选值的下拉钮（.ll-dd 的 slot）也用这一套边，底是 --ll-well 或 --ll-l2，各写在自己的文件里。
+   细边画在 ::after 上（盖在内容上面、不接鼠标），所以元素要有定位（这里写了 relative，绝对定位的自己盖过），自己不能滚；
+   会滚的、::after 另有用处的，写 box-shadow: var(--ll-edge) 代替。
+   放在 l2 上面的钮要亮一档才分得开：盒子把 --ll-btn-bg、--ll-btn-bg-hover 换成 --ll-chip 那一对，里面的按钮、标签自己跟着变。 */
+@layer ll.controls {
+  :root {
+    --ll-btn-bg: var(--ll-l2);
+    --ll-btn-bg-hover: var(--ll-l3);
+  }
+  .ll-face,
+  .ll-ctl,
+  .ll-input,
+  .ll-composer {
+    position: relative;
+  }
+  .ll-ctl,
+  .ll-input,
+  .ll-composer,
+  .ll-dd[data-kind='slot'] {
+    --ll-edge-fall: 20px;
+  }
+  .ll-ctl {
+    background: var(--ll-l2);
+  }
+  :is(.ll-ctl, .ll-input, .ll-composer):has(:is(input, textarea):focus) {
+    --ll-edge-hi: rgba(200, 208, 255, 0.34);
+    --ll-edge-lo: rgba(170, 180, 255, 0.2);
+  }
+  :is(.ll-face, .ll-ctl, .ll-input, .ll-composer, .ll-dd[data-kind='slot'])::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 7;
+    border-radius: inherit;
+    padding: 1px;
+    background: linear-gradient(var(--ll-edge-hi), var(--ll-edge-lo) var(--ll-edge-fall));
+    mask:
+      linear-gradient(var(--ll-mask) 0 0) content-box exclude,
+      linear-gradient(var(--ll-mask) 0 0);
+    pointer-events: none;
+  }
+  .ll-box {
+    --ll-btn-bg: var(--ll-chip);
+    --ll-btn-bg-hover: var(--ll-chip-hover);
+    box-sizing: border-box;
+    min-width: 0;
+    padding: var(--ll-space-12) var(--ll-space-18);
+    border-radius: var(--ll-radius-22);
+    background: var(--ll-l2);
+  }
+  .ll-box[data-size='sm'] {
+    padding: var(--ll-space-10) var(--ll-space-14);
+    border-radius: var(--ll-radius-16);
+  }
+  /* 浮层的面：菜单、弹出框、提示气泡、提示条。它们自己会滚，边画在 box-shadow 里 */
+  .ll-pop {
+    --ll-btn-bg: var(--ll-chip-hover);
+    --ll-btn-bg-hover: var(--ll-l3);
+    border-radius: var(--ll-radius-20);
+    background: var(--ll-pop);
+    box-shadow: var(--ll-edge-pop);
+  }
+}

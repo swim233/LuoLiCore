@@ -27,7 +27,7 @@ export function LogDetail({ at, line }: { at: number; line: string }) {
         <div className="lg-dhead">
           <Tag
             tone={e.level >= 50 ? 'danger' : undefined}
-            hue={e.level === 40 ? 'var(--ll-warning)' : undefined}
+            hue={e.level === 40 ? 'var(--ll-warn)' : undefined}
           >
             {levelName(e.level)}
           </Tag>
