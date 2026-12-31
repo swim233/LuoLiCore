@@ -1,3 +1,4 @@
+import type { ConversationEvent, Task } from '../core/index.js';
 import type { StorageChange } from './observed-storage.js';
 import type { ReplyReach } from './sessions.js';
 import type { AvatarEvent } from './types.js';
@@ -17,12 +18,22 @@ export type BusEvents = {
   'conversation:changed': { conversationId: string };
   /** 任务、标题摘要发：任务列表里的这一行变了，又不是经存储写入的（监听的检查状态在 feeds.db，标题在 web.db） */
   'task:changed': { conversationId: string; taskId: number };
+  /**
+   * 任务发：任务、监听的一条事件写进了会话。带着任务本身：订阅者要它写事件那一刻的样子，单次任务这以后就结束了
+   */
+  'task:event': { task: Task; event: ConversationEvent };
   /** 图片描述发：一张图离开了写描述的队列（写好、写不出，或没有结果）。url 是它在文件存储里的地址 */
   'image:settled': { url: string };
   /** 头像发：一个对象显示的头像变了（有了、换了、没了） */
   'avatar:changed': AvatarEvent;
   /** 底座发：主数据库写了东西（经包过一层的存储），写入成功以后 */
   'storage:changed': StorageChange;
+  /**
+   * 工具箱发：安装着的服务变了，有新装上的，或者换了凭据。recheck 是换了凭据的，上次失败正在等重试的可以马上再试
+   */
+  'services:changed': { recheck: readonly string[] };
+  /** 插件宿主发：插件注册的东西变了（安装、卸载、重新安装以后）；工具箱这时还没有重建 */
+  'plugins:changed': Record<string, never>;
   /** 底座发：设置改了，已经存好。names 是改了的、恢复默认的项 */
   'settings:changed': { names: readonly string[] };
 };

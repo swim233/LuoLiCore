@@ -50,8 +50,9 @@ import {
   type ScheduleKind,
   type TaskMode,
 } from './schedule.js';
-import type { DueTask, TaskDue, WorkerEvent } from './due.js';
+import type { DueTask, WorkerEvent } from './due.js';
 import { creatorOf, fail, sourceOf, type Failure } from './people.js';
+import type { TaskEntrance } from '../entrances.js';
 
 /** 晚了不超过这么久算到点，再晚算错过（服务停着、电脑睡着的那段时间） */
 const lateLimitMs = 5 * 60_000;
@@ -61,18 +62,6 @@ export const maxActiveTasks = 20;
 export const maxActionChars = 200;
 /** 周期任务错过的次数最多数到这么多（服务停了很久时不一直数下去） */
 const maxMissedCount = 10_000;
-
-/**
- * 前端的到点入口：按会话所在的平台登记。出错只记日志
- * - deliver：交给前端当作一次触发；
- * - accepts：这个会话现在还收不收到点（如 Telegram 的群已经被移出白名单就不收）。到点时（准时的、
- *   超时的都算）在写事件之前先问；不收时这次到点的任务取消，不写事件、不触发。前端正在退出不算不收。
- *   任务服务不认识白名单，由前端回答
- */
-export type TaskEntrance = {
-  deliver(due: TaskDue): void | Promise<void>;
-  accepts(conversationId: string): boolean | Promise<boolean>;
-};
 
 /**
  * 建任务的参数：工具给的，加上会话与触发者。kind 是 monitor 时是监听任务，描述在 monitor 里
@@ -591,15 +580,21 @@ export function createTaskService({
      * 登记一个平台的到点入口（网页会话的在服务里登记，Telegram 的在它连上时登记）。入口的两个函数
      * 都在这一串里被 await：要马上返回，不等合并、不等回复。放着的马上处理，次序和规矩同 start 时处理停机期间错过的
      */
-    setEntrance(platform: string, entrance: TaskEntrance): void {
+    setEntrance(platform: string, entrance: TaskEntrance): () => void {
       entrances.set(platform, entrance);
+      const unset = () => {
+        if (entrances.get(platform) === entrance) entrances.delete(platform);
+      };
       const from = expected.get(platform);
-      if (from === undefined) return;
+      if (from === undefined) return unset;
       const ready = () => {
         expected.delete(platform);
         absences.set(platform, { from, to: clock.now() });
       };
-      if (!started) return ready();
+      if (!started) {
+        ready();
+        return unset;
+      }
       // 到这里才算登记好了：排在前面的（如监听正要处理的结果）照旧放着，不和下面的各说一遍
       void exclusive(async () => {
         ready();
@@ -607,6 +602,7 @@ export function createTaskService({
         await engine?.resume();
       });
       rearm();
+      return unset;
     },
 
     /** 现在（定时器的时钟）：工具判断时刻、写结果时用 */

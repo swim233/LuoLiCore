@@ -31,14 +31,12 @@ import type {
   TelegramModule,
   TelegramScope,
 } from '../../plugin-api.js';
-import type { MemoryService } from '../memories/service.js';
-import { problemText } from '../memories/texts.js';
+import { problemText, type MemoryProblem } from '../memories/texts.js';
 import { messageText } from '../parts.js';
 import { definitionOf, isSettingName } from '../settings/definitions.js';
 import type { Settings } from '../settings/settings.js';
-import { describeSchedule } from '../tasks/schedule.js';
-import type { TaskService } from '../tasks/service.js';
-import { creatorOf } from '../tasks/people.js';
+import { describeSchedule, type ScheduleInput } from '../tasks/schedule.js';
+import { creatorOf, type Failure } from '../tasks/people.js';
 import type {
   ConfirmKind,
   ConfirmOutcome,
@@ -70,15 +68,49 @@ export const coreModuleNames = [
 
 export type CoreModuleName = (typeof coreModuleNames)[number];
 
-/** 存储、任务、记忆这几样：核心服务启动时比插件晚准备好，见 CoreModulesDeps.core */
+/** 任务给插件用的几样，规矩见任务服务的同名函数 */
+export type PluginTaskAccess = {
+  createByPlugin(
+    input: ScheduleInput & { conversationId: string; plugin: string; action: string },
+  ): Promise<{ ok: true; task: Task } | Failure>;
+  cancelByPlugin(
+    conversationId: string,
+    ref: string,
+    plugin: string,
+  ): Promise<{ ok: true; task: Task } | Failure>;
+  pluginEvent(event: {
+    conversationId: string;
+    plugin: string;
+    text: string;
+    reply: boolean;
+  }): Promise<{ ok: true } | Failure>;
+  readFeed(
+    conversationId: string,
+    ref: string,
+    options: { limit?: number; before?: number },
+  ): Promise<{ ok: true; text: string } | Failure>;
+};
+
+/** 记忆给插件用的：以这个插件的名义新增 */
+export type PluginMemoryAccess = {
+  plugin(name: string): {
+    add(
+      conversationId: string,
+      content: string,
+    ): Promise<{ ok: true; memory: Memory } | { ok: false; problem: MemoryProblem }>;
+  };
+};
+
+/** 存储、任务、记忆这几样：建插件宿主时还没有，见 CoreModulesDeps.core */
 export type CoreAccess = {
   /** 读会话、记忆（读不写） */
   storage: Pick<
     Storage,
     'overview' | 'overviews' | 'openConversation' | 'listMemories' | 'listTasks'
   >;
-  tasks: Pick<TaskService, 'createByPlugin' | 'cancelByPlugin' | 'pluginEvent' | 'readFeed'>;
-  memories: Pick<MemoryService, 'plugin'>;
+  /** 任务、记忆两个组件给出的，等到它有结果：没启动时是 undefined，用到它的模块抛错 */
+  tasks: () => Promise<PluginTaskAccess | undefined>;
+  memories: () => Promise<PluginMemoryAccess | undefined>;
   /** web.db 里的标题（网页、CLI 会话的）；没开网页服务时不给 */
   webTitle?: (conversationId: string) => string | undefined;
 };
@@ -123,7 +155,7 @@ export type CoreModulesDeps = {
   /** 调用方的 ctx 属于哪个插件；不是插件时抛错 */
   callerOf: (ctx: Context) => ModuleCaller;
   /**
-   * 存储、任务、记忆准备好时兑现（核心服务启动时比插件安装晚）；用到它们的调用等它。不给时这几个模块的调用抛错
+   * 存储打开以后兑现；用到它的调用等它。不给时这几个模块的调用抛错
    * （只测别的模块的测试）
    */
   core?: Promise<CoreAccess>;
@@ -325,9 +357,21 @@ export function registerCoreModules(root: Context, deps: CoreModulesDeps): void 
     return caller;
   }
 
+  const missing = () => new Error('核心服务未提供此模块');
   async function core(): Promise<CoreAccess> {
-    if (!deps.core) throw new Error('核心服务未提供此模块');
+    if (!deps.core) throw missing();
     return deps.core;
+  }
+  /** 任务、记忆：组件没启动时抛错 */
+  async function tasksOf(): Promise<PluginTaskAccess> {
+    const tasks = await (await core()).tasks();
+    if (!tasks) throw missing();
+    return tasks;
+  }
+  async function memoriesOf(): Promise<PluginMemoryAccess> {
+    const memories = await (await core()).memories();
+    if (!memories) throw missing();
+    return memories;
   }
 
   /** 写的操作记一行日志：哪个插件、哪个模块、做了什么、成没成 */
@@ -447,9 +491,8 @@ export function registerCoreModules(root: Context, deps: CoreModulesDeps): void 
       }
       if (conversationId === '') return done(failed('会话不存在'));
       try {
-        const result = await (
-          await core()
-        ).tasks.pluginEvent({ conversationId, plugin, text: body, reply });
+        const tasks = await tasksOf();
+        const result = await tasks.pluginEvent({ conversationId, plugin, text: body, reply });
         return done(result.ok ? { ok: true } : failed(result.error));
       } catch (error) {
         logger.error({ plugin, conversationId, error: String(error) }, 'plugins.module_failed');
@@ -470,6 +513,7 @@ export function registerCoreModules(root: Context, deps: CoreModulesDeps): void 
       const wrong = wrongArg([['conversationId', isString(conversationId), 'string']]);
       if (wrong) return failed(wrong);
       // 只是列出：CLI 会话也照常列（列出来是空的），不照建任务的检查
+      await tasksOf();
       const access = await core();
       if (!(await overviewOf(conversationId))) return failed('会话不存在');
       const tasks = await access.storage.listTasks({ conversationId, status: 'active' });
@@ -509,9 +553,8 @@ export function registerCoreModules(root: Context, deps: CoreModulesDeps): void 
         ['until', optional(input.until, isString), 'string'],
       ]);
       if (wrongField) return done(failed(wrongField));
-      const result = await (
-        await core()
-      ).tasks.createByPlugin({
+      const tasks = await tasksOf();
+      const result = await tasks.createByPlugin({
         kind: input.kind,
         ...(input.at === undefined ? {} : { at: input.at }),
         ...(input.time === undefined ? {} : { time: input.time }),
@@ -540,7 +583,7 @@ export function registerCoreModules(root: Context, deps: CoreModulesDeps): void 
         ['ref', isString(ref), 'string'],
       ]);
       if (wrong) return done(failed(wrong));
-      const result = await (await core()).tasks.cancelByPlugin(conversationId, ref, plugin);
+      const result = await (await tasksOf()).cancelByPlugin(conversationId, ref, plugin);
       return done(
         result.ok ? { ok: true, task: taskOf(result.task, new Date()) } : failed(result.error),
       );
@@ -559,6 +602,7 @@ export function registerCoreModules(root: Context, deps: CoreModulesDeps): void 
       const wrong = wrongArg([['conversationId', isString(conversationId), 'string']]);
       if (wrong) return failed(wrong);
       if (memoryOff()) return failed('记忆功能已关闭');
+      await memoriesOf();
       const access = await core();
       if (!(await overviewOf(conversationId))) return failed('会话不存在');
       const memories = await access.storage.listMemories(conversationId);
@@ -586,9 +630,9 @@ export function registerCoreModules(root: Context, deps: CoreModulesDeps): void 
       ]);
       if (wrong) return done(failed(wrong));
       if (memoryOff()) return done(failed('记忆功能已关闭'));
-      const access = await core();
+      const memories = await memoriesOf();
       if (!(await overviewOf(conversationId))) return done(failed('会话不存在'));
-      const result = await access.memories.plugin(plugin).add(conversationId, content);
+      const result = await memories.plugin(plugin).add(conversationId, content);
       if (!result.ok) return done(failed(problemText(result.problem, 'add')));
       return done({ ok: true, memory: memoryOf(result.memory) });
     }
@@ -616,9 +660,8 @@ export function registerCoreModules(root: Context, deps: CoreModulesDeps): void 
         return failed('limit 须为 1 到 20 的整数');
       }
       if (before !== undefined && !isPositive(before)) return failed('before 须为正整数');
-      const result = await (
-        await core()
-      ).tasks.readFeed(conversationId, task, {
+      const tasks = await tasksOf();
+      const result = await tasks.readFeed(conversationId, task, {
         ...(limit === undefined ? {} : { limit }),
         ...(before === undefined ? {} : { before }),
       });
@@ -917,7 +960,7 @@ export function registerCoreModules(root: Context, deps: CoreModulesDeps): void 
     text: string,
   ): Promise<void> {
     try {
-      const { tasks } = await core();
+      const tasks = await tasksOf();
       const result = await tasks.pluginEvent({ conversationId, plugin, text, reply: false });
       if (!result.ok) {
         logger.warn(

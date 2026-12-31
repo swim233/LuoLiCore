@@ -49,9 +49,12 @@ export function createStatus({
       };
     },
 
-    /** Telegram 启动好了：之后从 read 读此刻的连接与 bot 的用户名 */
-    attachTelegram(read: () => TelegramLink): void {
+    /** Telegram 启动好了：之后从 read 读此刻的连接与 bot 的用户名。返回断开的函数，之后当作没连上 */
+    attachTelegram(read: () => TelegramLink): () => void {
       link = read;
+      return () => {
+        if (link === read) link = undefined;
+      };
     },
   };
 }

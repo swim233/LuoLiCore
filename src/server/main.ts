@@ -51,7 +51,7 @@ import { createViewedImages, type OriginalImageDeps } from './original-image.js'
 import { createEmbed, createEmbeddingTest } from './history/embedding.js';
 import { isBuilt, notBuiltText, webDist } from './pages.js';
 import { installPluginHooks, prepareDataPluginsDir } from './plugin-host/hooks.js';
-import type { CoreAccess, TelegramAccess } from './plugin-host/core-modules.js';
+import type { CoreAccess } from './plugin-host/core-modules.js';
 import { createPluginHost } from './plugin-host/host.js';
 import { listPluginDirs } from './plugin-host/modules.js';
 import { createToolkit } from './plugin-host/toolkit.js';
@@ -62,7 +62,7 @@ import { canSendTo, createDeliveries, createWebDeliverer } from './send-files/de
 import { createSavedFiles } from './send-files/saved-files.js';
 import type { SendFilesDeps } from './send-files/tools.js';
 import { createServiceLayer, type ServiceLayer } from './services/layer.js';
-import { captionQueueOf, createSlots } from './slots.js';
+import { captionQueueOf, createSlots, modelFetchOf } from './slots.js';
 import { createSessions, type Sessions } from './sessions.js';
 import { announceSettings } from './settings/announce.js';
 import { toolSwitchDefinitions } from './settings/plugin-settings.js';
@@ -186,11 +186,14 @@ const pluginLogger: Logger = {
     ready.logger ? ready.logger.error(fields, msg) : earlyLogs.push((l) => l.error(fields, msg)),
 };
 
-// 挂到 ctx 上的核心服务模块（ADR-0030）底下的存储、任务、记忆比插件安装晚准备好：准备好时兑现（插件这之前调用的
-// 等它）。Telegram 的连上以后才有
+// 登记的口子（ADR-0049）：底座要用某个组件的东西时从这里取，组件启动时登记；还没迁成组件的模块在下面建好以后也照组件那样登记
+const slots = createSlots();
+/** 每天的请求数：外部服务的、插件工具的。每次取此刻登记着的 */
+const requestCounts = countsFrom(slots.requestCounts.current);
+
+// 挂到 ctx 上的核心服务模块（ADR-0030）底下的存储：宿主建得早，打开以后兑现
 let coreReady!: (access: CoreAccess) => void;
 const coreAccess = new Promise<CoreAccess>((resolve) => (coreReady = resolve));
-const pluginTelegram: { bot?: TelegramAccess } = {};
 
 // 插件的宿主：先找插件（导入模块、从 Config 推出插件的项，不跑 apply）。加载失败的不进表，各一行，和安装失败的
 // 一起在开始收请求之前打出
@@ -209,14 +212,14 @@ const host = createPluginHost({
       }),
     ),
   settings: () => settings,
-  feeds: () => feeds,
+  feeds: () => requestCounts,
   logger: pluginLogger,
   report: (line) => console.error(redact(line)),
   // 安装失败、加载失败的原因给面板之前同样抹掉（redact 在下面才建好，用到时再取）
   redact: (text) => redact(text),
   coreToolNames,
   core: coreAccess,
-  telegram: () => pluginTelegram.bot,
+  telegram: slots.telegram.current,
 });
 const loadLines = await host.discover();
 
@@ -270,8 +273,6 @@ components.provide('clock', systemClock);
 components.provide('paths', { search: config.searchDbPath });
 components.provide('settings', settings);
 components.provide('redact', redact);
-// 登记的口子：还没迁成组件的模块在下面建好以后也照组件那样登记
-const slots = createSlots();
 components.provide('slots', slots);
 
 // 推给面板的实时事件：在下面建，只在开网页服务时有，没有时不推
@@ -321,6 +322,7 @@ try {
   console.error(`打开 feeds.db 失败（${config.feedsDbPath}）：${(error as Error).message}`);
   process.exit(1);
 }
+slots.requestCounts.register(feeds);
 // 派出的 worker 的 workers.db：同样总是有，打不开时退出
 let workersDb: WorkersDb;
 try {
@@ -333,7 +335,7 @@ try {
 const requester: Requester = createRequester();
 const services: { layer: ServiceLayer; feeds: FeedsDb; requester: Requester } = {
   layer: createServiceLayer({
-    feeds: countsFrom(() => feeds),
+    feeds: requestCounts,
     requester,
     logger,
     secrets: credentialSecrets.list,
@@ -377,8 +379,7 @@ const taskService = createTaskService({
   storage: observed,
   open: async (conversationId) => (await sessionsBuilt).open(conversationId),
   openReady: sessionsBuilt,
-  // 任务、监听的事件写进会话以后通知插件（ADR-0030）
-  onEvent: (task, event) => host.extensions.eventWritten(task, event),
+  onEvent: (task, event) => components.bus.emit('task:event', { task, event }),
   logger,
   monitors: {
     layer: services.layer,
@@ -390,6 +391,16 @@ const taskService = createTaskService({
 });
 components.provide('tasks', taskService);
 slots.views.monitors.register(taskService);
+slots.entrances.connect(taskService);
+slots.timeZoneChanged.register(taskService.timeZoneChanged);
+// 有服务刚装上、换了凭据：监听的引擎把它的来源马上查一次
+components.bus.on('services:changed', ({ recheck }) =>
+  taskService
+    .servicesChanged(recheck)
+    .catch((error: unknown) =>
+      logger.error({ error: (error as Error).message }, 'monitor.services_changed_failed'),
+    ),
+);
 
 // 记忆（ADR-0019）：洛璃的三个工具和面板的接口都经过它，规矩（上限、重复、留底、撤销）在它里面。
 // 写入经包过的存储，记忆变了推 memory 事件
@@ -413,10 +424,12 @@ await joinMemoriesAtStart({ settings, shared: memoryService.shared, logger });
 // 插件经 ctx 用的存储、任务、记忆（ADR-0030）。web.db 里的标题在网页状态打开以后才有
 coreReady({
   storage: observed,
-  tasks: taskService,
-  memories: memoryService,
+  tasks: () => components.outcome('tasks'),
+  memories: () => components.outcome('memories'),
   webTitle: (conversationId) => webState?.title(conversationId),
 });
+// 任务、监听的事件写进会话以后通知插件
+components.bus.on('task:event', ({ task, event }) => host.extensions.eventWritten(task, event));
 
 // 插件：「已安装」开着的同时安装（跑 apply），最多等 10 秒就往下走，没装好的装好以后再出现。加载失败、这期间
 // 安装失败的一次列全
@@ -472,7 +485,7 @@ const toolkit = createToolkit({
   env: process.env,
   layer: services.layer,
   secrets: credentialSecrets,
-  counts: () => feeds,
+  counts: slots.requestCounts.current,
   logger,
   report: (line) => console.error(redact(line)),
   components: componentList,
@@ -530,13 +543,14 @@ components.provide('fileStore', fileStore);
 // 发送文件的两个工具（ADR-0024）：下载经上面那个请求器（跟随跳转）。网页会话的存进文件存储；worker 存的文件在
 // worker-files/，凭编号发
 deliveries.register('web', createWebDeliverer({ fileStore }));
-const savedFiles = createSavedFiles({ dir: config.workerFilesDir, db: workersDb, logger });
 const sendFiles: SendFilesDeps = {
   requester,
   deliveries,
   platformOf: async (conversationId) =>
     (await storage.overview(conversationId, { textChars: 0 }))?.platform,
-  saved: savedFiles,
+  get saved() {
+    return slots.savedFiles.current();
+  },
 };
 components.provide('sendFiles', sendFiles);
 
@@ -565,6 +579,7 @@ try {
   storage.close();
   process.exit(1);
 }
+slots.modelFetch.register(requestLogging.fetch);
 followRequestLog(settings, requestLogging);
 
 // 网页面板自己的状态（已读位置），只在开网页服务时打开。第一次建立时，现有会话以当时最后一条
@@ -712,11 +727,7 @@ settings.subscribe(({ changed, restored }) => {
   try {
     const { installed, recheck } = toolkit.toolbox().refresh(keys);
     if (installed.length > 0 || recheck.length > 0) {
-      taskService
-        .servicesChanged(recheck)
-        .catch((error: unknown) =>
-          logger.error({ error: (error as Error).message }, 'monitor.services_changed_failed'),
-        );
+      components.bus.emit('services:changed', { recheck });
     }
   } catch (error) {
     logger.error({ error: redact((error as Error).message) }, 'tools.refresh_failed');
@@ -743,20 +754,13 @@ if (events) {
 // 插件注册的东西变了（ADR-0030：安装、卸载、按新的配置重新安装，启动时晚装好的）：工具箱重建；有服务新装上时
 // 监听的引擎马上查一次；推一次 settings 事件（各项、工具、服务都是新的）
 host.onChange(async () => {
-  // 插件的指令可能变了：Telegram 的指令菜单 1 秒内没再变就重新登记（和上次一样时不登记）
-  telegram?.commandsChanged();
+  components.bus.emit('plugins:changed', {});
   const result = await toolkit.rebuild(host.plugins(), { strict: false });
   if (!result.ok) {
     logger.error({ error: redact(result.error) }, 'plugins.rebuild_failed');
     return;
   }
-  if (result.installed.length > 0) {
-    taskService
-      .servicesChanged([])
-      .catch((error: unknown) =>
-        logger.error({ error: (error as Error).message }, 'monitor.services_changed_failed'),
-      );
-  }
+  if (result.installed.length > 0) components.bus.emit('services:changed', { recheck: [] });
   push('settings', {
     items: settingItems(settings, await names(), host.statuses),
     modelSources: modelSourcesView(settings.modelSources(), sourcePauses),
@@ -784,20 +788,22 @@ followTimeZone({
   control: timeZone,
   logger,
   changed: () => {
-    void taskService.timeZoneChanged().then(() => relay?.timeZoneChanged());
+    const recalculated = slots.timeZoneChanged.current()?.() ?? Promise.resolve();
+    void recalculated.then(() => relay?.timeZoneChanged());
   },
 });
 
 // 会话管理：所有会话对象都从这里取，同一个会话只有一个。回复类的设置经设置来源交给核心：一次回复、
 // 一次摘要开始时取当时的一份（连同此刻的工具清单，ADR-0023），分段的四项用到时现取（ADR-0016）。模型
-// 对象按地址、key、模型缓存，变了才重建；provider 的 fetch 是请求记录那固定的一层，每次请求时看请求记录
+// 对象按地址、key、模型缓存，变了才重建；provider 的 fetch 是固定的一个，每次请求时看请求记录那一层在不在、
 // 此刻开没开。
 // 回复的排版说明按会话所在的平台给，Telegram 的富文本开关同样用到时现取（ADR-0020）
-const modelOf = modelCache((options) => createModel({ ...options, fetch: requestLogging.fetch }));
+const recordedFetch = modelFetchOf(slots);
+const modelOf = modelCache((options) => createModel({ ...options, fetch: recordedFetch }));
 // 通过 Files API 发送图片（核心的 file-refs.ts）：来源的开关开着时按它的接口、保留时间建上传，回复和写描述共用；文件 id
 // 记在主库里。上传的请求不进请求记录（不在一次请求的说明里，请求体也不是文字）
 const uploadsOf = fileUploadsCache((options) =>
-  createFileUploads({ ...options, storage: observed, fetch: requestLogging.fetch, logger }),
+  createFileUploads({ ...options, storage: observed, fetch: recordedFetch, logger }),
 );
 // 每次模型调用用哪几家来源、先后怎么排；哪一家失败了要暂停，所有会话、各种用途共用
 const sourcesFor = createSourceLists({ settings, modelOf, uploadsOf, pauses: sourcePauses });
@@ -862,6 +868,8 @@ if (gists) {
 }
 // worker：和会话用同一个设置来源（模型来源照 worker 的排）、提示词、文件存储；记账经包过的存储，推给面板。转到后台的记在 workers.db，做完经任务服务
 // 写事件、叫她来说。上次运行没做完的，网页服务开好以后才作废、叫她说一声（见下面的 workers.start）
+const savedFiles = createSavedFiles({ dir: config.workerFilesDir, db: workersDb, logger });
+slots.savedFiles.register(savedFiles);
 const workers = createWorkers({
   storage: observed,
   db: workersDb,
@@ -932,10 +940,10 @@ const chats: Chats | undefined =
 if (chats) {
   const webChats = chats;
   // 网页会话总是收到点
-  taskService.setEntrance('web', { deliver: (due) => webChats.due(due), accepts: () => true });
+  slots.entrances.register('web', { deliver: (due) => webChats.due(due), accepts: () => true });
 }
 // Telegram 的连上以后才登记，在那之前它的会话里到点的先放着
-if (config.telegram) taskService.expectEntrance('telegram');
+if (config.telegram) slots.entrances.expect('telegram');
 
 /** 启动失败时：关掉已经打开的，退出 */
 async function fail(message: string, web?: { events: Events; listener: Listener }): Promise<never> {
@@ -987,7 +995,7 @@ if (config.web && events && views && webState) {
   // 前端在下面才启动，用到时再取）
   const loginNotifier = createLoginNotifier({
     userId: () => settings.values().LUOLI_LOGIN_NOTIFY,
-    telegram: () => pluginTelegram.bot,
+    telegram: slots.telegram.current,
     closing: () => stopping,
     logger,
   });
@@ -1257,7 +1265,7 @@ async function connectTelegram(telegramConfig: NonNullable<typeof config.telegra
       live,
       status,
       events,
-      tasks: taskService,
+      entrances: slots.entrances,
       deliveries,
       ...(avatars ? { avatars } : {}),
       ...(contacts ? { contacts } : {}),
@@ -1275,8 +1283,11 @@ async function connectTelegram(telegramConfig: NonNullable<typeof config.telegra
     void stop(1);
     return;
   }
-  // 插件经 ctx.telegram 发消息（ADR-0030）
-  pluginTelegram.bot = telegram.bot;
+  const { bot, commandsChanged } = telegram;
+  // 插件经 ctx.telegram 发消息（ADR-0030），登录通知也用它
+  slots.telegram.register(bot);
+  // 插件的指令可能变了：指令菜单 1 秒内没再变就重新登记（和上次一样时不登记）
+  components.bus.on('plugins:changed', commandsChanged);
   if (stopping) return;
   workers.entranceReady();
   console.log('Telegram bot 已启动');

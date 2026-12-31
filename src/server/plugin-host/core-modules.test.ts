@@ -154,8 +154,8 @@ async function setup({
   const { logger, entries } = recordingLogger();
   const access: CoreAccess = {
     storage: service.observed,
-    tasks,
-    memories: service.memories,
+    tasks: async () => tasks,
+    memories: async () => service.memories,
     webTitle: (conversationId) => service.webState.title(conversationId),
   };
   const trial: PluginTrial = await trialPlugins({
@@ -221,7 +221,11 @@ describe('总的规矩', () => {
       openReady,
       logger: silentLogger,
     });
-    provide({ storage: service.observed, tasks, memories: service.memories });
+    provide({
+      storage: service.observed,
+      tasks: async () => tasks,
+      memories: async () => service.memories,
+    });
     const web = await service.storage.createConversation({ platform: 'web' });
 
     let written = false;
@@ -243,6 +247,34 @@ describe('总的规矩', () => {
     expect((await messages(web)).map((message) => message.metadata?.event)).toEqual([
       { type: 'plugin', plugin: 'helper' },
     ]);
+  });
+});
+
+describe('任务、记忆没启动', () => {
+  it('ctx.tasks、ctx.memories 和要经它们的抛错；读会话的照常，不跟着等', async () => {
+    const service = await testService({ model: replying() });
+    cleanups.push(() => service.sessions!.close(0, 300));
+    let settle!: (nothing: undefined) => void;
+    const nothing = new Promise<undefined>((resolve) => (settle = resolve));
+    const { ctx } = await setup({
+      core: Promise.resolve({
+        storage: service.observed,
+        tasks: () => nothing,
+        memories: () => nothing,
+      }),
+    });
+    const web = await service.storage.createConversation({ platform: 'web' });
+    const helper = ctx();
+    const calls = [
+      helper.tasks.list(web),
+      helper.tasks.create(web, { action: '早安', kind: 'daily', time: '08:00' }),
+      helper.memories.list(web),
+      helper.memories.add(web, '爱喝咖啡'),
+      helper.feeds.read(web, '#a00001'),
+    ].map((call) => call.catch((error: unknown) => (error as Error).message));
+    expect((await helper.conversations.get(web))?.id).toBe(web);
+    settle(undefined);
+    expect(await Promise.all(calls)).toEqual(calls.map(() => '核心服务未提供此模块'));
   });
 });
 
@@ -567,7 +599,7 @@ describe('sessions', () => {
     expect(sent).not.toContain('task=');
   });
 
-  it('会话不存在、正文为空或过长时失败，不写；CLI 会话能写，不能让她回', async () => {
+  it('会话不存在、正文为空或过长时失败，不写；CLI 会话、撤掉了入口的平台能写，不能让她回', async () => {
     const { ctx, service, messages } = await setup();
     const cli = await service.storage.createConversation({ platform: 'cli' });
 
@@ -590,6 +622,15 @@ describe('sessions', () => {
     expect(await messages(cli)).toEqual([]);
     expect(await ctx().sessions.event(cli, '你好')).toEqual({ ok: true });
     expect(await messages(cli)).toHaveLength(1);
+
+    const web = await service.storage.createConversation({ platform: 'web' });
+    const undo = service.tasks!.setEntrance('web', { deliver: () => {}, accepts: () => true });
+    expect(await ctx().sessions.event(web, '你好', { reply: true })).toEqual({ ok: true });
+    undo();
+    expect(await ctx().sessions.event(web, '你好', { reply: true })).toEqual({
+      ok: false,
+      error: '此会话无法触发回复',
+    });
   });
 });
 
@@ -970,7 +1011,7 @@ describe('telegram', () => {
       live: s.service.live,
       status: s.service.status,
       events: s.service.events,
-      tasks: s.service.tasks,
+      entrances: { register: s.service.tasks!.setEntrance },
       pollTimeoutSeconds: 1,
     });
     cleanups.push(() => telegram.stop());

@@ -1426,7 +1426,7 @@ async function withTelegram(
     live: s.live,
     status: s.status,
     events: s.events,
-    tasks: s.tasks,
+    entrances: { register: s.tasks!.setEntrance },
     pollTimeoutSeconds: 1,
   });
   cleanups.push(() => telegram.stop());

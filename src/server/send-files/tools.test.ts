@@ -596,6 +596,16 @@ function context(signal: AbortSignal, conversationId = 'c1'): ToolContext {
 const toolNamed = (tools: ToolDefinition[], name: string) =>
   tools.find((tool) => tool.name === name)!;
 
+it('撤掉投递方：只撤自己登记的那一份，换成别的以后再撤不影响新的', () => {
+  const deliveries = createDeliveries();
+  const undo = deliveries.register('telegram', async () => []);
+  const undoNext = deliveries.register('telegram', async () => []);
+  undo();
+  expect(deliveries.has('telegram')).toBe(true);
+  undoNext();
+  expect(deliveries.has('telegram')).toBe(false);
+});
+
 describe('中止、超时', () => {
   it('下载中被中止（核心的中止、工具超时）：照原样抛出，不算某个网址的原因，不投递', async () => {
     const site = await web({ '/slow.png': () => {} });

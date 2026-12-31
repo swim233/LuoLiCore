@@ -76,8 +76,8 @@ export type SendFilesDeps = {
   deliveries: Pick<Deliveries, 'has' | 'prepare' | 'deliver'>;
   /** 会话所在的平台（web、telegram、cli……）；查不到这个会话时 undefined */
   platformOf: (conversationId: string) => Promise<string | undefined>;
-  /** worker 存的文件，send_file 凭编号发；没有时（只在测试里）编号当作网址 */
-  saved?: SavedFiles;
+  /** worker 存的文件，send_file 凭编号发；没有时编号当作网址 */
+  readonly saved?: SavedFiles | undefined;
 };
 
 /**

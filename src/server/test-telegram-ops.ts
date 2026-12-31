@@ -134,7 +134,11 @@ export async function setup(
     service.workers!.close();
     return service.workers!.settled();
   });
-  ready({ storage: service.observed, tasks, memories: service.memories });
+  ready({
+    storage: service.observed,
+    tasks: async () => tasks,
+    memories: async () => service.memories,
+  });
 
   const api = await startFakeTelegram();
   cleanups.push(() => api.close());
@@ -164,7 +168,7 @@ export async function setup(
       live: service.live,
       status: service.status,
       events: service.events,
-      tasks,
+      entrances: { register: tasks.setEntrance },
       deliveries: service.deliveries,
       pollTimeoutSeconds: 1,
       confirmClock: {

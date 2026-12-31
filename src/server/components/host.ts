@@ -46,6 +46,11 @@ export type ComponentHost = {
   settled(): Promise<void>;
   /** 一个组件给出的东西；没启动好、停了时没有。给工具和还没迁成组件的模块用，组件之间写在 needs 里 */
   get<N extends keyof Offers>(name: N): Offers[N] | undefined;
+  /**
+   * 等一个组件有结果，给出它此刻给出的东西（同 get，没启动时没有）；开始退出以后不再等。只给插件宿主用：插件在自己安装的时候
+   * 就会用到
+   */
+  outcome<N extends keyof Offers>(name: N): Promise<Offers[N] | undefined>;
   /** 占住端口了：各组件做 tools.run 登记的事；之后才启动好的，启动好就做 */
   run(): void;
   /**
@@ -139,6 +144,8 @@ export function createComponentHost({
   const failures = new Map<string, string>();
   /** 启动不了、已经给出结果的组件 */
   const passedOver = new Set<string>();
+  /** 有人在等结果的组件（见 outcome） */
+  const awaited = new Map<string, PromiseWithResolvers<void>>();
   let running = false;
   /** 开始退出了 */
   let leaving = false;
@@ -342,6 +349,7 @@ export function createComponentHost({
     leaving = true;
     quiescing ??= together('quiesce', startedOnes().flatMap(quiesceJobs), limits.quiesceMs);
     for (const { state, abandon } of instances.values()) if (state === 'starting') abandon();
+    for (const { resolve } of awaited.values()) resolve();
     return quiescing;
   }
 
@@ -411,6 +419,12 @@ export function createComponentHost({
     );
   }
 
+  function get<N extends keyof Offers>(name: N): Offers[N] | undefined {
+    const instance = instances.get(name);
+    if (!instance) return pending.get(name) as never;
+    return instance.state === 'started' ? (instance.given as never) : undefined;
+  }
+
   return {
     bus: busOf(),
     provide(name, value) {
@@ -436,10 +450,18 @@ export function createComponentHost({
         report(`${nameOf(component)} 尚未启动完成，转为后台继续启动`);
       }
     },
-    get(name) {
-      const instance = instances.get(name);
-      if (!instance) return pending.get(name) as never;
-      return instance.state === 'started' ? (instance.given as never) : undefined;
+    get,
+    async outcome(name) {
+      if (leaving) return get(name);
+      let waiting = awaited.get(name);
+      if (!waiting) {
+        waiting = Promise.withResolvers<void>();
+        awaited.set(name, waiting);
+        const { resolve } = waiting;
+        root.use({ name: `${name} 的结果`, inject: [outcomeKey(name)], apply: () => resolve() });
+      }
+      await waiting.promise;
+      return get(name);
     },
     run() {
       running = true;

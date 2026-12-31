@@ -1,4 +1,8 @@
-import type { Captioner, RelatedMemory, Usage } from '../core/index.js';
+import { modelFetch, type Captioner, type RelatedMemory, type Usage } from '../core/index.js';
+import { createEntrances } from './entrances.js';
+import type { TelegramAccess } from './plugin-host/core-modules.js';
+import type { RequestCounts } from './request-counts.js';
+import type { SavedFiles } from './send-files/saved-files.js';
 import type { TailBlock } from './sessions.js';
 import type { LiveTask } from './types.js';
 import type {
@@ -65,6 +69,18 @@ export function createSlots() {
      * relatedMemories）。没有时不附
      */
     relatedMemories: createSlot<() => Promise<readonly RelatedMemory[]>>('另附的群聊记忆'),
+    /** 监听的库：每天的请求数。没有时一次都不放行，外部服务也不装（见 countsFrom） */
+    requestCounts: createSlot<RequestCounts>('每天的请求次数'),
+    /** 请求记录：发给模型的请求经它记下（见 modelFetchOf）。没有时直接发出 */
+    modelFetch: createSlot<typeof globalThis.fetch>('模型请求的记录'),
+    /** 任务：核心服务的时区改了以后重算周期任务的下次到点；做完才把今天的汇总和任务推给面板。没有时直接推 */
+    timeZoneChanged: createSlot<() => Promise<void>>('时区变更后的任务重算'),
+    /** 各平台的前端登记到点的入口，任务接上（见 entrances.ts） */
+    entrances: createEntrances(),
+    /** worker：它存的文件，发送文件的工具凭编号发。没有时编号当作网址 */
+    savedFiles: createSlot<SavedFiles>('worker 保存的文件'),
+    /** Telegram：连上以后插件的 ctx.telegram、登录通知用它发消息。没有时当作没连上 */
+    telegram: createSlot<TelegramAccess>('Telegram 的消息收发'),
     /** 面板的数据里由各组件补上的几样（见 views.ts）。没有时照查不到的给 */
     views: {
       avatars: createSlot<AvatarSource>('头像来源'),
@@ -85,3 +101,15 @@ export const captionQueueOf = ({ captionQueue }: Pick<Slots, 'captionQueue'>): C
   lookup: async (urls) => (await captionQueue.current()?.lookup(urls)) ?? new Map<string, never>(),
   wait: async (...args) => (await captionQueue.current()?.wait(...args)) ?? 'settled',
 });
+
+/**
+ * 发模型请求用的 fetch，固定的一个（模型对象按它建好以后一直用）：每次请求时看有没有登记，没有时直接发出（direct，测试里换成
+ * 假的模型服务）
+ */
+export const modelFetchOf =
+  (
+    { modelFetch: recorded }: Pick<Slots, 'modelFetch'>,
+    direct: typeof globalThis.fetch = modelFetch,
+  ): typeof globalThis.fetch =>
+  (input, init) =>
+    (recorded.current() ?? direct)(input, init);

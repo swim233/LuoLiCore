@@ -8,13 +8,11 @@ import {
   createSecrets,
   installTools,
   type Captioner,
-  type ConversationEvent,
   type FileStore,
   type InstalledTool,
   type Logger,
   type SourceList,
   type Storage,
-  type Task,
 } from '../core/index.js';
 import { testPrompts } from '../core/test-prompts.js';
 import { createApp } from './app.js';
@@ -55,7 +53,7 @@ import {
 } from './credentials.js';
 import { createProbe } from './settings/probe.js';
 import { createPluginToolExtras, type PluginToolExtras } from './plugin-tools.js';
-import type { RequestCounts } from './request-counts.js';
+import { countsFrom, type RequestCounts } from './request-counts.js';
 import { createTimeZoneControl, followTimeZone } from './time-zone.js';
 import { startOfDay } from './today.js';
 import type { MonitorDoc } from './monitors/docs.js';
@@ -74,7 +72,7 @@ import { createLocationService } from './location/service.js';
 import { observeStorage } from './observed-storage.js';
 import { createPromptStore } from './prompts.js';
 import { relayChanges } from './relay.js';
-import { captionQueueOf, createSlots } from './slots.js';
+import { captionQueueOf, createSlots, modelFetchOf } from './slots.js';
 import {
   createSessions,
   type SessionOptions,
@@ -464,12 +462,7 @@ export async function testService({
   // 发送文件：投递方照服务的接法登记网页会话的；请求器、平台在工具执行时才取（同 main.ts）
   const deliveries = createDeliveries();
   deliveries.register('web', createWebDeliverer({ fileStore }));
-  const savedFiles = createSavedFiles({
-    dir: workerFilesDir,
-    db: workersDb,
-    logger,
-    ...(clock ? { now: () => clock.now() } : {}),
-  });
+  const slots = createSlots();
   const sendFileDeps: SendFilesDeps = {
     get requester() {
       if (!sendFiles) throw new Error('测试没有给 sendFiles');
@@ -478,10 +471,11 @@ export async function testService({
     deliveries,
     platformOf: async (conversationId) =>
       (await storage.overview(conversationId, { textChars: 0 }))?.platform,
-    saved: savedFiles,
+    get saved() {
+      return slots.savedFiles.current();
+    },
   };
   // 查看原图：照服务的接法，一次回复看过几张记在这一份里
-  const slots = createSlots();
   const replyActive = (replyId: string) => slots.replyActive.current()?.(replyId) ?? false;
   const imageDeps: OriginalImageDeps = {
     storage,
@@ -554,8 +548,10 @@ export async function testService({
     if (!settings) throw new Error('给了 plugins 时要同时给 settings');
     credentialSecrets = createCredentialSecrets((value) => secretSet.add(value));
     trackCredentials(settings.current, credentialSecrets);
+    slots.requestCounts.register(plugins.feeds);
+    const requestCounts = countsFrom(slots.requestCounts.current);
     const layer = createServiceLayer({
-      feeds: plugins.feeds,
+      feeds: requestCounts,
       requester: plugins.requester,
       logger,
       secrets: credentialSecrets.list,
@@ -565,7 +561,7 @@ export async function testService({
     toolExtras = createPluginToolExtras({
       plugins: plugins.prepared.list,
       settings: settings.current,
-      feeds: plugins.feeds,
+      feeds: requestCounts,
       ...(plugins.now ? { now: plugins.now } : {}),
     });
     const built = createToolBox({
@@ -578,7 +574,7 @@ export async function testService({
       secrets: credentialSecrets,
       logger,
       report: (line) => reports.push(line),
-      counts: () => plugins.feeds,
+      counts: slots.requestCounts.current,
       canSendTo: (platform) => canSendTo(deliveries, platform),
     });
     if (!built.ok) throw new Error(built.error);
@@ -632,24 +628,19 @@ export async function testService({
       secrets: secretSet,
       fetch: settings.endpoint,
     });
+    slots.modelFetch.register(requestLogging.fetch);
     followRequestLog(settings.current, requestLogging);
   }
   const endpoint = settings?.endpoint;
+  const recordedFetch = endpoint && modelFetchOf(slots, endpoint);
   const models =
-    endpoint &&
-    modelCache((options: ModelOptions): Model =>
-      createModel({ ...options, fetch: requestLogging?.fetch ?? endpoint }),
-    );
+    recordedFetch &&
+    modelCache((options: ModelOptions): Model => createModel({ ...options, fetch: recordedFetch }));
   // 通过 Files API 发送图片：照服务的接法，开关开着时上传到同一个假的模型服务（storage 在下面包好以后才取）
   const uploadsOf =
-    endpoint &&
+    recordedFetch &&
     fileUploadsCache((options) =>
-      createFileUploads({
-        ...options,
-        storage: observed,
-        fetch: requestLogging?.fetch ?? endpoint,
-        logger,
-      }),
+      createFileUploads({ ...options, storage: observed, fetch: recordedFetch, logger }),
     );
   // 用哪几家模型来源、失败了的暂停：照服务的接法，暂停的时间照 clock（events 在下面建，用到时才取）
   const sourcePauses =
@@ -773,12 +764,7 @@ export async function testService({
     tasks = createTaskService({
       storage: observed,
       open: (conversationId) => opened().open(conversationId),
-      ...(extensions
-        ? {
-            onEvent: (task: Task, event: ConversationEvent) =>
-              extensions()?.eventWritten(task, event),
-          }
-        : {}),
+      onEvent: (task, event) => components.bus.emit('task:event', { task, event }),
       logger,
       clock,
       ...(monitors
@@ -795,6 +781,10 @@ export async function testService({
         : {}),
     });
     slots.views.monitors.register(tasks);
+    slots.entrances.connect(tasks);
+    slots.timeZoneChanged.register(tasks.timeZoneChanged);
+    components.bus.on('services:changed', ({ recheck }) => tasks!.servicesChanged(recheck));
+    components.bus.on('task:event', ({ task, event }) => extensions?.()?.eventWritten(task, event));
     const shared = {
       prompts: promptSource,
       tools: installed,
@@ -875,6 +865,13 @@ export async function testService({
       });
     }
     // worker：照服务的接法，和会话用同一个设置来源、提示词
+    const savedFiles = createSavedFiles({
+      dir: workerFilesDir,
+      db: workersDb,
+      logger,
+      ...(clock ? { now: () => clock.now() } : {}),
+    });
+    slots.savedFiles.register(savedFiles);
     workers = createWorkers({
       storage: observed,
       db: workersDb,
@@ -924,7 +921,10 @@ export async function testService({
       redact,
     });
     const webChats = chats;
-    tasks.setEntrance('web', { deliver: (due) => webChats.due(due), accepts: () => true });
+    slots.entrances.register('web', {
+      deliver: (due) => webChats.due(due),
+      accepts: () => true,
+    });
     components.provide('tasks', tasks);
     components.provide('workers', workers);
   } else {
@@ -941,7 +941,8 @@ export async function testService({
       control: timeZoneControl,
       logger,
       changed: () => {
-        void (tasks?.timeZoneChanged() ?? Promise.resolve()).then(() => relay.timeZoneChanged());
+        const recalculated = slots.timeZoneChanged.current()?.() ?? Promise.resolve();
+        void recalculated.then(() => relay.timeZoneChanged());
       },
     });
   }
@@ -1001,7 +1002,9 @@ export async function testService({
       const touched = keys.map((key) => settings.current.catalog.pluginOf(key));
       if (!touched.some((definition) => definition && definition.owner.role !== 'tool')) return;
       const { installed: added, recheck } = box.refresh(keys);
-      if (added.length > 0 || recheck.length > 0) void tasks?.servicesChanged(recheck);
+      if (added.length > 0 || recheck.length > 0) {
+        components.bus.emit('services:changed', { recheck });
+      }
     });
   }
   // 照服务的接法：设置改了，经总线通知组件

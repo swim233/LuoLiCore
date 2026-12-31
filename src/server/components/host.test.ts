@@ -289,6 +289,31 @@ describe('启动', () => {
     expect(s.lines).toEqual(lines);
   });
 
+  it('等一个组件的结果：启动好以后给出它的东西，启动失败、说了没有的是 undefined；开始退出以后不再等', async () => {
+    const slow = gate();
+    const s = setup([
+      component('faces', { start: async () => slow.promise.then(() => '脸') }),
+      component('names', { start: boom('库打不开') }),
+      { name: 'tasks' } as PendingComponent,
+      component('titles', { needs: ['clock'] }),
+    ]);
+    const outcome = (name: string) => s.outcome(name as keyof Offers) as Promise<unknown>;
+    let given: unknown = '还没有';
+    const waiting = outcome('faces').then((value) => (given = value));
+    expect(await outcome('names')).toBeUndefined();
+    s.without('tasks');
+    expect(await outcome('tasks')).toBeUndefined();
+    expect(given).toBe('还没有');
+    slow.open();
+    await waiting;
+    expect(given).toBe('脸');
+    expect(await outcome('faces')).toBe('脸');
+
+    const never = outcome('titles');
+    await s.quiesce();
+    expect(await never).toBeUndefined();
+  });
+
   it('占住端口以后才做的事：开工以后才做，之后才启动好的启动好就做；抛错只告警，组件照常', async () => {
     const seen: string[] = [];
     const slow = gate();

@@ -77,7 +77,6 @@ async function setup({ notifyTo = owner as string | null, telegram = true } = {}
         live: service.live,
         status: service.status,
         events: service.events,
-        tasks: service.tasks,
         pollTimeoutSeconds: 1,
       })
     : undefined;
