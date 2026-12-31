@@ -62,7 +62,7 @@ it.each(started.map((component) => [component.title, component] as const))(
 it('关着网页服务（没有 web.db）：靠它的不启用，终端不告警', async () => {
   const { logger, entries } = recordingLogger();
   const lines: string[] = [];
-  const web = ['avatars', 'titles'];
+  const web = ['avatars', 'titles', 'contacts'];
   const host = createComponentHost({
     components: componentList.map((component) =>
       component.start && !web.includes(component.name)
@@ -73,7 +73,7 @@ it('关着网页服务（没有 web.db）：靠它的不启用，终端不告警
     report: (line) => lines.push(line),
   });
   cleanups.push(() => host.stop());
-  // 别的底座照常交出；靠网页的两个都不会启动，用不到里面的东西
+  // 别的底座照常交出；靠网页的三个都不会启动，用不到里面的东西
   host.provide('clock', systemClock);
   for (const name of [
     'paths',
@@ -83,6 +83,7 @@ it('关着网页服务（没有 web.db）：靠它的不启用，终端不告警
     'prompts',
     'gistQueue',
     'gistSettings',
+    'captionSettings',
     'replyActive',
     'redact',
     'slots',

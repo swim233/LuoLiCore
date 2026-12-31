@@ -46,8 +46,7 @@ async function setup() {
     fetched.push(id);
     return { kind: 'none' };
   });
-  const start = () =>
-    createContacts({ store, avatars: () => avatars, logger, now: () => new Date(now) });
+  const start = () => createContacts({ store, avatars, logger, now: () => new Date(now) });
   let contacts = start();
   const iso = () => new Date(now).toISOString();
   return {

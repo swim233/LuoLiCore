@@ -1,6 +1,11 @@
-import { createOriginalImageTool, type OriginalImageDeps } from '../original-image.js';
+import { createCaptions } from '../captions.js';
+import {
+  createOriginalImageTool,
+  createViewedImages,
+  type OriginalImageDeps,
+} from '../original-image.js';
 import { originalImageToolName } from '../tool-names.js';
-import { declareComponent } from './component.js';
+import { defineComponent } from './component.js';
 
 declare module './component.js' {
   interface Offers {
@@ -8,9 +13,13 @@ declare module './component.js' {
   }
 }
 
-/** 图像描述生成，还没迁：眼下只有查看原图要的几样（见 ../original-image.ts） */
-export const captions = declareComponent({
+/** 图像描述生成（见 ../captions.ts），和按编号查看原图（见 ../original-image.ts） */
+export const captions = defineComponent({
   name: 'captions',
+  title: '图像描述生成',
+  affects:
+    '不生成、不显示图片描述，也不提供「查看原图」；图片均以原图发送，不支持图片的模型无法得知其内容；已有的描述予以保留，图片收发不受影响',
+  needs: ['storage', 'fileStore', 'prompts', 'settings', 'captionSettings', 'slots', 'replyActive'],
   tools: {
     groups: [
       {
@@ -23,5 +32,33 @@ export const captions = declareComponent({
       },
     ],
     define: (captions) => [createOriginalImageTool(() => captions().originals)],
+  },
+  start(
+    { storage, fileStore, prompts, settings, captionSettings, slots, replyActive },
+    { bus, logger, drain, defer, run },
+  ) {
+    const { captioner, backfill } = createCaptions({
+      storage,
+      fileStore,
+      prompts,
+      settings: captionSettings,
+      logger,
+      // 看图层开着时当场换上
+      onSettled: (url) => bus.emit('image:settled', { url }),
+    });
+    // 和会话管理一起停：队列不再接新的，正在写的中止
+    drain(() => captioner.close());
+    defer(slots.captionQueue.register(captioner));
+    // 从关拨到开（改成开、关着时恢复成默认的开）时补写一遍，同启动时。拨到关不用做什么：放进队列、开始写一张图时都看开关
+    let enabled = settings.values().LUOLI_IMAGE_CAPTIONS;
+    bus.on('settings:changed', () => {
+      const before = enabled;
+      enabled = settings.values().LUOLI_IMAGE_CAPTIONS;
+      if (!before && enabled) return backfill('switch');
+    });
+    // 每次启动都查一遍
+    run(() => backfill('startup'));
+    // 一次回复看过几张记在 viewed 里：工具清单重建了也接着用
+    return { originals: { storage, fileStore, viewed: createViewedImages(replyActive) } };
   },
 });

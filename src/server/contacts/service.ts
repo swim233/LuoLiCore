@@ -36,16 +36,17 @@ export function createContacts({
   now = () => new Date(),
 }: {
   store: ContactStore;
-  /** 用到时才取：头像是组件，比这里晚启动；没启动时名单照给，只是不去取头像 */
-  avatars: () => Pick<Avatars, 'request' | 'forget'> | undefined;
+  /** 没有时名单照给，只是不去取头像 */
+  avatars: Pick<Avatars, 'request' | 'forget'> | undefined;
   logger: Logger;
   /** 测试里换成假的时钟 */
   now?: () => Date;
 }) {
   const entries = new Map<string, Entry>(
-    store
-      .all()
-      .map((record) => [record.id, { record, saved: true, triedAt: Date.parse(record.lastAt) }]),
+    readAll(store).map((record) => [
+      record.id,
+      { record, saved: true, triedAt: Date.parse(record.lastAt) },
+    ]),
   );
   commit(prune());
 
@@ -171,12 +172,21 @@ export function createContacts({
         .filter((record) => record.kind === kind)
         .sort((a, b) => compare(b.lastAt, a.lastAt));
       const present = records.filter((record) => !record.gone);
-      avatars()?.request('telegram', present, avatarsPerList);
+      avatars?.request('telegram', present, avatarsPerList);
       for (const { id } of present) known.add(id);
-      avatars()?.forget('telegram', kind, known);
+      avatars?.forget('telegram', kind, known);
       return records;
     },
   };
+}
+
+function readAll(store: ContactStore): ContactRecord[] {
+  try {
+    return store.all();
+  } catch (error) {
+    const reason = (error as Error).message;
+    throw new Error(`无法读取白名单外联系人与群组（web.db）：${reason}`, { cause: error });
+  }
 }
 
 /** 几个时间（ISO）里最早的 */

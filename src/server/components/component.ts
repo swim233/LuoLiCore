@@ -55,7 +55,7 @@ export type Foundation = {
   requester: Requester;
   /** 各平台发送文件的投递方，网页会话的已经登记，Telegram 的连上以后登记。给发送文件 */
   deliveries: Deliveries;
-  /** 写图片描述的开关、用哪几家模型来源、怎么重试，每次开始时取一份。给图片描述 */
+  /** 写图片描述的开关、用哪几家模型来源、怎么重试，每次开始时取一份 */
   captionSettings: () => CaptionSettings;
   /** 合并往事用哪几家模型来源、怎么重试、时限，每次开始时取一份。给记忆 */
   mergeSettings: () => MemoryMergeSettings;

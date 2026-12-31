@@ -6,6 +6,7 @@ import {
   createPromptFiles,
   createSecrets,
   installTools,
+  type Captioner,
   type CaptionSettings,
   type FileStore,
   type InstalledTool,
@@ -18,6 +19,7 @@ import { testPrompts } from '../core/test-prompts.js';
 import { createApp } from './app.js';
 import { newToken } from './auth/cli-token.js';
 import { createAuth, type AuthEvent } from './auth/service.js';
+import { backfillCaptions } from './captions.js';
 import { createChats, type Chats } from './chat.js';
 import { systemClock, type Clock } from './clock.js';
 import type { Component, Offers, PendingComponent } from './components/component.js';
@@ -141,12 +143,6 @@ import { followRequestLog } from './settings/runtime.js';
 // 位置
 import { qweatherCity } from './location/city.js';
 import { createLocationService } from './location/service.js';
-// 联系人名单
-import { createContacts } from './contacts/service.js';
-// 图片描述
-import { createCaptioner, type Captioner } from '../core/index.js';
-import { backfillCaptions, followCaptionSwitch } from './captions.js';
-import { createViewedImages } from './original-image.js';
 // worker、标题摘要
 import { createGists, type Gists } from './gists/service.js';
 import { createSavedFiles } from './send-files/saved-files.js';
@@ -407,10 +403,9 @@ export async function testService({
   /** 读日志的接口读哪个文件；不给时没有这个接口 */
   logs?: LogSource;
   /**
-   * 图片的描述（核心的 captions.ts）：给了 model 或 settings.endpoint 时照服务的接法建一个描述的队列，接到会话管理上；
-   * 给了 settings 时开关、模型、重试次数从设置取（同 main.ts），开关从关拨到开时补写一遍；没给 settings 时一直开着、
-   * 模型是 model、重试次数是 maxRetries。默认不建（别的测试里发的图不另请求模型）。返回的 captioner、
-   * backfillCaptions（照启动时的做法补写全部会话）给测试用
+   * 图片的描述（核心的 captions.ts），要给 model 或 settings.endpoint。给了 settings 时开关、模型、重试次数从设置取（同
+   * main.ts）；没给 settings 时一直开着、模型是 model、重试次数是 maxRetries。默认当作开关关着（别的测试里发的图不另请求
+   * 模型）。返回的 captioner、backfillCaptions（照启动时的做法补写全部会话）给测试用
    */
   captions?: boolean;
   /**
@@ -942,48 +937,6 @@ export async function testService({
     });
   }
 
-  // ─── 联系人名单 ───
-  {
-    const { defer } = components.toolsFor('contacts');
-    const service = createContacts({
-      store: webState.contacts,
-      avatars: () => components.get('avatars'),
-      logger,
-      // 时钟同头像
-      ...(avatarClock ? { now: avatarClock } : {}),
-    });
-    components.provide('contacts', service);
-    defer(slots.views.contacts.register(service));
-  }
-
-  // ─── 图片描述 ───
-  /** 给测试用：组件自己不把它们交给别的组件 */
-  let captioner: Captioner | undefined;
-  let backfillAll: (() => Promise<void>) | undefined;
-  {
-    const { bus, drain, defer } = components.toolsFor('captions');
-    if (captions && withModel) {
-      const queue = createCaptioner({
-        storage: observed,
-        fileStore,
-        prompts: promptSource,
-        settings: captionSettings,
-        logger,
-        onSettled: (url) => bus.emit('image:settled', { url }),
-      });
-      captioner = queue;
-      drain(() => queue.close());
-      defer(slots.captionQueue.register(queue));
-      const backfill = (reason: 'startup' | 'switch') =>
-        backfillCaptions({ storage: observed, captioner: queue, logger, reason });
-      backfillAll = () => backfill('startup');
-      if (settings) defer(followCaptionSwitch(settings.current, () => backfill('switch')));
-    }
-    components.provide('captions', {
-      originals: { storage, fileStore, viewed: createViewedImages(replyActive) },
-    });
-  }
-
   // ─── worker、标题摘要 ───
   if (sessions && workerSettings) {
     const worker = components.toolsFor('workers');
@@ -1266,6 +1219,9 @@ export async function testService({
   });
   // 照服务的接法，组件启动好了再收请求
   await components.settled();
+  // 给测试用：组件不把它交给别的组件。登记的只写了会话管理要的几样，其实是整个队列
+  const captioner =
+    captions && withModel ? (slots.captionQueue.current() as Captioner | undefined) : undefined;
   const request = (path: string, init: RequestInit = {}) =>
     app.request(path, {
       ...init,
@@ -1328,7 +1284,9 @@ export async function testService({
     /** 位置的那一层；start 由测试调 */
     location: components.get('location')!,
     /** 给了 captions 时：照启动时的做法补写全部会话当前段里缺描述的图 */
-    backfillCaptions: backfillAll,
+    backfillCaptions:
+      captioner &&
+      (() => backfillCaptions({ storage: observed, captioner, logger, reason: 'startup' })),
     /** 当作核心服务开始退出了（设置的修改、提示词的保存、记忆和位置的写入回 503） */
     closing: () => {
       leaving = true;

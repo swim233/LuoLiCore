@@ -106,12 +106,6 @@ import { followRequestLog } from './settings/runtime.js';
 import { qweatherCity } from './location/city.js';
 import { openLocationDb } from './location/location-db.js';
 import { createLocationService } from './location/service.js';
-// 联系人名单
-import { createContacts } from './contacts/service.js';
-// 图片描述
-import { createCaptioner } from '../core/index.js';
-import { backfillCaptions, followCaptionSwitch } from './captions.js';
-import { createViewedImages } from './original-image.js';
 // worker、标题摘要
 import { createGists } from './gists/service.js';
 import { createSavedFiles } from './send-files/saved-files.js';
@@ -879,48 +873,6 @@ if (chats) {
   const webChats = chats;
   // 网页会话总是收到点
   slots.entrances.register('web', { deliver: (due) => webChats.due(due), accepts: () => true });
-}
-
-// ─── 联系人名单 ───
-// Telegram 白名单外的人和群（ADR-0043）：只在开着网页服务时记，没开时没有地方看
-if (webState) {
-  const { defer } = components.toolsFor('contacts');
-  const service = createContacts({
-    store: webState.contacts,
-    avatars: () => components.get('avatars'),
-    logger,
-  });
-  components.provide('contacts', service);
-  defer(slots.views.contacts.register(service));
-} else components.without('contacts');
-
-// ─── 图片描述 ───
-// 核心的 captions.ts：一个进程一个队列，所有会话共用。用哪几家来源、开关、重试次数用到时现取；描述存在主库里（经包过的存储：模型
-// 调用记在要这张图的会话下，推给面板）
-{
-  const { bus, run, drain, defer } = components.toolsFor('captions');
-  const captioner = createCaptioner({
-    storage: observed,
-    fileStore,
-    prompts,
-    settings: captionSettings,
-    logger,
-    // 一张图离开了队列（写好、写不出，或没有结果）：推它此刻的描述给面板（看图层开着时当场换上）
-    onSettled: (url) => bus.emit('image:settled', { url }),
-  });
-  // 队列不再接新的，正在写的中止
-  drain(() => captioner.close());
-  defer(slots.captionQueue.register(captioner));
-  const backfill = (reason: 'startup' | 'switch') =>
-    backfillCaptions({ storage: observed, captioner, logger, reason });
-  // 图像描述生成从关拨到开：照启动时的做法补写一遍
-  defer(followCaptionSwitch(settings, () => backfill('switch')));
-  // 各会话当前段里还缺描述的图放进描述的队列（每次启动都查一遍）
-  run(() => backfill('startup'));
-  // 查看原图：按编号在会话里找图、读原图；一次回复看过几张记在这一份里（工具清单重建了也接着用）
-  components.provide('captions', {
-    originals: { storage, fileStore, viewed: createViewedImages(replyActive) },
-  });
 }
 
 // ─── worker、标题摘要 ───

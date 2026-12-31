@@ -213,11 +213,7 @@ const componentTables = {
       tools: ['send-files/tools', 'send-files/save-tools'],
       pending: true,
     },
-    captions: {
-      body: 'captions',
-      tools: ['original-image'],
-      pending: true,
-    },
+    captions: { body: 'captions', tools: ['original-image'] },
     workers: {
       body: 'worker/service',
       tools: ['worker/tool', 'worker/api'],
@@ -235,10 +231,7 @@ const componentTables = {
     requests: {
       pending: true,
     },
-    contacts: {
-      body: 'contacts/service',
-      pending: true,
-    },
+    contacts: { body: 'contacts/service' },
     gists: {
       body: 'gists/service',
       pending: true,

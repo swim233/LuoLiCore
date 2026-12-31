@@ -1,13 +1,31 @@
-import type { Captioner, Logger, Storage } from '../core/index.js';
-import type { Settings } from './settings/settings.js';
+import { createCaptioner, type Captioner, type Logger, type Storage } from '../core/index.js';
 
-// 图片的描述在核心服务里的两处（核心的 captions.ts 管写）：启动时、图像描述生成从关拨到开时，把各会话当前段里还缺
-// 描述的图放进队列，记在各自的会话下
+// 图片的描述在核心服务里的一份：写描述的队列（核心的 captions.ts），和启动时、图像描述生成从关拨到开时的补写：把各会话当前段里
+// 还缺描述的图放进队列，记在各自的会话下
 
 /**
- * 补写全部会话当前段里还缺描述的图（见核心 Captioner 的 backfill），不等它们写完。storage 用包过一层的（模型调用写
- * 进去推给面板）。一个会话出错只记一行、接着补别的；结束时记一行 captions.backfill（原因、几个会话、放进去几张）。
- * 开关关着时核心什么都不放，结果是 0 张
+ * 一个进程一份，所有会话共用。用哪几家来源、开关、重试次数用到时现取。描述存在主库里，storage 用包过一层的：模型调用记在要这张图
+ * 的会话下，推给面板
+ */
+export function createCaptions({
+  storage,
+  logger,
+  ...options
+}: Omit<Parameters<typeof createCaptioner>[0], 'storage' | 'logger' | 'timeoutMs'> & {
+  storage: Storage;
+  logger: Logger;
+}) {
+  const captioner = createCaptioner({ ...options, storage, logger });
+  return {
+    captioner,
+    backfill: (reason: 'startup' | 'switch') =>
+      backfillCaptions({ storage, captioner, logger, reason }),
+  };
+}
+
+/**
+ * 补写全部会话当前段里还缺描述的图（见核心 Captioner 的 backfill），不等它们写完。一个会话出错只记一行、接着
+ * 补别的；结束时记一行 captions.backfill（原因、几个会话、放进去几张）。开关关着时核心什么都不放，结果是 0 张
  */
 export async function backfillCaptions({
   storage,
@@ -41,17 +59,4 @@ export async function backfillCaptions({
     return;
   }
   logger.info({ reason, conversations, images }, 'captions.backfill');
-}
-
-/**
- * 图像描述生成（LUOLI_IMAGE_CAPTIONS）从关拨到开（改成开、关着时恢复成默认的开）时补写一遍，同启动时。拨到关不用
- * 做什么：核心放进队列、开始写一张图时都看开关
- */
-export function followCaptionSwitch(
-  settings: Pick<Settings, 'subscribe'>,
-  backfill: () => Promise<void>,
-): () => void {
-  return settings.subscribe(({ before, after }) => {
-    if (!before.LUOLI_IMAGE_CAPTIONS && after.LUOLI_IMAGE_CAPTIONS) void backfill();
-  });
 }
