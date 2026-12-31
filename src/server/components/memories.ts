@@ -12,7 +12,10 @@ declare module './component.js' {
   }
 }
 
-/** 记忆（见 ../memories/service.ts），还没迁 */
+/**
+ * 记忆（见 ../memories/service.ts），还没迁。迁的时候要保持在安装插件之前启动好，原因同任务（见 ./tasks.ts，插件用的是
+ * ctx.memories）；几个会话的记忆自动合并成一份也要在别的都没有起来时做
+ */
 export const memories = declareComponent({
   name: 'memories',
   routes: memoryRoutes,

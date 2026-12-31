@@ -195,17 +195,59 @@ const noCordis = rule(
 // 核心服务的底座和组件（ADR-0049）谁能引谁：规则和这几张表的意思见 scripts/component-imports.ts。路径都是在 src/server/ 下的，
 // 不带扩展名
 const componentTables = {
-  bodies: { avatars: 'avatars', titles: 'titles', history: 'history/indexer' },
-  tools: {
-    tasks: ['tasks/tools', 'monitors/tools', 'tasks/api'],
-    memories: ['memories/tools', 'memories/api', 'memories/sharing-api'],
-    history: ['history/tools'],
-    'send-files': ['send-files/tools', 'send-files/save-tools'],
-    captions: ['original-image'],
-    workers: ['worker/tool', 'worker/api'],
-    location: ['location/tool', 'location/api'],
+  components: {
+    avatars: { body: 'avatars' },
+    titles: { body: 'titles' },
+    tasks: {
+      body: 'tasks/service',
+      tools: ['tasks/tools', 'monitors/tools', 'tasks/api'],
+      pending: true,
+    },
+    memories: {
+      body: 'memories/service',
+      tools: ['memories/tools', 'memories/api', 'memories/sharing-api'],
+      pending: true,
+    },
+    history: { body: 'history/indexer', tools: ['history/tools'] },
+    'send-files': {
+      tools: ['send-files/tools', 'send-files/save-tools'],
+      pending: true,
+    },
+    captions: {
+      body: 'captions',
+      tools: ['original-image'],
+      pending: true,
+    },
+    workers: {
+      body: 'worker/service',
+      tools: ['worker/tool', 'worker/api'],
+      pending: true,
+    },
+    location: {
+      body: 'location/service',
+      tools: ['location/tool', 'location/api'],
+      pending: true,
+    },
+    feeds: {
+      body: 'feeds-db',
+      pending: true,
+    },
+    requests: {
+      pending: true,
+    },
+    contacts: {
+      body: 'contacts/service',
+      pending: true,
+    },
+    gists: {
+      body: 'gists/service',
+      pending: true,
+    },
+    telegram: {
+      body: 'telegram',
+      pending: true,
+    },
   },
-  notYet: ['telegram', 'contacts/service', 'worker/service'],
   pure: ['history/embedding', 'memories/rules', 'tool-names'],
 };
 const componentRules = {

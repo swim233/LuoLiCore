@@ -209,7 +209,7 @@ async function setup({
     env: Object.fromEntries(data.map((name) => [installedSettingName(name), 'on'])),
     logger,
     core: Promise.resolve(access),
-    timing: { hookMs, drainMs },
+    timing: { hookMs, drainMs, exitDrainMs: drainMs },
   });
   holder.trial = trial;
   cleanups.push(() => trial.dispose());

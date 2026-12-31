@@ -4,20 +4,23 @@ import type { Rule } from 'eslint';
 // ESLint 的两条规则（在 eslint.config.js 里接上），管核心服务的底座和组件（ADR-0049）谁能引谁。照引用方的位置把路径算成仓库里的
 // 哪个文件再判断，不认写法：主体多半叫 service.ts，同目录的文件引它时只写 ./service.js，按路径的字面认不出来
 
-/** 组件的几张表。路径都是在 src/server/ 下的，不带扩展名 */
+/** 一个组件的几个文件。路径都是在 src/server/ 下的，不带扩展名 */
+export type ComponentFiles = {
+  /** 主体：有状态、由 createX 建出来的那个文件，不是给别处用的纯函数。能引别的主体的类型。忘了写时组件引不了自己的主体 */
+  body?: string;
+  /**
+   * 工具和接口的文件：由组件的装配文件接上，底座不得直接用，只引类型也不行。能引自己组件的主体的类型。忘了写进来时组件引不了
+   * 它，它也引不了自己的主体
+   */
+  tools?: readonly string[];
+  /** 还没迁成组件：主体谁都能引，工具和接口 main.ts 也能引。迁好以后去掉这一行 */
+  pending?: true;
+};
+
+/** 组件的几张表 */
 export type ComponentTables = {
-  /**
-   * 组件（components/ 下的文件名）→ 主体：有状态、由 createX 建出来的那个文件，不是给别处用的纯函数。加一个组件就加一行；
-   * 忘了加时组件引不了自己的主体
-   */
-  bodies: Readonly<Record<string, string>>;
-  /**
-   * 组件（components/ 下的文件名）→ 它的工具和接口的文件：由组件的装配文件接上，底座不得直接用，只引类型也不行。能引自己组件的
-   * 主体的类型。忘了写进来时组件引不了它，它也引不了自己的主体。主体还没写进 bodies 的（还没迁），main.ts 照旧能用
-   */
-  tools: Readonly<Record<string, readonly string[]>>;
-  /** 还没迁成组件、又用着某个组件的：照主体对待，能引别的主体的类型。迁完一个去掉一个 */
-  notYet: readonly string[];
+  /** 组件（components/ 下的文件名）→ 它的几个文件。加一个组件就加一段 */
+  components: Readonly<Record<string, ComponentFiles>>;
   /**
    * 组件的装配文件还能引值的：只有纯函数、常量的文件。写在这里等于说它不是主体，底座照样能引它；有状态的不能写进来。能放进
    * 主体里算的就放进主体，不写在这里
@@ -40,7 +43,7 @@ const messages = {
   components:
     '组件（src/server/components/）仅允许 main.ts 与测试引用。底座与组件主体所需的类型须置于 components/ 之外（如 src/server/bus.ts）',
   assembly:
-    '组件的装配文件仅可从自身主体与 component.ts 引入值，其余仅允许 import type（须写成 import type { X }）。主体与工具、接口的文件须列入 eslint.config.js 的 componentTables.bodies、componentTables.tools；其他组件提供的能力写入 needs 或 optional；纯函数文件列入 componentTables.pure',
+    '组件的装配文件仅可从自身主体与 component.ts 引入值，其余仅允许 import type（须写成 import type { X }）。主体与工具、接口的文件须列入 eslint.config.js 的 componentTables.components；其他组件提供的能力写入 needs 或 optional；纯函数文件列入 componentTables.pure',
   list: '组件清单仅可引用 components/ 中的组件，其余仅允许 import type',
   host: '组件宿主不得引用具体组件，清单由 main.ts 传入',
 };
@@ -50,17 +53,21 @@ function problemOf(
   from: string,
   to: Target,
   typeOnly: boolean,
-  { bodies, tools, notYet, pure }: ComponentTables,
+  tables: ComponentTables,
 ): keyof typeof messages | undefined {
   const reaches = (file: string) =>
     to !== undefined && (to.prefix ? file.startsWith(to.file) : file === to.file);
   const inComponents =
     to !== undefined &&
     (to.file.startsWith(components) || (to.prefix && components.startsWith(to.file)));
-  const bodyFiles = new Map(Object.entries(bodies).map(([name, body]) => [name, server + body]));
-  const reachesBody = [...bodyFiles.values()].some(reaches);
+  const entries = Object.entries(tables.components);
+  const bodyFiles = new Map(
+    entries.flatMap(([name, { body }]) => (body ? [[name, server + body] as const] : [])),
+  );
+  const migrated = (name: string) => !tables.components[name]?.pending;
+  const reachesBody = [...bodyFiles].some(([name, file]) => migrated(name) && reaches(file));
   const toolFiles = new Map(
-    Object.entries(tools).map(([name, files]) => [name, files.map((file) => server + file)]),
+    entries.map(([name, { tools = [] }]) => [name, tools.map((file) => server + file)]),
   );
   /** 引到了哪个组件的工具或接口 */
   const [toolsOf] = [...toolFiles].find(([, files]) => files.some(reaches)) ?? [];
@@ -79,25 +86,25 @@ function problemOf(
       `${components}component`,
       ...(own ? [own] : []),
       ...(toolFiles.get(name) ?? []),
-      ...pure.map((f) => server + f),
+      ...tables.pure.map((file) => server + file),
     ];
     return to && !to.prefix && allowed.includes(to.file) ? undefined : 'assembly';
   }
   if (from === `${server}main`) {
     if (inComponents) return undefined;
     if (reachesBody) return 'body';
-    return toolsOf !== undefined && bodyFiles.has(toolsOf) ? 'tools' : undefined;
+    return toolsOf !== undefined && migrated(toolsOf) ? 'tools' : undefined;
   }
   if (inComponents) return 'components';
   if (!reachesBody && toolsOf === undefined) return undefined;
-  const like = [...bodyFiles.values(), ...notYet.map((file) => server + file)];
-  if (like.includes(from)) return typeOnly ? undefined : reachesBody ? 'bodies' : 'tools';
+  if ([...bodyFiles.values()].includes(from))
+    return typeOnly ? undefined : reachesBody ? 'bodies' : 'tools';
   // 工具和接口的文件：同一个组件的几个互相引，引自己的主体只许类型
   const [mine] = [...toolFiles].find(([, files]) => files.includes(from)) ?? [];
   if (mine !== undefined) {
     if (mine === toolsOf) return undefined;
     const own = bodyFiles.get(mine);
-    if (own !== undefined && reaches(own)) return typeOnly ? undefined : 'bodies';
+    if (own !== undefined && migrated(mine) && reaches(own)) return typeOnly ? undefined : 'bodies';
   }
   return reachesBody ? 'body' : 'tools';
 }

@@ -11,7 +11,10 @@ declare module './component.js' {
   }
 }
 
-/** 任务（见 ../tasks/service.ts），还没迁：监听的工具也经它取条目、查会话收不收 */
+/**
+ * 任务（见 ../tasks/service.ts），还没迁：监听的工具也经它取条目、查会话收不收。迁的时候要保持在安装插件之前启动好：插件在安装时
+ * 就会用 ctx.tasks，它启动得慢的话，安装等满 10 秒，之后等组件又等 10 秒，核心服务要约 21 秒才启动好
+ */
 export const tasks = declareComponent({
   name: 'tasks',
   routes: taskRoutes,

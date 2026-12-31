@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Context } from 'cordis';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { defineTool, ToolError, type ToolDefinition } from '../../core/index.js';
 import { closeAll } from '../../net/test-server.js';
@@ -503,5 +503,43 @@ describe('正在运行、通知、退出', () => {
     expect(closed.sort()).toEqual(['alpha', 'beta']);
     expect(toolNames()).toEqual([]);
     expect(host.running()).toEqual([]);
+  });
+
+  // 退出的合计 30 秒写在 deploy/luoli.service 的停止时限里
+  it.each([
+    { name: '工具不结束', stuck: ['tool'], exitMs: 25_000, runningMs: 30_000 },
+    { name: '清理不结束', stuck: ['cleanup'], exitMs: 5_000, runningMs: 60_000 },
+    { name: '两样都不结束', stuck: ['tool', 'cleanup'], exitMs: 30_000, runningMs: 90_000 },
+  ])('$name：退出时等到上限就往下走；运行中卸载等得更久', async ({ stuck, exitMs, runningMs }) => {
+    const never = () => new Promise<never>(() => {});
+    const { host, settings, toolOf } = await setup({
+      a: plugin('alpha', stubborn('alpha')),
+      b: plugin('beta', stubborn('beta')),
+    });
+    function stubborn(name: string) {
+      return (ctx: Context) => {
+        if (stuck.includes('cleanup')) ctx.effect(() => never, `${name}.close`);
+        ctx.tools.register(tool(`${name}_tool`, stuck.includes('tool') ? never : undefined));
+      };
+    }
+    void call(toolOf('alpha_tool'));
+    void call(toolOf('beta_tool'));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      /** 过了多久才做完（毫秒） */
+      const took = async (work: Promise<unknown>, limitMs: number) => {
+        let done = false;
+        void work.then(() => (done = true));
+        await vi.advanceTimersByTimeAsync(limitMs - 1);
+        expect(done).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(done).toBe(true);
+      };
+      await took(settings.update({ [installedSettingName('alpha')]: false }), runningMs);
+      await took(host.dispose(), exitMs);
+      expect(host.running()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

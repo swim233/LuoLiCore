@@ -1,8 +1,19 @@
-import type { FileStore, GistSettings, Logger, PromptSource, Storage } from '../../core/index.js';
+import type { Requester } from '../../net/index.js';
+import type {
+  CaptionSettings,
+  FileStore,
+  GistSettings,
+  Logger,
+  MemoryMergeSettings,
+  PromptSource,
+  Storage,
+} from '../../core/index.js';
 import type { Bus } from '../bus.js';
 import type { Clock } from '../clock.js';
+import type { Push } from '../events.js';
 import type { GistQueue } from '../gists/queue.js';
 import type { RouteDeclaration } from '../route-declaration.js';
+import type { Deliveries } from '../send-files/deliver.js';
 import type { Settings } from '../settings/settings.js';
 import type { Slots } from '../slots.js';
 import type { ToolDeclaration } from '../tool-declaration.js';
@@ -14,10 +25,13 @@ import type { WebState } from '../web-state.js';
 /** 底座给组件用的东西：名字 → 类型。main.ts 建好一样交给宿主一样（ComponentHost 的 provide） */
 export type Foundation = {
   clock: Clock;
-  /** 各组件自己的库放在哪里（文件的路径） */
-  paths: { search: string };
-  /** 设置此刻的值；改了的通知经总线（settings:changed） */
-  settings: Pick<Settings, 'values'>;
+  /** 各组件自己的库放在哪里（文件的路径）。requests 给第 2 批的请求记录，迁好以后去掉这一句 */
+  paths: { search: string; requests: string };
+  /**
+   * 设置此刻的值；改了的通知经总线（settings:changed）。addEffect 是保存之前的一步，准备不成时整个修改不存，给第 2 批的请求记录，
+   * 迁好以后去掉这一句
+   */
+  settings: Pick<Settings, 'values' | 'addEffect'>;
   /** 主数据库，包过一层的：写入以后推给面板，经总线通知（storage:changed） */
   storage: Storage;
   fileStore: FileStore;
@@ -34,6 +48,19 @@ export type Foundation = {
   replyActive: (replyId: string) => boolean;
   /** 抹掉文字里的密钥 */
   redact: (text: string) => string;
+
+  // 下面几样现在还没有人用，是给第 2 批先备好的：那一批几个组件同时迁，都不用再改这里。谁用上了就去掉那一句「给…」
+
+  /** 防内网的安全请求，服务层也用它。给发送文件 */
+  requester: Requester;
+  /** 各平台发送文件的投递方，网页会话的已经登记，Telegram 的连上以后登记。给发送文件 */
+  deliveries: Deliveries;
+  /** 写图片描述的开关、用哪几家模型来源、怎么重试，每次开始时取一份。给图片描述 */
+  captionSettings: () => CaptionSettings;
+  /** 合并往事用哪几家模型来源、怎么重试、时限，每次开始时取一份。给记忆 */
+  mergeSettings: () => MemoryMergeSettings;
+  /** 推一个事件给面板；没有面板连着、关着网页服务时什么都不做。给记忆 */
+  push: Push;
 };
 
 /**
@@ -125,7 +152,10 @@ export function defineComponent<
   return component;
 }
 
-/** 还没迁成组件、已经写进清单的：只有名字、工具和接口。东西由 main.ts 照旧建好，和底座的一样交给宿主（provide），组件照常依赖它 */
+/**
+ * 还没迁成组件、已经写进清单的：只有名字、工具和接口。main.ts 里有它的一块，用宿主的 toolsFor 登记收尾，建好的东西和底座的一样
+ * 交给宿主（provide），组件照常依赖它
+ */
 export type PendingComponent = Pick<Component, 'name' | 'tools' | 'routes'> & {
   readonly start?: undefined;
 };

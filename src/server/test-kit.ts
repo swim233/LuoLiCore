@@ -1,5 +1,4 @@
 import {
-  createCaptioner,
   createFileUploads,
   createMemoryFileStore,
   createMemoryStorage,
@@ -7,10 +6,11 @@ import {
   createPromptFiles,
   createSecrets,
   installTools,
-  type Captioner,
+  type CaptionSettings,
   type FileStore,
   type InstalledTool,
   type Logger,
+  type MemoryMergeSettings,
   type SourceList,
   type Storage,
 } from '../core/index.js';
@@ -18,30 +18,20 @@ import { testPrompts } from '../core/test-prompts.js';
 import { createApp } from './app.js';
 import { newToken } from './auth/cli-token.js';
 import { createAuth, type AuthEvent } from './auth/service.js';
-import { createContacts } from './contacts/service.js';
-import { backfillCaptions, followCaptionSwitch } from './captions.js';
 import { createChats, type Chats } from './chat.js';
 import { systemClock, type Clock } from './clock.js';
 import type { Component, Offers, PendingComponent } from './components/component.js';
 import { createComponentHost } from './components/host.js';
 import { componentList } from './components/index.js';
-import { createEvents } from './events.js';
+import { createEvents, type Push } from './events.js';
 import type { FeedsDb } from './feeds-db.js';
 import type { HistoryIndex } from './history/indexer.js';
 import { createHistoryCalls, createHistoryTools } from './history/tools.js';
-import { createMemoryMerging, mergeNotifier } from './memories/merge.js';
-import { createMemoryService, type MemoryService } from './memories/service.js';
-import { followMemoryOwner } from './memories/shared.js';
 import { createMemoryTools } from './memories/tools.js';
 import { createReadFeedTool, createTryMonitorTool } from './monitors/tools.js';
 import { canSendTo, createDeliveries, createWebDeliverer } from './send-files/deliver.js';
-import { createSavedFiles } from './send-files/saved-files.js';
-import { createSendFileTools, type SendFilesDeps } from './send-files/tools.js';
-import {
-  createOriginalImageTool,
-  createViewedImages,
-  type OriginalImageDeps,
-} from './original-image.js';
+import { createSendFileTools } from './send-files/tools.js';
+import { createOriginalImageTool } from './original-image.js';
 import { createServiceLayer, type ServiceLayer } from './services/layer.js';
 import type { PluginDeclaration } from './plugin-host/declaration.js';
 import type { Requester } from '../net/index.js';
@@ -63,16 +53,13 @@ import type { PluginSettingDefinition } from './settings/definitions.js';
 import type { PluginStatuses } from './plugin-host/declaration.js';
 import { createToolBox, createToolCatalog, type ToolBox, type ToolCatalog } from './toolbox.js';
 import { createGistQueue } from './gists/queue.js';
-import { createGists, type Gists } from './gists/service.js';
 import { createLive } from './live.js';
 import { openLocationDb, type LocationDb } from './location/location-db.js';
-import { qweatherCity } from './location/city.js';
 import type { AddressSource } from './location/names.js';
-import { createLocationService } from './location/service.js';
 import { observeStorage } from './observed-storage.js';
 import { createPromptStore } from './prompts.js';
 import { relayChanges } from './relay.js';
-import { captionQueueOf, createSlots, modelFetchOf } from './slots.js';
+import { createSlots, modelFetchOf } from './slots.js';
 import {
   createSessions,
   type SessionOptions,
@@ -80,20 +67,16 @@ import {
   type Sessions,
 } from './sessions.js';
 import { createStatus } from './status.js';
-import { createTaskService, type TaskService } from './tasks/service.js';
 import { createTaskTools } from './tasks/tools.js';
 import { toolSummaries } from './tool-summary.js';
-import { openRequestLogging, type RequestLogging } from '../shared/request-log.js';
 import { announceSettings } from './settings/announce.js';
 import { createConnectionTest, describeFailure } from './settings/connection.js';
 import { createModelList } from './settings/model-list.js';
 import { createEmbed, createEmbeddingTest } from './history/embedding.js';
 import {
-  canDispatch,
   captionSource,
   conversationSource,
   fileUploadsCache,
-  followRequestLog,
   mergeSource,
   modelCache,
   replyFormatOf,
@@ -130,7 +113,6 @@ import type {
 } from './types.js';
 import { createViews } from './views.js';
 import type { PublicUrl } from './public-url.js';
-import { createWorkers, type Workers } from './worker/service.js';
 import { openWorkersDb, type WorkersDb } from './worker/workers-db.js';
 import { lastSeqs, openWebState } from './web-state.js';
 import { fixedSettings } from '../core/test-kit.js';
@@ -145,6 +127,31 @@ import { parseServerConfig } from './config.js';
 import { openFeedsDb } from './feeds-db.js';
 import { recording } from './services/test-services.js';
 import { readSettingsFile } from './settings/file.js';
+// 以下是还没迁成组件的各块自己用的，迁走一块就删它的那几行。第 2 批的几块分头迁，它们的几段不挨着，免得合并时冲突
+// 记忆
+import { createMemoryMerging, mergeNotifier } from './memories/merge.js';
+import { createMemoryService } from './memories/service.js';
+import { followMemoryOwner } from './memories/shared.js';
+// 任务
+import { canDispatch } from './settings/runtime.js';
+import { createTaskService } from './tasks/service.js';
+// 请求记录
+import { openRequestLogging, type RequestLogging } from '../shared/request-log.js';
+import { followRequestLog } from './settings/runtime.js';
+// 位置
+import { qweatherCity } from './location/city.js';
+import { createLocationService } from './location/service.js';
+// 联系人名单
+import { createContacts } from './contacts/service.js';
+// 图片描述
+import { createCaptioner, type Captioner } from '../core/index.js';
+import { backfillCaptions, followCaptionSwitch } from './captions.js';
+import { createViewedImages } from './original-image.js';
+// worker、标题摘要
+import { createGists, type Gists } from './gists/service.js';
+import { createSavedFiles } from './send-files/saved-files.js';
+import { captionQueueOf } from './slots.js';
+import { createWorkers } from './worker/service.js';
 
 // 测试用：把服务的网页部分（存储包一层、已读、数据、事件、接口）装起来，不起端口
 
@@ -460,73 +467,85 @@ export async function testService({
   };
 } = {}) {
   const { logger, entries } = recordingLogger();
-  // 发送文件：投递方照服务的接法登记网页会话的；请求器、平台在工具执行时才取（同 main.ts）
+  // 要抹掉的秘密：照服务的接法只有一份，设置里的 API key 也记进去
+  const secretSet = createSecrets(secrets);
+  if (settings) trackModelSecrets(settings.current, secretSet);
+  const redact = secretSet.redact;
+  const slots = createSlots();
+  const requestCounts = countsFrom(slots.requestCounts.current);
+  const replyActive = (replyId: string) => slots.replyActive.current()?.(replyId) ?? false;
+  const owner = () => settings?.current.values().LUOLI_TELEGRAM_OWNER;
+  // 给了假时钟用它，没给时用 now（都没给时是真的时间）
+  const nowOf = clock ? () => clock.now() : (now ?? (() => new Date()));
+  /** 会话、任务、worker 都要有模型才建 */
+  const withModel = model !== undefined || settings?.endpoint !== undefined;
+
+  // 这次不启动的组件：没有给它要的东西。迁成组件以后也照这张表，不真的启动
+  const absent = new Set<string>([
+    // 由测试自己用 startTelegramFrontend 接上
+    'telegram',
+    ...(monitors || plugins ? [] : ['feeds']),
+    ...(settings?.requestLog ? [] : ['requests']),
+    ...(withModel ? [] : ['tasks', 'workers']),
+    ...(withModel && gistModel ? [] : ['gists']),
+  ]);
+  /** 工具箱、组件启动时打到 stderr 的话 */
+  const reports: string[] = [];
+  // 组件：照服务的接法，和服务用同一份清单；底座的东西在下面建好一样交出一样
+  const components = createComponentHost({
+    // 索引由测试给：检索历史的不启动真的，把给的那一个照还没迁的交出去
+    components: list.map((component) =>
+      component === historyComponent || absent.has(component.name)
+        ? { ...component, start: undefined }
+        : component,
+    ),
+    logger,
+    report: (line) => reports.push(redact(line)),
+  });
+  for (const name of absent) components.without(name as keyof Offers);
+  const given = (name: string) => components.get(name as keyof Offers);
+  components.provide('clock', { ...(clock ?? systemClock), now: avatarClock ?? nowOf });
+  components.provide('paths', {
+    search: ':memory:',
+    requests: settings?.requestLog?.path ?? ':memory:',
+  });
+  components.provide('settings', settings?.current ?? noSettings);
+  components.provide('redact', redact);
+  components.provide('slots', slots);
+  components.provide('replyActive', replyActive);
+  const observed = observeStorage(storage, (change) =>
+    components.bus.emit('storage:changed', change),
+  );
+  components.provide('storage', observed);
+  components.provide('fileStore', fileStore);
+  const webState = await openWebState(webDbPath, (platform) => lastSeqs(storage, platform));
+  components.provide('webState', webState);
+  const promptSource = prompts
+    ? createPromptFiles({ ...prompts, logger })
+    : testPrompts('你是测试助手');
+  components.provide('prompts', promptSource);
+  const gistQueue = createGistQueue();
+  components.provide('gistQueue', gistQueue);
+  if (titleModel) {
+    components.provide('gistSettings', () => ({ model: titleModel, maxRetries: 0 }));
+  } else components.without('gistSettings');
+  // 推给面板的实时事件在下面建，用到时才取
+  const push: Push = (event, data) => events.broadcast(event, data);
+  components.provide('push', push);
+  // 发送文件：投递方照服务的接法登记网页会话的；请求器在工具执行时才取
   const deliveries = createDeliveries();
   deliveries.register('web', createWebDeliverer({ fileStore }));
-  const slots = createSlots();
-  const sendFileDeps: SendFilesDeps = {
-    get requester() {
-      if (!sendFiles) throw new Error('测试没有给 sendFiles');
-      return sendFiles.requester;
-    },
-    deliveries,
-    platformOf: async (conversationId) =>
-      (await storage.overview(conversationId, { textChars: 0 }))?.platform,
-    get saved() {
-      return slots.savedFiles.current();
-    },
-  };
-  // 查看原图：照服务的接法，一次回复看过几张记在这一份里
-  const replyActive = (replyId: string) => slots.replyActive.current()?.(replyId) ?? false;
-  const imageDeps: OriginalImageDeps = {
-    storage,
-    fileStore,
-    viewed: createViewedImages(replyActive),
-  };
+  components.provide('deliveries', deliveries);
+  const requester = sendFiles?.requester ?? plugins?.requester;
+  if (requester) components.provide('requester', requester);
+  else components.without('requester');
+
   // 检索、读取历史消息：照服务的接法，一次回复调用了几次记在这一份里
   const index = history?.index;
   const historyGiven = index && {
     index,
     tools: { storage, index, calls: createHistoryCalls(replyActive) },
   };
-  const webState = await openWebState(webDbPath, (platform) => lastSeqs(storage, platform));
-  let tasks: TaskService | undefined;
-  // 记忆的服务要等包过一层的存储建好才有，工具执行时才取（同 main.ts）
-  const memory: { service?: MemoryService } = {};
-  // 要抹掉的秘密：照服务的接法只有一份，设置里的 API key 也记进去
-  const secretSet = createSecrets(secrets);
-  if (settings) trackModelSecrets(settings.current, secretSet);
-  const redact = secretSet.redact;
-  // 插件：照服务的接法由工具箱装（服务层在这里建）
-  let toolbox: ToolBox | undefined;
-  let credentialSecrets: CredentialSecrets | undefined;
-  let toolExtras: PluginToolExtras | undefined;
-  /** 工具箱、组件启动时打到 stderr 的话 */
-  const reports: string[] = [];
-  // 组件：照服务的接法，和服务用同一份清单；底座的东西在下面建好一样交出一样
-  const components = createComponentHost({
-    // 索引由测试给：不启动真的，把给的那一个照还没迁的交出去
-    components: list.map((component) =>
-      component === historyComponent ? { ...component, start: undefined } : component,
-    ),
-    logger,
-    report: (line) => reports.push(redact(line)),
-  });
-  const promptSource = prompts
-    ? createPromptFiles({ ...prompts, logger })
-    : testPrompts('你是测试助手');
-  const gistQueue = createGistQueue();
-  components.provide('clock', {
-    ...(clock ?? systemClock),
-    ...(avatarClock ? { now: avatarClock } : {}),
-  });
-  components.provide('paths', { search: ':memory:' });
-  components.provide('settings', settings?.current ?? noSettings);
-  components.provide('redact', redact);
-  components.provide('slots', slots);
-  components.provide('replyActive', replyActive);
-  components.provide('sendFiles', sendFileDeps);
-  components.provide('captions', { originals: imageDeps });
   if (list.includes(historyComponent)) {
     if (historyGiven) components.provide('history', historyGiven);
     else components.without('history');
@@ -537,122 +556,26 @@ export async function testService({
       if (names.some((name) => name.startsWith('LUOLI_EMBEDDING_'))) index.vectors.configChanged();
     });
   }
-  const given = (name: string) => components.get(name as keyof Offers);
-  components.provide('fileStore', fileStore);
-  components.provide('webState', webState);
-  components.provide('prompts', promptSource);
-  components.provide('gistQueue', gistQueue);
-  if (titleModel) {
-    components.provide('gistSettings', () => ({ model: titleModel, maxRetries: 0 }));
-  } else components.without('gistSettings');
-  if (plugins) {
-    if (!settings) throw new Error('给了 plugins 时要同时给 settings');
-    credentialSecrets = createCredentialSecrets((value) => secretSet.add(value));
-    trackCredentials(settings.current, credentialSecrets);
-    slots.requestCounts.register(plugins.feeds);
-    const requestCounts = countsFrom(slots.requestCounts.current);
-    const layer = createServiceLayer({
-      feeds: requestCounts,
-      requester: plugins.requester,
-      logger,
-      secrets: credentialSecrets.list,
-      ...(plugins.now ? { now: plugins.now } : {}),
-    });
-    plugins.prepared.bind({ layer, given });
-    toolExtras = createPluginToolExtras({
-      plugins: plugins.prepared.list,
-      settings: settings.current,
-      feeds: requestCounts,
-      ...(plugins.now ? { now: plugins.now } : {}),
-    });
-    const built = createToolBox({
-      plugins: plugins.prepared.list,
-      catalog: plugins.prepared.catalog,
-      settings: settings.current,
-      extras: toolExtras,
-      env: plugins.env,
-      layer,
-      secrets: credentialSecrets,
-      logger,
-      report: (line) => reports.push(line),
-      counts: slots.requestCounts.current,
-      canSendTo: (platform) => canSendTo(deliveries, platform),
-    });
-    if (!built.ok) throw new Error(built.error);
-    toolbox = built.toolbox;
-    settings.current.addCheck(toolbox.check);
-    monitors = { layer, feeds: plugins.feeds };
-  }
-  // 照服务的装配：服务层里有服务时才能建、试跑监听任务
-  const serving = monitors && monitors.layer.services.length > 0 ? monitors.layer : undefined;
-  const serviceTools = [
-    ...(taskTools
-      ? [
-          ...createTaskTools(
-            () => tasks!,
-            serving ? { monitors: { services: serving.services } } : {},
-          ),
-          ...(serving
-            ? [
-                createTryMonitorTool({
-                  layer: serving,
-                  checkConversation: (id) => tasks!.allows(id),
-                }),
-                createReadFeedTool({ tasks: () => tasks! }),
-              ]
-            : []),
-        ]
-      : []),
-    ...(memoryTools ? createMemoryTools(() => memory.service!) : []),
-    ...(historyGiven ? createHistoryTools(() => historyGiven.tools) : []),
-    ...(sendFiles ? createSendFileTools(() => sendFileDeps) : []),
-    ...(originalImages ? [createOriginalImageTool(() => imageDeps)] : []),
-  ];
-  const installed = toolbox
-    ? toolbox.catalog.tools
-    : serviceTools.length > 0
-      ? [...tools, ...installTools(serviceTools, {}).tools]
-      : tools;
-  const summarize = toolSummaries(installed);
-  /** 工具目录：没给 plugins 时照没有插件的，用到时才定 */
-  let withoutPlugins: ToolCatalog | undefined;
-  const toolCatalog = () => toolbox?.catalog ?? (withoutPlugins ??= catalogOf([], { given }));
-  // 请求记录：照服务的接法打开，跟着设置切换
-  let requestLogging: RequestLogging | undefined;
-  if (settings?.requestLog) {
-    const values = settings.current.values();
-    requestLogging = openRequestLogging({
-      path: settings.requestLog.path,
-      state: { enabled: values.LUOLI_REQUEST_LOG, retentionDays: values.LUOLI_REQUEST_LOG_DAYS },
-      fileStore,
-      logger,
-      secrets: secretSet,
-      fetch: settings.endpoint,
-    });
-    slots.modelFetch.register(requestLogging.fetch);
-    followRequestLog(settings.current, requestLogging);
-  }
+
+  // 模型：照服务的接法，每次请求时看请求记录那一层在不在
   const endpoint = settings?.endpoint;
   const recordedFetch = endpoint && modelFetchOf(slots, endpoint);
   const models =
     recordedFetch &&
     modelCache((options: ModelOptions): Model => createModel({ ...options, fetch: recordedFetch }));
-  // 通过 Files API 发送图片：照服务的接法，开关开着时上传到同一个假的模型服务（storage 在下面包好以后才取）
+  // 通过 Files API 发送图片：照服务的接法，开关开着时上传到同一个假的模型服务
   const uploadsOf =
     recordedFetch &&
     fileUploadsCache((options) =>
       createFileUploads({ ...options, storage: observed, fetch: recordedFetch, logger }),
     );
-  // 用哪几家模型来源、失败了的暂停：照服务的接法，暂停的时间照 clock（events 在下面建，用到时才取）
+  // 用哪几家模型来源、失败了的暂停：照服务的接法，暂停的时间照 clock
   const sourcePauses =
     settings &&
     createSourcePauses({
       settings: settings.current,
       onChange: () =>
-        events.broadcast(
-          'model-sources',
-          modelSourcesStatus(settings.current.modelSources(), sourcePauses),
-        ),
+        push('model-sources', modelSourcesStatus(settings.current.modelSources(), sourcePauses)),
       logger,
       ...(clock ? { clock } : {}),
     });
@@ -664,14 +587,246 @@ export async function testService({
       uploadsOf,
       pauses: sourcePauses,
     });
-  // 白名单外的人和群：照服务的接法，时钟同头像
-  const contacts = createContacts({
-    store: webState.contacts,
-    avatars: () => components.get('avatars'),
-    logger,
-    ...(avatarClock ? { now: avatarClock } : {}),
+  // 图片描述：没给 captions 时当作开关关着
+  const captionSettings: () => CaptionSettings =
+    captions && settings
+      ? captionSource(settings.current, sourcesFor!)
+      : () => ({ enabled: captions, model: model!, maxRetries });
+  components.provide('captionSettings', captionSettings);
+  // 合并往事：模型取设置（给了 settings.endpoint 时）或 model。没给模型时合并以失败结束
+  const mergeSettings: () => MemoryMergeSettings =
+    settings && withModel
+      ? mergeSource(settings.current, sourcesFor!)
+      : () => {
+          if (!model) throw new Error('测试没有给模型');
+          return {
+            model,
+            maxRetries,
+            timeouts: { firstChunkMs: 60_000, chunkMs: 30_000, toolMs: 60_000 },
+          };
+        };
+  components.provide('mergeSettings', mergeSettings);
+
+  // 插件的服务层：照服务的接法，插件的服务由工具箱装
+  let credentialSecrets: CredentialSecrets | undefined;
+  if (plugins) {
+    if (!settings) throw new Error('给了 plugins 时要同时给 settings');
+    credentialSecrets = createCredentialSecrets((value) => secretSet.add(value));
+    trackCredentials(settings.current, credentialSecrets);
+    monitors = {
+      layer: createServiceLayer({
+        feeds: requestCounts,
+        requester: plugins.requester,
+        logger,
+        secrets: credentialSecrets.list,
+        ...(plugins.now ? { now: plugins.now } : {}),
+      }),
+      feeds: plugins.feeds,
+    };
+  }
+  let sessions: Sessions | undefined;
+
+  // 以下各块和 main.ts 的同名、同先后，照它的写法接上；测试给的库由测试自己关
+
+  // ─── 监听的库 ───
+  if (monitors) {
+    const { defer } = components.toolsFor('feeds');
+    defer(slots.requestCounts.register(monitors.feeds));
+    components.provide('feeds', monitors.feeds);
+  }
+
+  // ─── 任务 ───
+  if (!absent.has('tasks')) {
+    const { bus, quiesce, defer } = components.toolsFor('tasks');
+    const service = createTaskService({
+      storage: observed,
+      open: (conversationId) => sessions!.open(conversationId),
+      onEvent: (task, event) => bus.emit('task:event', { task, event }),
+      logger,
+      clock,
+      ...(monitors
+        ? {
+            monitors: {
+              ...monitors,
+              notify: ({ id, conversationId }) =>
+                bus.emit('task:changed', { conversationId, taskId: id }),
+              ...(settings
+                ? {
+                    dispatching: canDispatch(
+                      settings.current,
+                      () => components.get('workers') !== undefined,
+                    ),
+                  }
+                : {}),
+            },
+          }
+        : {}),
+    });
+    components.provide('tasks', service);
+    defer(slots.views.monitors.register(service));
+    defer(slots.entrances.connect(service));
+    defer(slots.timeZoneChanged.register(service.timeZoneChanged));
+    bus.on('services:changed', ({ recheck }) => service.servicesChanged(recheck));
+    quiesce(() => service.stop());
+  }
+
+  // ─── 记忆 ───
+  {
+    const { quiesce, defer } = components.toolsFor('memories');
+    const service = createMemoryService({
+      storage: observed,
+      logger,
+      now: nowOf,
+      active: replyActive,
+      owner,
+      groups: () => settings?.current.values().LUOLI_TELEGRAM_CHATS ?? [],
+    });
+    const merging = createMemoryMerging({
+      storage: observed,
+      service,
+      prompts: promptSource,
+      settings: mergeSettings,
+      fileStore,
+      logger,
+      notify: mergeNotifier(push),
+      now: nowOf,
+      enabled: () => settings?.current.values().LUOLI_MEMORY ?? true,
+    });
+    components.provide('memories', { ...service, merging });
+    defer(slots.relatedMemories.register(() => service.shared.fromGroups()));
+    if (settings) {
+      await followMemoryOwner({ settings: settings.current, shared: service.shared, logger });
+    }
+    quiesce(() => merging.close());
+  }
+
+  // ─── 底座：工具箱 ───
+  components.bus.on('task:event', ({ task, event }) => extensions?.()?.eventWritten(task, event));
+  // 插件：照服务的接法由工具箱装
+  let toolbox: ToolBox | undefined;
+  let toolExtras: PluginToolExtras | undefined;
+  if (plugins) {
+    const { layer } = monitors!;
+    plugins.prepared.bind({ layer, given });
+    toolExtras = createPluginToolExtras({
+      plugins: plugins.prepared.list,
+      settings: settings!.current,
+      feeds: requestCounts,
+      ...(plugins.now ? { now: plugins.now } : {}),
+    });
+    const built = createToolBox({
+      plugins: plugins.prepared.list,
+      catalog: plugins.prepared.catalog,
+      settings: settings!.current,
+      extras: toolExtras,
+      env: plugins.env,
+      layer,
+      secrets: credentialSecrets!,
+      logger,
+      report: (line) => reports.push(line),
+      counts: slots.requestCounts.current,
+      canSendTo: (platform) => canSendTo(deliveries, platform),
+    });
+    if (!built.ok) throw new Error(built.error);
+    toolbox = built.toolbox;
+    settings!.current.addCheck(toolbox.check);
+  }
+  // 照服务的装配：服务层里有服务时才能建、试跑监听任务
+  const serving = monitors && monitors.layer.services.length > 0 ? monitors.layer : undefined;
+  const tasksOf = () => components.get('tasks')!;
+  const serviceTools = [
+    ...(taskTools
+      ? [
+          ...createTaskTools(tasksOf, serving ? { monitors: { services: serving.services } } : {}),
+          ...(serving
+            ? [
+                createTryMonitorTool({
+                  layer: serving,
+                  checkConversation: (id) => tasksOf().allows(id),
+                }),
+                createReadFeedTool({ tasks: tasksOf }),
+              ]
+            : []),
+        ]
+      : []),
+    ...(memoryTools ? createMemoryTools(() => components.get('memories')!) : []),
+    ...(historyGiven ? createHistoryTools(() => historyGiven.tools) : []),
+    ...(sendFiles ? createSendFileTools(() => components.get('sendFiles')!) : []),
+    ...(originalImages
+      ? [createOriginalImageTool(() => components.get('captions')!.originals)]
+      : []),
+  ];
+  const installed = toolbox
+    ? toolbox.catalog.tools
+    : serviceTools.length > 0
+      ? [...tools, ...installTools(serviceTools, {}).tools]
+      : tools;
+  const summarize = toolSummaries(installed);
+  /** 工具目录：没给 plugins 时照没有插件的，用到时才定 */
+  let withoutPlugins: ToolCatalog | undefined;
+  const toolCatalog = () => toolbox?.catalog ?? (withoutPlugins ??= catalogOf([], { given }));
+
+  // ─── 位置 ───
+  {
+    const { bus, defer } = components.toolsFor('location');
+    const service = createLocationService({
+      db: locationDb,
+      notify: () => push('location', {}),
+      askPhone: (id) => events.askLocation({ id }),
+      city: monitors ? qweatherCity(monitors.layer) : () => undefined,
+      address,
+      owner,
+      storage,
+      logger,
+      clock,
+    });
+    defer(() => service.stop());
+    components.provide('location', service);
+    defer(
+      slots.replyTail.location.register({
+        tail: ({ place }, tools) => place && service.tail(place, tools),
+        estimate: ({ place }, tools) => place && service.estimate(place, tools),
+      }),
+    );
+    bus.on('reply:end', ({ conversationId }) => service.replyEnded(conversationId));
+  }
+
+  // ─── 请求记录 ───
+  /** 给测试用：组件自己不把它交给别的组件 */
+  let requestLogging: RequestLogging | undefined;
+  if (settings?.requestLog) {
+    const { defer } = components.toolsFor('requests');
+    const values = settings.current.values();
+    const logging = openRequestLogging({
+      path: settings.requestLog.path,
+      state: { enabled: values.LUOLI_REQUEST_LOG, retentionDays: values.LUOLI_REQUEST_LOG_DAYS },
+      fileStore,
+      logger,
+      secrets: secretSet,
+      fetch: settings.endpoint,
+    });
+    requestLogging = logging;
+    defer(() => logging.close());
+    defer(followRequestLog(settings.current, logging));
+    defer(slots.modelFetch.register(logging.fetch));
+    components.provide('requests', undefined);
+  }
+
+  // ─── 发送文件 ───
+  components.provide('sendFiles', {
+    get requester() {
+      if (!requester) throw new Error('测试没有给 sendFiles');
+      return requester;
+    },
+    deliveries,
+    platformOf: async (conversationId) =>
+      (await storage.overview(conversationId, { textChars: 0 }))?.platform,
+    get saved() {
+      return slots.savedFiles.current();
+    },
   });
-  slots.views.contacts.register(contacts);
+
+  // ─── 底座：网页面板的数据、会话管理、网页对话 ───
   const zone = typeof timeZone === 'string' ? () => timeZone : timeZone;
   const views = createViews({
     storage,
@@ -696,7 +851,7 @@ export async function testService({
     backlogLimit,
   });
   const live = createLive({
-    broadcast: (event) => events.broadcast('live', event),
+    broadcast: (event) => push('live', event),
     logger,
     lastReply,
     delayMs,
@@ -718,80 +873,30 @@ export async function testService({
     lastReply: () => live.lastReply,
   });
   const statusOf = status ?? service.status;
-  const location = createLocationService({
-    db: locationDb,
-    notify: () => events.broadcast('location', {}),
-    askPhone: (id) => events.askLocation({ id }),
-    city: monitors ? qweatherCity(monitors.layer) : () => undefined,
-    address,
-    owner: () => settings?.current.values().LUOLI_TELEGRAM_OWNER,
-    storage,
-    logger,
-    clock,
-  });
-  components.provide('location', location);
-  slots.replyTail.location.register({
-    tail: ({ place }, tools) => place && location.tail(place, tools),
-    estimate: ({ place }, tools) => place && location.estimate(place, tools),
-  });
   const relay = relayChanges({ views, events, bus: components.bus, logger });
-  const observed = observeStorage(storage, (change) =>
-    components.bus.emit('storage:changed', change),
-  );
-  components.provide('storage', observed);
-  // 记忆的服务的「现在」：给了假时钟用它，没给时用 now（都没给时是真的时间）
-  const memories = createMemoryService({
-    storage: observed,
-    logger,
-    now: clock ? () => clock.now() : now,
-    active: replyActive,
-    owner: () => settings?.current.values().LUOLI_TELEGRAM_OWNER,
-    groups: () => settings?.current.values().LUOLI_TELEGRAM_CHATS ?? [],
-  });
-  memory.service = memories;
-  components.provide('memories', {
-    ...memories,
-    get merging() {
-      return merging;
-    },
-  });
-  slots.relatedMemories.register(() => memories.shared.fromGroups());
-  if (settings) {
-    await followMemoryOwner({ settings: settings.current, shared: memories.shared, logger });
-  }
-  let sessions: Sessions | undefined;
+  // worker 和会话用同一个设置来源、提示词，都没给模型时没有
+  let workerSettings: ReturnType<typeof workerSource> | undefined;
   let chats: Chats | undefined;
-  let captioner: Captioner | undefined;
-  let workers: Workers | undefined;
-  let gists: Gists | undefined;
-  let backfillAll: (() => Promise<void>) | undefined;
-  if (model || models) {
-    const opened = (): Sessions => sessions!;
-    tasks = createTaskService({
-      storage: observed,
-      open: (conversationId) => opened().open(conversationId),
-      onEvent: (task, event) => components.bus.emit('task:event', { task, event }),
-      logger,
-      clock,
-      ...(monitors
-        ? {
-            monitors: {
-              ...monitors,
-              notify: ({ id, conversationId }) =>
-                components.bus.emit('task:changed', { conversationId, taskId: id }),
-              ...(settings
-                ? { dispatching: canDispatch(settings.current, () => workers !== undefined) }
-                : {}),
-            },
-          }
-        : {}),
-    });
-    slots.views.monitors.register(tasks);
-    slots.entrances.connect(tasks);
-    slots.timeZoneChanged.register(tasks.timeZoneChanged);
-    components.bus.on('services:changed', ({ recheck }) => tasks!.servicesChanged(recheck));
-    components.bus.on('task:event', ({ task, event }) => extensions?.()?.eventWritten(task, event));
-    const shared = {
+  if (withModel) {
+    const singleSource = settings
+      ? conversationSource(
+          settings.current,
+          sourcesFor!,
+          toolbox
+            ? toolbox.forReply
+            : (conversation) => ({
+                tools: installed,
+                disabled: toolCatalog().withheld(settings.current.values(), conversation),
+              }),
+        )
+      : fixedSettings({ model: model!, maxRetries });
+    const conversationSettings: typeof singleSource = sources
+      ? (conversation) => ({ ...singleSource(conversation), sources })
+      : singleSource;
+    workerSettings =
+      settings && !sources ? workerSource(singleSource, sourcesFor!) : conversationSettings;
+    sessions = createSessions({
+      settings: conversationSettings,
       prompts: promptSource,
       tools: installed,
       storage: observed,
@@ -812,108 +917,11 @@ export async function testService({
             } satisfies SessionPlugins,
           }
         : {}),
-    };
-    const fixed = model;
-    if (captions) {
-      captioner = createCaptioner({
-        storage: observed,
-        fileStore,
-        prompts: shared.prompts,
-        settings: settings
-          ? captionSource(settings.current, sourcesFor!)
-          : () => ({ enabled: true, model: fixed!, maxRetries }),
-        logger,
-        onSettled: (url) => components.bus.emit('image:settled', { url }),
-      });
-      slots.captionQueue.register(captioner);
-      const backfill = (reason: 'startup' | 'switch') =>
-        backfillCaptions({ storage: observed, captioner: captioner!, logger, reason });
-      backfillAll = () => backfill('startup');
-      if (settings) followCaptionSwitch(settings.current, () => backfill('switch'));
-    }
-    const singleSource = settings
-      ? conversationSource(
-          settings.current,
-          sourcesFor!,
-          toolbox
-            ? toolbox.forReply
-            : (conversation) => ({
-                tools: installed,
-                disabled: toolCatalog().withheld(settings.current.values(), conversation),
-              }),
-        )
-      : fixedSettings({ model: fixed!, maxRetries });
-    const conversationSettings: typeof singleSource = sources
-      ? (conversation) => ({ ...singleSource(conversation), sources })
-      : singleSource;
-    const workerSettings = settings
-      ? workerSource(singleSource, sourcesFor!)
-      : conversationSettings;
-    if (gistModel) {
-      gists = createGists({
-        store: webState.gists,
-        storage: observed,
-        workersDb,
-        prompts: shared.prompts,
-        settings: () => ({ model: gistModel, maxRetries: 0 }),
-        queue: gistQueue,
-        logger,
-        taskTitled: (task) => components.bus.emit('task:changed', task),
-        previewChanged: (conversationId) =>
-          components.bus.emit('conversation:changed', { conversationId }),
-        workerChanged: (ref) => workers!.panel.titled(ref),
-        clock,
-      });
-      const titled = gists;
-      slots.views.gists.register(titled);
-      components.bus.on('storage:changed', (change) => {
-        if (change.type === 'task') titled.taskChanged(change.taskId);
-      });
-    }
-    // worker：照服务的接法，和会话用同一个设置来源、提示词
-    const savedFiles = createSavedFiles({
-      dir: workerFilesDir,
-      db: workersDb,
-      logger,
-      ...(clock ? { now: () => clock.now() } : {}),
-    });
-    slots.savedFiles.register(savedFiles);
-    workers = createWorkers({
-      storage: observed,
-      db: workersDb,
-      tasks: () => tasks!,
-      prompts: shared.prompts,
-      settings: sources ? conversationSettings : workerSettings,
-      fileStore,
-      captions: captionQueueOf(slots),
-      saved: savedFiles,
-      sendFiles: () => sendFileDeps,
-      toolCatalog,
-      redact,
-      summarize,
-      broadcast: (row) => events.broadcast('worker', row),
-      gists,
-      logger,
-      clock,
-    });
-    const { session, active, panel } = workers;
-    slots.replyTail.workers.register({
-      tail: ({ conversationId }, tools) => session.tail(conversationId, tools),
-    });
-    slots.replyUsage.register(session.usage);
-    slots.replyActive.register(active);
-    slots.views.workers.register(panel);
-    sessions = createSessions({
-      ...shared,
-      settings: conversationSettings,
       slots,
       bus: components.bus,
     });
     sessions.onReply(live.listener);
-    sessions.onReply(workers.replyListener);
-    settings?.current.subscribe(() => void workers!.settingsChanged());
     if (extensions) sessions.onReply((reply) => extensions()?.replyListener(reply));
-    sessions.onReply(location.replyListener);
     chats = createChats({
       sessions,
       storage: observed,
@@ -931,12 +939,122 @@ export async function testService({
       deliver: (due) => webChats.due(due),
       accepts: () => true,
     });
-    components.provide('tasks', tasks);
-    components.provide('workers', workers);
-  } else {
-    components.without('tasks');
-    components.without('workers');
   }
+
+  // ─── 联系人名单 ───
+  {
+    const { defer } = components.toolsFor('contacts');
+    const service = createContacts({
+      store: webState.contacts,
+      avatars: () => components.get('avatars'),
+      logger,
+      // 时钟同头像
+      ...(avatarClock ? { now: avatarClock } : {}),
+    });
+    components.provide('contacts', service);
+    defer(slots.views.contacts.register(service));
+  }
+
+  // ─── 图片描述 ───
+  /** 给测试用：组件自己不把它们交给别的组件 */
+  let captioner: Captioner | undefined;
+  let backfillAll: (() => Promise<void>) | undefined;
+  {
+    const { bus, drain, defer } = components.toolsFor('captions');
+    if (captions && withModel) {
+      const queue = createCaptioner({
+        storage: observed,
+        fileStore,
+        prompts: promptSource,
+        settings: captionSettings,
+        logger,
+        onSettled: (url) => bus.emit('image:settled', { url }),
+      });
+      captioner = queue;
+      drain(() => queue.close());
+      defer(slots.captionQueue.register(queue));
+      const backfill = (reason: 'startup' | 'switch') =>
+        backfillCaptions({ storage: observed, captioner: queue, logger, reason });
+      backfillAll = () => backfill('startup');
+      if (settings) defer(followCaptionSwitch(settings.current, () => backfill('switch')));
+    }
+    components.provide('captions', {
+      originals: { storage, fileStore, viewed: createViewedImages(replyActive) },
+    });
+  }
+
+  // ─── worker、标题摘要 ───
+  if (sessions && workerSettings) {
+    const worker = components.toolsFor('workers');
+    let gists: Gists | undefined;
+    if (gistModel) {
+      const { bus, drain, defer } = components.toolsFor('gists');
+      const service = createGists({
+        store: webState.gists,
+        storage: observed,
+        workersDb,
+        prompts: promptSource,
+        settings: () => ({ model: gistModel, maxRetries: 0 }),
+        queue: gistQueue,
+        logger,
+        taskTitled: (task) => bus.emit('task:changed', task),
+        previewChanged: (conversationId) => bus.emit('conversation:changed', { conversationId }),
+        workerChanged: (ref) => workers.panel.titled(ref),
+        clock,
+      });
+      gists = service;
+      components.provide('gists', service);
+      defer(slots.views.gists.register(service));
+      bus.on('storage:changed', (change) => {
+        if (change.type === 'task') service.taskChanged(change.taskId);
+      });
+      drain(() => service.close());
+    }
+    const savedFiles = createSavedFiles({
+      dir: workerFilesDir,
+      db: workersDb,
+      logger,
+      ...(clock ? { now: () => clock.now() } : {}),
+    });
+    worker.defer(slots.savedFiles.register(savedFiles));
+    const workers = createWorkers({
+      storage: observed,
+      db: workersDb,
+      tasks: tasksOf,
+      prompts: promptSource,
+      settings: workerSettings,
+      fileStore,
+      captions: captionQueueOf(slots),
+      saved: savedFiles,
+      sendFiles: () => components.get('sendFiles')!,
+      toolCatalog,
+      redact,
+      summarize,
+      broadcast: (row) => push('worker', row),
+      gists,
+      logger,
+      clock,
+    });
+    components.provide('workers', workers);
+    worker.defer(
+      slots.replyTail.workers.register({
+        tail: ({ conversationId }, tools) => workers.session.tail(conversationId, tools),
+      }),
+    );
+    worker.defer(slots.replyUsage.register(workers.session.usage));
+    worker.defer(slots.replyActive.register(workers.active));
+    worker.defer(slots.views.workers.register(workers.panel));
+    worker.defer(sessions.onReply(workers.replyListener));
+    if (settings) {
+      worker.defer(settings.current.subscribe(() => void workers.settingsChanged()));
+    }
+    worker.quiesce(() => workers.close());
+    worker.drain(async (sessionsClosed) => {
+      await sessionsClosed;
+      await workers.settled();
+    });
+  }
+
   // 时区（ADR-0034）：给了设置时照服务的接法，此刻进程的时区记作系统时区，照设置设一次；改了以后周期任务重算下次
   // 触发（有任务服务时），再推一次今天的汇总和任务
   const timeZoneControl = settings ? createTimeZoneControl() : undefined;
@@ -952,29 +1070,6 @@ export async function testService({
       },
     });
   }
-  // 合并往事（面板手动合并的接口用）、合并记忆以后的整理：照服务的接法，模型取设置（给了 settings.endpoint 时）或 model，提示词同会话的；
-  // 「现在」同记忆的服务。没给模型时合并以失败结束
-  const merging = createMemoryMerging({
-    storage: observed,
-    service: memories,
-    prompts: prompts ? createPromptFiles({ ...prompts, logger }) : testPrompts('你是测试助手'),
-    settings:
-      settings && (models ?? model)
-        ? mergeSource(settings.current, sourcesFor!)
-        : () => {
-            if (!model) throw new Error('测试没有给模型');
-            return {
-              model,
-              maxRetries,
-              timeouts: { firstChunkMs: 60_000, chunkMs: 30_000, toolMs: 60_000 },
-            };
-          },
-    fileStore,
-    logger,
-    notify: mergeNotifier(events.broadcast),
-    now: clock ? () => clock.now() : (now ?? (() => new Date())),
-    enabled: () => settings?.current.values().LUOLI_MEMORY ?? true,
-  });
   // 核心服务正在退出（PATCH /api/settings 回 503）：测试里用 closing() 拨
   let leaving = false;
   // 白名单里 id 的名称：照服务的接法从（没包过的）存储里读
@@ -1084,7 +1179,7 @@ export async function testService({
                     reply: toolbox!.forReply({ platform: 'web' }),
                     installed: toolbox!.installed(),
                     catalog: toolbox!.catalog,
-                    ...((await memories.shared.state()).joined
+                    ...((await components.get('memories')!.shared.state()).joined
                       ? { shared: toolbox!.catalog.sharedMemoryTools }
                       : {}),
                   }),
@@ -1163,8 +1258,7 @@ export async function testService({
     components: {
       list,
       given,
-      // 没给设置时记忆的总开关当作开着
-      settings: settings?.current ?? { values: () => ({ LUOLI_MEMORY: true }) as SettingValues },
+      settings: settings?.current ?? noSettings,
       closing: () => leaving,
     },
     chatHeartbeat: heartbeat,
@@ -1191,17 +1285,17 @@ export async function testService({
     status: service,
     sessions,
     chats,
-    tasks,
+    tasks: components.get('tasks'),
     /** 记忆的服务（经包过的存储） */
-    memories,
+    memories: components.get('memories')!,
     /** 合并往事（面板手动合并的接口用的那一个；测试结束时不用关） */
-    merging,
+    merging: components.get('memories')!.merging,
     /** 组件的宿主：停组件、看谁没启动 */
     components,
     /** 头像的服务（Telegram 前端经 startTelegramFrontend 的 avatars 接上）；头像启动失败的测试里没有 */
     avatars: components.get('avatars')!,
     /** 白名单外的人和群（Telegram 前端经 startTelegramFrontend 的 contacts 接上） */
-    contacts,
+    contacts: components.get('contacts')!,
     /** 发送文件的投递方（登记了网页会话的；测试可以再登记别的平台的） */
     deliveries,
     /** 给了 plugins 时的工具箱和服务层 */
@@ -1227,11 +1321,11 @@ export async function testService({
     /** 给了 captions 时的描述的队列（测试结束时关掉） */
     captioner,
     /** 做 worker 的那一层（有会话管理时）；start 由测试调 */
-    workers,
+    workers: components.get('workers'),
     /** 给了 gists 时的那一层；start 由测试调，测试结束时关掉 */
-    gists,
+    gists: components.get('gists'),
     /** 位置的那一层；start 由测试调 */
-    location,
+    location: components.get('location')!,
     /** 给了 captions 时：照启动时的做法补写全部会话当前段里缺描述的图 */
     backfillCaptions: backfillAll,
     /** 当作核心服务开始退出了（设置的修改、提示词的保存、记忆和位置的写入回 503） */
@@ -1254,11 +1348,10 @@ export type TestPlugins = {
 /** 检索历史消息的组件 */
 const historyComponent = componentList.find(({ name }) => name === 'history')!;
 
-/** 测试没有给设置时交给组件的 */
-const noSettings: Pick<Settings, 'values'> = {
-  values: () => {
-    throw new Error('测试没有给 settings');
-  },
+/** 测试没有给设置时交给组件、接口的：记忆的总开关开着，没有 owner 和白名单，别的都没有值 */
+const noSettings: Pick<Settings, 'values' | 'addEffect'> = {
+  values: () => ({ LUOLI_MEMORY: true, LUOLI_TELEGRAM_CHATS: [] }) as unknown as SettingValues,
+  addEffect: () => () => {},
 };
 
 /** 照服务的接法定下全部可能出现的工具；声明有误、工具有误时抛错 */

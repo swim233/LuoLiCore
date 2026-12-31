@@ -24,6 +24,7 @@ import { lastSeqOf } from './tasks/due.js';
  * 由 bot 显示上传的状态。
  * 给了头像的服务时，Telegram 前端接上它（见 avatars.ts）；给了 contacts 时，白名单外的人和群报告给它。
  * 给了插件的指令时，bot 认它们、指令菜单里有它们；插件的指令变了由调用方调返回的 commandsChanged()。
+ * 返回的 detach 撤掉在这里登记的几样（到点入口、投递方、状态里的连接），停好以后由调用方调。
  * 其余参数原样交给 startTelegram（测试里调小轮询的时长）
  */
 export async function startTelegramFrontend({
@@ -88,8 +89,8 @@ export async function startTelegramFrontend({
     ...(commands ? { commands } : {}),
     ...options,
   });
-  status.attachTelegram(() => telegram.link());
-  entrances?.register('telegram', {
+  const unlink = status.attachTelegram(() => telegram.link());
+  const closeEntrance = entrances?.register('telegram', {
     deliver: (due) =>
       telegram.bot.due({
         conversationId: due.conversationId,
@@ -98,7 +99,7 @@ export async function startTelegramFrontend({
       }),
     accepts: (conversationId) => telegram.bot.accepts(conversationId),
   });
-  deliveries?.register(
+  const endDelivery = deliveries?.register(
     'telegram',
     async ({ conversationId, toolCallId, groups, caption, signal }) => {
       const results = await telegram.bot.deliverFiles(conversationId, {
@@ -125,5 +126,12 @@ export async function startTelegramFrontend({
   );
   started = true;
   announce();
-  return telegram;
+  return {
+    ...telegram,
+    detach(): void {
+      endDelivery?.();
+      closeEntrance?.();
+      unlink();
+    },
+  };
 }

@@ -289,21 +289,22 @@ describe('启动', () => {
     expect(s.lines).toEqual(lines);
   });
 
-  it('等一个组件的结果：启动好以后给出它的东西，启动失败、说了没有的是 undefined；开始退出以后不再等', async () => {
+  it('等一个组件的结果：启动好以后给出它的东西，启动失败、说了没有的是 undefined；开始退出以后不再等，那时才问的也不等', async () => {
     const slow = gate();
     const s = setup([
       component('faces', { start: async () => slow.promise.then(() => '脸') }),
-      component('names', { start: boom('库打不开') }),
+      component('names', { start: boom('无法打开数据库') }),
       { name: 'tasks' } as PendingComponent,
       component('titles', { needs: ['clock'] }),
+      component('avatars', { needs: ['clock'] }),
     ]);
     const outcome = (name: string) => s.outcome(name as keyof Offers) as Promise<unknown>;
-    let given: unknown = '还没有';
+    let given: unknown = '尚无结果';
     const waiting = outcome('faces').then((value) => (given = value));
     expect(await outcome('names')).toBeUndefined();
     s.without('tasks');
     expect(await outcome('tasks')).toBeUndefined();
-    expect(given).toBe('还没有');
+    expect(given).toBe('尚无结果');
     slow.open();
     await waiting;
     expect(given).toBe('脸');
@@ -312,6 +313,8 @@ describe('启动', () => {
     const never = outcome('titles');
     await s.quiesce();
     expect(await never).toBeUndefined();
+    expect(await outcome('avatars')).toBeUndefined();
+    expect(await outcome('faces')).toBe('脸');
   });
 
   it('占住端口以后才做的事：开工以后才做，之后才启动好的启动好就做；抛错只告警，组件照常', async () => {
@@ -441,10 +444,12 @@ describe('启动到一半失败', () => {
   });
 });
 
+/** 一次回复结束的事件 */
+const ended = { conversationId: 'c1' };
+
 describe('停止', () => {
   it('分三段：全部同时停手；和会话的关闭同时收尾，等得到会话关完；再照依赖倒序，一个停完才停下一个', async () => {
     const seen: string[] = [];
-    const ended = { conversationId: 'c1' };
     /** 做这一步要一会儿：开始、做完各记一次；开始时回复正好结束 */
     const slowly = (what: string) => async () => {
       seen.push(`${what} 开始`);
@@ -546,6 +551,92 @@ describe('停止', () => {
     await quiesced;
     await s.stop();
     expect(seen).toEqual([]);
+  });
+
+  it('还没迁成组件的（toolsFor）：和组件一样分段停、占住端口以后才做 run 登记的事；照接入和启动的先后倒着停', async () => {
+    const seen: string[] = [];
+    const parts = ({ bus, run, quiesce, drain, defer }: ComponentTools, name: string) => {
+      bus.on('reply:end', () => seen.push(`${name} 收到`));
+      run(() => seen.push(`${name} 开工`));
+      quiesce(() => seen.push(`${name} 停手`));
+      drain((sessionsClosed) => sessionsClosed.then(() => seen.push(`${name} 收尾`)));
+      defer(() => seen.push(`${name} 关库`));
+    };
+    const s = setup([
+      { name: 'tasks' } as PendingComponent,
+      { name: 'workers' } as PendingComponent,
+      component('names', { needs: ['tasks'], start: (_, tools) => parts(tools, 'names') }),
+    ]);
+    const toolsFor = (name: string) => s.toolsFor(name as keyof Offers);
+    parts(toolsFor('tasks'), 'tasks');
+    s.provide('tasks');
+    await s.settled();
+    parts(toolsFor('workers'), 'workers');
+    s.provide('workers');
+    // 接过一次的、已经迁好的都不行
+    expect(() => toolsFor('tasks')).toThrow('组件 tasks 重复接入');
+    expect(() => toolsFor('names')).toThrow('names 不是未迁移的组件');
+    expect(seen).toEqual([]);
+
+    s.run();
+    expect(seen.splice(0)).toEqual(['tasks 开工', 'names 开工', 'workers 开工']);
+    s.bus.emit('reply:end', ended);
+    expect(seen.splice(0)).toEqual(['tasks 收到', 'names 收到', 'workers 收到']);
+
+    await s.quiesce();
+    expect(seen.splice(0)).toEqual(['workers 停手', 'names 停手', 'tasks 停手']);
+    await s.drain(Promise.resolve());
+    expect(seen.splice(0)).toEqual(['workers 收尾', 'names 收尾', 'tasks 收尾']);
+    await s.stop();
+    expect(seen.splice(0)).toEqual(['workers 关库', 'names 关库', 'tasks 关库']);
+    s.bus.emit('reply:end', ended);
+    expect(seen).toEqual([]);
+  });
+
+  it('还没迁成组件的中途停下（没有交出东西就要退出）：登记过的照样收掉', async () => {
+    const seen: string[] = [];
+    const s = setup([{ name: 'tasks' } as PendingComponent]);
+    const { quiesce, defer } = s.toolsFor('tasks' as keyof Offers);
+    defer(() => seen.push('关库'));
+    quiesce(() => seen.push('停手'));
+    await s.stop();
+    expect(seen).toEqual(['停手', '关库']);
+  });
+
+  it('还没迁成组件的停了以后才登记的收尾：当场收掉，再抛错', async () => {
+    const seen: string[] = [];
+    const s = setup([{ name: 'tasks' } as PendingComponent]);
+    const tools = s.toolsFor('tasks' as keyof Offers);
+    await s.stop();
+    const stopped = '组件「tasks」已停止，不可继续登记';
+    expect(() => tools.defer(() => seen.push('关库'))).toThrow(stopped);
+    expect(() => tools.quiesce(() => seen.push('停手'))).toThrow(stopped);
+    expect(() => tools.drain(() => seen.push('收尾'))).toThrow(stopped);
+    expect(seen).toEqual(['关库', '停手', '收尾']);
+    expect(() => tools.bus.on('reply:end', () => seen.push('收到'))).toThrow(stopped);
+    s.bus.emit('reply:end', ended);
+    expect(seen).toHaveLength(3);
+  });
+
+  it('自己带着同样长上限的收尾先到：第一段不会再记一行超时', async () => {
+    const seen: string[] = [];
+    const own = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+    const s = setup(
+      [
+        component('faces', {
+          start: (_, { quiesce }) => quiesce(() => own(20).then(() => seen.push('到上限'))),
+        }),
+      ],
+      { quiesceMs: 20 },
+    );
+    await s.settled();
+    const stopping = s.quiesce();
+    // 到点时整个进程正停着：两个计时器一起到期，仍是先开始计时的先到
+    const until = performance.now() + 40;
+    while (performance.now() < until);
+    await stopping;
+    expect(seen).toEqual(['到上限']);
+    expect(s.logged('components.stop_timeout')).toEqual([]);
   });
 
   it('互不相干的也一个停完再停下一个，后启动的先停', async () => {

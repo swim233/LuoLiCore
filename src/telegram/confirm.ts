@@ -25,7 +25,10 @@ import type {
 /** 确认按钮多久以后作废 */
 export const confirmMs = 5 * 60_000;
 
-/** 退出时正在执行的最多等这么久，和等进行中的回复同一个数 */
+/**
+ * 退出时正在执行的最多等这么久，和等进行中的回复同一个数。核心服务退出的第一段（server/components/host.ts 的 quiesceMs）也是
+ * 这么长，这里先开始计时、先到；改成比那边长，会多记一行 components.stop_timeout
+ */
 const closeGraceMs = 10_000;
 
 /** Telegram 给的说明最多用多少个字 */

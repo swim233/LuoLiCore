@@ -24,4 +24,16 @@ describe('登记的口子', () => {
     expect(await captions.lookup(['luoli-file:a.png'])).toEqual(new Map());
     expect(await captions.wait(['luoli-file:a.png'])).toBe('settled');
   });
+
+  it('登记了图片描述的队列：等它的结果', async () => {
+    const slots = createSlots();
+    const captions = captionQueueOf(slots);
+    slots.captionQueue.register({
+      enabled: () => true,
+      request: () => 1,
+      lookup: async () => new Map(),
+      wait: async () => 'timeout',
+    } as never);
+    expect(await captions.wait(['luoli-file:a.png'])).toBe('timeout');
+  });
 });

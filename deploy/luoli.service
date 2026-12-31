@@ -32,10 +32,12 @@ ExecStart=/usr/local/bin/node --env-file-if-exists=.env --import tsx src/server/
 Restart=on-failure
 RestartSec=5
 
-# 停止：SIGTERM 只发给核心服务自己（它中止进行中的渲染、等回复收尾：回复最多等 10 秒，再加关 Telegram、写库），
-# 30 秒还没退才连同子进程一起 SIGKILL
+# 停止：SIGTERM 仅发送给核心服务自身，由其分段收尾：停止接收新工作，最多 10 秒；等待回复结束并关闭会话，最多 12 秒；
+# 等待 Telegram、worker 等收尾，最多 15 秒；断开面板，约 2 秒；卸载插件并等待正在执行的工具完成，最多 30 秒。合计 69 秒，
+# 其余留给请求记录写入与关闭数据库（数据库被占用时，每次写入最多等待 5 秒）。通常数秒内即可退出。
+# 90 秒后仍未退出的，连同子进程一并强制结束（SIGKILL）
 KillMode=mixed
-TimeoutStopSec=30
+TimeoutStopSec=90
 
 # 新建的文件只有自己能读写：web.db 里有密码的哈希，设置文件里有密钥
 UMask=0077

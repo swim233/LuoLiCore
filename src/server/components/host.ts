@@ -25,7 +25,10 @@ const defaultTiming = {
   startMs: 60_000,
   /** 启动核心服务时最多等组件启动多久；没启动好的，启动好以后再接上 */
   settleMs: 10_000,
-  /** 退出的第一段一共最多多久 */
+  /**
+   * 退出的第一段一共最多多久。和确认按钮自己的上限（telegram/confirm.ts 的 closeGraceMs）一样长，总是它先到：together 先开始
+   * 各项收尾、再开始计时，它一开始就计时。所以它没等到时只有它自己的那一行日志，不会再多一行 components.stop_timeout
+   */
   quiesceMs: 10_000,
   /** 第二段在会话管理关了以后最多再等多久：会话和 Telegram 的宽限期各是 10 秒，比它们长一些 */
   drainMs: 15_000,
@@ -42,6 +45,11 @@ export type ComponentHost = {
   provide<N extends keyof (Foundation & Offers)>(name: N, value: (Foundation & Offers)[N]): void;
   /** 这样东西这次不会有（如关着网页服务时没有 webState）：少不了它的组件不启用 */
   without(name: keyof (Foundation & Offers)): void;
+  /**
+   * 还没迁成组件的，main.ts 里那一块用的：和组件的 start 第二个参数一样的一套，照样分段停、照样占住端口以后才做 run 登记的事。
+   * 调用的那一刻起算启动好了，停的时候照这个先后倒着来：它用着的要先调。一块调一次，迁成组件时整块挪进 start
+   */
+  toolsFor(name: keyof Offers): ComponentTools;
   /** 等此刻启动得了的都有结果（启动好、启动失败），最多 10 秒，到时还没启动好的在终端说一声；还等着底座的不算 */
   settled(): Promise<void>;
   /** 一个组件给出的东西；没启动好、停了时没有。给工具和还没迁成组件的模块用，组件之间写在 needs 里 */
@@ -66,9 +74,9 @@ export type ComponentHost = {
   stop(): Promise<void>;
 };
 
-/** 一个组件这次运行的情况。over：停了、启动失败了，再登记什么都不算 */
+/** 一个组件这次运行的情况。over：停了、启动失败了，再登记什么都不算。还没迁成组件的没有中文名，title 是代码里的名字 */
 type Instance = {
-  component: Component;
+  component: Pick<Component, 'name' | 'title'>;
   state: 'waiting' | 'starting' | 'started' | 'over';
   /** 不再等它启动 */
   abandon: () => void;
@@ -134,10 +142,10 @@ export function createComponentHost({
   );
   const root = new Context();
   const busOf = createBus(root, logger);
-  const instances = new Map<string, Instance>();
+  const instances = new Map<string, Instance & { component: Component }>();
   const fibers: Fiber[] = [];
-  /** 开始启动过的，照先后。用着别的组件的，总比它用的那个晚开始 */
-  const begun: Array<{ instance: Instance; fiber: Fiber }> = [];
+  /** 开始启动过的，照先后，连同还没迁成组件的（见 toolsFor）。用着别的组件的，总比它用的那个晚开始 */
+  const begun: Array<{ instance: Instance; stop: () => Promise<void> }> = [];
   /** 底座的东西交代过的：交了、说了这次没有、到最后都没交代 */
   const declared = new Map<string, 'given' | 'absent' | 'forgotten'>();
   /** 自己启动失败的（含互相依赖的）：组件名 → 原因 */
@@ -197,7 +205,11 @@ export function createComponentHost({
   }
 
   /** reason 是终端里的说法；logged 是日志里的，压成一行 */
-  function fail(component: Component, reason: string, logged = reason): void {
+  function fail(
+    component: Pick<Component, 'name' | 'title'>,
+    reason: string,
+    logged = reason,
+  ): void {
     const { name } = component;
     failures.set(name, reason);
     logger.error({ component: name, error: logged.replace(/\s+/g, ' ') }, 'components.failed');
@@ -208,12 +220,12 @@ export function createComponentHost({
   // ─── 启动 ───
 
   /** 要的到齐了：启动一个组件。失败时抛给 cordis，由它停掉这个组件（见 release） */
-  async function start(instance: Instance, ctx: Context): Promise<void> {
+  async function start(instance: Instance & { component: Component }, ctx: Context): Promise<void> {
     if (leaving) return;
     const { component } = instance;
     const { name, needs, optional = [] } = component;
     instance.state = 'starting';
-    begun.push({ instance, fiber: ctx.fiber });
+    begun.push({ instance, stop: () => ctx.fiber.dispose() });
     ctx.effect(() => () => release(instance));
     const parts = Object.fromEntries([
       ...needs.map((need) => [need, ctx.get(partKey(need))]),
@@ -329,8 +341,8 @@ export function createComponentHost({
     instance.drains.splice(0).map((settle) => ({ instance, job: () => settle(sessionsClosed) }));
 
   /**
-   * cordis 停一个组件时调（停止、启动失败）：撤掉订阅，再倒着一个一个做清理。前两段在退出时已经做过；启动失败的没有，这里
-   * 补上（它还没有接过活，没有回复要等）
+   * 停一个组件：撤掉订阅，再倒着一个一个做清理。cordis 停它时调（停止、启动失败），还没迁的停止时直接调。前两段在退出时已经做过；
+   * 启动失败的没有，这里补上（它还没有接过活，没有回复要等）
    */
   async function release(instance: Instance): Promise<void> {
     instance.state = 'over';
@@ -342,12 +354,18 @@ export function createComponentHost({
     }
   }
 
+  /** 启动好的，照启动的先后 */
   const startedOnes = () =>
-    [...instances.values()].filter((instance) => instance.state === 'started');
+    begun.map(({ instance }) => instance).filter(({ state }) => state === 'started');
 
+  /** 倒着依次开始，不等前一个做完：用着别的组件的先停，不会再给它用着的那个派新的活（如 worker 写事件经任务） */
   function quiesce(): Promise<void> {
     leaving = true;
-    quiescing ??= together('quiesce', startedOnes().flatMap(quiesceJobs), limits.quiesceMs);
+    quiescing ??= together(
+      'quiesce',
+      startedOnes().toReversed().flatMap(quiesceJobs),
+      limits.quiesceMs,
+    );
     for (const { state, abandon } of instances.values()) if (state === 'starting') abandon();
     for (const { resolve } of awaited.values()) resolve();
     return quiescing;
@@ -358,7 +376,9 @@ export function createComponentHost({
       () => {},
       () => {},
     );
-    const jobs = startedOnes().flatMap((instance) => drainJobs(instance, closed));
+    const jobs = startedOnes()
+      .toReversed()
+      .flatMap((instance) => drainJobs(instance, closed));
     return together('drain', jobs, limits.drainMs, closed);
   }
 
@@ -387,18 +407,19 @@ export function createComponentHost({
 
   // ─── 照清单登记 ───
 
+  const instanceOf = <C extends Instance['component']>(component: C) => ({
+    component,
+    state: 'waiting' as Instance['state'],
+    abandon: () => {},
+    subscriptions: [],
+    quiesces: [],
+    drains: [],
+    defers: [],
+    runs: [],
+  });
   for (const component of components) {
     if (instances.has(component.name)) throw new Error(`组件名称 ${component.name} 重复`);
-    instances.set(component.name, {
-      component,
-      state: 'waiting',
-      abandon: () => {},
-      subscriptions: [],
-      quiesces: [],
-      drains: [],
-      defers: [],
-      runs: [],
-    });
+    instances.set(component.name, instanceOf(component));
   }
   const cycles = components.flatMap((component) => {
     const titles = cycleOf(component, components)?.map(({ title }) => title);
@@ -437,6 +458,15 @@ export function createComponentHost({
       settlePart(name, 'absent');
       root.provide(outcomeKey(name), undefined);
       passOver();
+    },
+    toolsFor(name) {
+      if (!pending.has(name)) throw new Error(`${name} 不是未迁移的组件`);
+      if (begun.some(({ instance }) => instance.component.name === name)) {
+        throw new Error(`组件 ${name} 重复接入`);
+      }
+      const instance: Instance = { ...instanceOf({ name, title: name }), state: 'started' };
+      begun.push({ instance, stop: () => release(instance) });
+      return toolsOf(instance);
     },
     async settled() {
       await within(idle(), limits.settleMs);
@@ -519,8 +549,8 @@ export function createComponentHost({
     async stop() {
       await quiesce();
       await drain(Promise.resolve());
-      for (const { fiber } of begun.toReversed()) {
-        await fiber.dispose();
+      for (const { stop } of begun.toReversed()) {
+        await stop();
         // 它后来才登记的也收完，再停它用着的、关底座的库
         await settleLate();
       }

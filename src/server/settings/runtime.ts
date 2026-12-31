@@ -419,13 +419,13 @@ export function trackModelSecrets(
 
 /**
  * 请求记录跟着设置开、关、改保留天数（ADR-0016）：每次修改先准备（要打开时先打开，打不开就什么都不存，
- * 回「请求记录打开失败」），写好设置文件以后生效，写文件失败时把刚打开的关掉
+ * 回「请求记录打开失败」），写好设置文件以后生效，写文件失败时把刚打开的关掉。返回不再跟着的函数
  */
 export function followRequestLog(
   settings: Pick<Settings, 'addEffect'>,
   logging: Pick<RequestLogging, 'prepare'>,
-): void {
-  settings.addEffect((after) => {
+): () => void {
+  return settings.addEffect((after) => {
     try {
       return logging.prepare({
         enabled: after.LUOLI_REQUEST_LOG,

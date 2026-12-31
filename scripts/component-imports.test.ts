@@ -9,13 +9,13 @@ const root = '/repo';
 const plugin = {
   rules: {
     imports: componentImports(root, {
-      bodies: { titles: 'titles', worker: 'worker/service', memories: 'memories/service' },
-      tools: {
-        worker: ['worker/run-tool', 'worker/stop-tool'],
-        memories: ['memories/tools'],
-        location: ['location/tools'],
+      components: {
+        titles: { body: 'titles' },
+        worker: { body: 'worker/service', tools: ['worker/run-tool', 'worker/stop-tool'] },
+        memories: { body: 'memories/service', tools: ['memories/tools'] },
+        location: { body: 'location/service', tools: ['location/tools'], pending: true },
+        telegram: { body: 'telegram', pending: true },
       },
-      notYet: ['telegram'],
       pure: ['gists/limits'],
     }),
     cordis: noCordisAugmentation,
@@ -77,6 +77,7 @@ describe('底座不引组件的主体', () => {
     ['纯函数的文件', 'server/views.ts', value('./gists/limits.js')],
     ['包', 'server/views.ts', value('titles')],
     ['算不出引到哪里的', 'server/plugin-host/modules.ts', 'void import(url);'],
+    ['还没迁的组件的主体', 'server/views.ts', value('./location/service.js')],
   ])('别的照常：%s', (_, file, code) => {
     expect(reported(file, code)).toEqual([]);
   });
@@ -114,7 +115,7 @@ describe('组件的工具和接口', () => {
     expect(reported('server/worker/other-tool.ts', type('./service.js'))).toEqual(['body']);
   });
 
-  it('装配文件引得了自己的，引不了别的组件的；main.ts 只在主体还没写进表时引得了', () => {
+  it('装配文件引得了自己的，引不了别的组件的；main.ts 只引得了还没迁的组件的', () => {
     const file = 'server/components/worker.ts';
     expect(reported(file, value('../worker/run-tool.js'))).toEqual([]);
     expect(reported(file, value('../memories/tools.js'))).toEqual(['assembly']);

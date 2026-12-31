@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { ToolError, type Logger, type Storage } from '../../core/index.js';
 import { isOwnConversation, type ConversationPlace } from '../conversation-place.js';
 import { createReplyRecords } from '../reply-records.js';
-import type { ReplyListener } from '../sessions.js';
 import { maxWaitMs, systemClock, type Clock } from '../clock.js';
 import type {
   LocationPlace,
@@ -108,8 +107,8 @@ export type LocationService = {
     query: { from: string; to?: string; coordinates: boolean },
     signal: AbortSignal,
   ): Promise<Parameters<typeof historyText>[0]>;
-  /** 旁听回复：结束时丢掉那次回复里查到的地名 */
-  replyListener: ReplyListener;
+  /** 这个会话的一次回复结束了：丢掉那次回复里查到的地名 */
+  replyEnded(conversationId: string): void;
   /**
    * 她用工具改间隔：填的是默认的间隔时恢复，返回 undefined；否则改这么多小时，返回恢复的时间。已经不是用户自己的会话时抛
    * ToolError
@@ -460,7 +459,7 @@ export function createLocationService({
         coordinates,
       };
     },
-    replyListener: ({ conversationId }) => ({ end: () => recalls.forget(conversationId) }),
+    replyEnded: (conversationId) => recalls.forget(conversationId),
     async adjustInterval(conversationId, { minutes, hours }) {
       await mustBeOwn(conversationId, intervalRefusedText);
       if (minutes === defaultMinutes) {

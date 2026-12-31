@@ -34,8 +34,11 @@ function start(path: string, values: Partial<SettingValues> = {}, redact = (text
   cleanups.push(() => host.stop());
   const inner = createMemoryStorage();
   const storage = observeStorage(inner, (change) => host.bus.emit('storage:changed', change));
-  host.provide('paths', { search: path });
-  host.provide('settings', { values: () => values as SettingValues });
+  host.provide('paths', { search: path, requests: ':memory:' });
+  host.provide('settings', {
+    values: () => values as SettingValues,
+    addEffect: () => () => {},
+  });
   host.provide('storage', storage);
   host.provide('replyActive', () => false);
   host.provide('redact', redact);
