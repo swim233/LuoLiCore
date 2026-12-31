@@ -5,6 +5,7 @@ import dev.luoli.app.ui.dayLabel
 import dev.luoli.app.ui.initial
 import dev.luoli.app.ui.listTime
 import dev.luoli.app.ui.previewText
+import dev.luoli.app.ui.resultLabel
 import dev.luoli.app.ui.runningLabel
 import dev.luoli.app.ui.stepsLabel
 import dev.luoli.app.ui.tookText
@@ -14,6 +15,7 @@ import dev.luoli.data.LiveReply
 import dev.luoli.data.Phase
 import dev.luoli.data.Preview
 import dev.luoli.data.Step
+import dev.luoli.data.ToolResult
 import java.time.ZoneId
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -75,11 +77,13 @@ class LabelsTest {
         assertNull(runningLabel(live(Phase.REPLYING), 0.seconds))
     }
 
-    @Test fun `工具的耗时`() {
+    @Test fun `工具的耗时、结果有多长`() {
         assertEquals("0.1 秒", tookText(80.milliseconds))
         assertEquals("9.9 秒", tookText(9900.milliseconds))
         assertEquals("10 秒", tookText(9960.milliseconds))
         assertEquals("1 分 5 秒", tookText(65.seconds))
+        assertEquals("结果 · 共 2,345 字符，这里只有开头", resultLabel(ToolResult("开头", 2345, true)))
+        assertEquals("结果 · 共 2 字符", resultLabel(ToolResult("两个", 2, false)))
     }
 
     @Test fun `置顶的在最前，分类和搜索照条件挑`() {

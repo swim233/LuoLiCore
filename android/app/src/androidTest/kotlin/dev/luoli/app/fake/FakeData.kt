@@ -3,10 +3,13 @@ package dev.luoli.app.fake
 import dev.luoli.data.Ending
 import dev.luoli.data.FailedFile
 import dev.luoli.data.Kind
+import dev.luoli.data.Param
 import dev.luoli.data.RemoteImage
 import dev.luoli.data.SentFile
 import dev.luoli.data.SentFiles
 import dev.luoli.data.Step
+import dev.luoli.data.ToolDetail
+import dev.luoli.data.ToolResult
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -34,7 +37,41 @@ private fun asset(name: String) = "file:///android_asset/fake/$name.webp"
 internal fun picture(name: String) = if (name.isEmpty()) RemoteImage("", null, null) else RemoteImage(asset("pic_$name"), 928, 696)
 private fun me(time: String, text: String, picture: String? = null) = Says(ME, time, text, picture)
 private fun think(seconds: Int, text: String = "") = Step.Thinking(text, seconds.seconds)
-private fun tool(title: String, summary: String, took: Double) = Step.Tool(title, summary, took.seconds, true, null)
+private fun tool(title: String, summary: String, took: Double, detail: ToolDetail = ToolDetail(result = ToolResult("", 0, false))) = Step.Tool(title, summary, took.seconds, true, null, summary, detail)
+/** 点开看到的。[chars] 是原来有多长，比 [text] 长就是截过的 */
+private fun detail(vararg params: Pair<String, String>, text: String = "", chars: Int = text.length, told: Boolean = false, images: List<RemoteImage> = emptyList()) =
+    ToolDetail(params.map { (key, value) -> Param(key, value) }, told, ToolResult(text, chars, chars > text.length), images)
+
+private val PAGES = List(12) { i ->
+    val name = listOf("望潮角灯塔开放时间", "东堤路北侧台阶维修公告", "望潮镇一日游路线", "塔顶观景台须知")[i % 4]
+    "${i + 1}. $name\nhttps://example.com/wangchao/lighthouse/opening-hours-and-last-entry?season=winter&page=${i + 1}\n冬季 9:00 开放，17:00 停止入场，17:30 清场。遇大风临时关闭塔顶，以现场公告为准。"
+}.joinToString("\n\n")
+private val WEATHER = """
+    {
+      "place": "东门湖边",
+      "hours": [
+        {
+          "at": "08:00",
+          "sky": "多云",
+          "rain": 0.1
+        },
+        {
+          "at": "11:00",
+          "sky": "小雨",
+          "rain": 0.7
+        }
+      ],
+      "wind": "东北风 2 级",
+      "alerts": []
+    }
+""".trimIndent()
+private val TIMEOUT = """
+    查询超时：等了 30 秒没有回应
+    第 1 次：连接 tasks.example.com:443 超时
+    第 2 次：连接 tasks.example.com:443 超时
+    第 3 次：对方关闭了连接
+    请稍后再试，或检查任务服务是否在运行。
+""".trimIndent()
 
 internal val RETRY_CODE = """
     ```ts
@@ -86,7 +123,11 @@ internal fun fakeConversations() = listOf(
                 "能，但要快：**17:00 停止入场**，从你那里走过去大约八分钟。\n\n1. 走北侧的台阶，南侧这个月在修。\n2. 塔顶风大，帽子先收好。\n3. 下来沿着堤往西走，今天日落在 17:04，正好在海面上。",
                 listOf(
                     think(4, "图里是一座白色的灯塔，用户在东堤路。先查开放时间，再看今天的日落。"),
-                    tool("在线搜索", "望潮角灯塔 开放时间", 2.1), tool("抓取网页", "望潮镇旅游公告", 1.3),
+                    tool(
+                        "在线搜索", "望潮角灯塔 开放时间", 2.1,
+                        detail("query" to "望潮角灯塔 开放时间", "count" to "12", "site" to """["example.com","wangchao.example.org"]""", "note" to "只要今年冬季的，去掉转载的和旅行社的广告；台阶维修、临时关闭的公告也要", text = PAGES, chars = 23_456),
+                    ),
+                    tool("抓取网页", "望潮镇旅游公告", 1.3, detail("url" to "https://example.com/wangchao/notice", text = "南侧台阶十二月维修，请走北侧。")),
                 ),
             ),
             me("16:29", "好！看完想吃碗面，然后你提醒我买明天的船票"),
@@ -105,7 +146,7 @@ internal fun fakeConversations() = listOf(
             Says("老陈", "16:20", "明天到底去不去，给个准话"),
             Says("阿柠", "16:21", "去！但是我怕下雨"),
             Says("阿柠", "16:21", "@洛璃 明天上午湖边下雨吗"),
-            Replies("16:22", "上午多云，**11 点以后**有小雨，风不大。想骑完一圈的话，八点出发、十点半往回走刚好。", listOf(think(2), tool("调用服务", "天气 逐小时预报", 0.6))),
+            Replies("16:22", "上午多云，**11 点以后**有小雨，风不大。想骑完一圈的话，八点出发、十点半往回走刚好。", listOf(think(2), tool("调用服务", "天气 逐小时预报", 0.6, detail("service" to "天气", "days" to "1", text = WEATHER, chars = WEATHER.length)))),
             Says("老陈", "16:30", "八点？？我周末的八点是半夜"),
             Says("大刘", "16:31", "笑死"),
             Says("大刘", "16:31", "我带打气筒，谁带补胎的"),
@@ -169,7 +210,7 @@ internal fun fakeConversations() = listOf(
             me("08:06", "顺便把这周的也列一下"),
             Replies("08:07", "这周还剩两件：\n\n- 周四取快递", listOf(think(2)), Ending.ABORTED),
             me("08:09", "刚才不小心点了中止，继续"),
-            Replies("08:10", "这周还剩", listOf(think(1), Step.Tool("查询任务", "本周", 0.4.seconds, false, "查询超时")), Ending.FAILED),
+            Replies("08:10", "这周还剩", listOf(think(1), Step.Tool("查询任务", "本周", 0.4.seconds, false, TIMEOUT.lines().first(), "week", ToolDetail(listOf(Param("range", "本周"), Param("done", "false")), reason = TIMEOUT))), Ending.FAILED),
         ),
     ),
     FakeConversation("trip", Kind.WEB, "两天的海边行程", daysAgo = 1,
@@ -191,7 +232,14 @@ internal fun fakeConversations() = listOf(
                 ),
             ),
             me("20:14", "第二天要不要去码头"),
-            Replies("20:15", "第二天可以不去码头，把时间留给灯塔。", listOf(think(2))),
+            Replies(
+                "20:15", "第二天可以不去码头，把时间留给灯塔。",
+                listOf(
+                    think(2),
+                    tool("查看地图", "灯塔 到 码头", 0.9, detail("from" to "望潮角灯塔", "to" to "望潮镇码头", text = "步行约 25 分钟，沿堤一直往东。", images = listOf(picture("sea"), picture("cat"), picture(""))) ),
+                    tool("截取网页", "https://example.com/ferry", 1.6, detail("url" to "https://example.com/ferry", told = true, images = listOf(picture("cat")))),
+                ),
+            ),
         ),
     ),
     FakeConversation("bill", Kind.CLI, "整理上个月的账单数据", daysAgo = 1, lines = short(Kind.CLI, "整理上个月的账单数据", ME, "只比了两个月，结论要保守一点。", true)),
@@ -230,15 +278,19 @@ internal fun fakeConversations() = listOf(
     ),
 )
 
-/** 她依次这样回。[use] 是每个工具要用多久 */
-internal class Script(val think: Int, val note: String, val tools: List<Triple<String, String, Duration>>, val text: String)
+/** 她依次这样回 */
+internal class Script(val think: Int, val note: String, val tools: List<Use>, val text: String)
+internal class Use(val title: String, val about: String, val time: Duration, val detail: ToolDetail)
 
 internal val SCRIPTS = listOf(
     Script(
         3, "用户问明天的天气和船票，先查天气，再给建议。",
-        listOf(Triple("调用服务", "天气 逐小时预报", 0.7.seconds), Triple("在线搜索", "望潮镇 船票 班次", 1.5.seconds)),
+        listOf(
+            Use("调用服务", "天气 逐小时预报", 0.7.seconds, detail("service" to "天气", text = WEATHER)),
+            Use("在线搜索", "望潮镇 船票 班次", 1.5.seconds, detail("query" to "望潮镇 船票 班次", "count" to "12", text = PAGES, chars = 23_456)),
+        ),
         "明天上午多云，**下午三点以后**有小雨，风会变大。\n\n船票建议买上午那班：\n\n1. 09:20 出发，到岸 10:05，票最多。\n2. 11:00 出发，中午人多，要早点去排队。\n\n下午的两班遇上大风可能停航，不建议。",
     ),
     Script(1, "", emptyList(), "记下了。你先去看日落，别的事我记着。"),
-    Script(2, "", listOf(Triple("抓取网页", "老堤面馆 营业时间", 1.1.seconds)), "营业到 21:00，现在过去不用排队。店里只收现金和扫码，**没有刷卡机**。"),
+    Script(2, "", listOf(Use("抓取网页", "老堤面馆 营业时间", 1.1.seconds, detail("url" to "https://example.com/noodles", text = "营业到 21:00，收现金和扫码。"))), "营业到 21:00，现在过去不用排队。店里只收现金和扫码，**没有刷卡机**。"),
 )

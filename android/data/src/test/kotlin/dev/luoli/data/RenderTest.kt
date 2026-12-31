@@ -2,6 +2,9 @@ package dev.luoli.data
 
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
@@ -57,8 +60,9 @@ class RenderTest {
                 "m3", 3, Instant.parse(at),
                 listOf(
                     Step.Thinking("先发图", 2500.milliseconds),
-                    Step.Tool("发送文件", "海.jpg", 1200.milliseconds, true, null),
-                    Step.Tool("fetch", "https://example.com", null, false, "连不上"),
+                    Step.Tool("发送文件", "海.jpg", 1200.milliseconds, true, null, "t1", ToolDetail(listOf(Param("urls", """["a"]""")), result = ToolResult("", 1, false))),
+                    // 收着时只露第一行，点开是完整的原因。唯一的参数摘要里已经写着了
+                    Step.Tool("fetch", "https://example.com", null, false, "连不上", "t2", ToolDetail(listOf(Param("url", "https://example.com")), told = true, reason = "连不上\n第二行")),
                     Step.Thinking("再想", null),
                 ),
                 "稍等\n\n发好了",
@@ -83,6 +87,57 @@ class RenderTest {
         }
         assertEquals(1 to emptyList<SentFiles>(), onlyPicture().let { it.images.size to it.sent })
         assertEquals(1 to listOf(SentFiles(emptyList(), "看海", emptyList())), onlyPicture("caption" to "看海").let { it.images.size to it.sent })
+    }
+
+    @Test
+    fun `点开工具看到的，历史里、逐字的、重新连上的一样`() {
+        val input = obj("query" to "海边 天气", "days" to listOf(1, 2), "near" to obj("lit" to true))
+        val picture = obj("src" to "/api/files/a.jpg", "width" to 10, "height" to 20)
+        fun history(output: Any?, chars: Int, truncated: Boolean) = show(
+            "assistant", obj(), listOf(obj("type" to "tool-look", "toolCallId" to "t1", "state" to "output-available", "input" to input, "output" to output)),
+            "tools" to obj("t1" to obj("summary" to "海边", "durationMs" to 1000, "chars" to chars, "truncated" to truncated)), "images" to obj("luoli-file:a.jpg" to picture),
+        ).let { (it as ThreadItem.Her).steps.single() }
+
+        /** [text] 是核心服务的 trimToolOutput 写好的 */
+        fun check(why: String, output: Any?, text: String, shown: String, chars: Int = text.length, truncated: Boolean = false, images: List<JsonObject> = emptyList()) {
+            val call = arrayOf("callId" to "t1", "name" to "look", "input" to input.toString(), "summary" to "海边")
+            val end = arrayOf("ok" to true, "startedAt" to at, "output" to obj("text" to text, "chars" to chars, "truncated" to truncated), "images" to images)
+            fun event(type: String, at: String, vararg fields: Pair<String, Any?>) =
+                obj("type" to type, "conversationId" to "c", "replyId" to "r", "at" to at, "part" to 0, *fields).read<LiveEventDto>()!!
+            val live = Talk().on(event("start", at), absolute).on(event("tool-start", at, *call), absolute).on(event("tool-end", "2026-01-01T08:00:01Z", *end), absolute)
+            val scene = obj("conversationId" to "c", "replyId" to "r", "startedAt" to at, "parts" to listOf(obj("type" to "tool", "endedAt" to "2026-01-01T08:00:01Z", *call, *end)))
+            val back = Talk.rebuild(null, scene.read<LiveReplyDto>(), Instant.parse(at), keep = false, absolute) { false }
+            val params = listOf(Param("query", "海边 天气"), Param("days", "[1,2]"), Param("near", """{"lit":true}"""))
+            val expected = ToolDetail(params, result = ToolResult(shown, chars, truncated), images = images.map { RemoteImage("https://core.test/api/files/a.jpg", 10, 20) })
+            val step = history(output, chars, truncated)
+            assertEquals(why, expected, (step as Step.Tool).detail)
+            assertEquals("$why：逐字的", step, live.show()!!.steps.single())
+            assertEquals("$why：重新连上的", step, back.show()!!.steps.single())
+        }
+        check("文字", "多云\n有风", "多云\n有风", "多云\n有风")
+        check("对象", obj("wind" to 3.5, "tags" to listOf("凉"), "more" to obj()), """{"wind":3.5,"tags":["凉"],"more":{}}""", "{\n  \"wind\": 3.5,\n  \"tags\": [\n    \"凉\"\n  ],\n  \"more\": {}\n}")
+        check("像数组、其实是一句话", "[图片无法保存：image/png]", "[图片无法保存：image/png]", "[图片无法保存：image/png]")
+        check("截短了的", """{"wind":3.5,"ta""", """{"wind":3.5,"ta""", """{"wind":3.5,"ta""", chars = 5000, truncated = true)
+        val kept = obj(
+            "type" to "luoli-content", "parts" to listOf(words("在海边"), obj("type" to "image", "url" to "luoli-file:a.jpg"), words("有风")),
+            "transient" to listOf(words("只给模型看的")), "ui" to obj("secret" to "画别的用的"),
+        )
+        check("只有存下来的文字和图片", kept, "在海边\n有风", "在海边\n有风", images = listOf(picture))
+        val lost = history(obj("type" to "luoli-content", "parts" to listOf(obj("type" to "image", "url" to "luoli-file:gone.jpg"))), 0, false) as Step.Tool
+        assertEquals("图片不在了", listOf(RemoteImage("", null, null)), lost.detail.images)
+    }
+
+    @Test
+    fun `参数怎么写`() {
+        fun detail(input: JsonElement?, summary: String? = null, reason: String? = null) = toolStep("t", "look", summary = summary, title = null, input = input, took = null, ok = null, reason = reason, skipped = null, output = null, images = emptyList()).detail
+        for (none in listOf(null, obj(), JsonPrimitive(""))) assertEquals(emptyList<Param>(), detail(none).params)
+        val long = detail(obj("text" to "字".repeat(3000))).params.single().value
+        assertEquals(2000 to '…', long.length to long.last())
+        assertEquals("截断了、读不出来的照原文", listOf(Param(null, """{"text":"字…""")), detail(JsonPrimitive("""{"text":"字…""")).params)
+        assertEquals(true, detail(obj("url" to "https://example.com/a"), "https://example.com/a · 首页").told)
+        assertFalse("摘要里只有一截", detail(obj("url" to "https://example.com/a?b=1"), "https://example.com/a").told)
+        assertFalse("还有别的参数", detail(obj("url" to "a", "page" to 2), "a").told)
+        assertEquals("没有说明的", null, detail(null, reason = " \n").reason)
     }
 
     @Test

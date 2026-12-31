@@ -66,7 +66,7 @@ class FakeClock : Clock {
 
 /**
  * 假的核心服务，界面的用例用它。她照 [SCRIPTS] 依次回；说的话里有「出错」时这次回复会失败，重试就好；
- * 有「慢」时这一句要过四秒才收下。回复的序号在开始时就留好，途中再说的排在它后面，和核心一样。
+ * 有「慢」时这一句要过四秒才收下；有「卡住」时最后一个工具一直在执行，直到中止。回复的序号在开始时就留好，途中再说的排在它后面，和核心一样。
  * [pace] 是快慢：测试里用小一点的数，说到一半也能改。[quiet] 时不会自己来新消息。
  */
 class FakeRepository(
@@ -291,7 +291,7 @@ class FakeRepository(
             RemoteImage("file://${file.path}", null, null)
         }
         val seq = append(id) { ThreadItem.Person("$id-$it", it, clock.now(), true, "我", null, text, stored) }
-        if (jobs[id]?.isActive == true) edit(id) { it.copy(queued = true) } else jobs[id] = scope.launch { reply(id, fails = "出错" in text) }
+        if (jobs[id]?.isActive == true) edit(id) { it.copy(queued = true) } else jobs[id] = scope.launch { reply(id, fails = "出错" in text, stuck = "卡住" in text) }
         return Result.success(Sent(id, seq))
     }
 
@@ -307,7 +307,7 @@ class FakeRepository(
 
     private fun edit(id: String, how: (LiveReply) -> LiveReply) = live.update { all -> all[id]?.let { all + (id to how(it)) } ?: all }
 
-    private suspend fun reply(id: String, fails: Boolean) {
+    private suspend fun reply(id: String, fails: Boolean, stuck: Boolean = false) {
         val script = SCRIPTS[turns++ % SCRIPTS.size]
         val seq = reserve(id)
         val replyId = "$id-r$turns"
@@ -317,10 +317,11 @@ class FakeRepository(
             edit(id) { it.copy(steps = listOf(Step.Thinking(script.note, null))) }
             rest(script.think.seconds)
             edit(id) { it.copy(steps = listOf(Step.Thinking(script.note, script.think.seconds))) }
-            for ((title, about, time) in script.tools) {
-                edit(id) { it.copy(phase = Phase.TOOL, toolTitle = title, steps = it.steps + Step.Tool(title, about, null, null, null)) }
-                rest(time)
-                edit(id) { it.copy(steps = it.steps.dropLast(1) + Step.Tool(title, about, time, true, null)) }
+            for (use in script.tools) {
+                val running = Step.Tool(use.title, use.about, null, null, null, "$turns ${use.title}", use.detail.copy(result = null, images = emptyList()))
+                edit(id) { it.copy(phase = Phase.TOOL, toolTitle = use.title, steps = it.steps + running) }
+                rest(if (stuck && use == script.tools.last()) Duration.INFINITE else use.time)
+                edit(id) { it.copy(steps = it.steps.dropLast(1) + running.copy(took = use.time, ok = true, detail = use.detail)) }
             }
             edit(id) { it.copy(phase = Phase.REPLYING, toolTitle = null) }
             val text = if (fails) script.text.take(script.text.length / 3) else script.text
@@ -347,9 +348,14 @@ class FakeRepository(
         if (done.queued && ending != Ending.ABORTED) jobs[id] = scope.launch { reply(id, fails = false) }
     }
 
-    private fun settle(step: Step) = if (step is Step.Thinking && step.took == null) step.copy(took = 1.seconds) else step
+    private fun settle(step: Step) = when {
+        step is Step.Thinking && step.took == null -> step.copy(took = 1.seconds)
+        step is Step.Tool && step.ok == null -> UNFINISHED.let { step.copy(ok = false, error = it, detail = step.detail.copy(reason = it)) }
+        else -> step
+    }
 
     private companion object {
         const val PAGE = 50
+        const val UNFINISHED = "工具调用未完成"
     }
 }

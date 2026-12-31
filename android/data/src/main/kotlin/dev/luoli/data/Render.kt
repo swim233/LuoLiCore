@@ -3,8 +3,11 @@ package dev.luoli.data
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -110,7 +113,7 @@ private fun quotesOf(metadata: JsonObject): List<Quote> = listOfNotNull(
 )
 
 /** 图片已经不在了时地址是空串 */
-private fun imageOf(image: ImageDto?, absolute: (String) -> String) =
+internal fun imageOf(image: ImageDto?, absolute: (String) -> String) =
     if (image == null || image.src.isEmpty()) RemoteImage("", null, null)
     else RemoteImage(absolute(image.src), image.width, image.height)
 
@@ -126,14 +129,23 @@ private fun hers(dto: MessageDto, at: Instant, absolute: (String) -> String): Th
                 Step.Thinking(part.text("text").orEmpty(), ms?.milliseconds)
             }
             type.startsWith("tool-") || type == "dynamic-tool" -> {
-                val info = part.text("toolCallId")?.let { dto.tools[it] }
+                val id = part.text("toolCallId").orEmpty()
+                val info = dto.tools[id]
                 val done = part.text("state") == "output-available"
+                val output = part["output"].takeIf { done }
                 toolStep(
+                    id = id,
                     name = if (type == "dynamic-tool") part.text("toolName").orEmpty() else type.removePrefix("tool-"),
                     title = info?.title, summary = info?.summary, input = part["input"],
                     took = info?.durationMs?.milliseconds, ok = done,
-                    error = if (done) null else part.text("errorText") ?: "工具调用未完成",
+                    reason = when {
+                        done -> null
+                        part.text("state") == "output-error" -> part.text("errorText")
+                        else -> "工具调用未完成"
+                    },
                     skipped = info?.skipped,
+                    output = if (done) OutputDto(outputText(output), info?.chars, info?.truncated == true) else null,
+                    images = outputParts(output, "image").map { imageOf(it.text("url")?.let(dto.images::get), absolute) },
                 )
             }
             else -> null
@@ -188,19 +200,70 @@ internal fun joinTexts(texts: List<String>) = texts.filter { it.isNotBlank() }.j
 
 // ---- 工具 ----
 
+/** 历史和进行中的都用它，换掉时点开的才不变 */
 internal fun toolStep(
-    name: String, title: String?, summary: String?, input: JsonElement?,
-    took: Duration?, ok: Boolean?, error: String?, skipped: SkippedDto?,
+    id: String, name: String, title: String?, summary: String?, input: JsonElement?,
+    took: Duration?, ok: Boolean?, reason: String?, skipped: SkippedDto?, output: OutputDto?, images: List<RemoteImage>,
 ): Step.Tool {
     val what = summary ?: inputLine(input)
     val limit = skipped?.let { "未执行（超出 ${it.limit} 次上限）" }
+    val line = listOfNotNull(what.ifEmpty { null }, limit).joinToString(" · ").ifEmpty { null }
+    val why = reason?.trim()?.ifEmpty { null }
     return Step.Tool(
-        title = title ?: name,
-        summary = listOfNotNull(what.ifEmpty { null }, limit).joinToString(" · ").ifEmpty { null },
-        took = took.takeIf { skipped == null },
-        ok = ok,
-        error = error?.trim()?.lineSequence()?.first()?.trim()?.let { clip(it, 200) },
+        title = title ?: name, summary = line, took = took.takeIf { skipped == null }, ok = ok,
+        error = why?.lineSequence()?.first()?.trim()?.let { clip(it, 200) },
+        id = id,
+        detail = ToolDetail(
+            params = paramsOf(input),
+            told = (input as? JsonObject)?.values?.singleOrNull()?.string()?.let { line?.contains(it) } == true,
+            result = output?.let { ToolResult(if (it.truncated) it.text else indented(it.text), it.chars ?: it.text.length, it.truncated) },
+            images = images,
+            reason = why,
+        ),
     )
+}
+
+private fun JsonElement.string() = (this as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+/** 字符串照原样，别的写成一行 JSON */
+private fun plain(value: JsonElement) = value.string() ?: value.toString()
+
+/** 历史里的参数没有截过，可能很长 */
+private fun paramsOf(input: JsonElement?): List<Param> = when (input) {
+    null, JsonNull -> emptyList()
+    is JsonObject -> input.map { (key, value) -> Param(key, clip(plain(value), 2000)) }
+    is JsonArray -> if (input.isEmpty()) emptyList() else listOf(Param(null, clip(plain(input), 2000)))
+    else -> listOfNotNull(plain(input).ifEmpty { null }?.let { Param(null, clip(it, 2000)) })
+}
+
+/** 带图片的结果里留下来的几段。同一层的 transient 只给那一次回复里的模型看，ui 是给界面画别的用的，都不读 */
+private fun outputParts(output: JsonElement?, type: String): List<JsonObject> =
+    (output as? JsonObject)?.takeIf(::hasParts)?.objects("parts").orEmpty().filter { it.text("type") == type }
+
+private fun hasParts(output: JsonObject) = output.text("type") == "luoli-content"
+
+/** 和核心服务的 trimToolOutput 写得一样：实时事件里的就是它写的 */
+private fun outputText(output: JsonElement?): String =
+    if (output is JsonObject && hasParts(output)) outputParts(output, "text").mapNotNull { it.text("text") }.joinToString("\n")
+    else plain(output ?: JsonNull)
+
+@OptIn(ExperimentalSerializationApi::class)
+private val spaced = Json {
+    prettyPrint = true
+    prettyPrintIndent = "  "
+}
+
+/** 是对象、数组的排成几行，别的照原样，同面板的 nowOutput */
+private fun indented(text: String): String {
+    if (text.trimStart().firstOrNull().let { it != '{' && it != '[' }) return text
+    return parse(text)?.takeIf(::sound)?.let { spaced.encodeToString(JsonElement.serializer(), it) } ?: text
+}
+
+/** 这个库把「[图片无法保存]」也当成数组，里面没有引号的字当成一个值。真的 JSON 里只有数、真假和 null 没有引号 */
+private fun sound(value: JsonElement): Boolean = when (value) {
+    is JsonObject -> value.values.all(::sound)
+    is JsonArray -> value.all(::sound)
+    is JsonPrimitive -> value.isString || value is JsonNull || value.booleanOrNull != null || value.doubleOrNull != null
 }
 
 /** 没有摘要的工具写参数的开头：第一个字符串原样，其余写成 名=值 */

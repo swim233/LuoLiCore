@@ -3,6 +3,7 @@ package dev.luoli.app.chat
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseIn
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -65,6 +66,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 private val ROOM = 20.dp // 最后一条和输入框之间留的空：离底不超过它，最后一条就整个露着
 
@@ -146,7 +148,7 @@ fun MessageList(
         // 键盘把整块往上推，最上面的几条要能再往下拉出来。
         item("top") {
             Column(Modifier.fillMaxWidth()) {
-                Spacer(Modifier.layout { it, c -> it.measure(c).let { p -> layout(p.width, keyboard().toInt()) { p.place(0, 0) } } })
+                Spacer(Modifier.layout { it, c -> it.measure(c).let { p -> layout(p.width, keyboard().toInt() + chat.spare) { p.place(0, 0) } } })
                 val older = if (thread?.error != null) "更早的消息读取失败" else if (thread?.loading == true && thread.hasMore) "加载中…" else null
                 if (older != null) Box(
                     Modifier.fillMaxWidth().height(36.dp).tap(enabled = thread?.error != null, onClick = chat::loadOlder), Alignment.Center,
@@ -155,8 +157,10 @@ fun MessageList(
         }
         itemsIndexed(rows, key = { _, row -> row.key }, contentType = { _, row -> row::class }) { i, row ->
             val gap = if (i == 0) 0 else gapBefore(row, rows[i - 1], group)
+            // 有东西在展开、收起时，后面的行挨着它走，不另外滑。三个都空着的话正滑到一半的会一下到头，所以留一个不起眼的。
+            val folding = chat.folding > 0
             Box(
-                Modifier.animateItem(fadeInSpec = null, placementSpec = Springs.slide, fadeOutSpec = null).padding(top = gap.dp).fillMaxWidth(),
+                Modifier.animateItem(fadeInSpec = if (folding) snap() else null, placementSpec = if (folding) null else Springs.slide, fadeOutSpec = null).padding(top = gap.dp).fillMaxWidth(),
             ) {
                 when (row) {
                     is ChatRow.Day -> DayRow(row.text)
@@ -218,14 +222,14 @@ private fun KeepPlace(scroll: LazyListState, rows: List<ChatRow>) {
 /**
  * 停在最底下就是贴着底，不管是怎么到那里的：一屏放得下的没有可滚的，从后台回来、来的都露着，也算。
  * 还有没看过的没取到时不算：手上的最后一条不是真的最底下，它们一到就会被直接追过去。
- * 停一小会儿才认：点开思考时先是在底下，接着才长高。
+ * 停一小会儿才认，正在展开、收起的停稳了再说：点开思考时先是在底下，接着才慢慢长高。
  */
 @Composable
 private fun Rest(chat: ChatState, scroll: LazyListState, morph: Morph, seqs: () -> Map<String, Int>) {
     val room = with(LocalDensity.current) { ROOM.toPx() }
     LaunchedEffect(chat, scroll) {
         snapshotFlow {
-            if (chat.stick || !chat.watched || chat.owed || !morph.resting || !morph.opening || scroll.isScrollInProgress) return@snapshotFlow false
+            if (chat.stick || chat.held || !chat.watched || chat.owed || !morph.resting || !morph.opening || scroll.isScrollInProgress) return@snapshotFlow false
             // 画着的是最新的：手上换了一批、还在往前取的时候，画着的是旧的，底下也是旧的底下。没有序号的是还在进行的回复、刚发出的，本来就在最后。
             val last = scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.let { seqs()[it.key] } ?: return@snapshotFlow false
             scroll.distanceToEnd() <= room && (last == 0 || last >= (chat.thread?.messages?.lastSeq() ?: 0))
@@ -240,6 +244,8 @@ private fun Rest(chat: ChatState, scroll: LazyListState, morph: Morph, seqs: () 
 /** 贴着底时追着底走：新的字先长在屏幕下面，再一帧一帧赶上，不会一跳一行。看不见时不追 */
 @Composable
 private fun Chase(chat: ChatState, scroll: LazyListState) = LaunchedEffect(chat, scroll) {
+    // 到了底，上面占住的空去掉也看不出来；留着的话往上翻会翻到一片空的。
+    launch { snapshotFlow { chat.spare > 0 && chat.stick && chat.folding == 0 && scroll.distanceToEnd() <= .5f }.collect { if (it) chat.spare = 0 } }
     snapshotFlow { chat.stick && chat.watched && scroll.distanceToEnd() > .5f }.distinctUntilChanged().collectLatest { behind ->
         if (!behind) return@collectLatest
         val still = coroutineContext[MotionDurationScale]?.scaleFactor == 0f

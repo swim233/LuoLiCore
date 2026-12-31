@@ -27,7 +27,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,8 +52,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -68,24 +67,15 @@ import dev.luoli.app.ui.HER
 import dev.luoli.app.ui.Icons
 import dev.luoli.app.ui.Ink
 import dev.luoli.app.ui.Line
-import dev.luoli.app.ui.LocalClock
 import dev.luoli.app.ui.Springs
 import dev.luoli.app.ui.Type
 import dev.luoli.app.ui.clockTime
 import dev.luoli.app.ui.face
-import dev.luoli.app.ui.runningLabel
-import dev.luoli.app.ui.stepsLabel
 import dev.luoli.app.ui.tap
-import dev.luoli.app.ui.tookText
 import dev.luoli.data.Ending
-import dev.luoli.data.LiveReply
-import dev.luoli.data.Phase
 import dev.luoli.data.SentFiles
-import dev.luoli.data.Step
 import java.time.ZoneId
-import kotlin.time.Duration
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /** 点开一张图：画什么、小图此刻在屏幕哪里（转过屏就挪了，不在了时为空） */
 class Opened(val picture: Picture, val from: () -> Rect?, val hide: (Boolean) -> Unit)
@@ -211,7 +201,7 @@ private fun Quoted(quote: QuoteLine, color: Color) = Line(
 
 /** 一张图。点开时同一张图长大，原来的位置空着 */
 @Composable
-private fun Shot(picture: Picture, onOpen: (Opened) -> Unit, modifier: Modifier = Modifier) {
+fun Shot(picture: Picture, onOpen: (Opened) -> Unit, modifier: Modifier = Modifier, size: DpSize = SHOT) {
     if (picture is Picture.Remote && picture.image.url.isEmpty()) return Line(
         "图片已丢失", Type.second, Ink.third,
         modifier.face(Ink.raised, 18.dp, lit = Color(0x0FFFFFFF), rim = Color(0x09FFFFFF)).padding(horizontal = 14.dp, vertical = 9.dp),
@@ -219,14 +209,14 @@ private fun Shot(picture: Picture, onOpen: (Opened) -> Unit, modifier: Modifier 
     val at = remember { arrayOfNulls<LayoutCoordinates>(1) }
     var hidden by remember { mutableIntStateOf(0) }
     Box(
-        modifier.size(SHOT).onGloballyPositioned { at[0] = it }
+        modifier.size(size).onGloballyPositioned { at[0] = it }
             .graphicsLayer { alpha = if (hidden > 0) 0f else 1f }
             .clip(RoundedCornerShape(16.dp)).background(Ink.raised)
             .drawWithContent {
                 drawContent()
                 val line = 1.dp.toPx()
                 drawRoundRect(
-                    Color(0x14FFFFFF), Offset(line / 2, line / 2), Size(size.width - line, size.height - line),
+                    Color(0x14FFFFFF), Offset(line / 2, line / 2), Size(this.size.width - line, this.size.height - line),
                     CornerRadius(16.dp.toPx() - line / 2), style = Stroke(line),
                 )
             }
@@ -281,90 +271,11 @@ fun HersRow(row: ChatRow.Hers, group: Boolean, chat: ChatState, zone: ZoneId, on
                 Line(HER, Type.small, Ink.second)
                 if (row.at != null) Line(clockTime(row.at, zone), Type.small, Ink.third)
             }
-            val label = stepsText(row)
-            Unfolding(
-                open = chat.unfolded[row.key] == true,
-                head = { toggle ->
-                    if (label != null) StepsLine(label, running = row.live != null && row.live.phase != Phase.REPLYING, open = chat.unfolded[row.key] == true) {
-                        chat.lift()
-                        toggle()
-                        chat.unfolded[row.key] = chat.unfolded[row.key] != true
-                    }
-                },
-                panel = { StepsPanel(row.steps) },
-            ) {
-                if (row.text.isNotEmpty()) MarkdownView(row.text, live = row.live != null)
-                row.images.forEach { Shot(it, onOpen, Modifier.padding(top = 8.dp)) }
-                row.sent.forEachIndexed { i, sent -> Sent(sent, Modifier.padding(top = if (i > 0 || row.text.isNotEmpty() || row.images.isNotEmpty()) 8.dp else 2.dp)) }
-                Ended(row, onRetry)
-            }
-        }
-    }
-}
-
-/** 正在做的写那一步，做完的收成一行 */
-@Composable
-private fun stepsText(row: ChatRow.Hers): String? {
-    val live = row.live ?: return stepsLabel(row.steps)
-    return runningLabel(live, thinkingFor(live)) ?: stepsLabel(row.steps)
-}
-
-/** 这一次想了多久，每秒走一下。第一次从回复开始算，之后的从看到它开始想算 */
-@Composable
-private fun thinkingFor(live: LiveReply): Duration {
-    if (live.phase != Phase.THINKING) return Duration.ZERO
-    val clock = LocalClock.current
-    val turn = live.steps.count { it is Step.Tool }
-    val since = remember(turn) { if (turn == 0) live.startedAt else clock.now() }
-    var passed by remember(turn) { mutableIntStateOf(0) }
-    LaunchedEffect(turn) {
-        while (true) {
-            passed = (clock.now() - since).inWholeSeconds.toInt().coerceAtLeast(0)
-            delay(200)
-        }
-    }
-    return with(Duration) { passed.seconds }
-}
-
-@Composable
-private fun StepsLine(label: String, running: Boolean, open: Boolean, onClick: () -> Unit) {
-    val color = if (running) Ink.accentText else Ink.third
-    val turn = remember { Animatable(if (open) 90f else 0f) }
-    LaunchedEffect(open) { turn.animateTo(if (open) 90f else 0f, Springs.pop(.1f)) }
-    Row(
-        Modifier.offset((-2).dp).height(32.dp)
-            .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClick = onClick)
-            .semantics { stateDescription = if (open) "已展开" else "已收起" },
-        Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
-    ) {
-        Glyph(Icons.think, 16.dp, color)
-        Line(label, Type.second, color, Modifier.weight(1f, fill = false))
-        Glyph(Icons.chevron, 14.dp, color, Modifier.graphicsLayer { rotationZ = turn.value })
-    }
-}
-
-@Composable
-private fun StepsPanel(steps: List<Step>) {
-    Column(
-        Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 14.dp)
-            .drawBehind { drawRect(Ink.selected, Offset(5.dp.toPx(), 4.dp.toPx()), Size(1.dp.toPx(), size.height - 8.dp.toPx())) }
-            .padding(start = 16.dp),
-    ) {
-        val shown = steps.filterNot { it is Step.Thinking && it.text.isBlank() }
-        if (shown.isEmpty()) Text("无思考内容", color = Ink.third, style = Type.second)
-        shown.forEachIndexed { i, step ->
-            when (step) {
-                is Step.Thinking -> Text(step.text.trim(), Modifier.padding(bottom = if (i < shown.lastIndex) 8.dp else 0.dp), color = Ink.third, style = Type.second)
-                is Step.Tool -> {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 28.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                        Line(step.title, Type.second, Ink.second)
-                        Line(step.summary ?: "", Type.second, Ink.third, Modifier.weight(1f))
-                        if (step.ok == false) Line("出错", Type.small, Ink.warn)
-                        step.took?.let { Line(tookText(it), Type.small, Ink.third) }
-                    }
-                    if (step.ok == false && step.error != null) Text(step.error!!, Modifier.padding(bottom = 6.dp), color = Ink.third, style = Type.small)
-                }
-            }
+            Steps(row, chat, onOpen)
+            if (row.text.isNotEmpty()) MarkdownView(row.text, live = row.live != null)
+            row.images.forEach { Shot(it, onOpen, Modifier.padding(top = 8.dp)) }
+            row.sent.forEachIndexed { i, sent -> Sent(sent, Modifier.padding(top = if (i > 0 || row.text.isNotEmpty() || row.images.isNotEmpty()) 8.dp else 2.dp)) }
+            Ended(row, onRetry)
         }
     }
 }
@@ -408,73 +319,3 @@ fun RetryButton(onClick: () -> Unit) =
     Box(Modifier.height(36.dp).face(Ink.control, 18.dp).tap("重试", pressed = Ink.selected, radius = 18.dp, onClick = onClick).padding(horizontal = 16.dp), Alignment.Center) {
         Line("重试", Type.second, Ink.text)
     }
-
-/**
- * 一行头、点开的一块、下面的正文。点开时一次排好，正文从原来的地方滑下去，点开的那块同时淡进来：
- * 每一帧只挪位置，不重新排字。列表里后面的行由列表自己滑（animateItem）。
- */
-@Composable
-private fun Unfolding(
-    open: Boolean,
-    head: @Composable (toggle: () -> Unit) -> Unit,
-    panel: @Composable () -> Unit,
-    body: @Composable () -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    val slide = remember { Slide() }
-    val enter = remember { Animatable(1f) }
-    val toggle: () -> Unit = {
-        slide.begin()
-        scope.launch { slide.run() }
-        scope.launch {
-            enter.snapTo(0f)
-            enter.animateTo(1f, Springs.soft(.01f))
-        }
-    }
-    Layout(
-        contents = listOf({ head(toggle) }, { if (open) panel() }, { Column(Modifier.fillMaxWidth()) { body() } }),
-        Modifier.fillMaxWidth(),
-    ) { (heads, panels, bodies), constraints ->
-        val loose = constraints.copy(minHeight = 0, minWidth = 0)
-        val a = heads.map { it.measure(loose) }
-        val b = panels.map { it.measure(loose) }
-        val c = bodies.map { it.measure(loose) }
-        val top = a.sumOf { it.height } + if (a.isEmpty()) 0 else 4.dp.roundToPx()
-        val under = top + b.sumOf { it.height }
-        layout(constraints.maxWidth, under + c.sumOf { it.height }) {
-            a.forEach { it.place(0, 0) }
-            b.forEach {
-                it.placeWithLayer(0, top) {
-                    alpha = enter.value.coerceIn(0f, 1f)
-                    translationY = (1f - enter.value) * -8.dp.toPx()
-                }
-            }
-            slide.place(under)
-            c.forEach { it.placeWithLayer(0, under) { translationY = slide.offset } }
-        }
-    }
-}
-
-/** 从点下时的位置滑到新的位置 */
-private class Slide {
-    private val left = Animatable(0f)
-    private var at = 0
-    private var from: Float? = null
-    private var distance = 0f
-    val offset get() = distance * left.value
-
-    fun begin() {
-        from = at + offset
-    }
-
-    suspend fun run() {
-        left.snapTo(1f)
-        left.animateTo(0f, Springs.soft(.001f))
-    }
-
-    fun place(y: Int) {
-        from?.let { distance = it - y }
-        from = null
-        at = y
-    }
-}
