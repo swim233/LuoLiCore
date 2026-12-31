@@ -34,8 +34,12 @@ class ConnectionTest {
 
     @Test
     fun `没有登录时不连；登录以后带着 cookie 连，回应里有新的就换掉`() = stage(signedIn = false) {
+        // 读登录在另一个线程上，先扣住，看清了还没读出来时的样子再放开
+        val read = CompletableDeferred<Unit>()
+        cookies.reading = { read.await() }
         assertEquals(Link.Starting, repo.link.value)
         repo.connect()
+        read.complete(Unit)
         assertEquals(Link.SignedOut(expired = false), repo.link.until { it != Link.Starting })
         assertEquals(true, repo.passwordSet())
         core.passwordSet = false

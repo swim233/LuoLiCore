@@ -104,7 +104,7 @@ internal class PageDto(val messages: List<MessageDto>, val hasMore: Boolean)
 internal data class AvatarDto(val platform: String, val id: String, val src: String? = null)
 
 @Serializable
-internal data class LocationDto(val interval: IntervalDto)
+internal data class LocationDto(val interval: IntervalDto, val places: List<JsonElement>? = null)
 
 @Serializable
 internal data class IntervalDto(val minutes: Int, val until: String? = null)

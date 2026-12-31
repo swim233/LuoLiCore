@@ -65,6 +65,8 @@ import dev.luoli.app.morph.Geometry
 import dev.luoli.app.morph.Morph
 import dev.luoli.app.morph.MorphBack
 import dev.luoli.app.morph.RowBox
+import dev.luoli.app.settings.PlacesScreen
+import dev.luoli.app.settings.PlacesState
 import dev.luoli.app.settings.ReportState
 import dev.luoli.app.settings.SettingsScreen
 import dev.luoli.app.ui.Ink
@@ -78,6 +80,7 @@ import dev.luoli.data.Link
 import dev.luoli.data.LiveReply
 import dev.luoli.data.LuoliRepository
 import dev.luoli.data.Phase
+import dev.luoli.data.Places
 import dev.luoli.data.Reports
 import java.time.ZoneId
 import kotlin.time.Clock
@@ -96,6 +99,8 @@ class AppDeps(
     val address: String,
     /** 位置上报。没有配置地址时为空 */
     val reports: Reports?,
+    /** 标记的地点。同上 */
+    val places: Places?,
     val permits: Permits,
     /** 置顶的会话：只在这台手机上记着，核心服务不知道。app 里还没有地方改 */
     val pinned: Set<String> = emptySet(),
@@ -254,7 +259,11 @@ private fun Screens(deps: AppDeps, repo: LuoliRepository, link: Link, stage: Sta
         chats.open?.attach(chosen.map { uri -> suspend { deps.pictures.pick(uri) } })
     }
     var settings by remember { mutableStateOf(false) }
-    val slide = remember { Morph(scope, start = dockBox(width, height), opened = false, anchor = { dockBox(width, height) }, onLeave = {}, onClosed = { settings = false }) }
+    /** 设置里又打开了「标记的地点」 */
+    var marking by remember { mutableStateOf(false) }
+    fun slideIn(closed: () -> Unit) = Morph(scope, start = dockBox(width, height), opened = false, anchor = { dockBox(width, height) }, onLeave = {}, onClosed = closed)
+    val slide = remember { slideIn { settings = false } }
+    val inner = remember { slideIn { marking = false } }
 
     // 快收好的时候就能横滑换分类。页一动，窗就当收完了，那一行还给列表自己画。
     val swipes by remember { derivedStateOf { !settings && (chats.open == null || morph.landed) } }
@@ -266,12 +275,7 @@ private fun Screens(deps: AppDeps, repo: LuoliRepository, link: Link, stage: Sta
         list, rows, mood(link, live, all), style, away = chat?.id, awayAlpha = { if (morph.row.loose) 0f else Geometry.nearing(morph.p) },
         swipes, statusBar, bottomGap, keyboard,
         onOpen = open, onKind = { kind -> soon { list.show(kind) } }, onNew = { enter(chats.of(null, Kind.WEB, null), null) }, onSettings = { settings = true; slide.prepare() }, flight,
-        Modifier.graphicsLayer {
-            val p = if (settings) slide.p else if (chats.open != null) morph.p else return@graphicsLayer
-            alpha = Geometry.listAlpha(p)
-            scaleX = Geometry.listScale(p)
-            scaleY = scaleX
-        }.then(if (settings) Modifier.clearAndSetSemantics {} else Modifier), // 被设置盖着，读屏软件也不念
+        Modifier.behind(settings) { if (settings) slide.p else if (chats.open != null) morph.p else 0f },
     )
     chat?.let { shown ->
         key(shown) {
@@ -293,9 +297,24 @@ private fun Screens(deps: AppDeps, repo: LuoliRepository, link: Link, stage: Sta
         report?.resumed()
         onPauseOrDispose {}
     }
-    if (settings) SettingsScreen(deps.address, BuildConfig.VERSION_NAME, report, statusBar, slide, onLogout = { scope.launch { repo.logout() } })
+    val places = remember { deps.places?.let { PlacesState(it, deps.reports!!.on, scope) } }
+    if (settings) SettingsScreen(
+        deps.address, BuildConfig.VERSION_NAME, report, statusBar, bottomGap, slide, onPlaces = { marking = true; inner.prepare() },
+        onLogout = { scope.launch { repo.logout() } }, Modifier.behind(marking) { if (marking) inner.p else 0f },
+    )
     MorphBack(slide, enabled = settings && slide.opening)
+    if (marking && places != null) PlacesScreen(places, statusBar, bottomGap, inner)
+    MorphBack(inner, enabled = marking && inner.opening)
 }
+
+/** 前面那一页滑进来到 [p] 时，后面的退下去多少。[covered]：被盖着，读屏软件也不念 */
+private fun Modifier.behind(covered: Boolean, p: () -> Float) = graphicsLayer {
+    val at = p()
+    if (at <= 0f) return@graphicsLayer
+    alpha = Geometry.listAlpha(at)
+    scaleX = Geometry.listScale(at)
+    scaleY = scaleX
+}.then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)
 
 /** 标题后面那一句。连不上时先说连不上 */
 private fun mood(link: Link, live: Map<String, LiveReply>, all: List<Conversation>?): Mood {

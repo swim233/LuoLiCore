@@ -9,6 +9,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /** 假的手机：钟自己拨，闹钟只记着约在什么时候。坐标是编的 */
 class FakePhone(override val folder: File = tempFolder()) : Phone {
@@ -37,6 +38,7 @@ class FakePhone(override val folder: File = tempFolder()) : Phone {
         asleep = Duration.ZERO
         alarm = null
         serving = false
+        fences = emptyList()
     }
 
     @Volatile var allowed = true
@@ -63,6 +65,26 @@ class FakePhone(override val folder: File = tempFolder()) : Phone {
     override fun rest() {
         alarm = null
         serving = false
+    }
+
+    /** 连着的 Wi-Fi。没在看时也在，好看出有没有去读；[watching] 是在不在看 */
+    override val wifi = MutableStateFlow<List<String?>?>(emptyList())
+    @Volatile var watching = false
+    override fun watch(on: Boolean, again: Boolean) {
+        watching = on
+    }
+    override suspend fun joined() = wifi.value?.lastOrNull()
+
+    /** 登记着的围栏，和登记过几次 */
+    @Volatile var fences = emptyList<Fence>()
+    val fenced = AtomicInteger()
+    @Volatile var fenceable: suspend () -> Boolean = { true }
+    override suspend fun fence(fences: List<Fence>): Boolean {
+        fenced.incrementAndGet()
+        return fenceable().also { if (it) this.fences = fences }
+    }
+    override fun unfence() {
+        fences = emptyList()
     }
 
     val held = AtomicInteger()

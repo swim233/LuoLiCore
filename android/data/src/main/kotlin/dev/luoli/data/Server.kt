@@ -46,6 +46,9 @@ internal const val unreachable = "无法连接核心服务"
 private const val notSignedIn = "登录已失效，请重新登录"
 internal const val badReply = "无法读取核心服务的响应"
 
+/** 核心服务说的：多少分钟报一次，这个间隔还管多少毫秒（没有说就为空），标记的地点（没有给、读不懂时为空） */
+internal class Told(val minutes: Int, val lasts: Long?, val places: List<PlaceDto>?)
+
 /** 一次回应。内容写到别处去了的，[bytes] 是空的 */
 internal class Answer(val status: Int, val bytes: ByteArray, val headers: Headers)
 
@@ -200,12 +203,46 @@ internal class Server(
         checked(send(jsonRequest(url("api/location/points"), JsonObject(mapOf("points" to json.encodeToJsonElement(points))))))
     }
 
-    /** 现在多少分钟报一次，这个间隔还管多少毫秒（没有说就为空）。照核心服务自己的钟算，手机的钟不准也不要紧 */
-    suspend fun interval(): Pair<Int, Long?> {
+    /** 多久报一次、标记了哪些地点。照核心服务自己的钟算，手机的钟不准也不要紧 */
+    suspend fun location(): Told {
         val reply = checked(send(Request.Builder().url(url("api/location"))))
-        val interval = reply.json().read<LocationDto>()?.interval ?: throw LuoliException(Reason.FAILED, badReply)
+        val told = reply.json().read<LocationDto>() ?: throw LuoliException(Reason.FAILED, badReply)
         val now = reply.headers.getInstant("Date")?.toEpochMilli() ?: System.currentTimeMillis()
-        return interval.minutes to time(interval.until)?.let { it.toEpochMilliseconds() - now }
+        val lasts = time(told.interval.until)?.let { it.toEpochMilliseconds() - now }
+        return Told(told.interval.minutes, lasts, told.places?.mapNotNull { place -> place.read<PlaceDto>()?.takeIf { it.sound } })
+    }
+
+    /** 标记一个地点，半径由核心服务定。返回标好的 */
+    suspend fun addPlace(name: String, where: Where, wifi: List<String>): PlaceDto = place(
+        jsonRequest(
+            url("api/location/places"),
+            JsonObject(
+                mapOf(
+                    "name" to JsonPrimitive(name), "latitude" to JsonPrimitive(where.latitude), "longitude" to JsonPrimitive(where.longitude),
+                    "wifi" to json.encodeToJsonElement(wifi),
+                ),
+            ),
+        ),
+    )
+
+    /** 整个换成 [to]：没带的会回到默认 */
+    suspend fun changePlace(to: PlaceDto): PlaceDto {
+        val body = JsonObject(
+            mapOf(
+                "name" to JsonPrimitive(to.name), "latitude" to JsonPrimitive(to.latitude), "longitude" to JsonPrimitive(to.longitude),
+                "radius" to JsonPrimitive(to.radius), "wifi" to json.encodeToJsonElement(to.wifi), "resident" to JsonPrimitive(to.resident),
+            ),
+        )
+        return place(Request.Builder().url(url("api/location/places", to.id)).put(Once(body.toString().toByteArray(), jsonType)))
+    }
+
+    private suspend fun place(request: Request.Builder): PlaceDto =
+        checked(send(request)).json().read<PlaceDto>()?.takeIf { it.sound } ?: throw LuoliException(Reason.FAILED, badReply)
+
+    /** 本来就没有的也算删成了 */
+    suspend fun removePlace(id: String) {
+        val reply = send(Request.Builder().url(url("api/location/places", id)).delete(Once("{}".toByteArray(), jsonType)))
+        if (reply.status != 404) checked(reply)
     }
 
     /** 清空上报过的点和全部历史 */
@@ -320,11 +357,12 @@ internal class Server(
 
         /** 核心服务出错时带着一句说明；没有的（如反向代理回的 502）当没连上核心服务 */
         fun refusal(reply: Answer): LuoliException {
-            val said = (parse(reply.bytes.decodeToString()) as? JsonObject)?.text("error")
+            val body = parse(reply.bytes.decodeToString()) as? JsonObject
+            val said = body?.text("error")
             return when {
                 said == null -> LuoliException(Reason.FAILED, unreachable, reply.status, unreached = true)
                 reply.status == 500 -> LuoliException(Reason.FAILED, said, reply.status)
-                else -> LuoliException(Reason.REFUSED, said, reply.status)
+                else -> LuoliException(Reason.REFUSED, said, reply.status, code = body.text("code"))
             }
         }
 

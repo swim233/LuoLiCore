@@ -14,6 +14,7 @@ import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.os.Handler
 import android.os.Looper
+import android.os.PatternMatcher
 import dev.luoli.app.MainActivity
 import dev.luoli.app.R
 import dev.luoli.data.Wake
@@ -108,10 +109,22 @@ class RunningService : Service() {
     private val location = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = app.woken(Wake.LOCATION)
     }
+    /** Google 服务的数据被清掉了，登记在它那里的围栏也就没了，它不会说 */
+    private val google = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            app.reporter?.unfenced()
+            app.woken(Wake.FENCE)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         registerReceiver(location, IntentFilter(LocationManager.MODE_CHANGED_ACTION), RECEIVER_NOT_EXPORTED)
+        val cleared = IntentFilter(Intent.ACTION_PACKAGE_DATA_CLEARED).apply {
+            addDataScheme("package")
+            addDataSchemeSpecificPart("com.google.android.gms", PatternMatcher.PATTERN_LITERAL)
+        }
+        registerReceiver(google, cleared, RECEIVER_NOT_EXPORTED)
         network.watch()
         beat()
     }
@@ -140,6 +153,7 @@ class RunningService : Service() {
         handler.removeCallbacksAndMessages(null)
         network.stop()
         unregisterReceiver(location)
+        unregisterReceiver(google)
         super.onDestroy()
     }
 

@@ -6,6 +6,7 @@ import java.io.FilterOutputStream
 import java.net.InetAddress
 import java.net.Socket
 import java.net.SocketAddress
+import java.net.URLDecoder
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
@@ -89,6 +90,8 @@ class FakeCore : Dispatcher(), AutoCloseable {
     /** 收下的位置，照收到的先后；id 见过的不再记。清空时一起没 */
     val points = CopyOnWriteArrayList<JsonObject>()
     @Volatile var interval = obj("minutes" to 60)
+    /** 标记的地点，按编号 */
+    val places = java.util.concurrent.ConcurrentSkipListMap<String, JsonObject>()
     private var liveSeq = 100
     private var ids = 0
 
@@ -226,7 +229,8 @@ class FakeCore : Dispatcher(), AutoCloseable {
     private fun route(call: String, path: List<String>, request: RecordedRequest): MockResponse = when {
         call == "GET /api/events" -> openStream(chunked = request.version == "HTTP/1.1")
         call == "GET /api/conversations" -> answer(obj("conversations" to rows.values.toList()))
-        call == "GET /api/location" -> answer(obj("interval" to interval, "places" to emptyList<Any>(), "last" to null))
+        call == "GET /api/location" -> answer(obj("interval" to interval, "places" to places.values.toList(), "last" to null))
+        path.take(3) == listOf("api", "location", "places") -> place(path.getOrNull(3)?.let { URLDecoder.decode(it, Charsets.UTF_8) }, request)
         call == "POST /api/location/points" -> takePoints(request)
         call == "DELETE /api/location/points" -> MockResponse.Builder().code(204).build().also { points.clear() }
         call == "GET /api/avatars" -> answer(obj("avatars" to obj("telegram" to obj("7" to "/api/files/face.jpg"))))
@@ -249,6 +253,20 @@ class FakeCore : Dispatcher(), AutoCloseable {
             rows[path[2]]?.let { answer(obj("conversation" to it, "segments" to segments[path[2]].orEmpty())) }
                 ?: answer(obj("error" to "没有这个会话"), 404)
         else -> answer(obj("error" to "没有这个接口"), 404)
+    }
+
+    /** 增、改、删标记的地点，照核心服务的规矩：不许重名；整个换掉，没给的回到默认 */
+    private fun place(id: String?, request: RecordedRequest): MockResponse {
+        if (id != null && id !in places) return answer(obj("error" to "没有这个地点", "code" to "missing"), 404)
+        if (request.method == "DELETE") return MockResponse.Builder().code(204).build().also { places -= id!! }
+        val asked = request.json()
+        if (places.any { (other, it) -> other != id && it.text("name") == asked.text("name") }) {
+            return answer(obj("error" to "已有同名的地点", "code" to "duplicate"), 409)
+        }
+        val new = id ?: "place-${places.size + 1}"
+        val place = obj("id" to new, "radius" to 150, "wifi" to emptyList<Any>(), "resident" to false) + asked
+        places[new] = place
+        return answer(place)
     }
 
     fun takePoints(request: RecordedRequest): MockResponse {
@@ -286,9 +304,10 @@ fun RecordedRequest.json() = parse(body!!.utf8()) as JsonObject
 fun JsonObject.int(key: String) = (getValue(key) as JsonPrimitive).content.toInt()
 
 class MemoryCookies(@Volatile var value: String? = null) : CookieStore {
-    /** 存之前先等它 */
+    /** 存之前、读之前先等它 */
     @Volatile var before: suspend () -> Unit = {}
-    override suspend fun load() = value
+    @Volatile var reading: suspend () -> Unit = {}
+    override suspend fun load() = value.also { reading() }
     override suspend fun save(cookie: String?) {
         before()
         value = cookie

@@ -179,16 +179,22 @@ fun SwitchRow(name: String, on: Boolean, note: String? = null, onNote: () -> Uni
         if (note != null) Box(Modifier.fillMaxHeight().tap(pressed = Ink.selected, onClick = onNote).padding(horizontal = 12.dp), Alignment.Center) {
             Line(note, Type.second, Ink.warn)
         }
-        val turn by animateFloatAsState(if (on) 1f else 0f, Springs.soft(.01f))
-        Canvas(Modifier.size(44.dp, 26.dp)) {
-            val k = turn.coerceIn(0f, 1f)
-            val line = 1.dp.toPx()
-            val r = size.height / 2
-            drawRoundRect(lerp(Ink.control, Ink.accent, k), cornerRadius = CornerRadius(r))
-            drawRoundRect(Ink.lit, Offset(line / 2, line / 2), Size(size.width - line, size.height - line), CornerRadius(r - line / 2), Stroke(line))
-            drawCircle(lerp(Ink.third, Color.White, k), 9.dp.toPx(), Offset(r + (size.width - 2 * r) * turn, r))
-        }
+        Knob(on)
     }
+
+/** 开关的样子，点不动 */
+@Composable
+fun Knob(on: Boolean) {
+    val turn by animateFloatAsState(if (on) 1f else 0f, Springs.soft(.01f))
+    Canvas(Modifier.size(44.dp, 26.dp)) {
+        val k = turn.coerceIn(0f, 1f)
+        val line = 1.dp.toPx()
+        val r = size.height / 2
+        drawRoundRect(lerp(Ink.control, Ink.accent, k), cornerRadius = CornerRadius(r))
+        drawRoundRect(Ink.lit, Offset(line / 2, line / 2), Size(size.width - line, size.height - line), CornerRadius(r - line / 2), Stroke(line))
+        drawCircle(lerp(Ink.third, Color.White, k), 9.dp.toPx(), Offset(r + (size.width - 2 * r) * turn, r))
+    }
+}
 
 @Composable
 fun KindTag(kind: Kind, modifier: Modifier = Modifier) {

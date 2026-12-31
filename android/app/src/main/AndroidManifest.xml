@@ -50,5 +50,9 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <!-- 进出标记的地点，Google 的定位库叫它 -->
+        <receiver
+            android:name=".core.FenceReceiver"
+            android:exported="false" />
     </application>
 </manifest>

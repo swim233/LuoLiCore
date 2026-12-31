@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.semantics.SemanticsProperties
 import dev.luoli.data.Link
 import dev.luoli.data.LoginResult
@@ -136,7 +138,7 @@ class LoginTest : OnFakes() {
         ui.onNodeWithText("core.example").assertIsDisplayed()
         // 盖住的列表读不到，也点不到
         assertTrue(ui.onAllNodesWithTag("row:ride").fetchSemanticsNodes().isEmpty())
-        ui.onNodeWithTag("settings").performClick()
+        ui.onNodeWithTag("settings").performTouchInput { click(percentOffset(.5f, .7f)) } // 几行下面的空白
         ui.waitForIdle()
         assertTrue(!shown("chat"))
         ui.onNodeWithText("退出登录").performClick()

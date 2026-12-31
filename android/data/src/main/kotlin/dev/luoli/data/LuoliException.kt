@@ -7,6 +7,8 @@ class LuoliException(
     internal val status: Int = 0,
     /** 没够着核心服务：没连上，或者回话的不是它（反向代理的 502）。别的都是它自己回了错 */
     val unreached: Boolean = reason == Reason.OFFLINE,
+    /** 核心服务给的代号，说明是哪一种不行 */
+    internal val code: String? = null,
 ) : Exception(message) {
     enum class Reason {
         /** 没连上，或者连接在半路断了 */

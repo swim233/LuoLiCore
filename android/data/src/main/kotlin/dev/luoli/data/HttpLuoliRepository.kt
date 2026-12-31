@@ -51,6 +51,10 @@ internal class Timing(
     val recheck: Duration = 1500.milliseconds,
     /** 取一次位置最多等多久 */
     val fix: Duration = 45.seconds,
+    /** 刚开始看 Wi-Fi，最多等多久才知道连着什么 */
+    val wifi: Duration = 8.seconds,
+    /** 登记围栏最多等多久 */
+    val fence: Duration = 30.seconds,
     /** 重试之前等 */
     val pause: suspend (Duration) -> Unit = { delay(it) },
 )

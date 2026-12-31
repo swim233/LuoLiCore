@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.location.Location
 import android.location.LocationManager
+import android.net.ConnectivityManager
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
@@ -19,6 +20,7 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import dev.luoli.app.dev.minuteOf
+import dev.luoli.data.Fence
 import dev.luoli.data.Fix
 import dev.luoli.data.Phone
 import dev.luoli.data.Stamp
@@ -29,10 +31,14 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.nanoseconds
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 
-/** 位置上报用到的手机：钟、权限、取位置、闹钟、不让手机睡着。没有一样会抛错，也不记坐标 */
-class AndroidPhone(private val context: Context, private val keeper: Keeper) : Phone {
+/**
+ * 位置上报用到的手机：钟、权限、取位置、闹钟、不让手机睡着、Wi-Fi、围栏。没有一样会抛错，也不记坐标。
+ * 连的 Wi-Fi 变了叫一声 [onWifi]，看完了要调给它的那个
+ */
+class AndroidPhone(private val context: Context, private val keeper: Keeper, private val onWifi: (done: () -> Unit) -> Unit) : Phone {
     private val alarms = context.getSystemService(AlarmManager::class.java)
     private val power = context.getSystemService(PowerManager::class.java)
     private val locations = context.getSystemService(LocationManager::class.java)
@@ -75,9 +81,6 @@ class AndroidPhone(private val context: Context, private val keeper: Keeper) : P
         }
     }
 
-    private fun Location.toFix() =
-        Fix(latitude, longitude, accuracy.toDouble(), (SystemClock.elapsedRealtimeNanos() - elapsedRealtimeNanos).coerceAtLeast(0).nanoseconds)
-
     @SuppressLint("ScheduleExactAlarm") // 不声明精确闹钟的权限：忽略了电池优化就能用，没有时退回不精确的
     override fun keep(at: Duration) {
         keeper.want(Why.LOCATION, true)
@@ -106,4 +109,17 @@ class AndroidPhone(private val context: Context, private val keeper: Keeper) : P
         lock.acquire(5.minutes.inWholeMilliseconds)
         return AutoCloseable { if (lock.isHeld) lock.release() }
     }
+
+    // 系统只在叫的那一刻不睡，看完以前要自己撑着
+    private val watch = WifiWatch(context.getSystemService(ConnectivityManager::class.java)) { hold().let { onWifi(it::close) } }
+    override val wifi: StateFlow<List<String?>?> get() = watch.names
+    override fun watch(on: Boolean, again: Boolean) = watch.watch(on, again)
+    override suspend fun joined() = watch.name()
+
+    private val fences = Fences(context)
+    override suspend fun fence(fences: List<Fence>) = this.fences.set(fences)
+    override fun unfence() = fences.clear()
 }
+
+internal fun Location.toFix() =
+    Fix(latitude, longitude, accuracy.toDouble(), (SystemClock.elapsedRealtimeNanos() - elapsedRealtimeNanos).coerceAtLeast(0).nanoseconds)

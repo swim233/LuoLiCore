@@ -24,8 +24,8 @@ open class App : Application() {
         // 地址和根证书构建时从 local.properties 拼进来，没有配时为空
         val root = BuildConfig.CORE_ROOT.takeIf { it.isNotEmpty() }?.let(Base64.getDecoder()::decode)
         val core = if (BuildConfig.CORE_URL.isEmpty()) null
-        else HttpLuoliRepository(BuildConfig.CORE_URL, KeystoreCookies(this), scope, root, AndroidPhone(this, keeper))
-        AppDeps(core, Pictures(this, core), BuildConfig.CORE_URL.removePrefix("https://").removeSuffix("/"), core?.reporter, SystemPermits(this))
+        else HttpLuoliRepository(BuildConfig.CORE_URL, KeystoreCookies(this), scope, root, AndroidPhone(this, keeper) { done -> woken(Wake.WIFI, done) })
+        AppDeps(core, Pictures(this, core), BuildConfig.CORE_URL.removePrefix("https://").removeSuffix("/"), core?.reporter, core?.reporter, SystemPermits(this))
     }
 
     private val backstage by lazy {
