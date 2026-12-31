@@ -230,9 +230,9 @@ function NowRight({
   show: boolean;
 }) {
   return (
-    <Col side="right" aria-label="这次回复">
+    <Col side="right" aria-label="对话详情">
       <ColHead>
-        <Title level="col">这次回复</Title>
+        <Title level="col">对话详情</Title>
       </ColHead>
       <ColScroll>
         {show && reply && s && (

@@ -78,12 +78,12 @@ export const GROUPS: GroupDef[] = [
           {
             name: 'LUOLI_NAME',
             label: '助手名称',
-            desc: '面板上显示的名称。不影响人设与发给模型的内容。',
+            desc: '面板上显示的名称。不影响人设与发给模型的内容',
           },
           {
             name: 'LUOLI_WEB_NAME',
             label: '网页会话的发言人名称',
-            desc: '在网页会话中发言时使用的名称。未填写时为系统用户名。',
+            desc: '在网页会话中发言时使用的名称。未填写时为系统用户名',
           },
         ],
       },
@@ -93,13 +93,13 @@ export const GROUPS: GroupDef[] = [
         fields: [
           {
             name: 'LUOLI_REQUEST_LOG',
-            label: '记录请求',
+            label: '',
             desc: '保存每一次发给模型的请求与响应，供导出排查。',
           },
           {
             name: 'LUOLI_REQUEST_LOG_DAYS',
             label: '保留天数',
-            desc: '超过此天数的记录在每日清理时删除。0 为永久保留。',
+            desc: '设置为 0 时，日志将永久保留',
             unit: '天',
           },
         ],
@@ -111,7 +111,7 @@ export const GROUPS: GroupDef[] = [
           {
             name: 'LUOLI_TIMEZONE',
             label: '时区',
-            desc: '任务、数据统计与发给模型的时间所用的时区，如 Asia/Singapore。未填写时为系统时区。',
+            desc: '未填写时默认为系统时区',
             placeholder: '系统时区 {systemTimeZone}',
           },
         ],
@@ -125,16 +125,16 @@ export const GROUPS: GroupDef[] = [
     sections: [
       {
         id: 'sources',
-        title: '来源',
+        title: '模型列表',
         kind: 'sources',
-        note: '按顺序使用：排在前面的失败时，改用下一个。',
+        note: '',
         fields: [],
       },
       {
         id: 'purposes',
-        title: '各用途的模型',
+        title: '模型路由',
         kind: 'purposes',
-        note: '未另选时与回复相同。所选模型失败时，按来源的顺序改用。',
+        note: '默认使用首选模型，可选取特定模型执行功能',
         fields: [],
       },
       {
@@ -144,19 +144,19 @@ export const GROUPS: GroupDef[] = [
           {
             name: 'LUOLI_MAX_RETRIES',
             label: '重试次数',
-            desc: '请求失败或输出中途出错时的重试次数。',
+            desc: '',
             unit: '次',
           },
           {
             name: 'LUOLI_FIRST_CHUNK_TIMEOUT',
             label: '首段输出超时',
-            desc: '等待第一段输出超过此时长，按失败处理。',
+            desc: '',
             unit: '秒',
           },
           {
             name: 'LUOLI_CHUNK_TIMEOUT',
             label: '输出间隔超时',
-            desc: '两段输出之间超过此时长，按失败处理。',
+            desc: '',
             unit: '秒',
           },
         ],
@@ -177,25 +177,25 @@ export const GROUPS: GroupDef[] = [
     sections: [
       {
         id: 'loop',
-        title: '多步循环',
+        title: '工具调用',
         fields: [
           {
             name: 'LUOLI_MAX_STEPS',
             label: '最多步数',
-            desc: '一次回复中请求模型的次数上限。到达后不再提供工具。',
+            desc: '单次回复中模型调用工具的次数上限',
             unit: '步',
           },
           {
             name: 'LUOLI_REPLY_TIMEOUT',
             label: '回复时间限制',
-            desc: '一次回复的总时长上限，在每一步开始前检查。',
+            desc: '单次回复的总时长上限',
             unit: '秒',
             step: 10,
           },
           {
             name: 'LUOLI_TOOL_TIMEOUT',
             label: '工具默认时间限制',
-            desc: '未声明时间限制的工具，单次调用的时间限制。',
+            desc: '单次工具调用的时间限制，声明了时间限制的工具不受此设置限制',
             unit: '秒',
           },
           {
@@ -213,14 +213,14 @@ export const GROUPS: GroupDef[] = [
           {
             name: 'LUOLI_IDLE_MINUTES',
             label: '空闲压缩',
-            desc: '会话空闲超过此时长后压缩。',
+            desc: '',
             unit: '分钟',
             step: 10,
           },
           {
             name: 'LUOLI_COMPRESS_TOKENS',
-            label: '压缩阈值',
-            desc: '上一轮回复最后一步的输入超过此数量时将自动压缩。',
+            label: '自动压缩阈值',
+            desc: '',
             unit: 'token',
             step: 10000,
           },
@@ -232,8 +232,8 @@ export const GROUPS: GroupDef[] = [
           },
           {
             name: 'LUOLI_SUMMARY_MAX_CHARS',
-            label: '摘要长度上限',
-            desc: '写入摘要指令，要求模型将摘要控制在此长度内。',
+            label: '压缩摘要长度上限',
+            desc: '写入摘要指令，要求模型将摘要控制在此长度内',
             unit: '字符',
             step: 100,
           },
@@ -261,7 +261,7 @@ export const GROUPS: GroupDef[] = [
       {
         id: 'allow',
         title: '白名单',
-        note: '仅在列出的群、与列出的用户的私聊中工作。移出白名单的会话，其任务在下次触发时取消。',
+        note: '白名单模式下，仅在列出的群、与列出的用户的私聊中工作。移出白名单的会话，其任务在下次触发时取消。',
         fields: [
           {
             name: 'LUOLI_TELEGRAM_CHATS',

@@ -131,7 +131,7 @@ export function StatsMain({ stats }: { stats: Stats }) {
           }
         />
         <Cell
-          label="首段输出"
+          label="TTFT"
           value={
             timing?.firstOutputAverageMs !== undefined ? (
               <AnimNum

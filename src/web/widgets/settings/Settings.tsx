@@ -404,7 +404,7 @@ function SettingsFull() {
           </div>
         ) : (
           <div className="set-dnone">
-            {groupHasPick(g, COLUMN_PICK) && <Empty flat title="点带箭头的项，查看其详情" />}
+            {groupHasPick(g, COLUMN_PICK) && <Empty flat title="点击设置以在此查看详情" />}
           </div>
         )}
       </Col>

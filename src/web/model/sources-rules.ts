@@ -288,11 +288,15 @@ export function failureText(e: unknown): string {
 
 /** 各用途，照界面上的次序：名称和名称下面的说明 */
 export const PURPOSES: readonly { purpose: ModelPurpose; label: string; desc?: string }[] = [
-  { purpose: 'caption', label: '图片描述', desc: '须支持图片。' },
-  { purpose: 'title', label: '标题与 worker 摘要' },
+  { purpose: 'caption', label: '图片描述', desc: '' },
+  { purpose: 'title', label: '标题摘要' },
   { purpose: 'merge', label: '合并往事' },
   { purpose: 'worker', label: 'worker' },
-  { purpose: 'summary', label: '整理记忆与摘要', desc: '另选后，每次须重新读取整段对话。' },
+  {
+    purpose: 'summary',
+    label: '整理记忆与摘要',
+    desc: '注意：使用额外的模型可能会产生大量的缓存未命中计费',
+  },
 ];
 
 /** 下拉框的值须是字符串且不能为空：来源和模型写成一个 JSON 数组，「与回复相同」另用一个 */
