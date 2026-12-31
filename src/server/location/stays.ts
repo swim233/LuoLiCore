@@ -6,9 +6,11 @@ import { createWhereTracker, metersBetween, type Coordinates, type Entered } fro
 
 const hour = 3_600_000;
 
-// 这两个是先估的，读到真机试验的数据（2026-12-26）以后可能要改
+// 这几个是照真机试验（2026-12-26）估的，用一阵以后可能要改
 /** 前后两个点在同一处，相隔不超过这么久时，算一直在那里：夜里手机会少报 */
 export const sameStayMs = 6 * hour;
+/** 同一个标记的地点里可以隔更久：离开会另外报，没有报就多半还在 */
+const samePlaceMs = 12 * hour;
 /** 前后两条停留之间空了这么久以上时，中间算无记录；短的算在路上 */
 export const noRecordMs = 3 * hour;
 
@@ -75,7 +77,8 @@ export function createStays(
       tracker.add(point);
       const here = tracker.place();
       const last = open();
-      const within = last && Date.parse(point.at) - Date.parse(last.end) <= sameStayMs;
+      const longest = last?.placeId === undefined ? sameStayMs : samePlaceMs;
+      const within = last && Date.parse(point.at) - Date.parse(last.end) <= longest;
       const same = within && last.placeId === here?.id;
       if (point.reason === 'leave') {
         const { placeId } = point;

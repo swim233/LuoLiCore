@@ -132,16 +132,20 @@ describe('停留', () => {
     expect(stays[0]).toMatchObject({ ...spot(9190), accuracy: 15 });
   });
 
-  it('夜里少报：同一处相隔 6 小时以内是一条，更久的断开；不论标没标记', () => {
-    for (const [name, meters] of [
-      ['家', 10],
-      ['外面', 9000],
+  it('夜里少报：同一个标记的地点相隔 12 小时以内是一条，别处 6 小时以内；更久的、中间离开过的断开', () => {
+    for (const [name, meters, until, later] of [
+      ['家', 10, '21 11:00', '21 11:01'],
+      ['外面', 9000, '21 05:00', '21 05:01'],
     ] as const) {
-      expect(list([seen('20 23:00', meters), seen('21 05:00', meters)])).toEqual([
-        `${name} ~20 23:00–~21 05:00`,
+      expect(list([seen('20 23:00', meters), seen(until, meters)])).toEqual([
+        `${name} ~20 23:00–~${until}`,
       ]);
-      expect(list([seen('20 23:00', meters), seen('21 05:01', meters)])).toHaveLength(2);
+      expect(list([seen('20 23:00', meters), seen(later, meters)])).toHaveLength(2);
     }
+    expect(list([seen('20 23:00', 10), leave('21 10:00', home), seen('21 10:30', 10)])).toEqual([
+      '家 ~20 23:00–21 10:00',
+      '家 ~21 10:30–~21 10:30',
+    ]);
   });
 
   it('进了没有出的记录：到最后一个在那里的点为止，是推算的；出了没有进的，只知道那时离开', () => {

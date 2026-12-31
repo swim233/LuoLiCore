@@ -103,7 +103,7 @@ export function reportedText({ point, now }: Pick<Whereabouts, 'point' | 'now'>)
   return when === '刚刚' ? when : `${when}上报`;
 }
 
-export const intervalDescription = `此工具用于调整用户的手机上报位置的时间间隔。手机默认每 ${defaultMinutes} 分钟上报一次；使用 ${locateToolName} 查询时，手机会另行上报，无需为此调整间隔。仅在完成用户的要求需要手机更频繁或更少地上报位置时使用。间隔越短，手机耗电越多。超过 hours 指定的时长后，间隔自动恢复为 ${defaultMinutes} 分钟。`;
+export const intervalDescription = `此工具用于调整用户的手机上报位置的时间间隔。手机默认每 ${defaultMinutes} 分钟上报一次；用户进出标记的地点、使用 ${locateToolName} 查询时，手机会另行上报，无需为此调整间隔。仅在完成用户的要求需要手机更频繁或更少地上报位置时使用。间隔越短，手机耗电越多。超过 hours 指定的时长后，间隔自动恢复为 ${defaultMinutes} 分钟。`;
 
 export const intervalChangedText = (minutes: number, until: Date) =>
   `已将手机上报位置的间隔调整为 ${minutes} 分钟，${restored(until)}。`;
