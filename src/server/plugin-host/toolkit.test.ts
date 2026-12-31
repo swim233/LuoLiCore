@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { defineTool, silentLogger } from '../../core/index.js';
 import { createRequester } from '../../net/index.js';
 import { closeAll } from '../../net/test-server.js';
+import { componentList } from '../components/index.js';
 import { createCredentialSecrets } from '../credentials.js';
 import { openFeedsDb } from '../feeds-db.js';
 import { createServiceLayer } from '../services/layer.js';
@@ -36,24 +37,17 @@ function setup() {
     () => requester.close(),
     () => feeds.close(),
   );
-  const unused = () => {
-    throw new Error('测试里不执行工具');
-  };
   return createToolkit({
     settings,
     env,
     layer: createServiceLayer({ feeds, requester, logger: silentLogger }),
     secrets: createCredentialSecrets(),
-    feeds,
+    counts: () => feeds,
     logger: silentLogger,
     report: () => {},
-    tasks: unused,
-    memories: unused,
-    sendFiles: unused,
-    images: unused,
-    history: unused,
-    workers: unused,
-    location: unused,
+    components: componentList,
+    given: () => undefined,
+    canSendTo: () => true,
     define: async (catalog) => {
       await settings.define(toolSwitchDefinitions(catalog.switches));
     },

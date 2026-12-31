@@ -12,7 +12,6 @@ import {
   promptText,
   say,
 } from '../worker/test-workers.js';
-import { workerHas } from '../tool-names.js';
 import { openLocationDb } from './location-db.js';
 import {
   adjust,
@@ -560,7 +559,7 @@ describe('调整上报间隔', () => {
   });
 
   it('worker 没有这两个工具，也没有末尾那一块', async () => {
-    const { round, mark, requests } = await setup({
+    const { round, mark, requests, service } = await setup({
       main: [dispatch({ instructions: '查甲' })],
       env: { LUOLI_WORKER: 'on' },
     });
@@ -569,7 +568,7 @@ describe('调整上报间隔', () => {
     expect(toolsIn(requests().main[0])).toEqual(both);
     expect(requests().workers).toHaveLength(1);
     expect(toolsIn(requests().workers[0])).toEqual([]);
-    expect(both.some(workerHas)).toBe(false);
+    expect(both.some(service.toolbox!.catalog.workerHas)).toBe(false);
     expect(promptText(requests().workers[0])).not.toContain('<location>');
   });
 });

@@ -27,6 +27,7 @@ import { createContacts } from './contacts/service.js';
 import { backfillCaptions, followCaptionSwitch } from './captions.js';
 import { createChats, type Chats } from './chat.js';
 import { systemClock } from './clock.js';
+import type { Offers } from './components/component.js';
 import { createComponentHost } from './components/host.js';
 import { componentList } from './components/index.js';
 import { loadServerConfig, migrateSettingsFile } from './config.js';
@@ -39,18 +40,15 @@ import { createLive } from './live.js';
 import { qweatherCity } from './location/city.js';
 import { openLocationDb, type LocationDb } from './location/location-db.js';
 import { createLocationService } from './location/service.js';
-import { historyToolNames, locationToolNames } from './tool-names.js';
 import { openFeedsDb, type FeedsDb } from './feeds-db.js';
 import { createMemoryMerging, mergeNotifier, startMemoryMergeSchedule } from './memories/merge.js';
 import { startBackupPruning } from './memories/prune.js';
 import { createMemoryService } from './memories/service.js';
 import { followMemoryOwner, joinMemoriesAtStart } from './memories/shared.js';
-import { memorySharing, type ConversationPlace } from './conversation-place.js';
+import { memorySharing } from './conversation-place.js';
 import { observeStorage } from './observed-storage.js';
 import { createViewedImages, type OriginalImageDeps } from './original-image.js';
-import { createEmbed, createEmbeddingTest, embeddingConfigOf } from './history/embedding.js';
-import { openHistoryIndex, type HistoryIndex } from './history/indexer.js';
-import { createHistoryCalls, markHistoryGroup, type HistoryToolDeps } from './history/tools.js';
+import { createEmbed, createEmbeddingTest } from './history/embedding.js';
 import { isBuilt, notBuiltText, webDist } from './pages.js';
 import { installPluginHooks, prepareDataPluginsDir } from './plugin-host/hooks.js';
 import type { CoreAccess, TelegramAccess } from './plugin-host/core-modules.js';
@@ -60,7 +58,7 @@ import { createToolkit } from './plugin-host/toolkit.js';
 import { watchPlugins } from './plugin-host/watch.js';
 import { createPromptStore } from './prompts.js';
 import { relayChanges } from './relay.js';
-import { createDeliveries, createWebDeliverer } from './send-files/deliver.js';
+import { canSendTo, createDeliveries, createWebDeliverer } from './send-files/deliver.js';
 import { createSavedFiles } from './send-files/saved-files.js';
 import type { SendFilesDeps } from './send-files/tools.js';
 import { createServiceLayer, type ServiceLayer } from './services/layer.js';
@@ -88,10 +86,8 @@ import {
   workerSource,
   modelCache,
   replyFormats,
-  replyToolsFrom,
   gistSource,
   trackModelSecrets,
-  type UnavailableTools,
 } from './settings/runtime.js';
 import {
   describeServices,
@@ -106,6 +102,7 @@ import {
   toolUsage,
 } from './settings/view.js';
 import { pluginRows } from './settings/plugins-view.js';
+import { countsFrom } from './request-counts.js';
 import { createStatus } from './status.js';
 import { createTaskService } from './tasks/service.js';
 import { startTelegramFrontend } from './telegram.js';
@@ -125,13 +122,8 @@ import { openWorkersDb, type WorkersDb } from './worker/workers-db.js';
 const coreCatalog = createToolCatalog({
   plugins: [],
   layer: () => services.layer,
-  tasks: () => taskService,
-  memories: () => memoryService,
-  sendFiles: () => sendFiles,
-  images: () => originalImages,
-  history: () => historyTools,
-  workers: () => workers,
-  location: () => location,
+  components: componentList,
+  given: () => undefined,
   checkDoc: false,
 });
 if (!coreCatalog.ok) {
@@ -266,14 +258,17 @@ const logger = createLogger({
 });
 ready.logger = logger;
 for (const write of earlyLogs.splice(0)) write(logger);
-// 组件（ADR-0049）：清单在 components/index.ts。底座的东西在下面建好一样交出一样（provide），这次没有的也说一声
-// （without）；组件等它要的都到齐了自己启动，不看这里的先后
+// 组件（ADR-0049）：清单在 components/index.ts。底座的东西、还没迁成组件的模块在下面建好一样交出一样（provide），这次没有的
+// 也说一声（without）；组件等它要的都到齐了自己启动，不看这里的先后
 const components = createComponentHost({
   components: componentList,
   logger,
   report: (line) => console.error(redact(line)),
 });
 components.provide('clock', systemClock);
+components.provide('paths', { search: config.searchDbPath });
+components.provide('settings', settings);
+components.provide('redact', redact);
 // 失败以后暂停着的模型来源（所有会话、各种用途共用）；变了就推给面板
 const sourcePauses = createSourcePauses({
   settings,
@@ -329,7 +324,12 @@ try {
 }
 const requester: Requester = createRequester();
 const services: { layer: ServiceLayer; feeds: FeedsDb; requester: Requester } = {
-  layer: createServiceLayer({ feeds, requester, logger, secrets: credentialSecrets.list }),
+  layer: createServiceLayer({
+    feeds: countsFrom(() => feeds),
+    requester,
+    logger,
+    secrets: credentialSecrets.list,
+  }),
   feeds,
   requester,
 };
@@ -348,31 +348,15 @@ try {
 }
 saveSourceNames({ settings, storage, logger });
 
-// 检索历史消息的索引（search.db）：消息写入、编辑时经下面那一层的通知同步，启动以后在后台对账。打不开时照常
-// 启动，这次运行没有索引。语义检索的向量照此刻的设置里的向量服务在后台算（地址、模型没填时未启用）
-const embed = createEmbed();
-const opened = openHistoryIndex({
-  path: config.searchDbPath,
-  storage,
-  logger,
-  embedding: { config: () => embeddingConfigOf(settings.values()), embed, redact },
-});
-const history: HistoryIndex | undefined = opened.ok ? opened.index : undefined;
-if (!opened.ok) {
-  console.error(
-    `打开 search.db 失败（${config.searchDbPath}）：${opened.error}。本次运行不提供历史消息的检索`,
-  );
-}
-
 // 网页面板自己的状态（下面打开）、把存储的写入推给面板的那一层（下面建）：都在插件安装以后才有。这之前的写入
 // 不推（还没有面板连着）
 let webState: WebState | undefined;
 const panel: { relay?: ReturnType<typeof relayChanges>; gists?: Gists } = {};
-// 包过一层的存储：写入以后经 relay 推给面板，同时交给检索历史消息的索引；任务新建、改动时看要不要生成标题。Telegram
+// 包过一层的存储：写入以后经 relay 推给面板，经总线通知组件（检索历史消息的索引）；任务新建、改动时看要不要生成标题。Telegram
 // 前端、会话管理、任务、记忆都用这一份
 const observed = observeStorage(storage, (change) => {
   panel.relay?.onChange(change);
-  history?.onChange(change);
+  components.bus.emit('storage:changed', change);
   if (change.type === 'task') panel.gists?.taskChanged(change.taskId);
 });
 components.provide('storage', observed);
@@ -401,14 +385,16 @@ const taskService = createTaskService({
         conversationId: task.conversationId,
         taskId: task.id,
       }),
-    dispatching: canDispatch(settings),
+    dispatching: canDispatch(settings, () => components.get('workers') !== undefined),
   },
 });
+components.provide('tasks', taskService);
 
 // 记忆（ADR-0019）：洛璃的三个工具和面板的接口都经过它，规矩（上限、重复、留底、撤销）在它里面。
 // 写入经包过的存储，记忆变了推 memory 事件
 // 一次回复改动几条、看几张原图、检索几次：连它派的 worker 一起算，都结束了才不再记（下面两处同）
 const replyActive = (replyId: string) => workers.active(replyId);
+components.provide('replyActive', replyActive);
 const memoryService = createMemoryService({
   storage: observed,
   logger,
@@ -416,6 +402,7 @@ const memoryService = createMemoryService({
   owner: memoryOwner,
   groups: () => settings.values().LUOLI_TELEGRAM_CHATS,
 });
+components.provide('memories', memoryService);
 // owner 清空、换了人时，原来的私聊不再用合并后的那份记忆；没有运行时改的，现在对一遍（插件、前端都还没有起来）
 await followMemoryOwner({ settings, shared: memoryService.shared, logger });
 // 装上以后第一次启动：几个会话的记忆自动合并成一份（ADR-0042）。这时插件、接口、前端都没有起来，没有别的会动记忆
@@ -467,12 +454,14 @@ async function syncSettings(catalog: ToolCatalog): Promise<void> {
 let settingsReady = false;
 let claimedAtStart = false;
 
+// 投递文件（ADR-0024）：按会话所在的平台交给登记的投递方。网页会话的在下面登记；Telegram 的在连上以后登记（没启动时
+// Telegram 会话里两个发送工具以内部错误结束），文件不存；CLI 会话两个工具一开始就报错
+const deliveries = createDeliveries();
+
 // 工具箱（ADR-0014、ADR-0023）：照合并好的设置装上插件注册的服务（开关关着的、缺凭据的、凭据齐了检查不过的
-// 不装，各提示一行）和工具：插件的工具（缺凭据的不装，各提示一行）、读文档与调服务（安装着服务时）、
-// 任务工具（ADR-0010）、试跑监听与查动态（安装着服务时，ADR-0014）、记忆的三个工具（ADR-0019）、发送文件的
-// 两个工具（ADR-0024），按这个顺序。运行中改了插件的项以后照当时的设置重新算（见下文），每次回复、摘要开始时经
-// 设置来源取此刻的清单；开关关着的工具、记忆的开关关着时的三个工具这次回复不给（见 conversationSource）。
-// 任务服务、记忆的服务要等包过一层的存储建好才有（见下文），工具执行时才取它。
+// 不装，各提示一行）和工具：插件的工具（缺凭据的不装，各提示一行）、读文档与调服务（安装着服务时），然后是各组件
+// 声明的，照组件清单的先后。运行中改了插件的项以后照当时的设置重新算（见下文），每次回复、摘要开始时经
+// 设置来源取此刻的清单；开关关着的、组件没启动的这次回复不给（见 conversationSource）。组件给出的东西工具执行时才取。
 // 插件运行中会变（ADR-0030）：工具箱跟着宿主重建（见 plugin-host/toolkit.ts）。插件的工具执行时拿到的设置项此刻
 // 的值和每天的计数（ADR-0023；计数和服务的请求数同记在 feeds.db）也跟着重建。启动时这一次查元文档（不管有没有
 // 服务）
@@ -481,16 +470,12 @@ const toolkit = createToolkit({
   env: process.env,
   layer: services.layer,
   secrets: credentialSecrets,
-  feeds,
+  counts: () => feeds,
   logger,
   report: (line) => console.error(redact(line)),
-  tasks: () => taskService,
-  memories: () => memoryService,
-  sendFiles: () => sendFiles,
-  images: () => originalImages,
-  history: () => historyTools,
-  workers: () => workers,
-  location: () => location,
+  components: componentList,
+  given: (name) => components.get(name as keyof Offers),
+  canSendTo: (platform) => canSendTo(deliveries, platform),
   define: (catalog) => syncSettings(catalog),
 });
 const firstBuild = await toolkit.rebuild(host.plugins(), { strict: true });
@@ -540,10 +525,8 @@ const serviceRows = () =>
 const fileStore = openFileStore(config.filesDir);
 components.provide('fileStore', fileStore);
 
-// 发送文件的两个工具（ADR-0024）：下载经上面那个请求器（跟随跳转），投递按会话所在的平台交给登记的投递方。
-// 网页会话的存进文件存储，在这里登记；Telegram 的在连上以后登记（没启动时 Telegram 会话里两个工具
-// 以内部错误结束），文件不存；CLI 会话两个工具一开始就报错。worker 存的文件在 worker-files/，凭编号发
-const deliveries = createDeliveries();
+// 发送文件的两个工具（ADR-0024）：下载经上面那个请求器（跟随跳转）。网页会话的存进文件存储；worker 存的文件在
+// worker-files/，凭编号发
 deliveries.register('web', createWebDeliverer({ fileStore }));
 const savedFiles = createSavedFiles({ dir: config.workerFilesDir, db: workersDb, logger });
 const sendFiles: SendFilesDeps = {
@@ -553,6 +536,7 @@ const sendFiles: SendFilesDeps = {
     (await storage.overview(conversationId, { textChars: 0 }))?.platform,
   saved: savedFiles,
 };
+components.provide('sendFiles', sendFiles);
 
 // 查看原图：按编号在会话里找图、读原图；一次回复看过几张记在这一份里（工具清单重建了也接着用）
 const originalImages: OriginalImageDeps = {
@@ -560,14 +544,7 @@ const originalImages: OriginalImageDeps = {
   fileStore,
   viewed: createViewedImages(replyActive),
 };
-
-// 检索、读取历史消息：读检索表（search.db 打不开时没有，这次运行不给这两个工具，见下面的设置来源）；一次回复调用了
-// 几次记在这一份里
-const historyTools: HistoryToolDeps = {
-  storage,
-  index: history,
-  calls: createHistoryCalls(replyActive),
-};
+components.provide('captions', { originals: originalImages });
 
 // 请求记录：每次发给模型的请求原样记下（ADR-0008）；启动时打不开就退出。运行中跟着设置开、关、改保留
 // 天数（ADR-0016）：要打开时先打开再存设置，打不开就不存
@@ -702,18 +679,18 @@ const location =
     storage,
     logger,
   });
+if (location) components.provide('location', location);
+else components.without('location');
 // 白名单里 id 的名称：Telegram 会话的标题，用到时现读
 const names = () => telegramNames(storage, logger);
+// 设置改了，经总线通知组件
+settings.subscribe(({ changed, restored }) =>
+  components.bus.emit('settings:changed', { names: [...changed, ...restored] }),
+);
 // 改了插件的项（ADR-0023）：工具箱照当时的设置重新算服务和工具的安装情况，监听的引擎把刚装上的服务的
 // 来源马上查一次；只改了工具的开关时不用重算（开关在每次回复开始时现取）。要登记在推 settings 事件之前
 // （事件里带的工具、服务的情况要是新的）
 // 改了「已安装」、Config 里的项时插件已经重新安装过（见 settings.addApplier），工具箱等它通知以后重建（见下文）
-// 向量服务的设置改了：在路上的请求作废，照新的配置立刻重来（只改了查询前缀时什么都不做）
-settings.subscribe(({ changed, restored }) => {
-  if ([...changed, ...restored].some((name) => name.startsWith('LUOLI_EMBEDDING_'))) {
-    history?.vectors.configChanged();
-  }
-});
 settings.subscribe(({ changed, restored }) => {
   const keys = [...changed, ...restored];
   const touched = keys.map((name) => settings.catalog.pluginOf(name));
@@ -865,20 +842,9 @@ const memoryMerging = createMemoryMerging({
   notify: mergeNotifier(events),
   enabled: () => settings.values().LUOLI_MEMORY,
 });
-const toolsForReply = (conversation?: ConversationPlace) =>
-  toolkit.toolbox().forReply(conversation);
-// 不管开关都不给的：search.db 打不开时检索、读取历史消息；位置的几个工具只在用户自己的会话里给
-const unavailableTools: UnavailableTools = (conversation) => [
-  ...(history ? [] : historyToolNames),
-  ...(location?.withheld(conversation) ?? locationToolNames),
-];
-const conversationSettings = conversationSource(
-  settings,
-  sourcesFor,
-  toolsForReply,
-  unavailableTools,
+const conversationSettings = conversationSource(settings, sourcesFor, (conversation) =>
+  toolkit.toolbox().forReply(conversation),
 );
-const replyTools = replyToolsFrom(settings, toolsForReply, unavailableTools);
 // 概括（核心的 gist.ts）：会话的标题（标题那个组件）、任务的标题、worker 的标题和摘要，合用一个队。只在开着网页服务
 // 时有（存在 web.db 里）；补上次没生成完的在网页服务开好以后（见下面的 gists.start）
 const gistQueue = createGistQueue();
@@ -912,12 +878,14 @@ const workers = createWorkers({
   captions: captioner,
   saved: savedFiles,
   sendFiles: () => sendFiles,
+  toolCatalog: toolkit.catalog,
   redact,
   summarize,
   broadcast: (row) => events?.broadcast('worker', row),
   gists,
   logger,
 });
+components.provide('workers', workers);
 const sessions = createSessions({
   settings: conversationSettings,
   replyFormat: replyFormats(settings),
@@ -999,12 +967,11 @@ async function fail(message: string, web?: { events: Events; listener: Listener 
   process.exit(1);
 }
 
-/** 关掉服务层用的请求器和 feeds.db、workers.db，连同 search.db（还没做完的对账、之后到来的同步都放弃） */
+/** 关掉服务层用的请求器和 feeds.db、workers.db */
 async function closeServices(): Promise<void> {
   await services.requester.close();
   services.feeds.close();
   workersDb.close();
-  history?.close();
 }
 
 // 开始退出以后为 true（见 stop）；先在这里声明：网页服务开起来以后就可能有请求要读它
@@ -1058,7 +1025,7 @@ if (config.web && events && views && webState) {
           settings,
           startup,
           tools: toolRows,
-          toolGroups: markHistoryGroup(toolkit.catalog().groups, history !== undefined),
+          toolGroups: toolkit.catalog().groupsNow(),
           services: serviceRows,
           names,
           // 工具今天的用量：调用表里今天的次数（只经核心存储的读取接口），每天的上限和今天的数
@@ -1074,9 +1041,9 @@ if (config.web && events && views && webState) {
           // 读取接口）
           descriptions: async () =>
             toolDescriptions({
-              reply: replyTools({ platform: 'web' }),
+              reply: toolkit.toolbox().forReply({ platform: 'web' }),
               installed: toolkit.toolbox().installed(),
-              catalog: toolkit.catalog().tools,
+              catalog: toolkit.catalog(),
               ...((await memoryService.shared.state()).joined
                 ? { shared: toolkit.catalog().sharedMemoryTools }
                 : {}),
@@ -1096,14 +1063,14 @@ if (config.web && events && views && webState) {
       // 获取模型列表同样不进请求记录
       listModels: createModelList({ secrets }),
       sourcePauses,
-      // 检索历史消息：索引的状态（search.db 打不开时没有）、向量服务的测试连接（通了时后台的计算立刻重来）
+      // 检索历史消息：索引的状态（检索的组件没启动时没有）、向量服务的测试连接（通了时后台的计算立刻重来）
       history: {
         status: () => {
-          const now = history?.vectors.status();
+          const now = components.get('history')?.index.vectors.status();
           return now ? { available: true, ...now } : { available: false };
         },
-        test: createEmbeddingTest({ secrets, embed, describe: describeFailure }),
-        tested: () => history?.vectors.retryNow(),
+        test: createEmbeddingTest({ secrets, embed: createEmbed(), describe: describeFailure }),
+        tested: () => components.get('history')?.index.vectors.retryNow(),
       },
       // 测试凭据（ADR-0023）：服务照送来的凭据临时准备一个，经服务层请求它声明的测试接口；工具调它声明的 run
       // 插件会变（ADR-0030）：每次照此刻的插件建
@@ -1177,9 +1144,6 @@ void gists?.start();
 // 各会话当前段里还缺描述的图放进描述的队列（每次启动都查一遍），不等
 void backfill('startup');
 
-// 检索历史消息的索引和存储对一遍账（缺的补上、错的改掉、多余的删掉），在后台分批做，不等
-void history?.reconcile();
-
 // 记忆的留底满 30 天清掉（ADR-0019）：现在清一次，之后每 24 小时清一次；开关关着时照样清
 const backupPruning = startBackupPruning({ storage, logger });
 
@@ -1226,7 +1190,7 @@ const stop = async (exitCode = 0) => {
   // 群里的确认按钮不再收点击；已经点了、正在执行的做完，结果要写进会话，所以在下面关会话之前等它
   const confirmationsClosed = telegram?.closeConfirmations();
   // 先停掉定时器和监听的引擎：不再有新的到点、新的检查（进行中的请求中止，正在处理的那次做完）；
-  // feeds.db、search.db 在后面关
+  // feeds.db 在后面关
   await taskService.stop();
   // 不再清留底（正在清的那一次做完）；不再定时合并往事，进行中的合并（定时的、手动的）中止
   await Promise.all([
@@ -1271,7 +1235,7 @@ const stop = async (exitCode = 0) => {
   // （如行里的头像），插件的回调要到卸载完才停。底座的库在它们之后关
   await components.stop();
   webState?.close();
-  // 服务层：会话都关了，不会再有调用。search.db 一起关
+  // 服务层：会话都关了，不会再有调用
   await closeServices();
   // 进行中的设置修改做完（可能正在开、关请求记录），再等已经开始的请求记录写完、关掉
   await settings.settled();

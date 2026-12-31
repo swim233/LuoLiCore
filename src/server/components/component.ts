@@ -2,6 +2,8 @@ import type { FileStore, GistSettings, Logger, PromptSource, Storage } from '../
 import type { Bus } from '../bus.js';
 import type { Clock } from '../clock.js';
 import type { GistQueue } from '../gists/queue.js';
+import type { Settings } from '../settings/settings.js';
+import type { ToolDeclaration } from '../tool-declaration.js';
 import type { Views } from '../views.js';
 import type { WebState } from '../web-state.js';
 
@@ -11,7 +13,11 @@ import type { WebState } from '../web-state.js';
 /** 底座给组件用的东西：名字 → 类型。main.ts 建好一样交给宿主一样（ComponentHost 的 provide） */
 export type Foundation = {
   clock: Clock;
-  /** 主数据库，包过一层的：写入以后推给面板、交给检索历史消息的索引 */
+  /** 各组件自己的库放在哪里（文件的路径） */
+  paths: { search: string };
+  /** 设置此刻的值；改了的通知经总线（settings:changed） */
+  settings: Pick<Settings, 'values'>;
+  /** 主数据库，包过一层的：写入以后推给面板，经总线通知（storage:changed） */
   storage: Storage;
   fileStore: FileStore;
   /** 网页面板自己的状态（web.db）；关着网页服务时没有 */
@@ -23,6 +29,10 @@ export type Foundation = {
   gistSettings: () => GistSettings;
   /** 会话的标题、任务和 worker 的概括合用的一个队 */
   gistQueue: GistQueue;
+  /** 一次回复还没完（连它派的 worker 一起算）：次数按回复记的，完了才不再记 */
+  replyActive: (replyId: string) => boolean;
+  /** 抹掉文字里的密钥 */
+  redact: (text: string) => string;
 };
 
 /**
@@ -76,6 +86,7 @@ export type Component = {
   readonly affects: string;
   readonly needs: readonly string[];
   readonly optional?: readonly string[];
+  readonly tools?: ToolDeclaration<never>;
   // 各组件要的不同，具体的类型由 defineComponent 查过
   start(parts: never, tools: ComponentTools): unknown;
 };
@@ -87,6 +98,7 @@ export type Component = {
  * - needs：少一样都启动不了的。全部到齐才启动；要的组件没启动，它也不启动；底座说这次没有的（如关着网页服务），它就不启用，
  *   不告警；
  * - optional：可有可无的，等它有了结果（启动好、启动失败、这次没有）再启动，没有时拿到 undefined；
+ * - tools：它的工具（见 ../tool-declaration.ts）。没启动时留在清单和设置里，哪个会话都不给；
  * - start：第一个参数里只有 needs、optional 写了的。可以是异步的，但不要等网络：抛错、超过一分钟都算启动失败，登记过的全部
  *   收掉，核心服务照常运行
  */
@@ -100,10 +112,21 @@ export function defineComponent<
   affects: string;
   needs: readonly Need[];
   optional?: readonly Option[];
+  tools?: ToolDeclaration<Given<Name>>;
   start(
     parts: Pick<Parts, Need> & { [K in Option]: Parts[K] | undefined },
     tools: ComponentTools,
   ): Given<Name> | Promise<Given<Name>>;
 }): Component {
+  return component;
+}
+
+/** 还没迁成组件、已经写进清单的：只有名字和工具。东西由 main.ts 照旧建好，和底座的一样交给宿主（provide），组件照常依赖它 */
+export type PendingComponent = Pick<Component, 'name' | 'tools'> & { readonly start?: undefined };
+
+export function declareComponent<const Name extends keyof Offers>(component: {
+  name: Name;
+  tools?: ToolDeclaration<Offers[Name]>;
+}): PendingComponent {
   return component;
 }

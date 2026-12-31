@@ -13,7 +13,7 @@ import type { CredentialSource } from '../credentials.js';
 import type { ServiceLimits } from '../services/install.js';
 import { monitorOf } from '../monitors/describe.js';
 import type { ServiceInfo } from '../services/layer.js';
-import { workerHas, workerToolName } from '../tool-names.js';
+import { workerToolName } from '../tool-names.js';
 import type {
   ModelSourcesState,
   ModelSourcesStatus,
@@ -171,23 +171,23 @@ export type ToolDescriptions = Pick<
  * 说明随别的工具变的（ToolDefinition 的 describe）照没有关掉的全部工具写：没装上的也算有，是装上以后的样子
  */
 export function toolDescriptions({
-  reply: { tools, disabledTools, arrange },
+  reply: { tools, disabled, arrange },
   installed,
   catalog,
   shared = [],
 }: {
-  /** 一次回复的工具（见 runtime.ts 的 replyToolsFrom） */
-  reply: Pick<ReplyTools, 'tools' | 'arrange'> & { disabledTools: readonly string[] };
+  /** 一次回复的工具（工具箱的 forReply） */
+  reply: Pick<ReplyTools, 'tools' | 'disabled' | 'arrange'>;
   installed: readonly InstalledTool[];
-  catalog: readonly InstalledTool[];
+  catalog: Pick<ToolCatalog, 'tools' | 'workerHas'>;
   shared?: readonly ToolDefinition[];
 }): ReadonlyMap<string, ToolDescriptions> {
-  const lists = [catalog, installed, tools];
+  const lists = [catalog.tools, installed, tools];
   const names = new Set(
     lists
       .flat()
       .map(({ definition }) => definition.name)
-      .filter((name) => !disabledTools.includes(name)),
+      .filter((name) => !disabled.includes(name)),
   );
   const describe = (given: ReadonlyArray<readonly InstalledTool[]>) =>
     new Map(
@@ -196,7 +196,7 @@ export function toolDescriptions({
         .map(({ definition }) => [definition.name, descriptionIn(names, definition)] as const),
     );
   const plain = describe(lists);
-  const offered = tools.filter(({ definition }) => !disabledTools.includes(definition.name));
+  const offered = tools.filter(({ definition }) => !disabled.includes(definition.name));
   const dispatching = offered.some(({ definition }) => definition.name === workerToolName);
   const sharing = new Map(shared.map((tool) => [tool.name, tool.description]));
   const hers =
@@ -210,7 +210,9 @@ export function toolDescriptions({
         name,
         {
           description: own,
-          ...(own !== description && workerHas(name) ? { workerDescription: description } : {}),
+          ...(own !== description && catalog.workerHas(name)
+            ? { workerDescription: description }
+            : {}),
           ...(sharing.has(name) ? { sharedDescription: sharing.get(name)! } : {}),
         },
       ];

@@ -8,3 +8,14 @@ export type RequestCounts = {
    */
   reserveRequest(service: string, day: string, limit: number): number | undefined;
 };
+
+/**
+ * 交给服务层、插件的工具的那一份：每次取此刻的。这次运行没有时（feeds.db 无法打开）已经用了 0 次、一律不放行：数不了次数就
+ * 不能发，也不抛错
+ */
+export function countsFrom(current: () => RequestCounts | undefined): RequestCounts {
+  return {
+    requestsOn: (service, day) => current()?.requestsOn(service, day) ?? 0,
+    reserveRequest: (service, day, limit) => current()?.reserveRequest(service, day, limit),
+  };
+}

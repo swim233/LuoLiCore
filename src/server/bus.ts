@@ -1,3 +1,4 @@
+import type { StorageChange } from './observed-storage.js';
 import type { ReplyReach } from './sessions.js';
 import type { AvatarEvent } from './types.js';
 
@@ -16,6 +17,10 @@ export type BusEvents = {
   'conversation:changed': { conversationId: string };
   /** 头像发：一个对象显示的头像变了（有了、换了、没了） */
   'avatar:changed': AvatarEvent;
+  /** 底座发：主数据库写了东西（经包过一层的存储），写入成功以后 */
+  'storage:changed': StorageChange;
+  /** 底座发：设置改了，已经存好。names 是改了的、恢复默认的项 */
+  'settings:changed': { names: readonly string[] };
 };
 
 /**

@@ -20,9 +20,15 @@ import {
   type WorkerResult,
 } from '../../core/index.js';
 import type { Gists } from '../gists/service.js';
-import { sendFileName, sendTextFileName, workerHas, workerToolName } from '../tool-names.js';
+import {
+  saveFileName,
+  saveTextFileName,
+  sendFileName,
+  sendTextFileName,
+  workerToolName,
+} from '../tool-names.js';
+import type { ToolCatalog } from '../toolbox.js';
 import type { SavedFiles } from '../send-files/saved-files.js';
-import { createSaveFileTools } from '../send-files/save-tools.js';
 import { prepareTextFiles } from '../send-files/text-files.js';
 import type { SendFilesDeps } from '../send-files/tools.js';
 import { canSendTo } from '../send-files/deliver.js';
@@ -175,6 +181,7 @@ export function createWorkers({
   captions,
   saved,
   sendFiles,
+  toolCatalog,
   redact,
   summarize,
   broadcast,
@@ -194,8 +201,10 @@ export function createWorkers({
   captions?: Pick<Captioner, 'lookup'> | undefined;
   /** 它们存的文件 */
   saved: SavedFiles;
-  /** 发送工具用的那一份：下载、会话的平台发不发得了（开始时才取） */
-  sendFiles: () => SendFilesDeps;
+  /** 发送工具用的那一份：会话的平台发不发得了（开始时才取） */
+  sendFiles: () => Pick<SendFilesDeps, 'deliveries' | 'platformOf'>;
+  /** 工具目录：她的哪些工具它没有，只有它有的（两个保存文件的）（开始时才取） */
+  toolCatalog: () => Pick<ToolCatalog, 'workerHas' | 'workerTools'>;
   /** 过程里工具的报错抹掉 key、token，工具调用的一句话和显示名：和「此刻」用同一个 */
   redact: (text: string) => string;
   summarize: Summarize;
@@ -206,7 +215,6 @@ export function createWorkers({
   logger: Logger;
   clock?: Clock;
 }): Workers {
-  const { saveFile, saveTextFile } = createSaveFileTools(sendFiles);
   const jobs = new Map<string, Job>();
   const processes = createProcesses({ db, logger, now: () => clock.now(), redact, summarize });
   const panel = createWorkerPanel({
@@ -275,12 +283,14 @@ export function createWorkers({
     const sends =
       names.has(sendFileName) && canSendTo(deliveries, await platformOf(conversation.id));
     const savesText = sends && names.has(sendTextFileName);
+    const saves: readonly string[] = [
+      ...(sends ? [saveFileName] : []),
+      ...(savesText ? [saveTextFileName] : []),
+    ];
+    const { workerHas, workerTools } = toolCatalog();
     const tools: InstalledTool[] = [
       ...hers.filter(({ definition }) => workerHas(definition.name)),
-      ...[...(sends ? [saveFile] : []), ...(savesText ? [saveTextFile] : [])].map((definition) => ({
-        definition,
-        env: {},
-      })),
+      ...workerTools.filter(({ definition }) => saves.includes(definition.name)),
     ];
     const { workerId } = job.worker;
     const owner = { workerId, conversationId: conversation.id };

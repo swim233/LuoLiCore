@@ -24,25 +24,19 @@ import { createContacts } from './contacts/service.js';
 import { backfillCaptions, followCaptionSwitch } from './captions.js';
 import { createChats, type Chats } from './chat.js';
 import { systemClock, type Clock } from './clock.js';
-import type { Component } from './components/component.js';
+import type { Component, Offers, PendingComponent } from './components/component.js';
 import { createComponentHost } from './components/host.js';
 import { componentList } from './components/index.js';
 import { createEvents } from './events.js';
 import type { FeedsDb } from './feeds-db.js';
 import type { HistoryIndex } from './history/indexer.js';
-import {
-  createHistoryCalls,
-  createHistoryTools,
-  markHistoryGroup,
-  type HistoryToolDeps,
-} from './history/tools.js';
-import { historyToolNames } from './tool-names.js';
+import { createHistoryCalls, createHistoryTools } from './history/tools.js';
 import { createMemoryMerging, mergeNotifier } from './memories/merge.js';
 import { createMemoryService, type MemoryService } from './memories/service.js';
 import { followMemoryOwner } from './memories/shared.js';
 import { createMemoryTools } from './memories/tools.js';
 import { createReadFeedTool, createTryMonitorTool } from './monitors/tools.js';
-import { createDeliveries, createWebDeliverer } from './send-files/deliver.js';
+import { canSendTo, createDeliveries, createWebDeliverer } from './send-files/deliver.js';
 import { createSavedFiles } from './send-files/saved-files.js';
 import { createSendFileTools, type SendFilesDeps } from './send-files/tools.js';
 import {
@@ -61,6 +55,7 @@ import {
 } from './credentials.js';
 import { createProbe } from './settings/probe.js';
 import { createPluginToolExtras, type PluginToolExtras } from './plugin-tools.js';
+import type { RequestCounts } from './request-counts.js';
 import { createTimeZoneControl, followTimeZone } from './time-zone.js';
 import { startOfDay } from './today.js';
 import type { MonitorDoc } from './monitors/docs.js';
@@ -76,7 +71,6 @@ import { openLocationDb, type LocationDb } from './location/location-db.js';
 import { qweatherCity } from './location/city.js';
 import type { AddressSource } from './location/names.js';
 import { createLocationService } from './location/service.js';
-import type { LocationToolDeps } from './location/tool.js';
 import { observeStorage } from './observed-storage.js';
 import { createPromptStore } from './prompts.js';
 import { relayChanges } from './relay.js';
@@ -105,12 +99,10 @@ import {
   modelCache,
   replyFormatOf,
   replyFormats,
-  replyToolsFrom,
   trackModelSecrets,
   workerSource,
   type Model,
   type ModelOptions,
-  type UnavailableTools,
 } from './settings/runtime.js';
 import type { LogSource } from './logs/read.js';
 import type { PluginCommands } from './plugin-host/commands.js';
@@ -426,8 +418,8 @@ export async function testService({
   gists?: Model;
   /** 生成会话标题用的模型（和回复的分开），要同时给 model；不重试。不给时不启用标题那个组件 */
   titles?: Model;
-  /** 组件的清单，默认和服务用同一份；测试里换掉其中一个（如启动失败的） */
-  components?: readonly Component[];
+  /** 组件的清单，默认和服务用同一份；测试里换掉其中一个（如启动失败的）。检索历史消息的照 history 给的索引，换掉时才真的启动 */
+  components?: ReadonlyArray<Component | PendingComponent>;
   /** web.db 的路径；默认在内存里（要另开一个连接模拟别的进程时给临时文件） */
   webDbPath?: string;
   /**
@@ -477,7 +469,7 @@ export async function testService({
     logger,
     ...(clock ? { now: () => clock.now() } : {}),
   });
-  const sendFileDeps = (): SendFilesDeps => ({
+  const sendFileDeps: SendFilesDeps = {
     get requester() {
       if (!sendFiles) throw new Error('测试没有给 sendFiles');
       return sendFiles.requester;
@@ -486,7 +478,7 @@ export async function testService({
     platformOf: async (conversationId) =>
       (await storage.overview(conversationId, { textChars: 0 }))?.platform,
     saved: savedFiles,
-  });
+  };
   // 查看原图：照服务的接法，一次回复看过几张记在这一份里
   const replyActive = (replyId: string) => workers?.active(replyId) ?? false;
   const imageDeps: OriginalImageDeps = {
@@ -495,10 +487,10 @@ export async function testService({
     viewed: createViewedImages(replyActive),
   };
   // 检索、读取历史消息：照服务的接法，一次回复调用了几次记在这一份里
-  const historyDeps: HistoryToolDeps = {
-    storage,
-    index: history?.index,
-    calls: createHistoryCalls(replyActive),
+  const index = history?.index;
+  const historyGiven = index && {
+    index,
+    tools: { storage, index, calls: createHistoryCalls(replyActive) },
   };
   const webState = await openWebState(webDbPath, (platform) => lastSeqs(storage, platform));
   let tasks: TaskService | undefined;
@@ -516,7 +508,10 @@ export async function testService({
   const reports: string[] = [];
   // 组件：照服务的接法，和服务用同一份清单；底座的东西在下面建好一样交出一样
   const components = createComponentHost({
-    components: list,
+    // 索引由测试给：不启动真的，把给的那一个照还没迁的交出去
+    components: list.map((component) =>
+      component === historyComponent ? { ...component, start: undefined } : component,
+    ),
     logger,
     report: (line) => reports.push(redact(line)),
   });
@@ -528,6 +523,23 @@ export async function testService({
     ...(clock ?? systemClock),
     ...(avatarClock ? { now: avatarClock } : {}),
   });
+  components.provide('paths', { search: ':memory:' });
+  components.provide('settings', settings?.current ?? noSettings);
+  components.provide('redact', redact);
+  components.provide('replyActive', replyActive);
+  components.provide('sendFiles', sendFileDeps);
+  components.provide('captions', { originals: imageDeps });
+  if (list.includes(historyComponent)) {
+    if (historyGiven) components.provide('history', historyGiven);
+    else components.without('history');
+  }
+  if (index) {
+    components.bus.on('storage:changed', index.onChange);
+    components.bus.on('settings:changed', ({ names }) => {
+      if (names.some((name) => name.startsWith('LUOLI_EMBEDDING_'))) index.vectors.configChanged();
+    });
+  }
+  const given = (name: string) => components.get(name as keyof Offers);
   components.provide('fileStore', fileStore);
   components.provide('webState', webState);
   components.provide('prompts', promptSource);
@@ -546,16 +558,7 @@ export async function testService({
       secrets: credentialSecrets.list,
       ...(plugins.now ? { now: plugins.now } : {}),
     });
-    plugins.prepared.bind({
-      layer,
-      tasks: () => tasks!,
-      memories: () => memory.service!,
-      sendFiles: sendFileDeps,
-      images: () => imageDeps,
-      history: () => historyDeps,
-      workers: () => workers!,
-      location: () => location,
-    });
+    plugins.prepared.bind({ layer, given });
     toolExtras = createPluginToolExtras({
       plugins: plugins.prepared.list,
       settings: settings.current,
@@ -572,6 +575,8 @@ export async function testService({
       secrets: credentialSecrets,
       logger,
       report: (line) => reports.push(line),
+      counts: () => plugins.feeds,
+      canSendTo: (platform) => canSendTo(deliveries, platform),
     });
     if (!built.ok) throw new Error(built.error);
     toolbox = built.toolbox;
@@ -599,8 +604,8 @@ export async function testService({
         ]
       : []),
     ...(memoryTools ? createMemoryTools(() => memory.service!) : []),
-    ...(history ? createHistoryTools(() => historyDeps) : []),
-    ...(sendFiles ? createSendFileTools(sendFileDeps) : []),
+    ...(historyGiven ? createHistoryTools(() => historyGiven.tools) : []),
+    ...(sendFiles ? createSendFileTools(() => sendFileDeps) : []),
     ...(originalImages ? [createOriginalImageTool(() => imageDeps)] : []),
   ];
   const installed = toolbox
@@ -609,6 +614,9 @@ export async function testService({
       ? [...tools, ...installTools(serviceTools, {}).tools]
       : tools;
   const summarize = toolSummaries(installed);
+  /** 工具目录：没给 plugins 时照没有插件的，用到时才定 */
+  let withoutPlugins: ToolCatalog | undefined;
+  const toolCatalog = () => toolbox?.catalog ?? (withoutPlugins ??= catalogOf([], { given }));
   // 请求记录：照服务的接法打开，跟着设置切换
   let requestLogging: RequestLogging | undefined;
   if (settings?.requestLog) {
@@ -734,15 +742,11 @@ export async function testService({
     logger,
     clock,
   });
-  // 不管开关都不给的工具：照服务的接法
-  const unavailable: UnavailableTools = (conversation) => [
-    ...(historyDeps.index ? [] : historyToolNames),
-    ...location.withheld(conversation),
-  ];
+  components.provide('location', location);
   const relay = relayChanges({ views, events, bus: components.bus, logger });
   const observed = observeStorage(storage, (change) => {
     relay.onChange(change);
-    history?.index?.onChange(change);
+    components.bus.emit('storage:changed', change);
     if (change.type === 'task') gists?.taskChanged(change.taskId);
   });
   components.provide('storage', observed);
@@ -756,6 +760,7 @@ export async function testService({
     groups: () => settings?.current.values().LUOLI_TELEGRAM_CHATS ?? [],
   });
   memory.service = memories;
+  components.provide('memories', memories);
   if (settings) {
     await followMemoryOwner({ settings: settings.current, shared: memories.shared, logger });
   }
@@ -788,7 +793,9 @@ export async function testService({
                   conversationId: task.conversationId,
                   taskId: task.id,
                 }),
-              ...(settings ? { dispatching: canDispatch(settings.current) } : {}),
+              ...(settings
+                ? { dispatching: canDispatch(settings.current, () => workers !== undefined) }
+                : {}),
             },
           }
         : {}),
@@ -837,8 +844,12 @@ export async function testService({
       ? conversationSource(
           settings.current,
           sourcesFor!,
-          toolbox ? toolbox.forReply : () => ({ tools: installed, disabled: [] }),
-          unavailable,
+          toolbox
+            ? toolbox.forReply
+            : (conversation) => ({
+                tools: installed,
+                disabled: toolCatalog().withheld(settings.current.values(), conversation),
+              }),
         )
       : fixedSettings({ model: fixed!, maxRetries });
     const conversationSettings: typeof singleSource = sources
@@ -871,7 +882,8 @@ export async function testService({
       fileStore,
       captions: captioner,
       saved: savedFiles,
-      sendFiles: sendFileDeps,
+      sendFiles: () => sendFileDeps,
+      toolCatalog,
       redact,
       summarize,
       broadcast: (row) => events.broadcast('worker', row),
@@ -906,6 +918,11 @@ export async function testService({
     });
     const webChats = chats;
     tasks.setEntrance('web', { deliver: (due) => webChats.due(due), accepts: () => true });
+    components.provide('tasks', tasks);
+    components.provide('workers', workers);
+  } else {
+    components.without('tasks');
+    components.without('workers');
   }
   // 时区（ADR-0034）：给了设置时照服务的接法，此刻进程的时区记作系统时区，照设置设一次；改了以后周期任务重算下次
   // 触发（有任务服务时），再推一次今天的汇总和任务
@@ -980,15 +997,10 @@ export async function testService({
       if (added.length > 0 || recheck.length > 0) void tasks?.servicesChanged(recheck);
     });
   }
-  if (settings && history?.index) {
-    // 照服务的接法：改了向量服务的设置，后台的计算照新的配置重来
-    const index = history.index;
-    settings.current.subscribe(({ changed, restored }) => {
-      if ([...changed, ...restored].some((name) => name.startsWith('LUOLI_EMBEDDING_'))) {
-        index.vectors.configChanged();
-      }
-    });
-  }
+  // 照服务的接法：设置改了，经总线通知组件
+  settings?.current.subscribe(({ changed, restored }) =>
+    components.bus.emit('settings:changed', { names: [...changed, ...restored] }),
+  );
   if (settings) {
     announceSettings({
       settings: settings.current,
@@ -1037,10 +1049,7 @@ export async function testService({
           settings: settings.current,
           startup: settings.startup ?? [],
           tools: toolRows,
-          toolGroups: markHistoryGroup(
-            toolbox?.catalog.groups ?? [],
-            historyDeps.index !== undefined,
-          ),
+          toolGroups: toolbox?.catalog.groupsNow() ?? [],
           services: serviceRows,
           names,
           ...(toolbox && toolExtras
@@ -1058,13 +1067,9 @@ export async function testService({
                   }),
                 descriptions: async () =>
                   toolDescriptions({
-                    reply: replyToolsFrom(
-                      settings.current,
-                      toolbox!.forReply,
-                      unavailable,
-                    )({ platform: 'web' }),
+                    reply: toolbox!.forReply({ platform: 'web' }),
                     installed: toolbox!.installed(),
-                    catalog: toolbox!.catalog.tools,
+                    catalog: toolbox!.catalog,
                     ...((await memories.shared.state()).joined
                       ? { shared: toolbox!.catalog.sharedMemoryTools }
                       : {}),
@@ -1095,7 +1100,7 @@ export async function testService({
       // 检索历史消息：照服务的接法，索引的状态、向量服务的测试连接（假的向量服务是本地的 HTTP 服务，用全局的 fetch）
       history: {
         status: () => {
-          const now = history?.index?.vectors.status();
+          const now = components.get('history')?.index.vectors.status();
           return now ? { available: true, ...now } : { available: false };
         },
         test: createEmbeddingTest({
@@ -1103,7 +1108,7 @@ export async function testService({
           embed: createEmbed(),
           describe: describeFailure,
         }),
-        tested: () => history?.index?.vectors.retryNow(),
+        tested: () => components.get('history')?.index.vectors.retryNow(),
       },
       // 测试凭据（ADR-0023）：给了 plugins 时照服务的接法装上
       ...(plugins && toolbox && monitors && credentialSecrets
@@ -1231,18 +1236,40 @@ export type TestPlugins = {
   catalog: ToolCatalog;
   /** 插件的项加每个工具的开关（parseServerConfig 的 pluginSettings） */
   settings: PluginSettingDefinition[];
-  /** testService 建好服务层、任务服务、记忆的服务以后接上（catalog 里的工具执行时才取它们） */
-  bind(parts: {
-    layer: ServiceLayer;
-    tasks: () => TaskService;
-    memories: () => MemoryService;
-    sendFiles: () => SendFilesDeps;
-    images: () => OriginalImageDeps;
-    history: () => HistoryToolDeps;
-    workers: () => Workers;
-    location: LocationToolDeps;
-  }): void;
+  /** testService 建好服务层、组件以后接上（catalog 里的工具执行时才取它们） */
+  bind(parts: { layer: ServiceLayer; given: (component: string) => unknown }): void;
 };
+
+/** 检索历史消息的组件 */
+const historyComponent = componentList.find(({ name }) => name === 'history')!;
+
+/** 测试没有给设置时交给组件的 */
+const noSettings: Pick<Settings, 'values'> = {
+  values: () => {
+    throw new Error('测试没有给 settings');
+  },
+};
+
+/** 照服务的接法定下全部可能出现的工具；声明有误、工具有误时抛错 */
+function catalogOf(
+  plugins: readonly PluginDeclaration[],
+  parts: {
+    layer?: () => ServiceLayer;
+    given: (component: string) => unknown;
+    monitorDoc?: MonitorDoc;
+  },
+): ToolCatalog {
+  const built = createToolCatalog({
+    plugins,
+    components: componentList,
+    layer: () => {
+      throw new Error('测试没有给服务层');
+    },
+    ...parts,
+  });
+  if (!built.ok) throw new Error(built.error);
+  return built.catalog;
+}
 
 /**
  * 照服务的接法先查插件的声明、定下全部可能出现的工具（ADR-0023）：设置照返回的 settings 合并（每个工具的开关
@@ -1259,23 +1286,15 @@ export function testPlugins(
     if (!parts) throw new Error('插件还没有接上服务（testService 的 plugins）');
     return parts;
   };
-  const built = createToolCatalog({
-    plugins: list,
+  const catalog = catalogOf(list, {
     layer: () => bound().layer,
-    tasks: () => bound().tasks(),
-    memories: () => bound().memories(),
-    sendFiles: () => bound().sendFiles(),
-    images: () => bound().images(),
-    history: () => bound().history(),
-    workers: () => bound().workers(),
-    location: () => bound().location(),
+    given: (name) => parts?.given(name),
     ...(monitorDoc ? { monitorDoc } : {}),
   });
-  if (!built.ok) throw new Error(built.error);
   return {
     list,
-    catalog: built.catalog,
-    settings: [...checked.settings, ...toolSwitchDefinitions(built.catalog.switches)],
+    catalog,
+    settings: [...checked.settings, ...toolSwitchDefinitions(catalog.switches)],
     bind: (next) => {
       parts = next;
     },
@@ -1684,13 +1703,24 @@ export function testPluginDeps(): { feeds: FeedsDb; requester: Requester } {
 /**
  * 照工具箱的拼法装配插件和工具（不经插件的宿主）：先查插件的声明，再定下全部可能出现的工具（工具目录），再合并设置
  * （requiredEnv 加 env、设置文件的内容 file；插件的项和每个工具的开关都在里面），然后建服务层（testPluginDeps），由
- * 工具箱照合并以后的设置装上服务和工具。装配时不取任务、记忆等服务，工具执行时才取（取了就抛错）。
+ * 工具箱照合并以后的设置装上服务和工具。组件都没启动，它们的工具执行时抛错（given 给了时照它）；每天的次数照
+ * counts，不给时记在 feeds.db。
  * 哪一步有误时只返回错误信息、提示行与日志；不然返回此刻的工具、服务、工具箱、工具目录、设置、提示行与日志
  */
 export function assembleTools(
   pluginList: readonly PluginDeclaration[],
   env: Env = {},
-  { file, monitorDoc }: { file?: Record<string, unknown>; monitorDoc?: MonitorDoc } = {},
+  {
+    file,
+    monitorDoc,
+    given = () => undefined,
+    counts,
+  }: {
+    file?: Record<string, unknown>;
+    monitorDoc?: MonitorDoc;
+    given?: (component: string) => unknown;
+    counts?: () => RequestCounts | undefined;
+  } = {},
 ) {
   const { logger, entries, lines, report } = recording();
   const checked = checkPlugins(pluginList);
@@ -1698,19 +1728,11 @@ export function assembleTools(
   const { feeds, requester } = testPluginDeps();
   const secrets = createCredentialSecrets();
   const layer = createServiceLayer({ feeds, requester, logger, secrets: secrets.list });
-  const notNow = (what: string) => () => {
-    throw new Error(`装配时不该取${what}`);
-  };
   const builtCatalog = createToolCatalog({
     plugins: pluginList,
     layer: () => layer,
-    tasks: notNow('任务服务'),
-    memories: notNow('记忆的服务'),
-    sendFiles: notNow('发送文件要的东西'),
-    images: notNow('查看原图要的东西'),
-    history: notNow('检索历史消息要的东西'),
-    workers: notNow('做 worker 的那一层'),
-    location: notNow('位置那一层'),
+    components: componentList,
+    given,
     ...(monitorDoc ? { monitorDoc } : {}),
   });
   if (!builtCatalog.ok) return { error: builtCatalog.error, entries, lines };
@@ -1731,6 +1753,8 @@ export function assembleTools(
     secrets,
     logger,
     report,
+    counts: counts ?? (() => feeds),
+    canSendTo: () => true,
   });
   if (!built.ok) return { error: built.error, entries, lines };
   const tools = built.toolbox.installed();

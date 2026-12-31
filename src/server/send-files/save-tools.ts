@@ -22,6 +22,7 @@ import {
   timeoutMs,
   type SendFilesDeps,
 } from './tools.js';
+import { saveFileName, saveTextFileName } from '../tool-names.js';
 import type { FailedUrl, PreparedFile, SavedFile } from './types.js';
 
 // worker 的两个保存工具：save_file「保存文件」、save_text_file「保存文本文件」。下载、检查、上限、失败的原因和她的两个发送
@@ -92,7 +93,7 @@ export function createSaveFileTools(deps: () => Pick<SendFilesDeps, 'requester' 
 } {
   return {
     saveFile: defineTool({
-      name: 'save_file',
+      name: saveFileName,
       title: '保存文件',
       description: saveFileDescription,
       input: z.object({
@@ -113,7 +114,7 @@ export function createSaveFileTools(deps: () => Pick<SendFilesDeps, 'requester' 
       },
     }),
     saveTextFile: defineTool({
-      name: 'save_text_file',
+      name: saveTextFileName,
       title: '保存文本文件',
       description: saveTextFileDescription,
       input: z.object({ files: textFilesInput.describe('要保存的文件，1 到 10 个') }),

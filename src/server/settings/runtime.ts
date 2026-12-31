@@ -15,7 +15,7 @@ import type { TelegramSettings } from '../../telegram/config.js';
 import { historyNotesFor } from '../history/notes.js';
 import { memoryToolNames } from '../memories/rules.js';
 import type { ConversationPlace } from '../conversation-place.js';
-import { originalImageToolName, stopWorkerToolName, workerToolName } from '../tool-names.js';
+import { workerToolName } from '../tool-names.js';
 import { workerEventNote } from '../worker/texts.js';
 import { coreCatalog, unitMs, type SettingName, type SettingValues } from './definitions.js';
 import { urlSecretsOf } from './mask-url.js';
@@ -29,54 +29,15 @@ import { SettingsApplyError, type Settings } from './settings.js';
 export type Model = ConversationSettings['model'];
 
 /**
- * 这次不带的工具：记忆的开关关着时记忆的三个（在前），图像描述生成关着时查看原图，worker 的开关关着时分派、中止
- * worker，不管开关都不给的（见 UnavailableTools），加上开关关着的工具（去掉重复）。都没有时是
- * 空的，发给模型的请求和没有工具开关时相同
+ * 此刻她能不能分派 worker：总开关、它自己的开关都开着，worker 那一层在（started）。回复前的钩子会不会去掉它不知道（写事件的
+ * 时候还没有那次回复）
  */
-function disabledOf(
-  values: SettingValues,
-  disabled: readonly string[],
-  unavailable: readonly string[],
-): readonly string[] {
-  const off: readonly string[] = [
-    ...(values.LUOLI_MEMORY ? [] : memoryToolNames),
-    ...(values.LUOLI_IMAGE_CAPTIONS ? [] : [originalImageToolName]),
-    ...(values.LUOLI_WORKER ? [] : [workerToolName, stopWorkerToolName]),
-    ...unavailable,
-  ];
-  if (off.length === 0) return disabled;
-  return [...new Set(off), ...disabled.filter((name) => !off.includes(name))];
-}
-
-/**
- * 一次回复的工具：toolsOf 给的清单，disabledTools 是这一次不给的（开关关着的，连同 unavailable）。
- * 交给核心的设置来源和设置页的工具说明都从这里取
- */
-export function replyToolsFrom(
-  settings: Pick<Settings, 'values'>,
-  toolsOf: (conversation?: ConversationPlace) => ReplyTools,
-  unavailable: UnavailableTools = () => [],
-): (conversation?: ConversationPlace) => ReplyTools & { disabledTools: readonly string[] } {
-  return (conversation) => {
-    const reply = toolsOf(conversation);
-    const withheld = unavailable(conversation);
-    return { ...reply, disabledTools: disabledOf(settings.values(), reply.disabled, withheld) };
-  };
-}
-
-/**
- * 不管开关、这一次都不给的工具：这次运行用不了的（search.db 打不开时检索、读取历史消息），这个会话没有的（位置的几个工具只在
- * 用户自己的会话里）。不知道是哪个会话时不给参数
- */
-export type UnavailableTools = (conversation?: ConversationPlace) => readonly string[];
-
-/**
- * 此刻她能不能分派 worker：总开关、它自己的开关都开着。只看设置，回复前的钩子会不会去掉它不知道（写事件的时候还没有
- * 那次回复）
- */
-export function canDispatch(settings: Pick<Settings, 'values' | 'pluginValue'>): () => boolean {
+export function canDispatch(
+  settings: Pick<Settings, 'values' | 'pluginValue'>,
+  started: () => boolean,
+): () => boolean {
   const toolEnabled = toolEnabledFrom(settings);
-  return () => settings.values().LUOLI_WORKER && toolEnabled(workerToolName);
+  return () => settings.values().LUOLI_WORKER && toolEnabled(workerToolName) && started();
 }
 
 /**
@@ -200,7 +161,7 @@ export function fileUploadsCache(
 }
 
 /**
- * 这次回复、摘要用的工具（ADR-0023，见工具箱的 forReply）：tools 是此刻的工具清单，disabled 是开关关着的工具，
+ * 这次回复、摘要用的工具（ADR-0023，见工具箱的 forReply）：tools 是此刻的工具清单，disabled 是这一次不给的，
  * arrange 在能分派 worker 时换成她自己的那一份
  */
 export type ReplyTools = {
@@ -214,32 +175,28 @@ export type ReplyTools = {
 /**
  * 交给核心的设置来源（ADR-0016）：每次调用都从当前的设置里取回复类的 12 项（秒、分钟换成毫秒），和此刻排好的几家模型来源
  * （sourcesFor，见 source-lists.ts；整理记忆和摘要另有一份），交给核心的都是明确的值，不靠「没给就用核心的
- * 默认值」。记忆的开关（ADR-0019）关着时，这次回复不带记忆，也不给记忆的三个工具（disabledTools）；图像描述生成
- * 关着时不给查看原图；worker 的开关关着时不给分派、中止 worker，能分派时格式说明里多一句讲它的事件（eventNote）；
+ * 默认值」。记忆的开关（ADR-0019）关着时，这次回复不带记忆；能分派 worker 时格式说明里多一句讲它的事件（eventNote）；
  * 给了要用消息编号的工具时，用户消息带编号（messageIds）。
  * 工具清单总是给（ADR-0023，toolsOf）：此刻安装着的服务、凭据齐了的插件工具对应的那一份；创建会话时给核心的
  * 是全部可能出现的工具（只用来呈现历史），不能让核心退回去用它。能分派 worker 时她自己的那一份由 arrangeTools 换，
- * tools 仍是没换过的（worker 用它）。开关关着的工具接在 disabledTools 里（记忆的
- * 三个在前）。切段时整理记忆（ADR-0026）允许的工具见 curateToolsOf。unavailable 见 UnavailableTools。检索、读取历史消息这一次都给时，「之前的对话」
- * 那一节带上说明原文能查的附注（priorNotes），和工具清单取自同一份设置。核心在一次回复、一次摘要、一次估算上下文
- * 开始时调用它，分段的四项用到时调用它。conversation 是会话在哪里，她自己的那一份工具按它定（见 toolsOf、unavailable）；
+ * tools 仍是没换过的（worker 用它）。切段时整理记忆（ADR-0026）允许的工具见 curateToolsOf。检索、读取历史消息这一次都给时，
+ * 「之前的对话」那一节带上说明原文能查的附注（priorNotes），和工具清单取自同一份设置。核心在一次回复、一次摘要、一次估算上下文
+ * 开始时调用它，分段的四项用到时调用它。conversation 是会话在哪里，她自己的那一份工具按它定（见 toolsOf）；
  * 不给时照不知道是哪个会话处理
  */
 export function conversationSource(
   settings: Pick<Settings, 'values' | 'modelSources'>,
   sourcesFor: SourcesFor,
   toolsOf: (conversation?: ConversationPlace) => ReplyTools,
-  unavailable?: UnavailableTools,
 ): (conversation?: ConversationPlace) => ConversationSettings {
-  const replyTools = replyToolsFrom(settings, toolsOf, unavailable);
   return (conversation) => {
     const values = settings.values();
     const modelSources = settings.modelSources();
     const sources = sourcesFor('reply', modelSources);
-    const { tools, disabled, disabledTools, arrange, messageIdTools } = replyTools(conversation);
-    const priorNotes = historyNotesFor(tools, disabledTools);
+    const { tools, disabled, arrange, messageIdTools } = toolsOf(conversation);
+    const priorNotes = historyNotesFor(tools, disabled);
     const messageIds = tools.some(
-      ({ definition: { name } }) => messageIdTools?.has(name) && !disabledTools.includes(name),
+      ({ definition: { name } }) => messageIdTools?.has(name) && !disabled.includes(name),
     );
     const contextLimit = contextLimitOf(modelSources);
     return {
@@ -263,12 +220,12 @@ export function conversationSource(
         ...(contextLimit ? { contextLimit } : {}),
       },
       memory: values.LUOLI_MEMORY,
-      disabledTools,
+      disabledTools: disabled,
       curateTools: curateToolsOf(values.LUOLI_MEMORY, values.LUOLI_MEMORY_CURATE, disabled),
       tools,
       ...(arrange ? { arrangeTools: arrange } : {}),
       ...(priorNotes ? { priorNotes } : {}),
-      ...(disabledTools.includes(workerToolName) ? {} : { eventNote: workerEventNote }),
+      ...(disabled.includes(workerToolName) ? {} : { eventNote: workerEventNote }),
       ...(messageIds ? { messageIds } : {}),
     };
   };

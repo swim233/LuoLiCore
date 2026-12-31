@@ -261,7 +261,7 @@ describe('检索历史消息的索引：启动时对账', () => {
     db.check();
   });
 
-  it('打不开的文件（不是 SQLite 文件）不影响启动：返回出错的原因、记一行 error，文件不动；存储照常读写', async () => {
+  it('打不开的文件（不是 SQLite 文件）抛错说明原因、记一行 error，文件不动；存储照常读写', async () => {
     const dir = tempDir();
     const storage = openSqliteStorage(join(dir, 'luoli.db'));
     cleanups.push(() => storage.close());
@@ -270,8 +270,9 @@ describe('检索历史消息的索引：启动时对账', () => {
     const before = readFileSync(path);
 
     const { logger, entries } = recordingLogger();
-    const opened = openHistoryIndex({ path, storage, logger });
-    expect(opened.ok).toBe(false);
+    expect(() => openHistoryIndex({ path, storage, logger })).toThrow(
+      `无法打开检索数据库（${path}）：`,
+    );
     expect(entries).toEqual([
       { level: 'error', msg: 'search.open_failed', fields: { path, error: expect.any(String) } },
     ]);

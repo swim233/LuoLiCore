@@ -323,15 +323,18 @@ describe('请求记录', () => {
     expect(requestLogOf(most)?.retentionDays).toBe(36500);
   });
 
-  it('LUOLI_WORKER：默认开；off 时交给核心的设置里去掉分派、中止 worker；整理记忆允许的工具里从来没有它们', () => {
-    const curateTools = ['add_memory', 'update_memory', 'delete_memory'];
-    for (const value of [undefined, '', 'on']) {
-      const result = parse(value === undefined ? {} : { LUOLI_WORKER: value });
-      expect(coreSettingsOf(result)).toMatchObject({ disabledTools: [], curateTools });
-    }
-    const off = coreSettingsOf(parse({ LUOLI_WORKER: 'off' }));
-    expect(off).toMatchObject({ disabledTools: ['run_worker', 'stop_worker'], curateTools });
-    expect(off).not.toHaveProperty('eventNote');
+  it('LUOLI_WORKER：默认开；仅可为 on 或 off', () => {
+    const workerOf = (env: Env) => {
+      const result = parse(env);
+      if (!result.ok) throw new Error(result.error);
+      return result.settings.values().LUOLI_WORKER;
+    };
+    expect(workerOf({})).toBe(true);
+    expect(['', 'on', 'off'].map((value) => workerOf({ LUOLI_WORKER: value }))).toEqual([
+      true,
+      true,
+      false,
+    ]);
     expect(envProblem({ LUOLI_WORKER: 'yes' })).toBe('LUOLI_WORKER 仅可为 on 或 off');
   });
 });

@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readAll, sleep, waitUntil } from '../test-kit.js';
 import type { LocationPoint } from '../types.js';
 import { call, cleanUp, dispatch, namesOf, outputsOf, say } from '../worker/test-workers.js';
-import { workerHas } from '../tool-names.js';
 import { historyDescription, historyErrors, historyQueriedText } from './history-texts.js';
 import { both, day, group, ownerChat, resultsIn, second, setup, web } from './test-location.js';
 
@@ -255,14 +254,14 @@ describe('什么时候给', () => {
   });
 
   it('worker 没有', async () => {
-    const { round, requests } = await lived({
+    const { round, requests, service } = await lived({
       main: [dispatch({ instructions: '查甲' })],
       env: { LUOLI_WORKER: 'on' },
     });
     await round();
     expect(given(requests().main[0]!)).toBe(true);
     expect(given(requests().workers[0]!)).toBe(false);
-    expect(workerHas(recall)).toBe(false);
+    expect(service.toolbox!.catalog.workerHas(recall)).toBe(false);
   });
 });
 

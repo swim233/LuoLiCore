@@ -2,7 +2,13 @@ import type { Context } from 'cordis';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createPluginHost } from '../plugin-host/host.js';
 import { gate, recordingLogger, sleep, waitUntil } from '../test-kit.js';
-import type { Component, ComponentTools, Foundation, Offers } from './component.js';
+import type {
+  Component,
+  ComponentTools,
+  Foundation,
+  Offers,
+  PendingComponent,
+} from './component.js';
 import { createComponentHost } from './host.js';
 
 // 组件的宿主和总线（ADR-0049）：什么时候启动、谁没启动为什么、启动到一半失败时收干净、分三段停、事件怎么送。用真的
@@ -32,7 +38,7 @@ function component(
 }
 
 function setup(
-  components: readonly Component[],
+  components: ReadonlyArray<Component | PendingComponent>,
   timing: Parameters<typeof createComponentHost>[0]['timing'] = {},
 ) {
   const { logger, entries } = recordingLogger();
@@ -186,6 +192,26 @@ describe('启动', () => {
     expect(s.logged('components.ready')).toEqual([
       { started: 0, notStarted: ['broken'], off: ['faces', 'names'] },
     ]);
+  });
+
+  it('还没迁的（只有声明）：由底座交出，组件照常依赖它；说了没有的靠它的不启用；忘了交的最后记一行，不进汇总', async () => {
+    const seen: Parts[] = [];
+    const s = setup([
+      { name: 'tasks' },
+      { name: 'location' },
+      { name: 'memories' },
+      component('workers', { needs: ['tasks'], start: (parts) => void seen.push(parts) }),
+      component('places', { needs: ['location'] }),
+    ]);
+    expect(s.get('tasks')).toBeUndefined();
+    s.provide('tasks', '任务');
+    s.without('location');
+    await s.settled();
+    expect(s.get('tasks')).toBe('任务');
+    expect(seen).toEqual([{ tasks: '任务' }]);
+    expect(await s.started()).toEqual([]);
+    expect(s.logged('components.ready')).toEqual([{ started: 1, notStarted: [], off: ['places'] }]);
+    expect(s.logged('components.part_missing')).toEqual([{ part: 'memories' }]);
   });
 
   it('底座该交的没有交：最后核对时算缺少，不一直等', async () => {

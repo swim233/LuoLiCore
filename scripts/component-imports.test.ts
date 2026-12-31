@@ -10,6 +10,11 @@ const plugin = {
   rules: {
     imports: componentImports(root, {
       bodies: { titles: 'titles', worker: 'worker/service', memories: 'memories/service' },
+      tools: {
+        worker: ['worker/run-tool', 'worker/stop-tool'],
+        memories: ['memories/tools'],
+        location: ['location/tools'],
+      },
       notYet: ['telegram'],
       pure: ['gists/limits'],
     }),
@@ -39,14 +44,14 @@ const type = (from: string) => `import type { X } from '${from}';`;
 
 describe('底座不引组件的主体', () => {
   it.each([
-    ['同目录', 'server/worker/tool.ts', './service.js'],
+    ['同目录', 'server/worker/texts.ts', './service.js'],
     ['上一级目录', 'server/titles-view.ts', './titles.js'],
     ['别的目录', 'server/gists/service.ts', '../worker/service.js'],
     ['main.ts 也不直接建', 'server/main.ts', './memories/service.js'],
     ['组件宿主也不认识', 'server/components/host.ts', '../titles.js'],
     ['src/server/ 以外的', 'cli/main.ts', '../server/worker/service.js'],
     ['绕路', 'server/views.ts', './gists/../worker/./service.js'],
-    ['不带扩展名', 'server/worker/tool.ts', './service'],
+    ['不带扩展名', 'server/worker/texts.ts', './service'],
     ['绝对路径', 'server/views.ts', '/repo/src/server/titles.js'],
   ])('%s：引值、只引类型都不行', (_, file, from) => {
     expect(reported(file, value(from))).toEqual(['body']);
@@ -63,7 +68,7 @@ describe('底座不引组件的主体', () => {
     ['require', "import x = require('./service.js');"],
     ['补类型', "declare module './service.js' {}"],
   ])('换一种写法也不行：%s', (_, code) => {
-    expect(reported('server/worker/tool.ts', code)).toEqual(['body']);
+    expect(reported('server/worker/texts.ts', code)).toEqual(['body']);
   });
 
   it.each([
@@ -84,6 +89,38 @@ it('主体之间、还没迁成组件的：只许 import type', () => {
     // 运行时仍会加载那个模块
     expect(reported(file, "import { type X } from './worker/service.js';")).toEqual(['bodies']);
   }
+});
+
+describe('组件的工具和接口', () => {
+  it('底座只引类型也不行；主体、还没迁的只许 import type', () => {
+    for (const file of ['server/toolbox.ts', 'server/components/host.ts']) {
+      const from = file.includes('/components/') ? '../memories/tools.js' : './memories/tools.js';
+      expect(reported(file, value(from))).toEqual(['tools']);
+      expect(reported(file, type(from))).toEqual(['tools']);
+    }
+    for (const file of ['server/titles.ts', 'server/telegram.ts']) {
+      expect(reported(file, value('./memories/tools.js'))).toEqual(['tools']);
+      expect(reported(file, type('./memories/tools.js'))).toEqual([]);
+    }
+  });
+
+  it('自己组件的主体只许引类型，几个工具文件之间照常；别的组件的都不行；忘了写进表的当底座', () => {
+    const file = 'server/worker/run-tool.ts';
+    expect(reported(file, type('./service.js'))).toEqual([]);
+    expect(reported(file, value('./service.js'))).toEqual(['bodies']);
+    expect(reported(file, value('./stop-tool.js'))).toEqual([]);
+    expect(reported(file, type('../memories/service.js'))).toEqual(['body']);
+    expect(reported(file, type('../memories/tools.js'))).toEqual(['tools']);
+    expect(reported('server/worker/other-tool.ts', type('./service.js'))).toEqual(['body']);
+  });
+
+  it('装配文件引得了自己的，引不了别的组件的；main.ts 只在主体还没写进表时引得了', () => {
+    const file = 'server/components/worker.ts';
+    expect(reported(file, value('../worker/run-tool.js'))).toEqual([]);
+    expect(reported(file, value('../memories/tools.js'))).toEqual(['assembly']);
+    expect(reported('server/main.ts', value('./location/tools.js'))).toEqual([]);
+    expect(reported('server/main.ts', type('./memories/tools.js'))).toEqual(['tools']);
+  });
 });
 
 it('components/ 只有 main.ts 引得了；底座、主体只引类型也不行', () => {

@@ -195,9 +195,18 @@ const noCordis = rule(
 // 核心服务的底座和组件（ADR-0049）谁能引谁：规则和这几张表的意思见 scripts/component-imports.ts。路径都是在 src/server/ 下的，
 // 不带扩展名
 const componentTables = {
-  bodies: { avatars: 'avatars', titles: 'titles' },
-  notYet: ['telegram', 'contacts/service'],
-  pure: [],
+  bodies: { avatars: 'avatars', titles: 'titles', history: 'history/indexer' },
+  tools: {
+    tasks: ['tasks/tools', 'monitors/tools'],
+    memories: ['memories/tools'],
+    history: ['history/tools'],
+    'send-files': ['send-files/tools', 'send-files/save-tools'],
+    captions: ['original-image'],
+    workers: ['worker/tool'],
+    location: ['location/tool'],
+  },
+  notYet: ['telegram', 'contacts/service', 'worker/service'],
+  pure: ['history/embedding', 'memories/rules', 'tool-names'],
 };
 const componentRules = {
   rules: {

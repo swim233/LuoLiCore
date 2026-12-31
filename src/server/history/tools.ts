@@ -2,7 +2,6 @@ import { z } from 'zod';
 import {
   defineTool,
   ToolError,
-  type InstalledTool,
   type Storage,
   type ToolContext,
   type ToolDefinition,
@@ -16,23 +15,10 @@ import type { AuthorFilter, HistoryReader, RowFilter } from './search-db.js';
 import { readHistoryName, searchHistoryName } from '../tool-names.js';
 
 // 检索历史消息的两个工具（docs/behavior/history.md）：search_history 按内容搜、read_history 按位置读，只查当前会话里
-// 当前段开始之前、进了检索表的消息（/clear 之前的也算）。由核心服务提供，所有会话都有；search.db 打不开时这次运行
-// 不给（设置来源的 disabledTools）。结果在以后的回复、摘要、整理记忆里不保留。检索分字面、语义两路，各取各的，
+// 当前段开始之前、进了检索表的消息（/clear 之前的也算）。所有会话都有；检索的组件没启动（search.db 无法打开）
+// 时这次运行不给（见 toolbox.ts 的 withheld）。结果在以后的回复、摘要、整理记忆里不保留。检索分字面、语义两路，各取各的，
 // 分两类列出（语义这一路见 semantic.ts）。说明、参数说明、结果、报错的字是用户审过的
 // （.grill/history-search/final.md「用户审过的字」），一字不改
-
-/** 「工具与服务」里这一组的 id（toolbox.ts） */
-export const historyGroupId = 'history';
-
-/** 工具的组给面板之前：search.db 打不开（没有索引）时历史消息这一组标上用不了 */
-export function markHistoryGroup<GROUP extends { id: string }>(
-  groups: readonly GROUP[],
-  indexed: boolean,
-): Array<GROUP & { unavailable?: true }> {
-  return groups.map((group) =>
-    !indexed && group.id === historyGroupId ? { ...group, unavailable: true as const } : group,
-  );
-}
 
 /** 一次回复里两个工具合计最多调用几次（出错的也算） */
 export const callsPerReply = 8;
@@ -116,10 +102,10 @@ export function createHistoryCalls(active?: (replyId: string) => boolean): Histo
   };
 }
 
-/** 两个工具要的：读当前段的存储，检索历史消息的索引（这次运行打不开时没有），一次回复调用了几次 */
+/** 两个工具要的：读当前段的存储，检索历史消息的索引，一次回复调用了几次 */
 export type HistoryToolDeps = {
   storage: Pick<Storage, 'openConversation'>;
-  index: HistoryIndex | undefined;
+  index: HistoryIndex;
   calls: HistoryCalls;
 };
 
@@ -131,8 +117,7 @@ async function scopeOf(deps: HistoryToolDeps, ctx: ToolContext): Promise<Scope> 
   const conversationId = ctx.conversation.id;
   if (conversationId === undefined) throw new ToolError(errors.noConversation);
   if (!deps.calls.take(conversationId, ctx.replyId)) throw new ToolError(errors.tooMany);
-  const reader = deps.index?.reader();
-  // search.db 打不开时这两个工具不给（disabledTools），走不到这里
+  const reader = deps.index.reader();
   if (!reader) throw new Error('检索历史消息的索引不可用');
   const store = await deps.storage.openConversation(conversationId);
   const { startSeq } = await store.currentSegment();
@@ -209,7 +194,7 @@ async function search(
   const started = performance.now();
   const filter = { before: segment, ...times, ...(author ? { author } : {}) };
   const hits = reader.search(conversationId, words, filter, hitCap);
-  const semantic = await deps.index!.semantic.query(
+  const semantic = await deps.index.semantic.query(
     conversationId,
     input.query.trim(),
     filter,
@@ -599,31 +584,26 @@ const searchInput = z.object({
   limit: resultLimit.describe('每类结果的数量，1 到 10，默认为 10'),
 });
 
-/** 没有配语义检索时换上的说明和参数 */
-const literalOnly = {
-  description: searchDescription(false),
-  input: searchInput.extend({
-    query: z.string().describe('检索内容，如「爬山 香山」'),
-    limit: resultLimit.describe('结果的数量，1 到 10，默认为 10'),
-  }),
-};
+/** 没有配语义检索时的参数 */
+const literalInput = searchInput.extend({
+  query: z.string().describe('检索内容，如「爬山 香山」'),
+  limit: resultLimit.describe('结果的数量，1 到 10，默认为 10'),
+});
 
-/** 设置里没有配语义检索时用的清单：search_history 换说明和参数，执行照旧；别的工具原样 */
-export const withLiteralSearch = (tools: readonly InstalledTool[]): readonly InstalledTool[] =>
-  tools.map((tool) =>
-    tool.definition.name === searchHistoryName
-      ? { ...tool, definition: { ...tool.definition, ...literalOnly } }
-      : tool,
-  );
-
-/** 两个工具；给的是取值函数：工具在服务启动时就要装配，执行时才取。没有配语义检索时另换一份，见 withLiteralSearch */
-export function createHistoryTools(deps: () => HistoryToolDeps): ToolDefinition[] {
+/**
+ * 两个工具；给的是取值函数：工具在服务启动时就要装配，执行时才取。semantic 是设置里配没配语义检索，没有配时 search_history
+ * 的说明和参数不同，执行照旧
+ */
+export function createHistoryTools(
+  deps: () => HistoryToolDeps,
+  { semantic = true }: { semantic?: boolean } = {},
+): ToolDefinition[] {
   return [
     defineTool({
       name: searchHistoryName,
       title: '检索历史消息',
-      description: searchDescription(true),
-      input: searchInput,
+      description: searchDescription(semantic),
+      input: semantic ? searchInput : literalInput,
       history: 'omit',
       summary: ({ input, output }) => searchSummary(input.query, output),
       execute: (input, ctx) => search(deps(), input, ctx),

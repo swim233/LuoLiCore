@@ -11,6 +11,11 @@ export type ComponentTables = {
    * 忘了加时组件引不了自己的主体
    */
   bodies: Readonly<Record<string, string>>;
+  /**
+   * 组件（components/ 下的文件名）→ 它的工具和接口的文件：由组件的装配文件接上，底座不得直接用，只引类型也不行。能引自己组件的
+   * 主体的类型。忘了写进来时组件引不了它，它也引不了自己的主体。主体还没写进 bodies 的（还没迁），main.ts 照旧能用
+   */
+  tools: Readonly<Record<string, readonly string[]>>;
   /** 还没迁成组件、又用着某个组件的：照主体对待，能引别的主体的类型。迁完一个去掉一个 */
   notYet: readonly string[];
   /**
@@ -28,12 +33,14 @@ const components = `${server}components/`;
 
 const messages = {
   body: '底座不得引用组件。需要其能力时，改为由组件在启动时登记；通知经总线（src/server/bus.ts）发送',
+  tools:
+    '组件的工具与接口仅允许该组件的装配文件引用。工具写入组件声明的 tools，由 src/server/toolbox.ts 汇总；主体仅允许 import type',
   bodies:
     '组件之间仅允许 import type（须写成 import type { X }）。需要其他组件提供的能力时，写入 needs 或 optional',
   components:
     '组件（src/server/components/）仅允许 main.ts 与测试引用。底座与组件主体所需的类型须置于 components/ 之外（如 src/server/bus.ts）',
   assembly:
-    '组件的装配文件仅可从自身主体与 component.ts 引入值，其余仅允许 import type（须写成 import type { X }）。主体须列入 eslint.config.js 的 componentTables.bodies；其他组件提供的能力写入 needs 或 optional；纯函数文件列入 componentTables.pure',
+    '组件的装配文件仅可从自身主体与 component.ts 引入值，其余仅允许 import type（须写成 import type { X }）。主体与工具、接口的文件须列入 eslint.config.js 的 componentTables.bodies、componentTables.tools；其他组件提供的能力写入 needs 或 optional；纯函数文件列入 componentTables.pure',
   list: '组件清单仅可引用 components/ 中的组件，其余仅允许 import type',
   host: '组件宿主不得引用具体组件，清单由 main.ts 传入',
 };
@@ -43,7 +50,7 @@ function problemOf(
   from: string,
   to: Target,
   typeOnly: boolean,
-  { bodies, notYet, pure }: ComponentTables,
+  { bodies, tools, notYet, pure }: ComponentTables,
 ): keyof typeof messages | undefined {
   const reaches = (file: string) =>
     to !== undefined && (to.prefix ? file.startsWith(to.file) : file === to.file);
@@ -52,28 +59,47 @@ function problemOf(
     (to.file.startsWith(components) || (to.prefix && components.startsWith(to.file)));
   const bodyFiles = new Map(Object.entries(bodies).map(([name, body]) => [name, server + body]));
   const reachesBody = [...bodyFiles.values()].some(reaches);
+  const toolFiles = new Map(
+    Object.entries(tools).map(([name, files]) => [name, files.map((file) => server + file)]),
+  );
+  /** 引到了哪个组件的工具或接口 */
+  const [toolsOf] = [...toolFiles].find(([, files]) => files.some(reaches)) ?? [];
 
   if (from === `${components}host`) {
     if (inComponents && !reaches(`${components}component`)) return 'host';
+    if (toolsOf !== undefined) return 'tools';
     return reachesBody ? 'body' : undefined;
   }
   if (from === `${components}index`) return typeOnly || inComponents ? undefined : 'list';
   if (from.startsWith(components)) {
     if (typeOnly) return undefined;
-    const own = bodyFiles.get(from.slice(components.length));
+    const name = from.slice(components.length);
+    const own = bodyFiles.get(name);
     const allowed = [
       `${components}component`,
       ...(own ? [own] : []),
+      ...(toolFiles.get(name) ?? []),
       ...pure.map((f) => server + f),
     ];
     return to && !to.prefix && allowed.includes(to.file) ? undefined : 'assembly';
   }
-  if (from === `${server}main`) return !inComponents && reachesBody ? 'body' : undefined;
+  if (from === `${server}main`) {
+    if (inComponents) return undefined;
+    if (reachesBody) return 'body';
+    return toolsOf !== undefined && bodyFiles.has(toolsOf) ? 'tools' : undefined;
+  }
   if (inComponents) return 'components';
-  if (!reachesBody) return undefined;
+  if (!reachesBody && toolsOf === undefined) return undefined;
   const like = [...bodyFiles.values(), ...notYet.map((file) => server + file)];
-  if (!like.includes(from)) return 'body';
-  return typeOnly ? undefined : 'bodies';
+  if (like.includes(from)) return typeOnly ? undefined : reachesBody ? 'bodies' : 'tools';
+  // 工具和接口的文件：同一个组件的几个互相引，引自己的主体只许类型
+  const [mine] = [...toolFiles].find(([, files]) => files.includes(from)) ?? [];
+  if (mine !== undefined) {
+    if (mine === toolsOf) return undefined;
+    const own = bodyFiles.get(mine);
+    if (own !== undefined && reaches(own)) return typeOnly ? undefined : 'bodies';
+  }
+  return reachesBody ? 'body' : 'tools';
 }
 
 /** 语法树里用得到的几样 */

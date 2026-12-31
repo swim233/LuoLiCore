@@ -58,15 +58,15 @@ const clearChunk = 500;
 const mergePagesFor = (rows: number) => 16 + rows / 2;
 
 /**
- * 打开 search.db（所在的目录没有时先建）并建索引。打不开（坏了、没有权限、不是 SQLite 文件、是别的程序的库）时
- * 记一行 error，返回出错的原因：核心服务照常启动，只是这次运行没有索引。表结构的版本不一样、清掉重建了时记一行 info
+ * 打开 search.db（所在的目录没有时先建）并建索引。无法打开（坏了、没有权限、不是 SQLite 文件、是别的程序的库）时
+ * 记一行 error 再抛错，说明是给人看的。表结构的版本不一样、清掉重建了时记一行 info
  */
 export function openHistoryIndex(options: {
   path: string;
   storage: Storage;
   logger: Logger;
   embedding?: EmbeddingOptions;
-}): { ok: true; index: HistoryIndex } | { ok: false; error: string } {
+}): HistoryIndex {
   const { path, logger } = options;
   let db: SearchDb;
   try {
@@ -75,12 +75,12 @@ export function openHistoryIndex(options: {
   } catch (error) {
     const reason = (error as Error).message;
     logger.error({ path, error: reason }, 'search.open_failed');
-    return { ok: false, error: reason };
+    throw new Error(`无法打开检索数据库（${path}）：${reason}`, { cause: error });
   }
   if (db.cleared !== undefined) {
     logger.info({ path, from: db.cleared }, 'search.cleared');
   }
-  return { ok: true, index: createHistoryIndex({ ...options, db }) };
+  return createHistoryIndex({ ...options, db });
 }
 
 /** 语义检索的向量服务：此刻的配置（没有时未启用）；请求的办法、失败原因里抹密钥、几个数，测试里换 */

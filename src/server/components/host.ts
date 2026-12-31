@@ -2,7 +2,13 @@ import { Context, type Fiber } from 'cordis';
 import type { Logger } from '../../core/index.js';
 import type { Bus } from '../bus.js';
 import { within } from '../within.js';
-import type { Component, ComponentTools, Foundation, Offers } from './component.js';
+import type {
+  Component,
+  ComponentTools,
+  Foundation,
+  Offers,
+  PendingComponent,
+} from './component.js';
 
 // 组件宿主（ADR-0049）：照清单启动、停止核心服务的组件，管总线。自己的一个 cordis Context，和插件宿主的分开：cordis 拦不住
 // 没声明的依赖，合用一个时插件取得到数据库。核心服务里只有这里和 plugin-host/ 引 cordis。
@@ -32,13 +38,13 @@ const defaultTiming = {
 export type ComponentHost = {
   /** 底座用的总线：订阅不会自动撤销 */
   readonly bus: Bus;
-  /** 底座建好了一样东西，交给要它的组件 */
-  provide<N extends keyof Foundation>(name: N, value: Foundation[N]): void;
-  /** 底座的这样东西这次不会有（如关着网页服务时没有 webState）：少不了它的组件不启用 */
-  without(name: keyof Foundation): void;
+  /** 底座建好了一样东西，交给要它的组件；还没迁成组件的（见 declareComponent）也这样交 */
+  provide<N extends keyof (Foundation & Offers)>(name: N, value: (Foundation & Offers)[N]): void;
+  /** 这样东西这次不会有（如关着网页服务时没有 webState）：少不了它的组件不启用 */
+  without(name: keyof (Foundation & Offers)): void;
   /** 等此刻启动得了的都有结果（启动好、启动失败），最多 10 秒，到时还没启动好的在终端说一声；还等着底座的不算 */
   settled(): Promise<void>;
-  /** 一个组件给出的东西；没启动好、停了时没有。给还没迁成组件的模块用，组件之间写在 needs 里 */
+  /** 一个组件给出的东西；没启动好、停了时没有。给工具和还没迁成组件的模块用，组件之间写在 needs 里 */
   get<N extends keyof Offers>(name: N): Offers[N] | undefined;
   /** 占住端口了：各组件做 tools.run 登记的事；之后才启动好的，启动好就做 */
   run(): void;
@@ -102,13 +108,13 @@ function withReason(prefix: string, reason: string): string {
 const nameOf = ({ title }: Component) => `[模块：${title}]`;
 
 export function createComponentHost({
-  components,
+  components: list,
   logger,
   report,
   timing = {},
 }: {
   /** 组件的清单（index.ts）；先后不影响启动 */
-  components: readonly Component[];
+  components: ReadonlyArray<Component | PendingComponent>;
   logger: Logger;
   /** 打到终端的一句；原因有好几行时里面带换行 */
   report: (line: string) => void;
@@ -116,6 +122,11 @@ export function createComponentHost({
   timing?: Partial<typeof defaultTiming>;
 }): ComponentHost {
   const limits = { ...defaultTiming, ...timing };
+  const components = list.filter((item): item is Component => item.start !== undefined);
+  /** 还没迁成组件的 → 交来的东西 */
+  const pending = new Map<string, unknown>(
+    list.filter(({ start }) => start === undefined).map(({ name }) => [name, undefined]),
+  );
   const root = new Context();
   const busOf = createBus(root, logger);
   const instances = new Map<string, Instance>();
@@ -404,6 +415,7 @@ export function createComponentHost({
     bus: busOf(),
     provide(name, value) {
       settlePart(name, 'given');
+      if (pending.has(name)) pending.set(name, value);
       root.provide(partKey(name), value);
       root.provide(outcomeKey(name), value);
     },
@@ -426,7 +438,8 @@ export function createComponentHost({
     },
     get(name) {
       const instance = instances.get(name);
-      return instance?.state === 'started' ? (instance.given as never) : undefined;
+      if (!instance) return pending.get(name) as never;
+      return instance.state === 'started' ? (instance.given as never) : undefined;
     },
     run() {
       running = true;
@@ -436,7 +449,7 @@ export function createComponentHost({
     },
     async started() {
       const wanted = components.flatMap(({ needs, optional = [] }) => [...needs, ...optional]);
-      for (const name of new Set(wanted)) {
+      for (const name of new Set([...wanted, ...pending.keys()])) {
         if (instances.has(name) || declared.has(name)) continue;
         settlePart(name, 'forgotten');
         logger.error({ part: name }, 'components.part_missing');

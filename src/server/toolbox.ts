@@ -18,30 +18,8 @@ import {
   type CredentialSecrets,
   type CredentialSource,
 } from './credentials.js';
-import { embeddingConfigOf } from './history/embedding.js';
-import {
-  createHistoryTools,
-  historyGroupId,
-  withLiteralSearch,
-  type HistoryToolDeps,
-} from './history/tools.js';
-import {
-  historyToolNames,
-  locationToolNames,
-  originalImageToolName,
-  sendFileToolNames,
-  stopWorkerToolName,
-  tryMonitorName,
-  workerToolName,
-} from './tool-names.js';
-import { createLocationTools, type LocationToolDeps } from './location/tool.js';
-import { memoryToolNames } from './memories/rules.js';
-import type { MemoryService } from './memories/service.js';
 import type { ConversationPlace } from './conversation-place.js';
-import { createMemoryTools } from './memories/tools.js';
 import { createMonitorDoc, monitorDocClash, type MonitorDoc } from './monitors/docs.js';
-import { createOriginalImageTool, type OriginalImageDeps } from './original-image.js';
-import { createReadFeedTool, createTryMonitorTool } from './monitors/tools.js';
 import {
   declaredLimits,
   installServices,
@@ -65,36 +43,24 @@ import type {
   SettingsNext,
   UpdateProblem,
 } from './settings/settings.js';
+import type { SettingValues } from './settings/definitions.js';
 import type { PluginToolExtras } from './plugin-tools.js';
-import { createSaveFileTools } from './send-files/save-tools.js';
-import { createSendFileTool, createSendFileTools, type SendFilesDeps } from './send-files/tools.js';
-import { canSendTo } from './send-files/deliver.js';
-import type { TaskService } from './tasks/service.js';
-import { createDispatchedTaskTools, createTaskTools } from './tasks/tools.js';
+import type { RequestCounts } from './request-counts.js';
+import type { ServingLayer, ToolDeclaration, ToolForm, ToolGroup } from './tool-declaration.js';
+import { tryMonitorName } from './tool-names.js';
 import type { SettingsToolGroup } from './types.js';
 import { arrangeForDispatch } from './worker/arrange.js';
-import { createRunWorkerTool, createStopWorkerTool, type WorkerTools } from './worker/tool.js';
 
 // 工具箱（ADR-0014、ADR-0023）：插件声明的服务和工具此刻装没装上、此刻的工具清单。
 // 先由 createToolCatalog 定下全部可能出现的工具（catalog：每个工具的开关、组、历史的呈现、显示名都照它），
 // 再由 createToolBox 照合并好的设置装一次；运行中改了插件的项（凭据、设置项、服务的开关和两项限制）以后由
 // refresh 照当时的设置重新算：服务层换成此刻安装着的服务，工具清单换成新的一份（回复、摘要开始时经设置来源取）。
-// 一个服务此刻算安装：开关开着，必需的凭据都齐，检查通过。工具的次序：插件的工具（凭据齐了的）、读文档与调服务
-// 两个工具（至少一个服务安装着时）、任务的四个工具（这时带上监听的部分）、试跑监听与查动态两个工具（同读文档）、
-// 记忆的三个工具、检索和读取历史消息、发送文件的两个工具（ADR-0024）、查看原图、分派 worker、位置的三个工具。工具的开关（LUOLI_TOOL_*）
-// 关着的不发给模型（经核心的 disabledTools）；「测试监听」关着时，任务工具里监听的部分一并去掉。能分派 worker 时，
-// 她自己的那一份另由 arrange 换过（见 worker/arrange.ts），worker 用的是没换过的；用合并后的那份记忆的会话（ADR-0042），
-// 记忆的三个工具也在 arrange 里换成另一套说明。检索历史消息的说明随设置里配没配语义检索换，她和 worker 看到的要一样，
-// 所以换在 tools 里，不在 arrange 里
-
-/** 任务工具、试跑监听、查动态要的任务服务 */
-type Tasks = Pick<
-  TaskService,
-  'create' | 'list' | 'cancelIn' | 'update' | 'now' | 'monitorStatus' | 'allows' | 'readFeed'
->;
-
-/** 工具的定义里要的服务层：服务的清单（说明里列的、结果里的名称）和三个口子 */
-type ServingLayer = Pick<ServiceLayer, 'services' | 'call' | 'check' | 'readDoc'>;
+// 一个服务此刻算安装：开关开着，必需的凭据都齐，检查通过。
+// 工具的次序：插件的工具（凭据齐了的）、外部服务的两个（读文档、调服务，至少一个服务安装着时），然后是各组件声明的
+// （见 tool-declaration.ts），照组件清单、组、组里名字的先后。工具的开关（LUOLI_TOOL_*）关着的不发给模型（经核心的
+// disabledTools）；「测试监听」关着时，任务工具里监听的部分一并去掉。能分派 worker 时，她自己的那一份另由 arrange 换过
+// （见 worker/arrange.ts），worker 用的是没换过的；用合并后的那份记忆的会话（ADR-0042），记忆的工具也在 arrange 里换成另一套
+// 说明。照设置换的（检索历史消息的说明随配没配语义检索换）她和 worker 看到的要一样，所以换在 tools 里，不在 arrange 里
 
 /** 一个服务没安装的原因：缺凭据、停用（开关关着）、配置检查没过（运行中才会有） */
 export type UninstalledReason = 'missing' | 'disabled' | 'config';
@@ -104,9 +70,9 @@ export type ToolEntry = { readonly name: string; readonly title: string; readonl
 
 /**
  * 全部可能出现的工具（ADR-0023；插件运行中变了以后重新定，ADR-0030）：正在运行的插件的全部工具，注册了服务时
- * 连同服务的四个工具、带监听的任务工具，加上记忆的三个工具、发送文件的两个工具。每个工具的开关、组照它；一个工具
- * 此刻没安装、停用了，开关和组照旧在（呈现历史另用这次运行里见过的全部工具，见 plugin-host/toolkit.ts）。服务的
- * 工具里的服务、接口名称照注册了的全部服务写
+ * 连同服务的四个工具、带监听的任务工具，加上各组件声明的。每个工具的开关、组照它；一个工具
+ * 此刻没安装、停用了，它的组件没启动，开关和组照旧在（呈现历史另用这次运行里见过的全部工具，见 plugin-host/toolkit.ts）。
+ * 服务的工具里的服务、接口名称照注册了的全部服务写
  */
 export type ToolCatalog = {
   /** 全部可能出现的工具，照发给模型的次序（交给核心呈现历史、交给界面摘要；不该发给模型） */
@@ -119,145 +85,80 @@ export type ToolCatalog = {
    * 服务时有时无，开关不能跟着出表）
    */
   readonly switches: readonly ToolEntry[];
-  /** 工具的组（见 SettingsToolGroup） */
+  /** 工具的组（见 SettingsToolGroup），不看此刻用不用得了 */
   readonly groups: readonly SettingsToolGroup[];
+  /** 给设置页的组：声明它的组件没启动的标上这次运行用不了 */
+  groupsNow(): readonly SettingsToolGroup[];
   /** 至少一个服务安装着时才有的工具（读文档、调服务、试跑监听、查动态） */
   readonly needsService: ReadonlySet<string>;
   /** 能测试凭据的工具（插件声明了测试方法的，ADR-0023） */
   readonly testable: ReadonlySet<string>;
   /**
-   * 这一刻的工具定义（工具箱用）：插件的工具在前；给了 serving（至少一个服务安装着）时接上服务的工具、任务
-   * 工具、试跑监听、查动态，monitors 为 false 时（「测试监听」关着）任务工具不带监听的部分、没有试跑监听；最后是
-   * 记忆的三个工具、检索和读取历史消息、发送文件的两个工具、查看原图、分派 worker（说明里列着 serving 的服务）、位置的三个工具
+   * 这一刻的工具定义（工具箱用）：给了 serving（至少一个服务安装着）时有服务的工具、任务工具里监听的部分；monitors 为
+   * false 时（「测试监听」关着）任务工具不带监听的部分、没有试跑监听
    */
   definitions(serving: ServingLayer | undefined, monitors?: boolean): ToolDefinition[];
-  /**
-   * 能分派 worker 时她自己的那几个，换掉 definitions 里同名的：建任务、改任务（monitors 为 false 时没有，同
-   * definitions）、查动态，这几个至少一个服务安装着时才有；发送文件（说明里讲 worker 保存的文件的编号）；分派 worker
-   * （说明里讲以文件交付），她这一次发得了文件时才换（见 worker/arrange.ts）
-   */
+  /** 能分派 worker 时她自己的那几个，换掉 definitions 里同名的（见 worker/arrange.ts） */
   dispatchedDefinitions(serving: ServingLayer | undefined, monitors: boolean): ToolDefinition[];
-  /** 用合并后的那份记忆的会话（ADR-0042），记忆的三个工具换成这一份：只有说明不同 */
+  /** 用合并后的那份记忆的会话（ADR-0042）换成这一份 */
   readonly sharedMemoryTools: readonly ToolDefinition[];
-  /** 这个平台的会话发不发得了文件；不知道平台时算发不了 */
-  canSendTo(platform: string | undefined): boolean;
+  /** 照设置换的几份：when 为真时换掉同名的 */
+  readonly settingsVariants: ReadonlyArray<{
+    when(values: SettingValues): boolean;
+    readonly definitions: readonly ToolDefinition[];
+  }>;
+  /**
+   * 不看工具自己的开关，这一次都不给的核心服务的工具：总开关关着的组，没启动的组件造的、它声明的组里的，这个会话没有的
+   * （位置的几个工具只在用户自己的会话里）。不知道是哪个会话时（worker）不给 conversation
+   */
+  withheld(values: SettingValues, conversation?: ConversationPlace): readonly string[];
   /**
    * 只在哪几种 Telegram 会话里给的插件工具（注册时写明的，ADR-0048）。worker 的工具清单不带是哪个会话，所以它永远没有这些
    */
   readonly telegramOnly: ReadonlyMap<string, TelegramScope>;
   /** 要用消息编号的插件工具（注册时写明的，ADR-0048） */
   readonly messageIdTools: ReadonlySet<string>;
-  /** 只有 worker 有的（两个保存文件的）：不在上面的清单里，没有开关；认显示名、摘要用，也不许插件的工具和它们重名 */
+  /** 每天的次数有上限的插件工具（注册时写明的） */
+  readonly counted: ReadonlySet<string>;
+  /** 只有 worker 有的：不在上面的清单里，没有开关；认显示名、摘要用，也不许插件的工具和它们重名 */
   readonly workerTools: readonly InstalledTool[];
+  /** 她的这个工具，worker 有没有（她这一次有的话） */
+  workerHas(tool: string): boolean;
+};
+
+/** 声明了工具的：组件清单里的一项 */
+export type ToolSource = { readonly name: string; readonly tools?: ToolDeclaration<never> };
+
+/** 外部服务的两个工具归底座，排在各组件的前面 */
+const serviceGroup: ToolGroup = {
+  id: 'services',
+  title: '外部服务',
+  desc: '阅读服务文档，调用已安装的服务。',
+  tools: ['read_docs', 'call_service'],
+  needsService: true,
 };
 
 /**
- * 核心服务自己的几组工具（ADR-0023），照这个次序接在插件的组后面；组里的工具照发给模型的次序。字照面板原来的
- * （src/web/widgets/settings/schema.ts 的 TOOL_GROUPS）
- */
-const coreGroups: ReadonlyArray<Omit<SettingsToolGroup, 'tools'> & { tools: readonly string[] }> = [
-  {
-    id: 'services',
-    title: '外部服务',
-    desc: '阅读服务文档，调用已安装的服务。',
-    tools: ['read_docs', 'call_service'],
-    needsService: true,
-  },
-  {
-    id: 'tasks',
-    title: '任务',
-    desc: '创建、查看、修改、取消定时任务与监听任务。',
-    tools: ['create_task', 'list_tasks', 'update_task', 'cancel_task'],
-  },
-  {
-    id: 'monitors',
-    title: '监听',
-    desc: '测试监听任务的描述，查看监听任务保存的条目。',
-    tools: [tryMonitorName, 'read_feed'],
-    needsService: true,
-  },
-  {
-    id: 'memory',
-    title: '记忆',
-    desc: '新增、更新、删除会话的记忆。',
-    tools: memoryToolNames,
-    master: 'LUOLI_MEMORY',
-  },
-  // 历史消息：没有总开关，两个工具各有开关；search.db 打不开时这次运行不给（见 settings/runtime.ts）。简介是用户审过的
-  // （.grill/history-search/final.md）
-  {
-    id: historyGroupId,
-    title: '历史消息',
-    desc: '检索、读取此会话中更早的消息。',
-    tools: historyToolNames,
-  },
-  {
-    id: 'files',
-    title: '发送文件',
-    desc: '把网上的文件或写好的文本文件发到会话中。',
-    tools: sendFileToolNames,
-  },
-  // 图像描述生成：总开关 LUOLI_IMAGE_CAPTIONS 是这一组的开关（同记忆），关着时不给查看原图；说明是设置的说明
-  // （用户逐字审过，.grill/image-caption/final.md）
-  {
-    id: 'captions',
-    title: '图像描述生成',
-    desc: '开启时，图片以文字描述代替，减少每次请求上传的数据。仅触发回复的消息及其回复的消息中的图片附上原图，且仅在这次回复中；描述由回复所用的模型生成，同一张图仅生成一次。',
-    tools: [originalImageToolName],
-    master: 'LUOLI_IMAGE_CAPTIONS',
-  },
-  // worker：总开关 LUOLI_WORKER 是这一组的开关（同记忆）；没有简介（用户定的）
-  {
-    id: 'worker',
-    title: 'worker',
-    tools: [workerToolName, stopWorkerToolName],
-    master: 'LUOLI_WORKER',
-  },
-  {
-    id: 'location',
-    title: '位置',
-    desc: '查询用户的位置和历史位置，调整手机上报位置的间隔。',
-    tools: locationToolNames,
-  },
-];
-
-/** 核心服务自己的几组工具的 id：插件名不能是它们（插件的组的 id 是插件名） */
-export const coreGroupIds: readonly string[] = coreGroups.map(({ id }) => id);
-
-/**
- * 定下全部可能出现的工具：正在运行的插件注册的工具（ADR-0030；插件变了以后重新定）和核心服务自己的工具。每个
- * 工具的开关要并进设置的那张表。插件的声明要先查过（checkPlugins）。元文档要读得了（checkDoc 时）、不能有服务叫
- * monitor；工具照工具的规则查一遍（重名等）。有误时返回错误信息（启动时打到 stderr 后退出）。服务层、任务服务、
- * 记忆的服务都在工具执行时才取
+ * 定下全部可能出现的工具：正在运行的插件注册的工具（ADR-0030；插件变了以后重新定）和核心服务自己的工具（components 声明的）。
+ * 每个工具的开关要并进设置的那张表。插件的声明要先查过（checkPlugins）。元文档要读得了（checkDoc 时）、不能有服务叫
+ * monitor；工具照工具的规则查一遍（重名等）。有误时返回错误信息（启动时打到 stderr 后退出）。服务层、组件给出的东西都在
+ * 工具执行时才取
  */
 export function createToolCatalog({
   plugins,
   layer,
-  tasks,
-  memories,
-  sendFiles,
-  images,
-  history,
-  workers,
-  location,
+  components,
+  given,
   monitorDoc = createMonitorDoc(),
   checkDoc = true,
 }: {
   plugins: readonly PluginDeclaration[];
   /** 服务层（catalog 里的工具执行时才取） */
   layer: () => Pick<ServiceLayer, 'call' | 'check' | 'readDoc'>;
-  tasks: () => Tasks;
-  memories: () => Pick<MemoryService, 'assistant' | 'curate'>;
-  /** 发送文件的两个工具要的请求器、投递方、查平台（工具执行时才取） */
-  sendFiles: () => SendFilesDeps;
-  /** 查看原图要的存储、文件存储、一次回复看过哪几张（工具执行时才取） */
-  images: () => OriginalImageDeps;
-  /** 检索、读取历史消息要的存储、索引、一次回复调用了几次（工具执行时才取） */
-  history: () => HistoryToolDeps;
-  /** 做 worker 的那一层（工具执行时才取） */
-  workers: () => WorkerTools;
-  /** 位置那一层（工具执行时才取） */
-  location: LocationToolDeps;
+  /** 组件的清单：工具照它的先后排 */
+  components: readonly ToolSource[];
+  /** 一个组件给出的东西；没启动时没有，这时它的工具都不给 */
+  given: (component: string) => unknown;
   /** 元文档；测试里换成临时文件 */
   monitorDoc?: MonitorDoc;
   /**
@@ -271,45 +172,41 @@ export function createToolCatalog({
   const problem = monitorDocClash(declared) ?? (checkDoc ? monitorDoc.check() : undefined);
   if (problem) return { ok: false, error: problem };
 
-  // 查看原图：一次回复看过几张由 images() 给的那一份记着，这里建一次、每份清单共用
-  const originalImage = createOriginalImageTool(images);
-  // 检索、读取历史消息：一次回复调用了几次由 history() 给的那一份记着
-  const historyTools = createHistoryTools(history);
-
-  function definitions(serving: ServingLayer | undefined, monitors = true): ToolDefinition[] {
-    if (!serving) {
-      return [
-        ...pluginTools,
-        ...createTaskTools(tasks),
-        ...createMemoryTools(memories),
-        ...historyTools,
-        ...createSendFileTools(sendFiles),
-        originalImage,
-        createRunWorkerTool(workers, []),
-        createStopWorkerTool(workers),
-        ...createLocationTools(location),
-      ];
+  const sources = components.flatMap(({ name, tools }) => {
+    if (!tools) return [];
+    const take = (): never => {
+      const value = given(name);
+      // 没启动时它的工具都不给，走不到这里
+      if (value === undefined) throw new Error(`组件 ${name} 未启动`);
+      return value as never;
+    };
+    return [{ name, tools, take }];
+  });
+  const coreGroups = [serviceGroup, ...sources.flatMap(({ tools }) => tools.groups)];
+  const order = new Map(
+    coreGroups.flatMap(({ tools }) => tools).map((name, index) => [name, index] as const),
+  );
+  /** 照组的先后排；不在任何一组里的不知道排在哪里，算定义有误 */
+  function ordered(definitions: readonly ToolDefinition[]): ToolDefinition[] {
+    const loose = definitions.filter(({ name }) => !order.has(name));
+    if (loose.length > 0) {
+      throw new ToolDefinitionError(
+        loose.map(({ name }) => ({ tool: name, problems: ['未列入任何工具组'] })),
+      );
     }
+    return definitions.toSorted((a, b) => order.get(a.name)! - order.get(b.name)!);
+  }
+
+  const definitions = (serving: ServingLayer | undefined, monitors = true): ToolDefinition[] => {
+    const form: ToolForm = { serving, monitors };
     return [
       ...pluginTools,
-      ...createServiceTools(serving, { monitorDoc }),
-      ...createTaskTools(
-        tasks,
-        monitors ? { monitors: { services: serving.services } } : { services: serving.services },
-      ),
-      ...(monitors
-        ? [createTryMonitorTool({ layer: serving, checkConversation: (id) => tasks().allows(id) })]
-        : []),
-      createReadFeedTool({ tasks }),
-      ...createMemoryTools(memories),
-      ...historyTools,
-      ...createSendFileTools(sendFiles),
-      originalImage,
-      createRunWorkerTool(workers, serving.services),
-      createStopWorkerTool(workers),
-      ...createLocationTools(location),
+      ...ordered([
+        ...(serving ? createServiceTools(serving, { monitorDoc }) : []),
+        ...sources.flatMap(({ tools, take }) => tools.define(take, form)),
+      ]),
     ];
-  }
+  };
 
   // 服务的工具照全部声明了的服务写（说明、界面摘要里的名称）；执行时经此刻的服务层
   const every: ServingLayer = {
@@ -318,10 +215,10 @@ export function createToolCatalog({
     check: (...args) => layer().check(...args),
     readDoc: (...args) => layer().readDoc(...args),
   };
-  const all = definitions(declared.length > 0 ? every : undefined);
-  const { saveFile, saveTextFile } = createSaveFileTools(sendFiles);
-  const workerTools = [saveFile, saveTextFile];
+  const workerTools = sources.flatMap(({ tools, take }) => tools.workerOnly?.(take) ?? []);
+  let all: ToolDefinition[];
   try {
+    all = definitions(declared.length > 0 ? every : undefined);
     installTools([...all, ...workerTools], {});
   } catch (error) {
     if (error instanceof ToolDefinitionError) return { ok: false, error: error.message };
@@ -339,47 +236,80 @@ export function createToolCatalog({
   const switches =
     declared.length > 0 ? entries : definitions({ ...every, services: [] }).map(entryOf);
   const withoutServices = new Set(definitions(undefined).map(({ name }) => name));
+  const groups = groupsOf(plugins, entries, coreGroups);
+  const notForWorker = new Set(
+    coreGroups.flatMap(({ tools, worker }) => (worker === false ? tools : [])),
+  );
+  /** 一个组件没启动时用不了的：它造的，和它声明的组里别的组件造的 */
+  const lostOf = ({ tools, take }: (typeof sources)[number]): string[] => [
+    ...tools.define(take, { serving: every, monitors: true }).map(({ name }) => name),
+    ...tools.groups.flatMap((group) => group.tools),
+  ];
+  const started = (name: string) => given(name) !== undefined;
   return {
     ok: true,
     catalog: {
       tools: all.map((definition): InstalledTool => ({ definition, env: {} })),
       entries,
       switches,
-      groups: groupsOf(plugins, entries),
+      groups,
+      groupsNow() {
+        const down = new Set<string>(
+          sources.flatMap(({ name, tools }) =>
+            started(name) ? [] : tools.groups.map(({ id }) => id),
+          ),
+        );
+        return groups.map((group) =>
+          down.has(group.id) ? { ...group, unavailable: true as const } : group,
+        );
+      },
       needsService: new Set(
         entries.flatMap(({ name }) => (withoutServices.has(name) ? [] : [name])),
       ),
       testable: new Set(plugins.flatMap((plugin) => plugin.probes.map(({ tool }) => tool))),
       definitions,
-      dispatchedDefinitions: (serving, monitors) => [
-        ...(serving && monitors
-          ? createDispatchedTaskTools(tasks, { services: serving.services })
-          : []),
-        ...(serving ? [createReadFeedTool({ tasks, dispatching: true })] : []),
-        createSendFileTool(sendFiles, { dispatching: true }),
-        createRunWorkerTool(workers, serving?.services ?? [], { delivering: true }),
+      dispatchedDefinitions: (serving, monitors) =>
+        sources.flatMap(
+          ({ tools, take }) => tools.variants?.dispatching?.(take, { serving, monitors }) ?? [],
+        ),
+      sharedMemoryTools: sources.flatMap(
+        ({ tools, take }) => tools.variants?.sharedMemory?.(take) ?? [],
+      ),
+      settingsVariants: sources.flatMap(({ tools, take }) => {
+        const variant = tools.variants?.settings;
+        return variant ? [{ when: variant.when, definitions: variant.define(take) }] : [];
+      }),
+      withheld: (values, conversation) => [
+        ...coreGroups.flatMap(({ master, tools }) =>
+          master !== undefined && !values[master] ? tools : [],
+        ),
+        ...sources.flatMap((source) =>
+          started(source.name)
+            ? (source.tools.withheld?.(source.take(), conversation) ?? [])
+            : lostOf(source),
+        ),
       ],
-      sharedMemoryTools: createMemoryTools(memories, { sharedMemory: true }),
-      canSendTo: (platform) => canSendTo(sendFiles().deliveries, platform),
       telegramOnly: new Map(
         plugins.flatMap((plugin) =>
           plugin.telegramOnly.map(({ tool, scope }) => [tool, scope] as const),
         ),
       ),
       messageIdTools: new Set(plugins.flatMap((plugin) => plugin.messageIds)),
+      counted: new Set(plugins.flatMap((plugin) => plugin.quotas.map(({ tool }) => tool))),
       workerTools: workerTools.map((definition) => ({ definition, env: {} })),
+      workerHas: (tool) => !notForWorker.has(tool),
     },
   };
 }
 
 /**
  * 工具的组：每个带工具的插件一组（照插件名的先后，ADR-0030；名称是插件声明的，没写时是第一个工具的显示名），然后是核心
- * 服务自己的几组，最后是落不进哪一组的工具各自一组（名称是显示名）。组里的工具照发给模型的次序；一个工具都
- * 没有的组不列（一个服务都没声明时没有外部服务、监听两组）
+ * 服务自己的几组。组里的工具照发给模型的次序；一个工具都没有的组不列（一个服务都没声明时没有外部服务、监听两组）
  */
 function groupsOf(
   plugins: readonly PluginDeclaration[],
   entries: readonly ToolEntry[],
+  coreGroups: readonly ToolGroup[],
 ): SettingsToolGroup[] {
   const titleOf = new Map(entries.map(({ name, title }) => [name, title]));
   const names = entries.map(({ name }) => name);
@@ -395,17 +325,18 @@ function groupsOf(
       tools: names.filter((name) => own.has(name)),
     });
   }
-  for (const { tools, ...group } of coreGroups) {
+  for (const { id, title, desc, needsService, master, tools } of coreGroups) {
     const own = new Set(tools);
     const listed = names.filter((name) => own.has(name));
-    if (listed.length > 0) groups.push({ ...group, tools: listed });
-  }
-  const grouped = new Set(groups.flatMap(({ tools }) => tools));
-  // 单独成组的 id 写成 tool:<工具名>，不和插件名、核心服务的组撞上
-  for (const name of names) {
-    if (!grouped.has(name)) {
-      groups.push({ id: `tool:${name}`, title: titleOf.get(name)!, tools: [name] });
-    }
+    if (listed.length === 0) continue;
+    groups.push({
+      id,
+      title,
+      ...(desc !== undefined ? { desc } : {}),
+      ...(needsService ? { needsService } : {}),
+      ...(master !== undefined ? { master } : {}),
+      tools: listed,
+    });
   }
   return groups;
 }
@@ -413,9 +344,9 @@ function groupsOf(
 export type ToolBox = {
   /**
    * 这次回复、摘要用的工具（经设置来源交给核心）：tools 是此刻装上的工具，「测试监听」的开关关着时是任务工具
-   * 不带监听部分、没有试跑监听的那一份，设置里没有配语义检索时检索历史消息换一份说明；disabled 是开关关着的工具
-   * （照 catalog 的次序），连同只在某几种 Telegram 会话里给、这个会话不是的（照此刻设置里的 owner），核心把它们去掉。
-   * 插件的工具挂着设置项此刻的值和每天的计数（给了 extras 时）。arrange 把它换成她自己的那一份（核心的 arrangeTools）：
+   * 不带监听部分、没有试跑监听的那一份，照设置换的几份也换好了；disabled 是这一次不给的，核心把它们去掉：开关关着的，只在
+   * 某几种 Telegram 会话里给、这个会话不是的（照此刻设置里的 owner），没有每天的次数时有上限的插件工具，和 catalog 的
+   * withheld。插件的工具挂着设置项此刻的值和每天的计数（给了 extras 时）。arrange 把它换成她自己的那一份（核心的 arrangeTools）：
    * 用合并后的那份记忆的会话换记忆的三个工具，能分派 worker 时换几个（见 worker/arrange.ts）；worker 用 tools。
    * conversation 是会话在哪里；不知道时（worker）不给，照哪里都不是处理
    */
@@ -471,6 +402,8 @@ export function createToolBox({
   secrets,
   logger,
   report,
+  counts,
+  canSendTo,
   extras,
   lenient = false,
   previousTools = [],
@@ -489,6 +422,13 @@ export function createToolBox({
   logger: Logger;
   /** 启动时的提示（打到 stderr） */
   report: (line: string) => void;
+  /**
+   * 每天的次数；这次运行没有时（feeds.db 无法打开），服务一个都不装，每天的次数有上限的插件工具哪个会话都不给：数不了次数就
+   * 不能放行
+   */
+  counts: () => RequestCounts | undefined;
+  /** 这个平台的会话发不发得了文件；不知道平台时算发不了 */
+  canSendTo: (platform: string | undefined) => boolean;
   /** 给插件的工具挂上设置项的值和每天的计数（见 plugin-tools.ts）；不给时不挂 */
   extras?: Pick<PluginToolExtras, 'attach'>;
   /**
@@ -511,6 +451,8 @@ export function createToolBox({
   const limits = serviceLimitsFrom(settings);
   const enabled = serviceEnabledFrom(settings);
   const toolEnabled = toolEnabledFrom(settings);
+  /** 此刻能装的服务 */
+  const installable = () => (counts() ? declared : []);
 
   /**
    * 凭据齐了的插件工具取它们的值（由文件给出的这时才读）。读不了的工具记下问题（照没装上处理，见 toolFailed）；
@@ -605,7 +547,7 @@ export function createToolBox({
   let skipped: ReadonlyArray<{ name: string; missing: string[] }> = [];
   if (!lenient) {
     // 启动时：服务
-    const startup = installServices(declared, credentials, {
+    const startup = installServices(installable(), credentials, {
       logger,
       report,
       limits,
@@ -641,7 +583,7 @@ export function createToolBox({
     const before = new Set(layer.services.map(({ name }) => name));
     const services: InstalledService[] = [];
     const nextReasons = new Map<string, UninstalledReason>();
-    for (const definition of declared) {
+    for (const definition of installable()) {
       if (!enabled(definition)) {
         nextReasons.set(definition.name, 'disabled');
         failures.delete(definition.name);
@@ -723,15 +665,25 @@ export function createToolBox({
     return definition ? { ...tool, definition } : tool;
   };
 
-  // 没有配语义检索时的清单，每份只换一次：核心和 extras 的 attach 按清单是不是同一份决定要不要重算
-  const literal = new WeakMap<readonly InstalledTool[], readonly InstalledTool[]>();
-  /** 照此刻的设置：没有配语义检索时，检索历史消息换一份说明 */
-  function withSearch(tools: readonly InstalledTool[]): readonly InstalledTool[] {
-    if (embeddingConfigOf(settings.values())) return tools;
-    let swapped = literal.get(tools);
-    if (!swapped) literal.set(tools, (swapped = withLiteralSearch(tools)));
-    return swapped;
-  }
+  // 照设置换的：同一份清单只换一次，给同一个数组。核心和 extras 的 attach 按清单是不是同一份决定要不要重算
+  const variants = catalog.settingsVariants.map(({ when, definitions }) => {
+    const replacements = new Map(definitions.map((definition) => [definition.name, definition]));
+    const swapped = new WeakMap<readonly InstalledTool[], readonly InstalledTool[]>();
+    return {
+      when,
+      swap(tools: readonly InstalledTool[]): readonly InstalledTool[] {
+        let result = swapped.get(tools);
+        if (!result) {
+          result = tools.map((tool) => {
+            const definition = replacements.get(tool.definition.name);
+            return definition ? { ...tool, definition } : tool;
+          });
+          swapped.set(tools, result);
+        }
+        return result;
+      },
+    };
+  });
 
   function check(next: SettingsNext, touched: readonly string[]): UpdateProblem[] {
     const valueOf = (name: string): PluginValue =>
@@ -792,25 +744,33 @@ export function createToolBox({
     ok: true,
     toolbox: {
       forReply: (conversation) => {
-        const owner = settings.values().LUOLI_TELEGRAM_OWNER;
-        const here = (name: string) => {
+        const values = settings.values();
+        const withheld = new Set(catalog.withheld(values, conversation));
+        const counting = counts() !== undefined;
+        const given = (name: string) => {
           const scope = catalog.telegramOnly.get(name);
-          return !scope || inTelegramScope(conversation, scope, owner);
+          return (
+            toolEnabled(name) &&
+            !withheld.has(name) &&
+            (counting || !catalog.counted.has(name)) &&
+            (!scope || inTelegramScope(conversation, scope, values.LUOLI_TELEGRAM_OWNER))
+          );
         };
         const unmonitored = !toolEnabled(tryMonitorName) && plain;
-        const tools = withSearch(unmonitored || current);
+        const tools = variants.reduce(
+          (list, { when, swap }) => (when(values) ? swap(list) : list),
+          unmonitored || current,
+        );
         return {
           // 插件的工具挂上设置项此刻的值：这次回复从头到尾用这一份
           tools: extras ? extras.attach(tools) : tools,
-          disabled: catalog.entries.flatMap(({ name }) =>
-            toolEnabled(name) && here(name) ? [] : [name],
-          ),
+          disabled: catalog.entries.flatMap(({ name }) => (given(name) ? [] : [name])),
           messageIdTools: catalog.messageIdTools,
           arrange: (offered, { sharedMemory }) =>
             arrangeForDispatch(
               sharedMemory ? offered.map(withSharedMemory) : offered,
               dispatched[unmonitored ? 'unmonitored' : 'monitored'],
-              () => catalog.canSendTo(conversation?.platform),
+              () => canSendTo(conversation?.platform),
             ),
         };
       },
