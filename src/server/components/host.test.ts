@@ -194,7 +194,7 @@ describe('启动', () => {
     ]);
   });
 
-  it('还没迁的（只有声明）：由底座交出，组件照常依赖它；说了没有的靠它的不启用；忘了交的最后记一行，不进汇总', async () => {
+  it('还没迁的（只有声明）：由底座交出，组件照常依赖它；说了没有的靠它的不启用；遗漏的列进汇总，靠它的也列', async () => {
     const seen: Parts[] = [];
     const s = setup([
       { name: 'tasks' },
@@ -202,6 +202,7 @@ describe('启动', () => {
       { name: 'memories' },
       component('workers', { needs: ['tasks'], start: (parts) => void seen.push(parts) }),
       component('places', { needs: ['location'] }),
+      component('digest', { needs: ['memories'] }),
     ]);
     expect(s.get('tasks')).toBeUndefined();
     s.provide('tasks', '任务');
@@ -209,8 +210,16 @@ describe('启动', () => {
     await s.settled();
     expect(s.get('tasks')).toBe('任务');
     expect(seen).toEqual([{ tasks: '任务' }]);
-    expect(await s.started()).toEqual([]);
-    expect(s.logged('components.ready')).toEqual([{ started: 1, notStarted: [], off: ['places'] }]);
+    expect(await s.started()).toEqual([
+      '启动完成，2 个模块未启动：',
+      '  [模块：memories]',
+      '    原因：装配时遗漏此模块，属于代码错误',
+      '    影响：此模块的功能在本次运行中均不可用',
+      ...missing('digest', '缺少依赖项 memories'),
+    ]);
+    expect(s.logged('components.ready')).toEqual([
+      { started: 1, notStarted: ['digest'], off: ['places'] },
+    ]);
     expect(s.logged('components.part_missing')).toEqual([{ part: 'memories' }]);
   });
 

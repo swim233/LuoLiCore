@@ -22,7 +22,7 @@ import { foldCase, matchQueryOf, termsOf } from './terms.js';
 /** 程序的表结构版本，存在 user_version；和文件里的不一样就清掉重建。改了表、索引、切字的办法都要加一 */
 export const schemaVersion = 2;
 
-/** 认得出是检索库：application_id（'LLSH'）。不是 0 又不是它、或者不是空库却没有它的文件，不认、不动 */
+/** 认得出是检索数据库：application_id（'LLSH'）。不是 0 又不是它、或者不是空库却没有它的文件，不认、不动 */
 const applicationId = 0x4c4c5348;
 
 const seqSpan = 2 ** 32;
@@ -321,7 +321,7 @@ export type SearchDb = HistoryReader & {
 
 /**
  * 打开 search.db；文件不存在时新建。打不开（坏了、没有权限、不是 SQLite 文件、是别的程序的库）时抛错，不动文件。
- * 是检索库但表结构的版本不一样时清掉重建（见 cleared）
+ * 是检索数据库但表结构的版本不一样时清掉重建（见 cleared）
  */
 export function openSearchDb(path: string): SearchDb {
   const db = new DatabaseSync(path);
@@ -333,7 +333,7 @@ export function openSearchDb(path: string): SearchDb {
     const version = Number(pragma(db, 'user_version'));
     const objects = Number(db.prepare('SELECT count(*) AS n FROM sqlite_schema').get()?.n ?? 0);
     if (app !== applicationId && (app !== 0 || version !== 0 || objects > 0)) {
-      throw new Error('不是检索库（search.db），文件未改动');
+      throw new Error('不是检索数据库（search.db），文件未改动');
     }
     // 写得进去才算打开：文件只读（如曾用 root 起过）时 SQLite 静静地以只读打开，读 pragma、改 journal_mode、
     // BEGIN IMMEDIATE 都不报错，要到写的时候才报。写一次同样的版本号探一下，只读时在这里就报错，文件不变

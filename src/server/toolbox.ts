@@ -216,9 +216,14 @@ export function createToolCatalog({
     readDoc: (...args) => layer().readDoc(...args),
   };
   const workerTools = sources.flatMap(({ tools, take }) => tools.workerOnly?.(take) ?? []);
+  let withServices: ToolDefinition[];
+  let withoutServices: ToolDefinition[];
   let all: ToolDefinition[];
   try {
-    all = definitions(declared.length > 0 ? every : undefined);
+    // 有没有服务，两份都在这里定：漏列进组的可能只在其中一份里
+    withServices = definitions(every);
+    withoutServices = definitions(undefined);
+    all = declared.length > 0 ? withServices : withoutServices;
     installTools([...all, ...workerTools], {});
   } catch (error) {
     if (error instanceof ToolDefinitionError) return { ok: false, error: error.message };
@@ -233,9 +238,7 @@ export function createToolCatalog({
     return { name, title: title ?? name, ...(plugin !== undefined ? { plugin } : {}) };
   };
   const entries: ToolEntry[] = all.map(entryOf);
-  const switches =
-    declared.length > 0 ? entries : definitions({ ...every, services: [] }).map(entryOf);
-  const withoutServices = new Set(definitions(undefined).map(({ name }) => name));
+  const always = new Set(withoutServices.map(({ name }) => name));
   const groups = groupsOf(plugins, entries, coreGroups);
   const notForWorker = new Set(
     coreGroups.flatMap(({ tools, worker }) => (worker === false ? tools : [])),
@@ -251,7 +254,7 @@ export function createToolCatalog({
     catalog: {
       tools: all.map((definition): InstalledTool => ({ definition, env: {} })),
       entries,
-      switches,
+      switches: withServices.map(entryOf),
       groups,
       groupsNow() {
         const down = new Set<string>(
@@ -263,9 +266,7 @@ export function createToolCatalog({
           down.has(group.id) ? { ...group, unavailable: true as const } : group,
         );
       },
-      needsService: new Set(
-        entries.flatMap(({ name }) => (withoutServices.has(name) ? [] : [name])),
-      ),
+      needsService: new Set(entries.flatMap(({ name }) => (always.has(name) ? [] : [name]))),
       testable: new Set(plugins.flatMap((plugin) => plugin.probes.map(({ tool }) => tool))),
       definitions,
       dispatchedDefinitions: (serving, monitors) =>

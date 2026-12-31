@@ -50,7 +50,7 @@ export type ComponentHost = {
   run(): void;
   /**
    * 底座都交完了以后调一次：等全部组件有结果，核对谁没启动。返回打到终端的几句，都启动了时是空的；按配置不启用的不算。
-   * 该交没交的也在这时发现，算缺少
+   * 该交没交的也在这时发现，算缺少；还没迁成组件的该交没交，自己也列进去
    */
   started(): Promise<string[]>;
   /** 退出的第一段：全部组件不再接新的工作，正在启动的不再等。做完之前不要关会话管理 */
@@ -105,7 +105,7 @@ function withReason(prefix: string, reason: string): string {
   const width = [...prefix].reduce((sum, char) => sum + (char >= '\u2e80' ? 2 : 1), 0);
   return prefix + reason.replaceAll('\n', `\n${' '.repeat(width)}`);
 }
-const nameOf = ({ title }: Component) => `[模块：${title}]`;
+const nameOf = ({ title }: Pick<Component, 'title'>) => `[模块：${title}]`;
 
 export function createComponentHost({
   components: list,
@@ -474,10 +474,18 @@ export function createComponentHost({
         },
         'components.ready',
       );
-      if (notStarted.length === 0) return [];
+      // 还没迁成组件的没有中文名，写代码里的名字
+      const omitted = [...pending.keys()]
+        .filter((name) => declared.get(name) === 'forgotten')
+        .map((name) => ({
+          component: { title: name, affects: '此模块的功能在本次运行中均不可用' },
+          reason: '装配时遗漏此模块，属于代码错误',
+        }));
+      const listed = [...omitted, ...notStarted];
+      if (listed.length === 0) return [];
       return [
-        `启动完成，${notStarted.length} 个模块未启动：`,
-        ...notStarted.flatMap(({ component, reason }) => [
+        `启动完成，${listed.length} 个模块未启动：`,
+        ...listed.flatMap(({ component, reason }) => [
           `  ${nameOf(component)}`,
           withReason('    原因：', reason),
           `    影响：${component.affects}`,

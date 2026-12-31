@@ -1146,6 +1146,32 @@ describe('组件的工具', () => {
     expect(new Set(withheld(values))).toEqual(new Set(['a1', 'a2', 'b2']));
   });
 
+  it.each([
+    ['一直有的', false],
+    ['有服务时才有的', true],
+  ])('没有列进任何一组的工具：算定义有误，写明是哪个。%s', (_, needsService) => {
+    const built = createToolCatalog({
+      plugins: [],
+      layer: () => {
+        throw new Error('测试里不请求服务');
+      },
+      components: [
+        {
+          name: 'first',
+          tools: {
+            groups: [{ id: 'tasks', title: '甲', tools: ['a1'] }],
+            define: (_take, { serving }) => [
+              plain('a1'),
+              ...(serving || !needsService ? [plain('loose')] : []),
+            ],
+          },
+        },
+      ],
+      given: () => ({}),
+    });
+    expect(built).toEqual({ ok: false, error: '工具定义有误：loose（未列入任何工具组）' });
+  });
+
   it('没有每天的次数时：服务一个都不装，有上限的插件工具不给，插件的别的工具照常；漏网的计数照用了 0 次、一律不放行', () => {
     const held: { counts?: RequestCounts } = {};
     const { toolbox, layer, services, lines } = assembleTools(

@@ -23,7 +23,7 @@ function tempDir(): string {
   return dir;
 }
 
-function start(path: string, values: Partial<SettingValues> = {}) {
+function start(path: string, values: Partial<SettingValues> = {}, redact = (text: string) => text) {
   const { logger, entries } = recordingLogger();
   const lines: string[] = [];
   const host = createComponentHost({
@@ -38,7 +38,7 @@ function start(path: string, values: Partial<SettingValues> = {}) {
   host.provide('settings', { values: () => values as SettingValues });
   host.provide('storage', storage);
   host.provide('replyActive', () => false);
-  host.provide('redact', (text) => text);
+  host.provide('redact', redact);
   return { host, inner, storage, lines, entries };
 }
 
@@ -102,6 +102,36 @@ it('改了向量服务的设置：照新的配置重来；改别的不理会', a
   expect(requests).toBe(0);
   host.bus.emit('settings:changed', { names: ['LUOLI_EMBEDDING_MODEL'] });
   await waitUntil(() => requests > 0);
+});
+
+it('向量服务的报错里带着密钥：日志、给设置页的状态里都抹掉', async () => {
+  const key = 'sk-embedding-0123456789';
+  const server = await serve((_request, response) => {
+    response.writeHead(401, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({ error: { message: `密钥 ${key} 无效` } }));
+  });
+  const { host, storage, entries } = start(
+    join(tempDir(), 'search.db'),
+    {
+      LUOLI_EMBEDDING_BASE_URL: `${server.origin}/v1`,
+      LUOLI_EMBEDDING_MODEL: 'some-embedding',
+      LUOLI_EMBEDDING_API_KEY: key,
+      LUOLI_EMBEDDING_QUERY_PREFIX: '',
+      LUOLI_EMBEDDING_DOCUMENT_PREFIX: '',
+    },
+    (text) => text.replaceAll(key, '***'),
+  );
+  await host.settled();
+  host.run();
+  const { index } = host.get('history')!;
+  await write(storage, '去香山看红叶');
+  const vectors = () => index.vectors.status()?.vectors;
+  await waitUntil(() => vectors()?.state === 'failed');
+
+  for (const text of [vectors(), entries].map((value) => JSON.stringify(value))) {
+    expect(text).toContain('密钥 *** 无效');
+    expect(text).not.toContain(key);
+  }
 });
 
 it('无法打开 search.db：说清是哪个文件、为什么、影响什么，文件不动', async () => {
