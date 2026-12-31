@@ -242,16 +242,6 @@ export function mergeSaved(saved: readonly SettingItem[], names: readonly string
   settings.set((s) => ({ items: { ...s.items, ...mine } }));
 }
 
-/** 恢复成功以后：这一项没存进去的值、原因、刚存好的「已保存 · 撤销」都不再有意义 */
-export function forgetItemState(name: string) {
-  queued.delete(name);
-  settings.set((s) => ({
-    pending: without(s.pending, name),
-    errors: without(s.errors, name),
-    flash: without(s.flash, name),
-  }));
-}
-
 /* ---------- 改 ---------- */
 
 let flashSeq = 0;

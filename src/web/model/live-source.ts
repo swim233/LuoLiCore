@@ -59,7 +59,7 @@ import type {
    - 看图层（viewer.ts）：image-description 事件换掉开着的看图层里那张图的描述；
    - 记忆（ADR-0019）：会话行里的 memories 是条数，SSE 的 memory 事件只改条数；列表在弹出框开着时才取（memory.ts），收到 hello 时开着的重新取；
      合并记忆的 merge_start、merge_end 事件告知哪个会话在合并（memory.ts）；
-   - hello 里的现场、status 与 live 事件交给 live-feed.ts：「此刻」、徽记、顶栏、助手的名字都从那里来；
+   - hello 里的现场、status 与 live 事件交给 live-feed.ts：「此刻」、左上角的状态、助手的名字都从那里来；
    - SSE 断开时另外查一次登录（session.ts）：登录被撤掉了就回登录页，还登录着才照下面重连；
    - 连不上时（SSE 断了，或取数据失败）连接状态是 down，部件显示「与核心服务的连接中断」；EventSource 自己会重连，连上后自动恢复；
    - 今天的日期（核心服务的时区）变了就重新取今天的汇总。 */

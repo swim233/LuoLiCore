@@ -1,14 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { motionOn } from '../motion';
-import {
-  isSliding,
-  maxScrollTop,
-  SLIDE_DONE_EVENT,
-  SLIDE_PUSH_TAU,
-  slideSendMs,
-  sliderOf,
-} from '../slide';
+import { isSliding, maxScrollTop, SLIDE_DONE_EVENT, SLIDE_PUSH_TAU, sliderOf } from '../slide';
 import { decayPush, leadOf } from './bottom-align';
 import { createPark, foldTap, PARK_SETTLE_MS } from './park';
 import { isWheeling, WHEEL_EVENT, wheelDir } from '../wheel';
@@ -17,15 +10,15 @@ import { toLocalPx, zoomOf } from '../zoom';
 /* 虚拟滚动的长列表（时间线）：@tanstack/react-virtual，动态高度，贴底。
    它自己就是窗格（Pane.tsx）的滚动区（.ll-pane-sc）：上下的内边距里有浮在上面的标题、输入框，位置都要算上它们：
    - 切换会话（resetKey 变）：给了 anchorKey 就停在那一条（离浮着的标题下沿留一点空）并且不贴底，否则直接到底（瞬间，不滑）；
-   - 新条目进来时如果本来就在底部附近（距底 < 80px）就滑过去：贴底、内容往上推，约 0.18 秒（动画开着时；../slide.ts）；
+   - 新条目进来时如果本来就在底部附近（距底 < 80px）就滑过去：贴底、内容往上推，约 0.15 秒（动画开着时；../slide.ts）；
      内容变高（逐字、气泡外框的补间、折叠展开）时，原本贴底的在同一帧里继续贴底（见下面「同一帧」）；
    - 顶上多了条目（往上翻取回了更早的消息）：画面停在原来看的那一条（跳过标了 loose 的），不跳（瞬间）；
    - 贴着底时用户点开了条目里的折叠（<details> 的头、带 aria-expanded 的钮，鼠标、手指、键盘都算）：点的那一行停在原处，多出来的往下长，
-     从这时起不再贴底，onScrollState 报 parked（用的地方据此出「到底部」的钮），滚回最底下才接着跟。自己变高的照旧贴底。用的地方什么都不用接；规矩在 park.ts；
+     从这时起不再贴底，onScrollState 报 parked（用的地方据此出「回到最新」的钮），滚回最底下才接着跟。自己变高的照旧贴底。用的地方什么都不用接；规矩在 park.ts；
    - unstickKey 加一（和这一次的条目增减一起给）：不再贴底，画面停在原处（在原地展开几条时用，不然贴着底的会把点的那一行推上去）。
      内容不满一屏（贴底排）时内容上面的空也留着，多出来的往下长、可以滚到；滚回底部或内容缩回去时照常；
-   - jumpKey 加一（对话里发出了消息）：不管现在滚到哪里，回到最底下，之后新来的内容照常贴底。离得远时滑过去
-     （ease-out，最长 0.45 秒），滑的途中新内容长出来、目标跟着往下走；用户自己滚动、点按就放手；
+   - jumpKey 加一（对话里发出了消息）：不管现在滚到哪里，回到最底下，之后新来的内容照常贴底。离得远时滑过去，
+     走法和上推一样，滑的途中新内容长出来、目标跟着往下走；用户自己滚动、点按就放手；
    - onScrollState：滚动、内容变了之后报告「在不在最底下」「是不是快到顶了」（时间线据此标已读、取更早的消息）。
      「在最底下」是最后一条完整露在输入框（没有输入框时是窗口底边）上面；
    - 输入框变高（多行、加图片）、窗格变高变矮：原本贴底的继续贴底，最后一条不被盖住；
@@ -74,10 +67,10 @@ export interface ScrollState {
   atBottom: boolean;
   /** 离顶部不到 160px */
   nearTop: boolean;
-  /** 离最底下还差多少 px（滚动区的内容到底、再算上下面浮层的那一段），和滚动区可见的高度（px）：用的地方据此决定「到底部」的钮出不出现 */
+  /** 离最底下还差多少 px（滚动区的内容到底、再算上下面浮层的那一段），和滚动区可见的高度（px）：用的地方据此决定「回到最新」的钮出不出现 */
   fromBottom: number;
   viewH: number;
-  /** 用户点开了东西、停在原处，不再跟着新内容走（滚回最底下为止）：「到底部」的钮这时不管离底多远都该出来，新来的一条也不会自己露出来 */
+  /** 用户点开了东西、停在原处，不再跟着新内容走（滚回最底下为止）：「回到最新」的钮这时不管离底多远都该出来，新来的一条也不会自己露出来 */
   parked?: boolean;
   /** 现在看着的第一条（顶边在滚动区顶边下面的第一条，不在最底下时才有）和它的顶边离滚动区顶边多少 px：
       用的地方记下来，下次打开时当 anchorKey、anchorTop 给回来，就停在原来看的地方 */
@@ -140,7 +133,7 @@ const belowOf = (c: HTMLElement) => c.scrollHeight - c.scrollTop - c.clientHeigh
 const elOf = (c: HTMLElement, key: string | number) =>
   c.querySelector<HTMLElement>(`[data-key="${CSS.escape(String(key))}"]`);
 /** 条目的顶边比「想要的位置」低多少（正数：要往下滚）。想要的位置每帧重读（浮层的高度可能刚量好）；
-    全屏打开的形变期间窗口带着缩放，量到的距离按缩放换回排版的像素 */
+    整页打开的形变期间外框带着缩放，量到的距离按缩放换回排版的像素 */
 const offBy = (c: HTMLElement, key: string | number, want: () => number) => () => {
   const el = elOf(c, key);
   if (!el) return null;
@@ -149,15 +142,16 @@ const offBy = (c: HTMLElement, key: string | number, want: () => number) => () =
   return (el.getBoundingClientRect().top - r.top) / (k || 1) - want();
 };
 
-/** 滚动区此刻的缩放（量到的视口像素除以它是排版的像素）：平时是 CSS zoom；全屏打开、还原的形变期间窗口带着 transform 缩放，
+/** 滚动区此刻的缩放（量到的视口像素除以它是排版的像素）：平时是 CSS zoom；整页打开、收起的形变期间外框带着 transform 缩放，
     量到的和 zoom 差 1% 以上时按量到的算（offBy 也是这样量）。形变期间报出去的位置不换回来的话，用的地方记下的就是缩放后的值，
-    窗口停稳以后没有新的滚动或渲染来更正它，下次按它摆位置会差几像素 */
+    外框停稳以后没有新的滚动或渲染来更正它，下次按它摆位置会差几像素 */
 const scaleOf = (c: HTMLElement) => {
   const z = zoomOf(c);
   const h = c.offsetHeight;
   if (!h) return z;
   const k = c.getBoundingClientRect().height / h;
-  return Math.abs(k / z - 1) < 0.01 ? z : k;
+  // offsetHeight 取过整，差不到 1 像素的不算缩放
+  return Math.abs(k / z - 1) * h < 1 ? z : k;
 };
 
 /* 新条目来的那两帧里滚动区可见的高度变大（发出多行草稿，输入框跟着变矮）：「最底下」往上走了，正在滑的上推不能把这一段当成内容变短、
@@ -249,14 +243,14 @@ export function VirtualLog({
     return !c || belowOf(c) < 80;
   };
   /* 把虚拟器的位置对到滚动区此刻真实的 scrollTop，并马上重画。
-     虚拟器的位置只靠滚动事件更新，事件要到下一帧才来：挂上这一刻（打开全屏时形变用的冻结副本就是这一刻的 DOM），
-     它画的还是 scrollTop 为 0 的那一屏，滚动区却已经在底部或分隔线那里，副本里正文是空白的，要等到副本换成真窗口才出现。
-     layout effect 里定好位置以后调它，重画在同一次提交里同步完成，副本拿到的就是最终要停的那一屏。
+     虚拟器的位置只靠滚动事件更新，事件要到下一帧才来：挂上这一刻它画的还是 scrollTop 为 0 的那一屏，
+     滚动区却已经在底部或分隔线那里，第一帧正文是空白的。
+     layout effect 里定好位置以后调它，重画在同一次提交里同步完成，第一帧就是最终要停的那一屏。
      不用派发滚动事件：虚拟器对滚动事件的通知会 flushSync，在提交阶段调用会报警告 */
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   /* 定位之后再校正几次：重画出来的那些条目挂上时量到了真实高度（之前只是估的），位置比估的差几 px。
      校正在随后的几次提交里做（skip：定位的那次提交自己不做；left：还要做几次，每次按虚拟器此刻的测量重算，几次就收敛），
-     副本才和随后真正停下的位置一致，换成真窗口时不会挪。key 为 null：贴底；否则对齐到那一条 */
+     第一帧才和随后真正停下的位置一致。key 为 null：贴底；否则对齐到那一条 */
   const fixup = useRef<{ key: string | null; skip: boolean; left: number; top?: number } | null>(
     null,
   );
@@ -293,8 +287,6 @@ export function VirtualLog({
   };
   useEffect(() => () => clearTimeout(parkTimer.current), []);
   const sizer = useRef<HTMLDivElement>(null);
-  /** 发出消息后的滑动正在进行（新条目进来时不换成上推的走法） */
-  const sendSlide = useRef(false);
   const padTopRef = useRef(padTop);
   padTopRef.current = padTop;
   /* 贴底排（见开头）：lead 是内容上面空出的 px，total 是上一次算 lead 时内容的高度，res 是新条目进来后还没推完的位移（px，往下偏，逐帧缩到 0），arm 是「刚来了新条目」的窗口（两帧，
@@ -307,6 +299,15 @@ export function VirtualLog({
   const viewH = useRef(0);
   /** unstickKey、点开折叠之后：此刻不让 lead 变小 */
   const holdLead = useRef(false);
+  /* 滑到最底下。目标每帧重取：内容变高，最底下就往下走 */
+  const slideDown = (c: HTMLElement) =>
+    sliderOf(c).to(
+      () => {
+        absorbView(c, viewH, align.current.arm);
+        return maxScrollTop(c);
+      },
+      { kind: 'exp', tau: SLIDE_PUSH_TAU, passthrough: true },
+    );
   const paintRes = () => {
     const a = align.current;
     const w = wrap.current;
@@ -372,6 +373,12 @@ export function VirtualLog({
       ? item.start + item.size <= off && inst.scrollDirection !== 'backward'
       : item.start < off;
   };
+  /* 把量到的高交给虚拟器。正好等于估的高时它不记，等于一直没量过：以后估值变了（点开一组），就会有一帧按新的估值摆，下面的全跳开 */
+  const setSize = (i: number, size: number) => {
+    virt.resizeItem(i, size);
+    const key = virt.measurementsCache[i]?.key;
+    if (key !== undefined && !virt.itemSizeCache.has(key)) virt.itemSizeCache.set(key, size);
+  };
   /* 同一帧：某几条的高度变了（回调在布局之后、绘制之前）——交给虚拟器，容器的高度、各条的位置、贴底都当场对上 */
   const syncRows = (entries: ResizeObserverEntry[]) => {
     const c = scRef.current,
@@ -392,7 +399,7 @@ export function VirtualLog({
       const el = e.target as HTMLElement;
       const i = Number(el.dataset.index);
       if (!el.isConnected || !Number.isInteger(i)) continue;
-      virt.resizeItem(i, sizeOf(el, e));
+      setSize(i, sizeOf(el, e));
     }
     box.style.height = `${virt.getTotalSize()}px`;
     applyLead(align.current.arm);
@@ -413,7 +420,7 @@ export function VirtualLog({
       else c.scrollTop = c.scrollHeight;
     }
     placePark(c);
-    // 各条的位置挪了、滚动位置也写完了（这里在布局之后、绘制之前）：交给用的地方（面板让气泡里垫的星空当场重新对齐，接下来几帧也每帧对一次）
+    // 各条的位置挪了、滚动位置也写完了（这里在布局之后、绘制之前）：交给用的地方
     onRowsMoved?.();
   };
   const syncRef = useRef(syncRows);
@@ -451,7 +458,7 @@ export function VirtualLog({
     c.addEventListener(WHEEL_EVENT, on);
     return () => c.removeEventListener(WHEEL_EVENT, on);
   }, []);
-  /* 程序的滑动滑到位（点「到底部」、发出消息后回到底部）：滑动中滚动事件不改「贴底」，末尾几帧写进去的 scrollTop 不变时也不会再有滚动事件，
+  /* 程序的滑动滑到位（点「回到最新」、发出消息后回到底部）：滑动中滚动事件不改「贴底」，末尾几帧写进去的 scrollTop 不变时也不会再有滚动事件，
      「贴底」要在这里按真实位置定下来：滑到了底部就恢复贴底，之后新来的内容照常跟到底 */
   useEffect(() => {
     const c = scRef.current;
@@ -581,7 +588,7 @@ export function VirtualLog({
         const h = rowSize(el);
         // 高度是 0 的（容器还没显示出来）不量，等 ResizeObserver 报真的
         if (!h) continue;
-        virt.resizeItem(i, h - inner);
+        setSize(i, h - inner);
         fresh = true;
       }
       if (fresh) {
@@ -708,22 +715,15 @@ export function VirtualLog({
         stick.current &&
         items.length
       ) {
-        /* 新条目：贴着底部就往上推。滑的目标每帧重取（最底下会随内容变高往下走）；已经在滑（发出消息后的滑动）就让它继续，不换走法 */
+        /* 新条目：贴着底部就往上推。已经在滑的从此刻的位置接着走 */
         if (!motionOn()) c.scrollTop = c.scrollHeight;
-        else if (!sendSlide.current)
-          sliderOf(c).to(
-            () => {
-              absorbView(c, viewH, align.current.arm);
-              return maxScrollTop(c);
-            },
-            { kind: 'exp', tau: SLIDE_PUSH_TAU, passthrough: true },
-          );
+        else slideDown(c);
       }
     }
     prevCount.current = items.length;
     prevFirst.current = items[0]?.key;
     prevLastKey.current = items[items.length - 1]?.key;
-    // 条目有增减、重新排了：交给用的地方（面板让气泡里垫的星空重新对齐）
+    // 条目有增减、重新排了：交给用的地方
     onPositioned?.();
   });
   useLayoutEffect(() => {
@@ -738,7 +738,7 @@ export function VirtualLog({
     if (f.key === null) {
       if (stick.current) c.scrollTop = c.scrollHeight;
     } else {
-      /* 用虚拟器此刻的测量算（不量 DOM 的位置：形变时挂上的窗口还带着缩放，量出来的距离不准） */
+      /* 用虚拟器此刻的测量算（不量 DOM 的位置：形变时挂上的外框还带着缩放，量出来的距离不准） */
       const idx = items.findIndex((it) => it.key === f.key);
       const m = idx >= 0 ? virt.measurementsCache[idx] : undefined;
       if (m)
@@ -749,7 +749,7 @@ export function VirtualLog({
     }
   });
   useEffect(() => () => stopSettle.current?.(), []);
-  /* 发出消息：设成贴底，回到最底下。离得远（动画开着时）滑过去，不是跳：ease-out，时长随距离，最长 0.45 秒；
+  /* 发出消息：设成贴底，回到最底下。离得远（动画开着时）滑过去，不是跳，走法和上推一样；
      本来就在底部（或关了动画）直接到。之后新消息、回复进来时高度是慢慢长出来的：滑动的目标每帧重取「最底下」，
      滑完以后靠同一帧贴底（syncRows）。滑的途中不用 settle 那样的逐帧校正，滚动事件也不会把「贴底」清掉（isSliding）；
      用户自己滚动、点按（../slide.ts 里的监听）就放手 */
@@ -763,31 +763,16 @@ export function VirtualLog({
     stopSettle.current = null;
     stick.current = true;
     park.clear();
-    const sl = sliderOf(c);
-    let dist = maxScrollTop(c) - c.scrollTop;
+    const dist = maxScrollTop(c) - c.scrollTop;
     if (!motionOn() || dist < 2) {
-      sl.cancel();
-      sendSlide.current = false;
+      sliderOf(c).cancel();
       c.scrollTop = c.scrollHeight;
       return;
     }
     /* 离得更远的（几千像素）先直接到离底部两屏的地方再滑：滑过的每一屏都要挂上、画出来，一路滑过去只是白费力气，帧也会卡 */
-    if (dist > c.clientHeight * SEND_SLIDE_VIEWPORTS) {
+    if (dist > c.clientHeight * SEND_SLIDE_VIEWPORTS)
       c.scrollTop = maxScrollTop(c) - c.clientHeight * SEND_SLIDE_VIEWPORTS;
-      dist = maxScrollTop(c) - c.scrollTop;
-    }
-    sendSlide.current = true;
-    sl.to(
-      () => {
-        absorbView(c, viewH, align.current.arm);
-        return maxScrollTop(c);
-      },
-      { kind: 'ease', ms: slideSendMs(dist) },
-      (r) => {
-        if (r !== 'replace') sendSlide.current = false;
-        if (r === 'done') stick.current = true;
-      },
-    );
+    slideDown(c);
   }, [jumpKey]);
   const total = virt.getTotalSize();
   useEffect(() => {

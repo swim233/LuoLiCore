@@ -14,8 +14,8 @@ import { jsx, jsxOpen } from './jsx';
 import { definePage } from './types';
 import type { Control, ValuesOf } from './types';
 
-/* 「在窗口里」的页面定义：没有单个组件，没有属性表。浮层（菜单、弹出框）默认挂在 <body> 上，给 container 一个元素就留在那里面：被窗口裁掉、糊开的是窗口里面的东西、
-   窗口被复制或挪动时跟着走。舞台里是一个光面的窗口（overflow: hidden；舞台自己只留暗的底，plain），标题栏里一个下拉钮，浮层的 container 指到这个窗口；窗口矮了，浮层限高、里面滚、不伸出窗口。
+/* 「在窗口里」的页面定义：没有单个组件，没有属性表。浮层（菜单、弹出框）默认挂在 <body> 上，给 container 一个元素就留在那里面：被窗口裁掉、
+   窗口被复制或挪动时跟着走。舞台里是一扇窗口（overflow: hidden；舞台自己只留页面的底，plain），标题栏里一个下拉钮，浮层的 container 指到这个窗口；窗口矮了，浮层限高、里面滚、不伸出窗口。
    舞台里按原大小摆，窗口的高度能调。「展开」是受控的 open，是演示和舞台之间传的状态（hidden）。
    自动演示：轮着打开菜单、弹出框，再把窗口压矮打开菜单；规矩照下拉选择页（popup、restore）。 */
 
@@ -44,15 +44,14 @@ const controls = [
 ] as const satisfies readonly Control[];
 type InWindowValues = ValuesOf<typeof controls>;
 
-/** 用法的几行：窗口的元素用 ref 接住，传给浮层的 container；窗口是光面（ll-lit，里面放光和细线） */
+/** 用法的几行：窗口的元素用 ref 接住，传给浮层的 container */
 function inWindowUsage(v: InWindowValues): string {
   const menu = v.which === 'menu';
   return [
     'const win =',
     '  useRef<HTMLDivElement>(null);',
     '',
-    ...jsxOpen('div', ['className="ll-lit"', 'ref={win}']),
-    '  <LitLayers />',
+    ...jsxOpen('div', ['className="ll-face"', 'ref={win}']),
     menu ? '  <Menu>' : '  <Popover>',
     ...jsxOpen(menu ? 'MenuButton' : 'PopoverButton', menu ? ['kind="slot"'] : [], 4),
     menu ? '      星空观测站' : '      3 个任务',
@@ -67,7 +66,6 @@ function inWindowUsage(v: InWindowValues): string {
         ]),
     menu ? '    </MenuContent>' : '    </PopoverContent>',
     menu ? '  </Menu>' : '  </Popover>',
-    '  <i className="ll-lit-line" />',
     '</div>',
   ].join('\n');
 }
@@ -96,7 +94,7 @@ export const inWindowPage = definePage({
     { wait: 800, to: 'away', set: { height: 260 } },
   ],
   Stage: ({ v, set }) => {
-    /* 浮层画在窗口里面（container）：窗口是光面的窗口，overflow: hidden，浮层被它裁掉 */
+    /* 浮层画在窗口里面（container）：窗口是 overflow: hidden，浮层被它裁掉 */
     const win = useRef<HTMLDivElement>(null);
     return (
       <div className="sp-ovl-win">
@@ -138,7 +136,6 @@ export const inWindowPage = definePage({
       v.which === 'menu' ? '  MenuContent,' : '  PopoverContent,',
       v.which === 'menu' ? '  MenuItem,' : '  PopoverDescription,',
       `} from '@luoli/ui/overlay';`,
-      `import { LitLayers } from '@luoli/ui/lit';`,
     ].join('\n'),
   usage: inWindowUsage,
 });

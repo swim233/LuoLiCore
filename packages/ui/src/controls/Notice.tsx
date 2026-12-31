@@ -9,7 +9,7 @@ export interface NoticeProps extends HTMLAttributes<HTMLSpanElement> {
   ref?: Ref<HTMLSpanElement>;
 }
 
-/* 提示条：玻璃的小药丸，一句话，后面可以放一个按钮（<Button size="xs">重试</Button>）。
+/* 提示条：小药丸，一句话，后面可以放一个按钮（<Button size="xs">重试</Button>）。
    role 由用的地方传（要念出来的写 role="status"）。样式见 controls/notice.css */
 export function Notice({ tone, size, className, ...rest }: NoticeProps) {
   return (

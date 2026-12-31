@@ -1,7 +1,7 @@
 import { Spinner } from '../../src/controls';
 import type { SpinnerProps } from '../../src/controls';
 import { jsx } from './jsx';
-import { toneDots, toneGlow } from './tones';
+import { toneDots } from './tones';
 import { definePage, propsTable } from './types';
 import type { Control, ValuesOf } from './types';
 
@@ -39,7 +39,6 @@ export const spinnerPage = definePage({
   preset: 'tone',
   dots: toneDots(['default', 'accent', 'dim'], { default: 'var(--ll-accent-text)' }),
   related: ['dot', 'skeleton', 'button'],
-  glow: (v) => (v.tone === 'default' ? toneGlow('star') : toneGlow(v.tone)),
   Stage: ({ v }) => (
     <span className="sp-spin-line" style={{ fontSize: v.size }}>
       <Spinner tone={v.tone === 'default' ? undefined : (v.tone as 'accent' | 'dim')} />

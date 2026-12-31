@@ -3,7 +3,7 @@ import type { AuthApi, AuthStatus } from './auth-api';
 import type { DataSource } from './source';
 
 /* 会话：打开页面时查登录、登录丢了怎么判断、退出和登录被撤掉后回登录页（正式构建里整页重新加载）、登录页上的登录和自动填充。
-   登录接口、数据源、收全屏都换成假的（收全屏用 setLeaveView 装一个直接摆出登录页的）；每条用例重新载入 session.ts（它里面有「登录是不是已经没了」这类模块级的状态） */
+   登录接口、数据源、收整页都换成假的（收整页用 setLeaveView 装一个直接摆出登录页的）；每条用例重新载入 session.ts（它里面有「登录是不是已经没了」这类模块级的状态） */
 
 const LOGGED_OUT: AuthStatus = {
   loggedIn: false,

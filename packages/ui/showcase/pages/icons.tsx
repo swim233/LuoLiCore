@@ -69,12 +69,6 @@ export const iconsPage = definePage({
   zoom: 3,
   controls,
   related: ['icon-button', 'chevron', 'button'],
-  glow: (v) =>
-    v.color === 'star'
-      ? 'rgba(233, 201, 135, 0.26)'
-      : v.color === 'danger'
-        ? 'rgba(229, 138, 138, 0.28)'
-        : 'rgba(83, 233, 241, 0.3)',
   script: [
     ...SEQUENCE.map(([icon, color], i) => ({ wait: i === 0 ? 1200 : 1150, set: { icon, color } })),
     { wait: 1000 },

@@ -5,7 +5,7 @@ import { definePage, named, propsTable, typing } from './types';
 import type { Control, ValuesOf } from './types';
 
 /* 输入区的页面定义：对话里发消息的地方。凹面加细线、圆角 16、最小高 72；多行的框跟着内容长高（最多 140，再多里面滚）；
-   下面一行左边提示、右边一个主要的钮；聚焦时一圈强调色；回复中框不能打字、钮换成危险的「中止」；附件（贴进来的图）放在框和下面那一行之间。
+   下面一行左边提示、右边一个主要的钮；聚焦时边亮起来；回复中框不能打字、钮换成危险的「中止」；附件（贴进来的图）放在框和下面那一行之间。
    舞台里下面还有紧凑的一行（药丸、高 36、右边 22 高的主要钮，卡片里用）。库里只管样子和框的长高，发送、粘贴、拖入由用的地方接。
    用户在框里打字也行（写回「内容」）；自动演示一个字一个字打出一段多行的话，框跟着长高，再切到回复中、带附件 */
 
@@ -52,7 +52,6 @@ export const composerPage = definePage({
   stageHeight: 500,
   preset: 'state',
   related: ['textarea', 'button', 'input'],
-  glow: () => 'rgba(83, 233, 241, 0.3)',
   script: [
     ...typing('text', SAY, 120),
     { wait: 1200, set: { text: '' } },

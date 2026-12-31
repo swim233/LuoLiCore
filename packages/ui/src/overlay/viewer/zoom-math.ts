@@ -72,17 +72,6 @@ export function panBy(v: View, dx: number, dy: number, img: Size, stage: Size): 
   return clampView({ scale: v.scale, cx: v.cx + dx, cy: v.cy + dy }, img, stage);
 }
 
-/** 换一个比例，让舞台里的 at 那一点下面的图像点不动（以 at 为中心缩放）；比例夹在 [min, max] 里，位置再夹到合法的范围 */
-export function zoomAt(v: View, scale: number, at: Pt, l: Limits, img: Size, stage: Size): View {
-  const s = clamp(scale, l.min, l.max);
-  const k = s / v.scale;
-  return clampView(
-    { scale: s, cx: at.x + (v.cx - at.x) * k, cy: at.y + (v.cy - at.y) * k },
-    img,
-    stage,
-  );
-}
-
 /** 滚轮的一格换成比例的倍数：向上滚（deltaY 为负）放大。ctrl 是触控板捏合（Chrome 里带 Ctrl 的滚轮，每格的数小，系数大）。
     deltaMode：0 像素、1 行、2 页，先换成像素；一个事件最多按 ±240 像素算 */
 export function wheelFactor(deltaY: number, deltaMode: number, ctrl: boolean): number {

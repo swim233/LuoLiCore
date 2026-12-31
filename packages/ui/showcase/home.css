@@ -1,4 +1,4 @@
-/* 首页：首屏、活的演示、六张格子。类名以 sp- 开头，不放进层里（盖过库的，也盖过各块的 sc-）；颜色走 shell.css 里的 --sh-*，
+/* 首页：首屏、活的演示、四张格子。类名以 sp- 开头，不放进层里（盖过库的，也盖过各块的 sc-）；颜色走 shell.css 里的 --sh-*，
    被展示的东西（气泡、格子里的小演示）用库自己的字体和变量。
    版面看容器、不看视口（.sp-home 是容器）：缩放（--sc-zoom）作用在 .sc-body 上，同一个视口在 125% 下页面其实窄了，视口的媒体查询量不出来。
    链接的颜色：showcase.css 有一条 a:not(.ll-link) 给链接上色，单个类名盖不过它，所以首页的链接前面都多写一层 .sp-home。
@@ -77,7 +77,7 @@
 .sp-hero-demo {
   position: relative;
   height: 560px;
-  /* 底是光面（LitWin：颜色、圆心、倍数、亮度写在元素上，圆角是库的 --ll-radius-22）；里面的气泡、代码、调节用库自己的字体和字色，不跟外壳 */
+  /* 里面的气泡、代码、调节用库自己的字体和字色，不跟外壳 */
   color: var(--ll-fg);
   font-family: var(--ll-font-ui);
 }
@@ -148,19 +148,14 @@
   width: 130px;
 }
 
-/* ---------- 六张格子 ---------- */
+/* ---------- 四张格子 ---------- */
 .sp-bento {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 16px;
   margin-top: 16px;
 }
-.sp-b[data-tile='lit'] {
-  grid-column: span 2;
-  grid-row: span 2;
-}
-.sp-b[data-tile='button'],
-.sp-b[data-tile='dust'] {
+.sp-b[data-tile='button'] {
   grid-column: span 4;
 }
 .sp-b[data-tile='figures'],
@@ -242,39 +237,6 @@
   gap: 8px;
   zoom: 1.6;
 }
-/* 第一张格子：光面卡片（home/Tiles.tsx 的 LitTile），大小 344×294（含四周 22 的留白）；鼠标移上去入场 */
-.sp-lit-tile {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: flex-end;
-  gap: 6px;
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 344px;
-  height: 294px;
-  padding: 20px;
-  color: var(--ll-fg-3);
-  font-size: var(--ll-text-14);
-  transition: box-shadow 0.6s ease;
-}
-.sp-lit-tile[data-lit-in] {
-  transition: box-shadow 0.5s ease;
-}
-.still .sp-lit-tile {
-  transition: none;
-}
-.sp-lit-tile-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--ll-fg);
-  font-size: var(--ll-text-18);
-  font-weight: 600;
-}
-.sp-lit-tile .ll-btn {
-  margin-top: 10px;
-}
 .sp-fig {
   display: flex;
   flex-direction: column;
@@ -304,18 +266,6 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-}
-.sp-burst {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 100%;
-  height: 100%;
-  min-height: 150px;
-  color: var(--ll-fg-dim);
-  font-size: var(--ll-text-14);
-  cursor: crosshair;
-  user-select: none;
 }
 .sp-b-index {
   justify-content: space-between;
@@ -377,7 +327,7 @@
     animation: none;
   }
 }
-/* 格子：先两列（占两列的两张——按钮、星尘——独占一行，dense 让空出来的位置由后面的格子补上），再一列 */
+/* 格子：先两列（占两列的独占一行，dense 让空出来的位置由后面的格子补上），再一列 */
 @container sp-home (max-width: 899px) {
   .sp-bento {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -387,8 +337,7 @@
     grid-column: span 1;
     grid-row: auto;
   }
-  .sp-b[data-tile='button'],
-  .sp-b[data-tile='dust'] {
+  .sp-b[data-tile='button'] {
     grid-column: span 2;
   }
 }

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { NO_FILTERS, buildRows, parseLine, queryOf, untilOfDay } from './log-rules';
+import {
+  NO_FILTERS,
+  buildRows,
+  dayOptions,
+  dayTitle,
+  parseLine,
+  queryOf,
+  untilOfDay,
+} from './log-rules';
 import type { LogEntry, LogRow } from './log-rules';
 
 const at = (h: number, m = 0, s = 0, day = 10) => new Date(2026, 11, day, h, m, s).toISOString();
@@ -61,5 +69,19 @@ describe('筛选换成查询条件', () => {
       routine: true,
     });
     expect(untilOfDay('2026-12-10')).toBe(new Date(2026, 11, 11).toISOString());
+  });
+});
+
+describe('日期的写法', () => {
+  const now = new Date(2026, 0, 2, 16).getTime();
+
+  it('一天的标题带周几，跨年的带年份', () => {
+    expect(dayTitle(new Date(2026, 0, 2, 9).getTime(), now)).toBe('01-02 周五');
+    expect(dayTitle(new Date(2025, 11, 31, 9).getTime(), now)).toBe('2025-12-31 周三');
+  });
+
+  it('下拉里最近两天写今天、昨天，再往前写周几', () => {
+    const labels = dayOptions(new Date(2025, 11, 31, 9).toISOString(), now).map((o) => o.label);
+    expect(labels).toEqual(['01-02 今天', '01-01 昨天', '2025-12-31 周三']);
   });
 });

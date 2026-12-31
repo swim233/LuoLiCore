@@ -11,7 +11,7 @@ import { numberFormat, sliderValueText } from './value-text';
    - value、defaultValue、onValueChange（给新的数）、onValueCommitted（松手、键盘走完时给）；min（0）、max（100）、step（1）、largeStep（10）；
    - 右边显示当前值（showValue，默认显示）：renderValue 自己决定怎么写（比如 0 写「永久」、别的写「30 天」），不给就是格式化好的数字（format 是 Intl.NumberFormat 的选项，默认不加千分位）加 unit；
      这段文字同时给读屏（aria-valuetext，字或数字才用；写的是别的就读格式化好的数字加 unit）；
-   - 样子：粗一点的轨，填充和库的能量槽一家（强调色到点睛色的渐变），把手是一道竖条；
+   - 样子：粗一点的轨，填充是靛蓝，把手是一道竖条；
    - 一定要有名字：aria-label，或放在 FormField 里（group）由标签给。 */
 export interface SliderProps {
   size?: FormSize;

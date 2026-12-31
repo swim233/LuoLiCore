@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { POP, SOFT, softSteps, springCurve, SPRING_VIEW } from './easing';
+import { POP, SOFT, bezierSteps, softAt, softSteps, springCurve, SPRING_VIEW } from './easing';
 
 /* CSS 里用的弹簧曲线：走到哪了由 linear(…) 里的点说了算，点是等间隔的 */
 const pointsOf = (css: string) =>
@@ -52,6 +52,23 @@ describe('弹簧写成的 CSS 曲线', () => {
       expect(last).toBe(1);
     },
   );
+
+  it('按 cubic-bezier 走的位移：每一刻都在整像素上，快慢和那条曲线一样，停在终点', () => {
+    const pts = /^linear\((.*),1\)$/
+      .exec(bezierSteps([0, 0, 0.58, 1], 40, 150, 1.25))![1]
+      .split(',')
+      .map((v) => v.split(' ').map(parseFloat));
+    for (const [v] of pts) expect(Math.abs(v * 50 - Math.round(v * 50))).toBeLessThan(0.01);
+    /* ease-out 走到一半的时间时已经走了 68% */
+    expect(pts.findLast(([, at]) => at <= 50)![0]).toBeCloseTo(0.68, 1);
+    expect(pts.at(-1)![0]).toBe(1);
+  });
+
+  it('自己逐帧算的和写成 CSS 的是同一条，时间出了头就停在两头', () => {
+    const p = pointsOf(SOFT.css);
+    p.forEach((v, i) => expect(Math.abs(softAt(i / (p.length - 1)) - v)).toBeLessThan(0.005));
+    expect([softAt(-1), softAt(2)]).toEqual([0, 1]);
+  });
 
   it('弹出来的小东西：冲过头一次再回来，回来以后不再晃', () => {
     const p = pointsOf(POP.css);

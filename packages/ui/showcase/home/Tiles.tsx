@@ -8,7 +8,7 @@ import { CATEGORIES, ENTRIES } from '../entries';
 import { categoryCounts, pointerInBox } from '../lib/home';
 import { FIGURES, FIGURE_MAX, MODELS } from './data';
 
-/* 首页的六张格子。每张：上面是能玩的小演示，下面是名称（链接，后面一个小箭头，点了进那一页）。
+/* 首页的四张格子。每张：上面是能玩的小演示，下面是名称（链接，后面一个小箭头，点了进那一页）。
    鼠标在格子上时，鼠标所在的地方亮一团光（位置写进 --mx、--my，样式里画）；占几列几行写在样式里（data-tile），窄了跟着容器重排 */
 
 function Bento({

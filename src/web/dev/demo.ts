@@ -7,7 +7,6 @@ import { resetMockLogs } from './mock-logs';
 import { db } from '../model/db';
 import { resetLogs } from '../model/logs';
 import { resetLive } from '../model/live-feed';
-import { status } from '../model/status';
 import { bus } from '../model/bus';
 import { setLink } from '../model/link';
 import { prompts } from '../model/prompts';
@@ -59,7 +58,7 @@ function needOnline() {
   if (bot.online) return true;
   toast(
     mockStatus.enabled
-      ? '连不上 Telegram：先将「Telegram」切换为「已连接」'
+      ? '无法连接 Telegram：先将「Telegram」切换为「已连接」'
       : 'Telegram 服务未启动：先将「Telegram」切换为「已连接」',
   );
   return false;
@@ -171,7 +170,7 @@ export const ACTIONS: Record<string, () => void> = {
   trigger() {
     if (needOnline()) runScript(nextScript('trigger'), 'c-book');
   },
-  /* 等待合并停 20 秒：「此刻」里「等待合并」的小圆点一直在，看它的状态色用 */
+  /* 等待合并停 20 秒：「此刻」里「等待合并」的小圆点一直在，看它的颜色用 */
   'trigger-hold'() {
     if (needOnline()) runScript({ ...nextScript('trigger'), wait: 20000 }, 'c-book');
   },
@@ -217,7 +216,7 @@ export const ACTIONS: Record<string, () => void> = {
     if (!bot.dueTasks(id, [taskFor(id)], nextScript('due')))
       toast(
         mockStatus.enabled
-          ? '连不上 Telegram：只写了事件，没有回复'
+          ? '无法连接 Telegram：只写了事件，没有回复'
           : 'Telegram 服务未启动：只写了事件，没有回复',
       );
   },
@@ -232,7 +231,7 @@ export const ACTIONS: Record<string, () => void> = {
     const [tid] = monitorsFor(id, 'ok');
     if (tid === undefined) return toast('读书会里没有正常执行的监听任务：切到「正常」数据');
     if (!bot.dueTasks(id, [tid], nextScript('due'), 'monitor'))
-      toast('连不上 Telegram：只写了事件，没有回复');
+      toast('无法连接 Telegram：只写了事件，没有回复');
   },
   /* 自行决定的监听任务到点（读书会的「留意上海的天气预警」）：事件正文多一行说明 → 等待合并 → 带任务的回复；
      洛璃判断不值得说（只回标记）：「此刻」里结束的状态写「未回复」，徽记不闪、直接回弯月 */
@@ -241,7 +240,7 @@ export const ACTIONS: Record<string, () => void> = {
     const [tid] = monitorsFor(id, 'decide');
     if (tid === undefined) return toast('读书会里没有自行决定的监听任务：切到「正常」数据');
     if (!bot.dueTasks(id, [tid], nextScript('due'), 'monitor'))
-      toast('连不上 Telegram：只写了事件，没有回复');
+      toast('无法连接 Telegram：只写了事件，没有回复');
   },
   /* 断线重连：断开几秒，期间服务照常推进，重连后按现场重建「此刻」（不丢不重） */
   reconnect() {
@@ -257,7 +256,7 @@ export const ACTIONS: Record<string, () => void> = {
     server.externalModel();
     toast('另一页把「模型」改成了 demo-chat-other');
   },
-  /* 记忆（ADR-0019）：洛璃改了当前会话的记忆，开着的弹出框跟着变（推 memory 事件、重新取）；当前会话是会话部件里选中的那个，没有就读书会 */
+  /* 记忆（ADR-0019）：洛璃改了当前会话的记忆，开着的资料跟着变（推 memory 事件、重新取）；当前会话是会话部件里选中的那个，没有就读书会 */
   'memory-add'() {
     const id = memoryConv();
     const m = server.memoryMock.assistantAdd(
@@ -271,7 +270,7 @@ export const ACTIONS: Record<string, () => void> = {
     toast('已加到满 100 条');
   },
 };
-/* 今天的汇总换数据档位：固定的每小时回复数和「现在是几点几分」一起换（汇总推出去以后卡片、全屏跟着变），之后模拟的回复再触发时档位不变 */
+/* 今天的汇总换数据档位：固定的每小时回复数和「现在是几点几分」一起换（汇总推出去以后卡片、整页跟着变），之后模拟的回复再触发时档位不变 */
 export function setTodayPreset(p: TodayPreset) {
   devUi.set({ today: p });
   devClock.now = presetNow(p);
@@ -279,7 +278,7 @@ export function setTodayPreset(p: TodayPreset) {
 }
 /* 与核心服务的连接（演示控制）：ok 正常；down 中断，点「立即重连」还是断着；back 中断，但「立即重连」能连上；
    never 刚打开就连不上：手上什么数据都没有（会话、数据统计、任务、设置都没取到过），各处写「读取失败」，
-   选「中断（服务已恢复）」点顶栏的「立即重连」、或选「正常」，数据才一次到位 */
+   选「中断（服务已恢复）」点左上角的「立即重连」、或选「正常」，数据才一次到位 */
 export type Connection = 'ok' | 'down' | 'back' | 'never';
 export function setConnection(v: Connection) {
   if (v === 'never') {
@@ -310,17 +309,14 @@ export function setData(kind: Dataset) {
   mockLive.clear();
   mockLive.connected = true;
   mockStatus.reset();
-  /* 从清掉旧的现场到按新数据重连这一段，状态汇总的变化都算按现场补发的：「此刻」卡片不为它们放换字和星尘（status.asReplay） */
-  status.asReplay(() => {
-    resetLive();
-    loadData(kind);
-    mockLive.lastReply = server.lastAssistant();
-    resetChatState();
-    resetSessState();
-    resetTimelineState();
-    resetNowState();
-    mockSource.resync();
-  });
+  resetLive();
+  loadData(kind);
+  mockLive.lastReply = server.lastAssistant();
+  resetChatState();
+  resetSessState();
+  resetTimelineState();
+  resetNowState();
+  mockSource.resync();
   toast(
     {
       empty: '切换成空数据',

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ChatBubble, ChatMentions } from '../../src/chat';
 import type { ChatSide } from '../../src/chat';
-import { Seg, Switch } from '../../src/controls';
+import { Seg } from '../../src/controls';
 import { Slider } from '../../src/forms';
 import { useMotionOn } from '../../src/motion';
 import { heroCode } from '../lib/home';
@@ -10,26 +10,24 @@ import { LitWin } from '../components/LitWin';
 import { CodeLines } from '../shell/CodeBlock';
 import { ASKS, REPLIES } from './data';
 
-/* 首页的活的演示：光面的底，三样东西浮在上面：
+/* 首页的活的演示：一块面，三样东西浮在上面：
    - 对话：小明的一句问话和洛璃逐字输出的回复（两个真的气泡）。三组问答循环：每 TICK_MS 毫秒到一截字，
-     到齐以后光标停一会儿、从光标那里迸一次星尘，再过一会儿换下一组；
+     到齐以后光标停一会儿，再过一会儿换下一组；
    - 代码卡片：这个气泡的用法代码，跟着下面两项变；
-   - 调节卡片：毛玻璃（开关）、气泡位置（分段）、输出速度（滑块），真的管着上面的气泡。
-     「毛玻璃」那一行是 <label>（点标题等于点开关）；分段选择、滑块自己带名称（aria-label），它们的行不用 <label>：
+   - 调节卡片：气泡位置（分段）、输出速度（滑块），真的管着上面的气泡。
+     分段选择、滑块自己带名称（aria-label），它们的行不用 <label>：
      <label> 会把里面第一个能标注的东西（分段里的「左」钮）的名称变成标题，点标题还会点到那个钮上
    循环一直播，鼠标移进去不停（调节卡片就是让人边播边调的）；不碰键盘焦点。
-   动画关着时不循环：直接显示第一组问答、回复是完整的，光不挪（库的 still.css）、卡片不浮、不迸星尘（后两样在样式里只给 .motion 下的写），
-   调节照样能用；动画重新打开从第一组重新播。离开首页时这个组件卸载，定时器随之全部停掉 */
+   动画关着时不循环：直接显示第一组问答、回复是完整的，卡片不浮（样式里只给 .motion 下的写），调节照样能用；动画重新打开从第一组重新播。离开首页时这个组件卸载，定时器随之全部停掉 */
 const TICK_MS = 190;
 /** 光标在最后一个字后面停多久（毫秒），再淡出 */
 const LINGER_MS = 1800;
 /** 一组播完以后停多久（毫秒）再换下一组 */
 const HOLD_MS = 4600;
-const TIME = '21:38';
+const TIME = new Date(2026, 11, 8, 21, 38);
 
 export function HeroDemo() {
   const motion = useMotionOn();
-  const [blur, setBlur] = useState(true);
   const [side, setSide] = useState<ChatSide>('end');
   const [speed, setSpeed] = useState(3);
   /* 往气泡里喂字：和「逐字输出」一页共用（lib/useFeed.ts）；动画关着时固定显示第一组、回复是完整的 */
@@ -39,7 +37,6 @@ export function HeroDemo() {
     text,
     streaming,
     linger,
-    live,
   } = useFeed({
     texts: REPLIES,
     speed,
@@ -57,23 +54,20 @@ export function HeroDemo() {
               role="other"
               side="start"
               name="小明"
-              colorKey="xiaoming"
-              label={TIME}
+              at={TIME}
               parts={[{ kind: 'text', text: ASKS[shown % ASKS.length]! }]}
               abortMark=""
               isNew={false}
-              glass={{ blur }}
             />
             <ChatBubble
               key={`${shown}-${motion}`}
               role="assistant"
               side={side}
               name="洛璃"
-              label={live ? '正在回复' : TIME}
+              at={TIME}
               parts={[{ kind: 'text', text: motion ? text : full }]}
               abortMark=""
               isNew={false}
-              glass={{ blur }}
               live={
                 motion
                   ? {
@@ -89,14 +83,10 @@ export function HeroDemo() {
       </div>
       <div className="sp-float sp-hero-code">
         <header>Chat.tsx</header>
-        <CodeLines code={heroCode({ side, blur })} numbers />
+        <CodeLines code={heroCode({ side })} numbers />
       </div>
       <div className="sp-float sp-hero-tune">
         <header>调节</header>
-        <label>
-          毛玻璃
-          <Switch aria-label="毛玻璃" checked={blur} onChange={setBlur} />
-        </label>
         <div className="sp-tune-row">
           <span>气泡位置</span>
           <Seg<ChatSide>

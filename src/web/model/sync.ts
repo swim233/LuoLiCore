@@ -4,7 +4,6 @@ import { bus } from './bus';
 import { db, defaultTitle } from './db';
 import type { MsgInfo } from './db';
 import { messageOf } from './store-util';
-import { taskFx } from './task-fx';
 import type { Conversation, MessageEvent, MsgRow, Segment, TaskRow, TodaySummary } from './types';
 import type { ConversationRow } from '../../server/types';
 
@@ -56,7 +55,7 @@ export function applyReset(
   historyAsked = '';
   ensureHistory();
   bus.emit('today:update');
-  taskFx.asReplay(() => bus.emit('tasks:update'));
+  bus.emit('tasks:update');
 }
 
 /** 这一行比 db 里已有的旧：最后一条消息更靠前，或者最后一条一样但已读位置、消息数、段数更小 */
@@ -355,10 +354,9 @@ function putTasks(rows: TaskRow[]) {
 export function applyTasks(rows: TaskRow[]) {
   putTasks(rows);
   db.taskLoad = { state: 'ready' };
-  // 整批换的变化算按现场补发的：「任务」卡片不为它放换字的动画（model/task-fx.ts）
-  taskFx.asReplay(() => bus.emit('tasks:update'));
+  bus.emit('tasks:update');
 }
-/** 取任务失败：只有任务部件和全屏会话头部的任务数受影响（见 Db.taskLoad）。已经取到的任务留在 db 里，但界面不再显示它们 */
+/** 取任务失败：只有任务部件和对话头上的任务数受影响（见 Db.taskLoad）。已经取到的任务留在 db 里，但界面不再显示它们 */
 export function applyTasksError(e: unknown) {
   db.taskLoad = {
     state: 'error',

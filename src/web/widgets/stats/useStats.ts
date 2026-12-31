@@ -59,7 +59,7 @@ const everyQuarter = (tick: () => void) => {
   const timer = setInterval(tick, 15_000);
   return () => clearInterval(timer);
 };
-/** 已经为哪一份取过新的今天：卡片和全屏只取一次，取不到的靠数据源的检查和重连 */
+/** 已经为哪一份取过新的今天：卡片和整页只取一次，取不到的靠数据源的检查和重连 */
 let askedDay = '';
 export function useNowClock({ date, timeZone }: TodaySummary): WallTime {
   const value = useSyncExternalStore(everyQuarter, () => {
@@ -106,7 +106,7 @@ export interface Stats {
   minute: number;
 }
 
-/** 按选的范围算好的数。卡片和全屏用同一个 */
+/** 按选的范围算好的数。卡片和整页用同一个 */
 export function useStats(t: TodaySummary, { hour, minute }: WallTime): Stats {
   const range = usePrefs((p) => p.statsRange);
   const { history, failed } = useHistory();

@@ -2,11 +2,11 @@ import { createStore } from '@luoli/ui/store';
 import { db } from '../../model/db';
 import { currentOf } from './conv-rules';
 
-/* 「会话」部件的共用状态：当前会话只有一个，桌面卡片和全屏共用。
+/* 「会话」部件的共用状态：当前会话只有一个。
    - cur：选中的会话。页面刚打开时是默认的（排在最前面、有未读的，没有未读是最近有消息的），界面把默认的选出来以后记进这里（recordCurrent），
      之后只随用户的选择变：点列表的行、从别处去某个会话（pickConv）、发出第一句建好新会话；别的会话来了新消息不换；
    - isNew：正在写一个新对话（点了「新对话」）：没有当前会话，列表里没有选中的行；发出第一句时核心服务才建会话，建好就选中它。
-   卡片和全屏里的时间线、输入区、列表都读这一份。放在模块里，不放组件的 useState：全屏每次打开都是新建的。 */
+   时间线、输入区、列表都读这一份。 */
 export const sessState = createStore<{ cur: string | null; isNew: boolean }>({
   cur: null,
   isNew: false,

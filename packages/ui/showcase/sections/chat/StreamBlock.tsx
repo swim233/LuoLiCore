@@ -76,7 +76,7 @@ export function StreamBlock() {
               role="assistant"
               side="start"
               name="洛璃"
-              label={streaming ? '正在回复' : '11:20'}
+              at={new Date(2026, 11, 8, 11, 20)}
               parts={[{ kind: 'text', text }]}
               abortMark="（已中止）"
               isNew={false}

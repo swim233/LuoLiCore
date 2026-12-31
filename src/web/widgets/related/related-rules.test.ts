@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { lastReplyAt, revealBy } from './related-rules';
+import { byGroup, lastReplyAt, revealBy } from './related-rules';
 
 const iso = (h: number) => new Date(2026, 11, 8, h).toISOString();
 const ms = (h: number) => new Date(2026, 11, 8, h).getTime();
@@ -44,5 +44,20 @@ describe('记忆页把修改框露出来', () => {
     expect(by(450, 550, true)).toBe(66);
     // 本人打开、打字的：不在眼前也滚过去
     expect(by(-500, -300)).toBe(-608);
+  });
+});
+
+describe('来自群聊的按群归拢', () => {
+  it('同一个群的放在一起，时间取最近的一条', () => {
+    const at = (conversationId: string, content: string, h: number) => ({
+      conversationId,
+      title: conversationId,
+      content,
+      updatedAt: iso(h),
+    });
+    expect(byGroup([at('a', '一', 8), at('b', '二', 9), at('a', '三', 10)])).toEqual([
+      { conversationId: 'a', title: 'a', updatedAt: iso(10), contents: ['一', '三'] },
+      { conversationId: 'b', title: 'b', updatedAt: iso(9), contents: ['二'] },
+    ]);
   });
 });

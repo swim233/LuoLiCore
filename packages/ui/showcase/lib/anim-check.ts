@@ -1,4 +1,4 @@
-import { DUR_HOVER, EASE_OUT } from '../../src/easing';
+import { DUR_EXIT, DUR_HOVER, EASE_OUT } from '../../src/easing';
 import { createStore, useStore } from '../../src/store';
 import { compareAnim } from './anim-math';
 import type { Expected } from './anim-math';
@@ -14,6 +14,7 @@ import { readStaticTokens } from './tokens-src';
 const EASING_TS: Record<string, Expected> = {
   '--ll-ease-out': EASE_OUT,
   '--ll-dur-hover': DUR_HOVER,
+  '--ll-dur-exit': DUR_EXIT,
 };
 
 /** 只在 tokens.css 里定义一次的动画变量（浮层的进出场时长）：Base UI 用 CSS 过渡，TS 里用不到，没有 easing.ts 的另一份，检查时不要求登记 */
@@ -22,16 +23,16 @@ const CSS_ONLY = [
   '--ll-ease-soft-6',
   '--ll-ease-soft-8',
   '--ll-ease-soft-10',
-  '--ll-ease-soft-14',
+  '--ll-ease-soft-12',
   '--ll-ease-soft-22',
   '--ll-ease-soft-34',
+  '--ll-ease-exit-8',
+  '--ll-ease-exit-10',
   '--ll-ease-pop',
   '--ll-dur-pop',
-  '--ll-dur-pop-out',
   '--ll-dur-tip',
   '--ll-dur-dim',
   '--ll-dur-soft',
-  '--ll-dur-dialog-out',
 ];
 
 export interface AnimCheck {

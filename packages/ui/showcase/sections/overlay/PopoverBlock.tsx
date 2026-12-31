@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { CSSProperties } from 'react';
 import { Button, Dot, RowButton, Switch } from '../../../src/controls';
+import type { DotTone } from '../../../src/controls';
 import {
   Popover,
   PopoverButton,
@@ -34,12 +35,12 @@ function Rows() {
     <>
       <PopoverTitle>各群的状态</PopoverTitle>
       {[
-        ['tool', '星空观测站', '调用工具'],
-        ['star', '周末打球', '回复中'],
-        ['', '读书会', '空闲'],
+        ['', '星空观测站', '调用工具'],
+        ['accent', '周末打球', '回复中'],
+        ['ok', '读书会', '空闲'],
       ].map(([tone, name, st]) => (
         <div className="sc-ov-row" key={name}>
-          <Dot tone={(tone || undefined) as 'tool' | 'star' | undefined} />
+          <Dot tone={(tone || undefined) as DotTone | undefined} />
           <b>{name}</b>
           <span>{st}</span>
         </div>

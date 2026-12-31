@@ -1,15 +1,17 @@
 /* toast .ll-toast（Toaster）：底部居中，一条是一块浮层的面（.ll-pop）。
    - 通知区 .ll-toaster（Base UI 的 Viewport）：固定在底部，在 --ll-toast-left 和 --ll-toast-right 之间居中（默认整个视口），最宽 560、两边至少留 16，离底 --ll-toast-bottom，层级 --ll-z-toast；
-     位置变了直接到位；带着 data-glide 的滑过去，先等底下走开的东西（「到底部」的钮）淡完；
+     位置变了直接到位；带着 data-glide 的滑过去，先等底下走开的东西（「回到最新」的钮）淡完；
      自己不接鼠标，每条 toast 接；每条自己是绝对定位、贴着通知区的底；
    - 最小高 44、圆角 22：一句话就是药丸，折行了是圆角的块；出错的左边一个警告图标；按钮是一段链接的字；
    - 叠法：一条条排开，从下往上，间隔 --ll-toast-gap（8），最新的在最下面。位置写在 bottom 上，不用 transform：停着的字上面不能留变形；
-   - 进出场：从下面一点点（6）上来加淡入（translate，停下以后是 none）；消失时淡出加往下 6：比提示条离下面东西的最小空隙（8）小，进出的路上也碰不到；往下、往右划掉时顺着划的方向飞出去；超出 limit 的（data-limited）淡出、不接鼠标；
+   - 进出场：从下面 12 上来加淡入（translate，停下以后是 none），底下挨着东西的（通知区上写 data-tight）只上来 6，路上也碰不到；消失时原地淡出；往下、往右划掉时顺着划的方向飞出去；超出 limit 的（data-limited）淡出、不接鼠标；
    - 键盘焦点环用 ll.base 的统一焦点环，这里不能写 outline（层靠后，会盖掉它）。
    关动画时的规则在 still.css。 */
 @layer ll.controls {
   .ll-toaster {
     --ll-toast-gap: 8px;
+    --ll-toast-rise: 12px;
+    --ll-toast-ease: var(--ll-ease-soft-12);
     position: fixed;
     z-index: var(--ll-z-toast);
     left: var(--ll-toast-left);
@@ -23,6 +25,10 @@
   }
   .ll-toaster[data-glide] {
     transition: bottom var(--ll-dur-soft) var(--ll-ease-soft) var(--ll-dur-hover);
+  }
+  .ll-toaster[data-tight] {
+    --ll-toast-rise: 6px;
+    --ll-toast-ease: var(--ll-ease-soft-6);
   }
   .ll-toast {
     position: absolute;
@@ -47,7 +53,7 @@
     transition:
       translate var(--ll-dur-soft) var(--ll-ease-soft),
       bottom var(--ll-dur-soft) var(--ll-ease-soft),
-      opacity var(--ll-dur-dim) var(--ll-ease-out),
+      opacity var(--ll-dur-exit) ease-out,
       height 150ms var(--ll-ease-out);
   }
   /* 手伸进两条之间不要掉出通知区：每条往下多伸一小截看不见的地方 */
@@ -65,23 +71,22 @@
   }
   /* 进场的位移不用过渡：划到一半松手也是这条过渡，挪的距离不定，用不了一格一格走的曲线 */
   .ll-toast {
-    animation: ll-toast-in var(--ll-dur-soft) var(--ll-ease-soft-6);
+    animation:
+      ll-toast-in var(--ll-dur-soft) var(--ll-toast-ease),
+      ll-toast-show var(--ll-dur-soft) var(--ll-ease-soft);
   }
   @keyframes ll-toast-in {
     from {
-      translate: 0 6px;
+      translate: 0 var(--ll-toast-rise);
     }
   }
-  .ll-toast[data-starting-style] {
-    opacity: 0;
+  @keyframes ll-toast-show {
+    from {
+      opacity: 0;
+    }
   }
   .ll-toast[data-ending-style] {
     opacity: 0;
-    translate: 0 6px;
-  }
-  .ll-toast[data-ending-style]:not([data-swipe-direction]) {
-    transition-timing-function:
-      var(--ll-ease-soft-6), var(--ll-ease-soft), var(--ll-ease-out), var(--ll-ease-out);
   }
   .ll-toast[data-ending-style][data-swipe-direction='down'] {
     translate: 0 150%;

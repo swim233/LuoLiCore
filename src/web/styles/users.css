@@ -1,49 +1,35 @@
-/* 右栏选人、选群（widgets/settings/PickColumn.tsx）和中栏那一行的概况（TgRow.tsx） */
+/* 选人、选群：行上的概况（widgets/settings/TgRow.tsx）、第二层的两份名单（PickColumn.tsx）、弹出的小面板（UserPopover.tsx） */
 
-/* 包一层是为了记焦点，间距照右栏本来的 */
-.us-pick {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ll-space-14);
+/* ---------- 行上 ---------- */
+.us-stack {
+  display: inline-flex;
 }
-.us-pick > .set-sec + .set-sec {
-  margin-top: var(--ll-space-6);
+.us-stack > .ll-avatar {
+  outline: 2px solid var(--set-card);
 }
-.us-pickbar {
-  display: flex;
+.us-stack > .ll-avatar + .ll-avatar {
+  margin-left: calc(var(--ll-space-5) * -1);
+}
+.set-row-ctl > .ll-dd[data-user-pick] {
+  width: var(--set-col);
+  margin-block: -1px;
+}
+.ll-dd[data-user-pick]:has(.ll-avatar) {
+  padding-left: var(--ll-space-6);
+}
+.ll-dd[data-user-pick] > .ll-dd-main {
   gap: var(--ll-space-8);
 }
-.us-search {
-  flex: 1 1 0;
-  min-width: 0;
+.us-one {
+  overflow: hidden;
+  line-height: 20px;
+  text-overflow: ellipsis;
 }
-/* 面板的全局焦点环不在层里，会和输入框外壳的叠成两圈 */
-.us-search .ll-input-el:focus-visible {
-  outline: none;
+.us-one-none {
+  color: var(--ll-fg-dim);
 }
-.us-pickbar > .us-conv {
-  flex: none;
-  width: 132px;
-}
-.us-lines {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ll-space-2);
-}
-.us-line {
-  display: flex;
-  align-items: center;
-  gap: var(--ll-space-10);
-  min-height: 48px;
-  margin-inline: calc(var(--ll-space-8) * -1);
-  padding-inline: var(--ll-space-8) var(--ll-space-2);
-  border-radius: var(--ll-radius-14);
-}
-@media (hover: hover) {
-  .us-line:hover {
-    background: var(--ll-l2);
-  }
-}
+
+/* ---------- 一个人、一个群 ---------- */
 .us-who {
   flex: 1 1 0;
   min-width: 0;
@@ -60,105 +46,134 @@
   overflow: hidden;
   color: var(--ll-fg);
   font-size: var(--ll-text-14);
-  line-height: 1.55;
+  line-height: 21px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .us-sub {
-  display: flex;
-  align-items: baseline;
-  gap: var(--ll-space-8);
-  min-width: 0;
   overflow: hidden;
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-13);
-  line-height: 1.55;
+  font-size: var(--ll-text-12);
+  line-height: 17px;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
-.us-id {
-  font-family: var(--ll-font-mono);
-  font-size: var(--ll-text-13);
+.us-sub > span + span::before {
+  content: ' · ';
 }
 .us-hit {
   border-radius: var(--ll-radius-5);
   background: color-mix(in srgb, var(--ll-accent) 24%, transparent);
   color: inherit;
 }
-.us-more {
-  align-self: flex-start;
-  margin-top: var(--ll-space-6);
-  /* 钮自己的内边距抵掉，字和头像对齐 */
-  margin-left: calc(var(--ll-space-10) * -1);
-}
-
-/* 名单是空的时的那一句 */
-.us-none {
-  margin: 0;
-  color: var(--ll-fg-dim);
-  font-size: var(--ll-text-13);
-}
-
-/* ---------- 设置行右边的概况 ---------- */
-.us-summary {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ll-space-8);
+.us-search {
+  flex: 1 1 0;
   min-width: 0;
 }
-.us-summary-name {
+/* 面板的全局焦点环不在层里，会和输入框外壳的叠成两圈 */
+.us-search .ll-input-el:focus-visible {
+  outline: none;
+}
+
+/* ---------- 两份名单 ---------- */
+.us-bar {
+  display: flex;
+  gap: var(--ll-space-8);
+}
+.us-bar > .us-conv {
+  flex: none;
+  width: 160px;
+  --ll-dd-h: var(--ll-ctl-h-lg);
+}
+.us-tip {
+  margin: var(--ll-space-8) 0 0;
+  padding: 0 var(--set-in);
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-13);
+  line-height: 20px;
+}
+:is(.us-cols, .us-one-col) {
+  margin-top: var(--ll-space-24);
+}
+.us-cols {
+  align-items: start;
+}
+.us-cols > .set-sec + .set-sec {
+  margin-top: 0;
+}
+.us-note {
   overflow: hidden;
-  /* 和名单里的名字、小面板顶上的一样大：长开途中不用改字号 */
-  font-size: var(--ll-text-14);
-  max-width: 160px;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-13);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.us-stack {
-  display: inline-flex;
+.us-line {
+  min-height: 60px;
+  padding-block: var(--ll-space-8);
 }
-.us-stack > .ll-avatar {
-  background-color: var(--ll-l1);
-  outline: 2px solid var(--ll-l1);
+/* 叉、加号的右沿和行间线齐 */
+.us-line .ll-icon-btn {
+  margin-right: calc(var(--ll-space-8) * -1);
 }
-.us-stack > .ll-avatar + .ll-avatar {
-  margin-left: calc(var(--ll-space-6) * -1);
+.us-newicon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--ll-radius-full);
+  background: var(--ll-well);
+  color: var(--ll-fg-dim);
+}
+.set-card > .us-more {
+  padding: var(--ll-space-4) var(--set-in) var(--ll-space-14);
 }
 
-/* ---------- 小面板（widgets/settings/UserPopover.tsx） ---------- */
+/* ---------- 小面板 ---------- */
 .us-pop {
+  --ll-popover-pad: var(--ll-space-12);
   display: flex;
   flex-direction: column;
   width: 320px;
-  --ll-popover-pad: var(--ll-space-8);
+  border-radius: var(--ll-radius-24);
 }
 .us-popbody {
   display: flex;
   flex-direction: column;
-  gap: var(--ll-space-6);
+  gap: var(--ll-space-8);
   min-height: 0;
 }
 .us-popbody > .us-search {
   flex: none;
 }
-/* 约 8 行；设置窗口里放不下时再矮，在这里面滚，至少露出三行 */
+/* 五行；放不下时再矮，在里面滚 */
 .us-poplist {
   flex: 0 1 auto;
   min-height: 0;
-  max-height: min(406px, calc(var(--available-height, 100vh) - var(--us-head-h) - 52px));
+  max-height: 250px;
+  margin-inline: calc(var(--ll-space-8) * -1);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.us-poplist:has([role='option']:nth-child(3)) {
-  min-height: 154px;
+.us-poplist > .set-quiet {
+  padding: var(--ll-space-8);
+}
+.us-option,
+.us-hd {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-12);
 }
 .us-option {
-  flex: none;
-  margin-inline: 0;
-  padding-inline: var(--ll-space-8);
+  box-sizing: border-box;
+  min-height: 50px;
+  padding: var(--ll-space-6) var(--ll-space-8);
+  border-radius: var(--ll-radius-14);
   cursor: pointer;
 }
 .us-option[data-active] {
-  background: var(--ll-l2);
+  background: var(--ll-hover);
 }
 .us-option[aria-disabled] {
   opacity: var(--ll-disabled-opacity);
@@ -168,112 +183,18 @@
   flex: none;
   color: var(--ll-accent);
 }
-
-/* ---------- 小面板顶上那一行（widgets/settings/pick-head.tsx） ---------- */
-.us-pop {
-  --us-head-h: 60px;
-}
-.us-pop[data-empty] {
-  --us-head-h: 40px;
-}
-
+/* 在最上面；排在后面是为了从搜索框按 Tab 走得到「撤销」 */
 .us-hd {
   order: -1;
-  position: relative;
-  display: flex;
   flex: none;
-  box-sizing: border-box;
-  height: var(--us-head-h);
-  margin: calc(var(--ll-popover-pad) * -1) calc(var(--ll-popover-pad) * -1) var(--ll-space-8);
-  align-items: center;
-  gap: var(--ll-space-8);
-  min-width: 0;
-  /* 右边给「撤销」留的地方 */
-  padding-right: calc(48px + var(--ll-space-16));
-  padding-left: var(--ll-space-14);
+  min-height: 38px;
+  margin-bottom: var(--ll-space-10);
 }
-.us-hd > .ll-avatar {
-  --ll-av-size: 32px;
-  z-index: 1;
-}
-.us-hd-text {
-  z-index: 1;
-  display: flex;
-  flex: 0 1 auto;
-  flex-direction: column;
-  justify-content: center;
-  align-items: flex-start;
-  min-width: 0;
-}
-.us-hd-name {
-  overflow: hidden;
-  max-width: 100%;
-  color: var(--ll-fg);
-  font-size: var(--ll-text-14);
-  line-height: 1.4;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.us-hd-sub {
-  display: flex;
-  align-items: center;
-  gap: var(--ll-space-8);
-  overflow: hidden;
-  max-width: 100%;
-  margin-top: var(--ll-space-4);
-  color: var(--ll-fg-dim);
-  font-size: var(--ll-text-13);
-  line-height: 1.55;
-}
-.us-hd-at {
-  overflow: hidden;
-  min-width: 0;
-  text-overflow: ellipsis;
-}
-.us-hd .us-uid {
-  flex: none;
-  font-variant-numeric: tabular-nums;
+.us-hd .us-sub {
   user-select: text;
   cursor: text;
-}
-
-/* 和下面隔一条贯通的细线 */
-.us-hd::after {
-  content: '';
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  height: 1px;
-  background: var(--ll-line);
-}
-
-.us-hd-none {
-  overflow: hidden;
-  font-size: var(--ll-text-14);
-  color: var(--ll-fg-dim);
-  white-space: nowrap;
-}
-.us-hd[data-empty] {
-  padding-right: var(--ll-space-14);
-}
-
-/* 「撤销」：没有底，字淡红，悬停、按下、键盘焦点才有底。钮是小号的，点的范围上下各放大到 32 高 */
-.us-hd .us-revoke {
-  position: absolute;
-  top: calc(50% - 15px);
-  right: var(--ll-space-8);
-  z-index: 1;
-  color: var(--ll-danger);
 }
 /* 打开以后鼠标还没动过（UserPopover.tsx 的 useStill） */
 .us-pop[data-still] .us-revoke {
   pointer-events: none;
-}
-.us-hd .us-revoke:disabled {
-  color: var(--ll-fg-off);
-}
-.us-hd .us-revoke:not(:disabled):is(:hover, :active, :focus-visible) {
-  background: var(--ll-danger-soft);
-  color: var(--ll-danger-pale);
 }

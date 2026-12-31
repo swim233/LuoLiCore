@@ -20,7 +20,7 @@
     font-size: var(--ll-text-12);
     line-height: 18px;
     overflow-wrap: anywhere;
-    transition: opacity var(--ll-dur-tip) var(--ll-ease-out);
+    transition: opacity 0.12s linear;
   }
   .ll-tip[data-starting-style],
   .ll-tip[data-ending-style] {

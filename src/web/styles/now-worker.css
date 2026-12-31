@@ -1,0 +1,185 @@
+/* 「此刻」里正在执行的 worker（components/worker/WorkerList.tsx）：卡片最下面一项一行，整页右边一项一张小卡 */
+.wk-slot,
+.wk-fade {
+  display: grid;
+  flex: none;
+  grid-template-rows: 1fr;
+  grid-template-columns: minmax(0, 1fr);
+  transition:
+    grid-template-rows var(--ll-dur-soft) var(--ll-ease-soft),
+    opacity var(--ll-dur-soft) var(--ll-ease-soft);
+}
+.wk-slot > div,
+.wk-fade > div {
+  min-height: 0;
+  overflow: hidden;
+}
+/* 行的底往外多出 10，收起时的裁切要放过它 */
+.wk-fade {
+  margin-inline: calc(var(--ll-row-bleed) * -1);
+}
+.wk-now {
+  padding-inline: var(--ll-row-bleed);
+}
+.wk-now-list {
+  margin-inline: calc(var(--ll-row-bleed) * -1);
+}
+.wk-slot[data-gone],
+.wk-fade[data-gone] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+.wk-item-main {
+  box-sizing: border-box;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--ll-fg-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.wk-item-main:focus-visible {
+  outline-offset: -2px;
+}
+.wk-item-x,
+.wk-item-c {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wk-item-c,
+.wk-item-p {
+  color: var(--ll-fg-dim);
+}
+.wk-item-p {
+  font-variant-numeric: tabular-nums;
+}
+.wk-item-p[data-status='failed'] {
+  color: var(--ll-danger);
+}
+.wk-item-p[data-status='completed'] {
+  color: var(--ll-ok);
+}
+
+/* 卡片：最多露四项半，下面还有时底部淡出 */
+.wk-now[data-where='card'] {
+  padding-top: var(--ll-space-16);
+}
+.wk-now[data-where='card']::before {
+  content: '';
+  display: block;
+  height: 1px;
+  margin: calc(var(--ll-space-8) * -1) 0 var(--ll-space-8);
+  background: var(--ll-line);
+}
+.wk-now[data-where='card'] > .ll-title {
+  justify-content: flex-start;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+  font-weight: 400;
+  line-height: 20px;
+}
+.wk-now[data-where='card'] > .wk-now-list {
+  max-height: 117px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.wk-now-list[data-more] {
+  mask-image: linear-gradient(var(--ll-mask) calc(100% - 32px), transparent);
+}
+.wk-now[data-where='card'] .wk-item-main {
+  display: flex;
+  gap: var(--ll-space-12);
+  padding: var(--ll-space-3) var(--ll-row-bleed);
+  border-radius: var(--ll-radius-14);
+  font-size: var(--ll-text-13);
+  line-height: 20px;
+  transition: background-color var(--ll-dur-hover);
+}
+.wk-now[data-where='card'] .wk-item-x {
+  flex: 1;
+}
+.wk-now[data-where='card'] .wk-item-p {
+  flex: none;
+  font-size: var(--ll-text-12);
+}
+.wk-now[data-where='card'] .wk-item-p:not([data-status]) {
+  color: var(--ll-accent-text);
+}
+@media (hover: hover) {
+  .wk-now[data-where='card'] .wk-item-main:hover {
+    background: var(--ll-hover);
+  }
+}
+
+/* 整页右边：打开详情窗的钮铺满整张小卡，「中止」在它上面 */
+.wk-now[data-where='side'] {
+  padding-top: var(--ll-space-28);
+}
+.wk-now[data-where='side'] > .wk-now-list {
+  padding-inline: var(--ll-row-bleed);
+}
+.wk-now[data-where='side'] .wk-item {
+  position: relative;
+  margin-top: var(--ll-space-8);
+  padding: var(--ll-space-12) var(--ll-space-14);
+  border-radius: var(--ll-radius-18);
+  background: var(--ll-l2);
+  box-shadow: var(--ll-edge);
+  transition: background-color var(--ll-dur-hover);
+}
+@media (hover: hover) {
+  .wk-now[data-where='side'] .wk-item:hover {
+    background: var(--ll-l3);
+  }
+}
+.wk-now[data-where='side'] .wk-item-main {
+  display: block;
+  padding: 0;
+  color: var(--ll-fg);
+  font-size: var(--ll-text-14);
+  line-height: 22px;
+}
+.wk-now[data-where='side'] .wk-item-main::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.wk-now[data-where='side'] .wk-item-main:focus-visible {
+  outline: none;
+}
+.wk-now[data-where='side'] .wk-item-main:focus-visible::after {
+  border-radius: var(--ll-radius-18);
+  outline: var(--ll-focus-w) solid var(--ll-accent);
+  outline-offset: -2px;
+}
+.wk-now[data-where='side'] :is(.wk-item-c, .wk-item-p) {
+  font-size: var(--ll-text-12);
+  line-height: 18px;
+}
+/* 「中止」那一格：钮没了以后空出来的地方慢慢收 */
+.wk-item-b {
+  height: 40px;
+  transition: height var(--ll-dur-soft) var(--ll-ease-soft);
+}
+.wk-item-b[data-gone] {
+  height: 0;
+}
+.wk-item-b > .wk-stop {
+  --ll-btn-bg: var(--ll-chip);
+  --ll-btn-bg-hover: var(--ll-chip-hover);
+  z-index: 1;
+  height: 30px;
+  margin-top: var(--ll-space-10);
+  padding-inline: var(--ll-space-14);
+  font-size: var(--ll-text-13);
+}
+
+/* 盖过全局那条关动画时压成 0.12 秒的：收起这一行直接到位 */
+.still :is(.wk-slot, .wk-fade, .wk-item-b) {
+  transition: none !important;
+}

@@ -43,9 +43,9 @@ const controls = [
     kind: 'slider',
     min: 0,
     max: 1000,
-    step: 50,
+    step: 20,
     unit: '毫秒',
-    init: 500,
+    init: 380,
   },
   { key: 'disabled', label: '禁用', kind: 'switch', init: false },
 ] as const satisfies readonly Control[];
@@ -57,7 +57,7 @@ function tooltipUsage(v: TooltipValues): string {
     strAttr('content', v.text),
     v.side === 'top' ? null : `side="${v.side}"`,
     v.align === 'center' ? null : `align="${v.align}"`,
-    v.delay === 500 ? null : `delay={${v.delay}}`,
+    v.delay === 380 ? null : `delay={${v.delay}}`,
     v.disabled ? 'disabled' : null,
   ].filter((a) => a !== null);
   return [
@@ -143,7 +143,7 @@ export const tooltipPage = definePage({
           def: '<body>',
         },
         { name: 'disabled', type: 'boolean', def: 'false' },
-        { name: 'delay', type: 'number', def: '<TooltipProvider delay>' },
+        { name: 'delay', type: 'number', def: '380' },
         { name: 'closeDelay', type: 'number' },
         { name: 'className', type: 'string' },
       ]),
@@ -151,7 +151,6 @@ export const tooltipPage = definePage({
     named(
       'TooltipProvider',
       propsTable<TooltipProviderProps>([
-        { name: 'delay', type: 'number', def: '500' },
         { name: 'closeDelay', type: 'number' },
         { name: 'timeout', type: 'number', def: '400' },
         { name: 'children', type: 'ReactNode' },

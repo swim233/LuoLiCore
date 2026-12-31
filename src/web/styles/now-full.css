@@ -1,160 +1,159 @@
-/* ---------- 「此刻」：全屏的三栏和终端 ----------
-   三栏的骨架（窗口、栏、栏头、滚动区）是库的 layout/window.css，这里只写「此刻」自己的：左栏会话一行下面那句状态、右栏的「这次回复」（名称和值、工具调用、「在会话中打开」）、
-   终端（Terminal.tsx，全屏的主栏和顶栏的小窗共用；一行是库的终端行 chat/term.css，这里只写面板的：名字一列的宽、行的上下内边距、状态行的颜色、淡入、小件）。 */
+/* 「此刻」的整页（widgets/now/NowFull.tsx）：左边会话，中间终端（now-term.css），右边这次回复的详情和 worker。
+   窄了先收两边，再收中间的时间和名字两列；左边的名字至少露得出四个字 */
+.now-cols {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) / 270px minmax(0, 1fr) 300px;
+  gap: 36px;
+  padding-inline: var(--ll-page-inset);
+}
+@container view (max-width: 1280px) {
+  .now-cols {
+    grid-template-columns: 220px minmax(0, 1fr) 240px;
+    gap: var(--ll-space-28);
+  }
+}
+@container view (max-width: 960px) {
+  .now-cols {
+    grid-template-columns: 196px minmax(0, 1fr) 224px;
+    gap: var(--ll-space-20);
+  }
+  .now-term[data-host='full'] {
+    --now-time-w: 40px;
+    --now-who-w: 60px;
+  }
+}
+/* 一个会话都没有：整页居中一句话；还有 worker 时照样在右边 */
+.now-blank {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 0 var(--ll-page-inset) var(--ll-page-head-h);
+}
+.now-blank > .now-side {
+  position: absolute;
+  inset: var(--ll-page-head-h) var(--ll-page-inset) 0 auto;
+  width: 300px;
+}
 
-/* 会话一行下面那句状态：进行中的金色，出错的红色，别的是库的次要文字 */
-.nf-sub[data-tone='run'] {
+/* 两边各滚各的。左右多出 10 放行的底；滚动条的位置一直留着，在这 10 的外面，有没有它里面都不动 */
+.now-side {
+  --now-out: calc(var(--ll-row-bleed) + var(--ll-sb));
+  min-width: 0;
+  margin-inline: calc(var(--ll-row-bleed) * -1) calc(var(--now-out) * -1);
+  padding: 0 var(--ll-row-bleed) var(--ll-space-28);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.now-side .ll-title {
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--ll-space-12);
+  min-height: 32px;
+}
+.now-side .ll-title-count {
+  font-size: var(--ll-text-13);
+}
+.now-side > .ll-title {
+  margin-bottom: var(--ll-space-10);
+}
+.now-side .ll-row {
+  min-height: 56px;
+  padding: var(--ll-space-8) var(--ll-space-12) var(--ll-space-8) var(--ll-space-10);
+  border-radius: var(--ll-radius-16);
+}
+.now-side .ll-row-list {
+  gap: 0;
+}
+.now-side .ll-row-title {
+  color: var(--ll-fg);
+  font-size: var(--ll-text-14);
+  line-height: 21px;
+}
+.now-side .ll-row-sub {
+  font-size: var(--ll-text-12);
+  line-height: 17px;
+  font-variant-numeric: tabular-nums;
+}
+.now-side .ll-row:focus-visible {
+  outline-offset: -2px;
+}
+.now-sub[data-tone='run'] {
   color: var(--ll-accent-text);
 }
-.nf-sub[data-tone='err'] {
+.now-sub[data-tone='err'] {
   color: var(--ll-danger);
 }
 
-/* 右栏：上面能滚的是「这次回复」的名称和值、工具调用，「在会话中打开」固定在最下面，上面一道细线（同「任务详情」） */
-.nf-det {
+.now-mid {
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--ll-space-14);
 }
-.nf-foot {
-  flex: none;
-  padding: var(--ll-space-12) var(--ll-page-inset);
+.now-mid > .now-head {
+  gap: var(--ll-space-10);
+  height: 32px;
+  margin-top: calc(var(--ll-space-2) * -1);
+}
+.now-mid .now-head-n {
+  font-size: var(--ll-text-16);
+}
+
+/* 右边：名称和值 */
+.now-kv {
+  margin: 0;
+}
+.now-kv > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--ll-space-16);
+  padding-block: var(--ll-space-8);
+  font-size: var(--ll-text-14);
+  line-height: 22px;
+}
+.now-kv > div + div {
   border-top: 1px solid var(--ll-line);
 }
-/* 工具调用：工具名一列（取最宽的那个，最宽占一半）、摘要一列（占满剩下的、截掉）、耗时和结果的记号靠右；
-   每一行（36 高）是 subgrid，三列各行对齐；底往外多出 10，字对在栏的线上 */
-.nf-tools {
-  display: grid;
-  grid-template-columns: fit-content(50%) minmax(0, 1fr) auto;
-  column-gap: var(--ll-space-8);
-  row-gap: var(--ll-space-2);
-  margin: var(--ll-space-8) calc(var(--ll-row-bleed) * -1) 0;
-}
-.nf-tool {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: subgrid;
-  align-items: center;
-  height: 34px;
-  padding: 0 var(--ll-row-bleed);
-  border-radius: var(--ll-radius-14);
-}
-.nf-tool > .ll-code {
-  justify-self: start;
-  max-width: 100%;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.nf-tool-sum {
-  min-width: 0;
-  overflow: hidden;
+.now-kv dt {
+  flex: none;
   color: var(--ll-fg-3);
-  font-size: var(--ll-text-13);
-  line-height: 1.3;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
-.nf-tool-rest {
-  grid-column: 2 / -1;
+.now-kv dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.now-open {
+  margin-top: var(--ll-space-12);
+}
+.now-tools {
+  margin-top: var(--ll-space-28);
+}
+.now-tool {
   display: flex;
   align-items: center;
   gap: var(--ll-space-8);
-  min-width: 0;
-}
-.nf-tool-rest > .nf-tool-sum {
-  flex: 1;
-}
-.nf-tool-rest > .nf-tool-dur {
-  flex: none;
-}
-.nf-tool-dur {
-  justify-self: end;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ll-space-4);
+  min-height: 32px;
   color: var(--ll-fg-dim);
-  font: 400 var(--ll-text-13) / 1 var(--ll-font-ui);
-  font-variant-numeric: tabular-nums;
+  font-size: var(--ll-text-13);
+  line-height: 20px;
 }
-/* 结果的记号（12 的盒）：成功是成功色，失败是出错色；右边的盒往外挪，让记号的图形对在行的内边距线上 */
-.nf-tool-mark {
-  flex: none;
-  width: var(--ll-chev-size);
-  height: var(--ll-chev-size);
-  margin-right: calc(var(--ll-space-2) * -1);
-  color: var(--ll-ok);
-}
-.nf-tool-mark[data-bad] {
-  color: var(--ll-danger);
-}
-.nf-tool-spin {
-  margin-right: calc(var(--ll-space-2) * -1);
-}
-
-/* ---------- 终端 ----------
-   终端自己是滚动区（全屏的主栏里是栏的滚动区 .ll-col-scroll，栏头盖在上面；小窗里是窗格的滚动区 .ll-pane-sc）：停在底部时一直贴底，可以往上翻，
-   滚动条的位置一直留着（scrollbar-gutter: stable，没有溢出时只是一条空的边），有没有滚动条行宽都不变，折行不会因为它出现而变。 */
-.term {
-  overflow-x: hidden;
-  font-synthesis: none;
-  font-variant-ligatures: none;
-}
-/* 小窗里：字对在离窗口边 24 的线上（带面的行底往外多出 10），右边减掉滚动条的宽；上下留 8、16 */
-.term[data-host='pane'] {
-  --ll-pane-sc-pt: var(--ll-space-8);
-  --ll-pane-sc-pb: var(--ll-space-16);
-  scrollbar-gutter: stable;
-  padding-inline: var(--ll-page-inset) calc(var(--ll-page-inset) - var(--ll-sb));
-}
-/* 名字一列宽 6 个字（库默认 3.4 只够三个汉字；名字里的中文是界面字，一个汉字一个字宽，全是汉字时放得下 6 个），超出时末尾带省略号、截在整字上，悬停看全名；全屏里每行上下各 2（行高 25.6），行之间挨着（洛璃的行连成一片底）；
-   小窗里行上下不留（行高 21.6，设计稿两处本来就不一样）；换日的分隔（库的 TermDay）同样的上下内边距，高度和一行一样 */
-.term-rows {
-  --ll-term-who-w: 6em;
-}
-.term :is(.ll-trow, .ll-term-day) {
-  padding-block: var(--ll-space-2);
-}
-.term[data-host='pane'] :is(.ll-trow, .ll-term-day) {
-  padding-block: 0;
-}
-/* 任务到点触发的回复：开头标出是哪个任务（几个都列出来）；重试和换模型来源；统计 */
-.term .ll-trow.is-task > :is(.ll-trow-mark, .ll-trow-body) {
+.now-tool > :first-child {
+  flex: 0 1 auto;
+  min-width: 4em;
+  overflow: hidden;
   color: var(--ll-fg-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.term .ll-trow.is-retry > .ll-trow-body {
-  color: var(--ll-warn);
-}
-.term .ll-trow.is-stats > .ll-trow-body {
-  color: var(--ll-fg-dim);
-}
-@keyframes tl-in {
-  from {
-    opacity: 0;
-  }
-}
-@keyframes ok-in {
-  from {
-    opacity: 0;
-  }
-}
-.term .ll-trow.is-new {
-  animation: tl-in 0.3s var(--ll-ease-out) both;
-}
-.term .ll-term-result.is-new {
-  animation: ok-in 0.4s var(--ll-ease-out) both;
-}
-/* 统计行里的数字不加高亮色（正文高亮是库的，.ll-hi-num） */
-.term .ll-trow.is-stats .ll-hi-num {
-  color: inherit;
-}
-/* 小窗里没有会话时：居中一句话 */
-.now-empty {
-  display: grid;
-  place-items: center;
-  padding-inline: 16px;
-}
-/* 会话标签（库的 Tabs，药丸）：只留换行 */
-.now-tabs {
-  flex-wrap: wrap;
+.now-tool-arg {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

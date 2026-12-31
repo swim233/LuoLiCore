@@ -8,10 +8,10 @@
     border-radius: 50%;
     background: var(--ll-fg-dim);
   }
-  .ll-dot:is([data-tone='accent'], [data-tone='state'], [data-tone='star']) {
+  .ll-dot[data-tone='accent'] {
     background: var(--ll-accent-text);
   }
-  .ll-dot:is([data-tone='warn'], [data-tone='warning']) {
+  .ll-dot[data-tone='warn'] {
     background: var(--ll-warn);
   }
   .ll-dot[data-tone='danger'] {

@@ -49,7 +49,6 @@ export const foldPage = definePage({
   controls,
   stageHeight: 460,
   related: ['chevron', 'tabs', 'row'],
-  glow: () => 'rgba(83, 233, 241, 0.3)',
   script: [
     { wait: 1000, to: { sel: 'summary', at: [0.3, 0.5] } },
     { wait: 900, click: true, result: { open: false } },

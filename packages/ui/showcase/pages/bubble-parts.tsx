@@ -191,7 +191,7 @@ function partsUsage(v: PartsValues): string {
   ].join('\n');
 }
 
-const fold = '.ll-cfold > summary';
+const fold = '.ll-steps > summary';
 
 export const bubblePartsPage = definePage({
   zoom: 1.4,
@@ -231,7 +231,7 @@ export const bubblePartsPage = definePage({
           role="assistant"
           side="start"
           name="洛璃"
-          label="11:20"
+          at={new Date(2026, 11, 8, 11, 20)}
           parts={partsOf(v)}
           abortMark="（已中止）"
           isNew={false}

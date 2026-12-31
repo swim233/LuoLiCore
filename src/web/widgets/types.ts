@@ -14,7 +14,6 @@ export interface WidgetHandle {
   on<K extends BusEventName>(type: K, fn: (payload: BusEvents[K]) => void): void;
   /** 打开一个整页；target 是 sessions 时是换中间的对话（params.convId），并收回整页 */
   openFull(targetId?: string, params?: FullParams): void;
-  readonly isFull: boolean;
   /** 等形变（打开、切换、收回整页）停下以后再调 fn；现在没有形变就马上调。返回取消函数。
       数字滚动这类一次性的入场动画要等它停下才开始，用户才看得到整段 */
   afterMorph(fn: () => void): () => void;
@@ -45,9 +44,7 @@ export interface WidgetDef {
   name: string;
   /** 内容出错时的说明里，「其他窗口不受影响。」后面还要说的：重新加载保留什么、丢什么。没有要说的不填 */
   errorNote?: string;
-  /** 18×18 的线条图标 */
-  icon: ReactNode;
-  /** 这些总线事件会让卡片标题旁的几样（sub、headTag、headBtns）重算；另外每 30 秒重算一次 */
+  /** 这些总线事件会让卡片标题旁的几样（sub、headBtns）重算；另外每 30 秒重算一次 */
   refreshOn?: BusEventName[];
   /** 订阅事件等副作用；返回的函数在部件被移除时调用 */
   init?(w: WidgetHandle): void | (() => void);
@@ -55,8 +52,6 @@ export interface WidgetDef {
   sub?(full: boolean): string;
   /** 卡片标题那一行右边的控件；返回 null 就没有。它们的右边一直给斜箭头留着地方（styles/shell.css 的 .card-btns） */
   headBtns?(): ReactNode;
-  /** 卡片标题后面的一枚小标签；返回 null 就没有。数据变了靠 refreshOn 重算 */
-  headTag?(): ReactNode;
   /** 从卡片展开时带给整页的参数（卡片里正看着哪个会话），展开的那一刻问一次。点空处、点名字、点左上角的状态都算；
       带着 convId 指名打开的、在整页之间切换的不问 */
   openWith?(): FullParams;

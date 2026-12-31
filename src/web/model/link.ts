@@ -3,7 +3,7 @@ import { createStore, useStore } from '@luoli/ui/store';
 
 /* 和洛璃服务的连接：loading（第一次的数据还没到）、ready、down（连不上，会自动重连，连上后恢复）。
    开发模式的模拟数据源始终是 ready。
-   retrying：用户点了「立即重连」，这一次重连还没有结果（顶栏的钮这时不能再点）；有结果（连上了、又失败了）就结束，
+   retrying：用户点了「立即重连」，这一次重连还没有结果（左上角的钮这时不能再点）；有结果（连上了、又失败了）就结束，
    但至少留 RETRY_HOLD_MS，免得失败得太快、钮闪一下什么也没看见 */
 export type LinkPhase = 'loading' | 'ready' | 'down';
 export const link = createStore<{ phase: LinkPhase; retrying: boolean }>({
@@ -47,7 +47,7 @@ export const isDown = (): boolean => link.get().phase === 'down';
 export const useLinkPhase = () => useStore(link, (s) => s.phase);
 export const useRetrying = () => useStore(link, (s) => s.retrying);
 
-/** 一个部件的数据现在怎么显示：手上有（取到过）就显示手上的，连不上时也一样（顶栏说过了，部件里不另写）；
+/** 一个部件的数据现在怎么显示：手上有（取到过）就显示手上的，连不上时也一样（左上角说过了，部件里不另写）；
     没有时：第一次的数据还在路上写「加载中」，第一次取就连不上写「读取失败」加「重试」 */
 type LoadView = 'data' | 'loading' | 'failed';
 export const loadViewOf = (phase: LinkPhase, hasData: boolean): LoadView =>

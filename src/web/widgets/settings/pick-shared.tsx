@@ -8,7 +8,7 @@ import { loadUsers, useUsers } from '../../model/users';
 import { listOf, nameOf, personOf } from '../../model/users-rules';
 import type { Role } from '../../model/users-rules';
 
-/* 右栏和小面板选人共用的：要列哪些人、加载中和读取失败和没有结果 */
+/* 名单和小面板选人共用的：要列哪些人、加载中和读取失败和没有结果 */
 
 const ROLES: Record<string, Role> = {
   [PRIVATE_USERS]: 'allowed',
@@ -42,25 +42,7 @@ export function useUserList(name: string, q: string, conv: string) {
   };
 }
 
-/** 一个都列不出来时的话：搜过才写「无符合条件的 …」（title），没搜过只写怎么添加（hint） */
-export function NoneLeft({
-  searching,
-  title,
-  hint,
-}: {
-  searching: boolean;
-  title: string;
-  hint: string;
-}) {
-  if (!searching) return <p className="us-none">{hint}</p>;
-  return (
-    <Empty flat title={title}>
-      {hint}
-    </Empty>
-  );
-}
-
-/** 名单还没取到时下面的话：读取失败加「重试」（连不上时不给钮）、加载中 */
+/** 名单还没取到时的话：读取失败加「重试」（连不上时是重连的那一个）、加载中 */
 export function LoadStatus({
   load,
   down,
@@ -70,24 +52,28 @@ export function LoadStatus({
   down: boolean;
   onRetry: () => void;
 }) {
-  if (load === 'error') {
-    if (down) return <ReadFailed flat title="读取失败" />;
-    return (
-      <Empty
-        flat
-        title="读取失败"
-        action={
-          <Button size="sm" onClick={onRetry}>
-            重试
-          </Button>
-        }
-      />
-    );
-  }
-  return <Empty flat title="加载中…" />;
+  if (load !== 'error') return <p className="set-quiet">加载中…</p>;
+  if (down) return <ReadFailed flat title="读取失败" />;
+  return (
+    <Empty
+      flat
+      title="读取失败"
+      action={
+        <Button
+          onClick={(e) => {
+            /* 小面板里焦点一直在搜索框；第二层的名单由 PickColumn 自己管 */
+            e.currentTarget.closest('.us-popbody')?.querySelector('input')?.focus();
+            onRetry();
+          }}
+        >
+          重试
+        </Button>
+      }
+    />
+  );
 }
 
-/** 选人的名单下面的话：没取到时见 LoadStatus，取到了而一个都没有时说怎么添加。empty 是名单里一个都列不出来 */
+/** 小面板的名单下面的话：没取到时见 LoadStatus，取到了而一个都没有时说搜不到、怎么添加。empty 是名单里一个都列不出来 */
 export function ListStatus({
   load,
   down,
@@ -105,10 +91,14 @@ export function ListStatus({
     return <LoadStatus load={load} down={down} onRetry={() => void loadUsers()} />;
   if (!empty) return null;
   return (
-    <NoneLeft
-      searching={searching}
-      title="无符合条件的用户"
-      hint={role === 'notify' ? '仅可选择允许私聊的用户。' : '可输入完整的用户 id 添加。'}
-    />
+    <p className="set-quiet">
+      {searching && (
+        <>
+          无符合条件的用户
+          <br />
+        </>
+      )}
+      {role === 'notify' ? '仅可选择允许私聊的用户。' : '可输入完整的用户 id 添加。'}
+    </p>
   );
 }

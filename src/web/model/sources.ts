@@ -9,6 +9,7 @@ import type {
   ModelSourcesState,
   NewSourceModel,
   SettingsTestRequest,
+  SettingsTestResponse,
   SourceModel,
 } from '../../server/types';
 import { ApiError, settingProblems } from './api';
@@ -54,11 +55,13 @@ import { boundApi } from './sync';
 /** 「新来源」在获取模型列表里的记号 */
 export const NEW_SOURCE = 'new';
 
-type Probe =
+export type Probe =
   | { phase: 'idle' }
   | { phase: 'busy' }
   | { phase: 'ok'; model: string; seconds: string }
-  | { phase: 'fail'; error: string };
+  | { phase: 'fail'; error: string }
+  /** 还缺一样，没有送出去 */
+  | { phase: 'invalid'; problem: Problem };
 
 export interface DraftState {
   drafts: SourceDrafts;
@@ -81,6 +84,7 @@ export interface AddState {
   /** 不挂在某一行的失败 */
   foot: string | null;
   submitting: boolean;
+  probe: Probe;
 }
 
 export type Adder =
@@ -131,6 +135,7 @@ const emptyAdd = (): AddState => ({
   errors: {},
   foot: null,
   submitting: false,
+  probe: { phase: 'idle' },
 });
 
 export const sources = createStore<SourcesState>({
@@ -581,6 +586,11 @@ function rejectedByServer(id: string, e: unknown, names: readonly DraftName[]): 
   return true;
 }
 
+const probeResult = (res: SettingsTestResponse): Probe =>
+  res.ok
+    ? { phase: 'ok', model: res.model, seconds: secondsText(res.durationMs) }
+    : { phase: 'fail', error: res.error };
+
 /** 测试连接：有草稿的几项送去（没改的用存着的）。返回自己先查没过的第一项 */
 export async function probeSource(id: string): Promise<DraftName | undefined> {
   const source = stored(id);
@@ -599,13 +609,9 @@ export async function probeSource(id: string): Promise<DraftName | undefined> {
   const current = () => probeGen.get(id) === gen;
   setDraftState(id, { probe: { phase: 'busy' }, errors: {}, footError: null });
   try {
-    const res = await sourcesApi().test(body);
+    const probe = probeResult(await sourcesApi().test(body));
     if (!current()) return undefined;
-    setDraftState(id, {
-      probe: res.ok
-        ? { phase: 'ok', model: res.model, seconds: secondsText(res.durationMs) }
-        : { phase: 'fail', error: res.error },
-    });
+    setDraftState(id, { probe });
   } catch (e) {
     if (!current()) return undefined;
     if (rejectedByServer(id, e, names)) setDraftState(id, { probe: { phase: 'idle' } });
@@ -663,28 +669,40 @@ export function setAdd(name: FieldName, v: string) {
   sources.set((s) => ({
     add: { ...s.add, [name]: v, errors: without(s.add.errors, name), foot: null },
   }));
-  if (name !== 'name') dropBusyList(NEW_SOURCE);
+  if (name === 'name') return;
+  dropAddProbe();
+  dropBusyList(NEW_SOURCE);
+}
+
+/** 上一次测试的结果作废：改了接口，或换了拿去测的那个模型 */
+const dropAddProbe = () =>
+  sources.set((s) => ({ add: { ...s.add, probe: resetProbe(NEW_SOURCE) } }));
+/** 换表单里的模型。拿去测的是第一个 */
+function setFormModels(next: (models: readonly SourceModel[]) => SourceModel[]) {
+  const before = sources.get().add.models;
+  const models = next(before);
+  sources.set((s) => ({ add: { ...s.add, models, foot: null } }));
+  if (models[0]?.id !== before[0]?.id) dropAddProbe();
 }
 
 /** 新来源里选好的模型：加在后面（已经有的跳过） */
 export function addToForm(models: NewSourceModel[]) {
-  sources.set((s) => {
-    const next = [...s.add.models];
+  setFormModels((have) => {
+    const next = [...have];
     for (const m of models) {
       if (!next.some((x) => x.id === m.id)) next.push(toModel(m));
     }
-    return { add: { ...s.add, models: next, foot: null } };
+    return next;
   });
 }
 
 export function dropFromForm(ids: readonly string[]) {
-  sources.set((s) => ({
-    add: { ...s.add, models: s.add.models.filter((m) => !ids.includes(m.id)), foot: null },
-  }));
+  setFormModels((have) => have.filter((m) => !ids.includes(m.id)));
 }
 
 /** 「放弃」：表单清掉 */
 export function resetAdd() {
+  nextProbe(NEW_SOURCE);
   sources.set({ add: emptyAdd() });
   dropList(NEW_SOURCE);
 }
@@ -696,6 +714,48 @@ export const formStarted = (a: AddState): boolean =>
 /** 能不能点「添加来源」 */
 export const formReady = (a: AddState): boolean =>
   !!(a.name.trim() && a.baseURL.trim() && a.models.length);
+
+/** 核心服务不收时（400）各行下面的原因；认不出是哪一项的写在底下 */
+function addRejection(e: unknown): Pick<AddState, 'errors' | 'foot'> | null {
+  const r = rejectionOf(e, (problems) => {
+    const rows: AddState['errors'] = {};
+    for (const name of FIELDS) {
+      const p = fieldRejection(name, problems);
+      if (p) rows[name] = p;
+    }
+    return rows;
+  });
+  return r && { errors: r.rows, foot: r.footText === null ? null : failureText(e) };
+}
+
+/** 新来源的测试连接：用表单里填的接口和第一个模型，不保存。地址没填对时返回这一项 */
+export async function probeAdd(): Promise<FieldName | undefined> {
+  const a = sources.get().add;
+  if (a.probe.phase === 'busy' || a.submitting || isDown()) return undefined;
+  const set = (patch: Partial<AddState>) => sources.set((s) => ({ add: { ...s.add, ...patch } }));
+  const bad = checkField('baseURL', a.baseURL, []);
+  if (bad) {
+    set({ errors: { ...a.errors, baseURL: bad } });
+    return 'baseURL';
+  }
+  const model = a.models[0]?.id;
+  if (!model) {
+    set({ probe: { phase: 'invalid', problem: { code: 'model-empty' } } });
+    return undefined;
+  }
+  const gen = nextProbe(NEW_SOURCE);
+  set({ probe: { phase: 'busy' }, errors: {}, foot: null });
+  try {
+    const probe = probeResult(await sourcesApi().test({ ...endpointBody(NEW_SOURCE), model }));
+    if (probeGen.get(NEW_SOURCE) === gen) set({ probe });
+  } catch (e) {
+    if (probeGen.get(NEW_SOURCE) !== gen) return undefined;
+    const rejected = addRejection(e);
+    if (rejected) set({ ...rejected, probe: { phase: 'idle' } });
+    else set({ probe: { phase: 'fail', error: reachText(e) } });
+  }
+  return undefined;
+}
 
 /** 添加来源。成了返回新来源的 id，表单清掉 */
 export async function submitAdd(): Promise<string | undefined> {
@@ -718,28 +778,15 @@ export async function submitAdd(): Promise<string | undefined> {
     ...(a.headers.trim() ? { headers: a.headers } : {}),
     models: a.models,
   };
-  sources.set((s) => ({ add: { ...s.add, submitting: true, errors: {}, foot: null } }));
+  const probe = resetProbe(NEW_SOURCE);
+  sources.set((s) => ({ add: { ...s.add, submitting: true, errors: {}, foot: null, probe } }));
   try {
     const res = await run((api) => api.add(body));
     resetAdd();
     return res.id;
   } catch (e) {
-    const r = rejectionOf(e, (problems) => {
-      const rows: AddState['errors'] = {};
-      for (const name of FIELDS) {
-        const p = fieldRejection(name, problems);
-        if (p) rows[name] = p;
-      }
-      return rows;
-    });
-    sources.set((s) => ({
-      add: {
-        ...s.add,
-        submitting: false,
-        errors: r?.rows ?? {},
-        foot: r && r.footText === null ? null : failureText(e),
-      },
-    }));
+    const why = addRejection(e) ?? { errors: {}, foot: failureText(e) };
+    sources.set((s) => ({ add: { ...s.add, submitting: false, ...why } }));
     return undefined;
   }
 }

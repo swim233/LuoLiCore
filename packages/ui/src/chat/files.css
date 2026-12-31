@@ -1,116 +1,145 @@
-/* 气泡里她发出的文件（Files.tsx）。一块 .ll-files 里按组摆：相册的格子 .ll-f-grid、单独的图片和视频 .ll-f-media、音频的播放条 .ll-f-audio、
-   文档的卡片 .ll-f-card（没保存的 data-gone，右边是「未保存」标签）、说明文字 .ll-f-cap、没发出去的 .ll-f-unsent。
-   和库的约定一样：在 ll.controls 层里、类名 ll-f- 开头、变体用 data-*、不写 important 标记。
-   所有文件相关的块宽 --f-w（300，窄了跟着气泡收窄）；图标的颜色写在元素的 data-tone 上（--f-tone，下面第一段；各种类的颜色是 tokens.css 的 --ll-file-*）。 */
+/* 相册（Album.tsx）和她发出的文件（Files.tsx）：相册的格子 .ll-f-grid、单张图和视频 .ll-f-media、文档和音频的卡片 .ll-f-card、
+   说明文字 .ll-f-cap、没发出去的 .ll-f-unsent（样子在 steps.css） */
 @layer ll.controls {
   .ll-files {
-    --f-w: 300px;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: var(--ll-space-6);
-    margin: var(--ll-space-12) 0;
+    gap: var(--ll-space-4);
+    max-width: 100%;
+    min-width: 0;
     white-space: normal;
   }
-  .ll-files:first-child {
-    margin-top: 0;
+  .ll-msg[data-side='end'] .ll-files {
+    align-items: flex-end;
   }
-  .ll-files:last-child {
-    margin-bottom: 0;
+  .ll-bubble + .ll-files {
+    margin-top: var(--ll-space-4);
   }
-
-  /* 图标和图标底色按种类：文档再按扩展名（file-rules.ts 的 toneOf） */
-  .ll-files [data-tone='pdf'] {
-    --f-tone: var(--ll-file-pdf);
-  }
-  .ll-files [data-tone='word'] {
-    --f-tone: var(--ll-file-word);
-  }
-  .ll-files [data-tone='sheet'] {
-    --f-tone: var(--ll-file-sheet);
-  }
-  .ll-files [data-tone='slide'] {
-    --f-tone: var(--ll-file-slide);
-  }
-  .ll-files [data-tone='zip'] {
-    --f-tone: var(--ll-file-zip);
-  }
-  .ll-files [data-tone='text'] {
-    --f-tone: var(--ll-file-text);
-  }
-  .ll-files [data-tone='audio'] {
-    --f-tone: var(--ll-file-audio);
-  }
-  .ll-files [data-tone='video'] {
-    --f-tone: var(--ll-file-video);
-  }
-  .ll-files [data-tone='image'] {
-    --f-tone: var(--ll-file-image);
-  }
-
-  /* 说明文字：属于第一组。宽不超过媒体，放不下换行；字小一号、用次要的颜色，和她前后说的话区分开；
-     紧贴媒体（和媒体之间的空隙比别处的小），离前后的文字远一点（.ll-files 自己的上下外边距） */
   .ll-f-cap {
-    max-width: var(--f-w);
+    max-width: 376px;
     min-width: 0;
-    font-size: var(--ll-text-13);
-    line-height: 1.5;
     color: var(--ll-fg-3);
+    font-size: var(--ll-text-14);
+    line-height: 22px;
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
   }
-  .ll-files > :not(.ll-f-cap) + .ll-f-cap {
-    margin-top: calc(-1 * var(--ll-space-4));
+  .ll-f-unsent > .ll-steps-head,
+  .ll-f-unsent > .ll-steps-head:hover {
+    color: var(--ll-warn);
   }
-  .ll-f-stack {
+
+  /* ---------- 卡片 ---------- */
+  .ll-f-card {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: var(--ll-space-12);
+    width: 320px;
+    max-width: 100%;
+    min-height: 56px;
+    padding: var(--ll-space-8) var(--ll-space-14);
+    border-radius: var(--ll-radius-18);
+    background: var(--ll-l2);
+    box-shadow: var(--ll-edge);
+  }
+  .ll-f-ic {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    border-radius: var(--ll-radius-14);
+    background: var(--ll-l3);
+    color: var(--ll-fg-3);
+  }
+  .ll-f-ic > svg {
+    width: 18px;
+    height: 18px;
+  }
+  .ll-f-main {
+    flex: 1;
+    min-width: 0;
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
-    gap: var(--ll-space-6);
-    width: var(--f-w);
-    max-width: 100%;
+  }
+  .ll-f-name {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--ll-fg);
+    font-size: var(--ll-text-14);
+    line-height: 21px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ll-f-meta {
+    flex: none;
+    color: var(--ll-fg-dim);
+    font-size: var(--ll-text-12);
+    line-height: 17px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .ll-f-card[data-gone] .ll-f-ic {
+    color: var(--ll-fg-dim);
+  }
+  .ll-f-card[data-gone] .ll-f-name {
+    color: var(--ll-fg-3);
+  }
+  .ll-f-card > .ll-tag {
+    flex: none;
   }
 
-  /* ---------- 下载钮 ---------- */
+  /* ---------- 下载 ---------- */
   .ll-f-dl {
     flex: none;
-    box-sizing: border-box;
-    display: inline-grid;
+    display: grid;
     place-items: center;
-    width: 28px;
-    height: 28px;
+    width: 34px;
+    height: 34px;
     border-radius: var(--ll-radius-full);
-    color: var(--ll-fg-dim);
-    font-size: var(--ll-text-16);
-    text-decoration: none;
+    color: var(--ll-fg-3);
     transition:
       background-color var(--ll-dur-hover),
       color var(--ll-dur-hover),
       opacity var(--ll-dur-hover);
   }
+  .ll-f-dl > svg {
+    width: 18px;
+    height: 18px;
+  }
+  /* 图形的右边对在卡片的内边距线上 */
+  .ll-f-card > .ll-f-dl {
+    margin-right: -10px;
+  }
   @media (hover: hover) {
     .ll-f-dl:hover {
-      background: var(--ll-l2);
+      background: var(--ll-press);
       color: var(--ll-fg);
     }
   }
-  /* 压在图片、视频的角上：深色的小圆，鼠标移上去才出现（没有鼠标的设备上一直在） */
+  /* 压在图片、视频的角上：指着才出现（没有鼠标的设备上一直在） */
   .ll-f-dl[data-over] {
     position: absolute;
-    top: var(--ll-space-6);
-    right: var(--ll-space-6);
+    top: 8px;
+    right: 8px;
     z-index: 2;
-    width: 26px;
-    height: 26px;
+    width: 30px;
+    height: 30px;
     background: var(--ll-media-btn-bg);
     color: var(--ll-white);
-    font-size: 14px;
+  }
+  .ll-f-dl[data-over] > svg {
+    width: 15px;
+    height: 15px;
   }
   @media (hover: hover) {
     .ll-f-dl[data-over] {
       opacity: 0;
     }
-    .ll-f-media:hover > .ll-f-dl[data-over],
-    .ll-f-cell:hover > .ll-f-dl[data-over],
+    :is(.ll-f-media, .ll-f-cell):hover > .ll-f-dl[data-over],
     .ll-f-dl[data-over]:focus-visible {
       opacity: 1;
     }
@@ -120,108 +149,16 @@
     }
   }
 
-  /* ---------- 卡片：文档、压缩包，以及没保存的各种文件 ----------
-     紧凑的一行：图标、名称、类型和大小、右边的钮。卡片自己的宽是定的（--f-w，窄了跟着气泡收），所以它能当容器；
-     窄到放不下名称、类型和大小、右边的钮时，类型和大小挪到名称下面 */
-  .ll-f-card {
-    --f-tone: var(--ll-fg-3);
-    box-sizing: border-box;
-    display: block;
-    container-type: inline-size;
-    width: var(--f-w);
-    max-width: 100%;
-    padding: var(--ll-space-6) var(--ll-space-6) var(--ll-space-6) var(--ll-space-8);
-    color: var(--ll-fg);
-    text-decoration: none;
-  }
-  .ll-f-in {
-    display: flex;
-    align-items: center;
-    gap: var(--ll-space-10);
-  }
-  .ll-f-ic {
-    flex: none;
-    display: grid;
-    place-items: center;
-    width: 28px;
-    height: 28px;
-    border-radius: var(--ll-radius-8);
-    background: color-mix(in srgb, var(--f-tone) 17%, transparent);
-    color: var(--f-tone);
-    font-size: 16px;
-  }
-  .ll-f-name {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: var(--ll-text-14);
-    color: var(--ll-fg);
-  }
-  .ll-f-meta {
-    flex: none;
-    font-size: var(--ll-text-12);
-    color: var(--ll-fg-dim);
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums;
-  }
-  /* 没保存的卡片：不能点，图标和字调暗，右边是「未保存」标签 */
-  .ll-f-card[data-gone] {
-    cursor: default;
-  }
-  .ll-f-card[data-gone] .ll-f-ic {
-    background: color-mix(in srgb, var(--f-tone) 10%, transparent);
-    color: color-mix(in srgb, var(--f-tone) 70%, var(--ll-fg-dim));
-  }
-  .ll-f-card[data-gone] .ll-f-name {
-    color: var(--ll-fg-2);
-  }
-  .ll-f-card[data-gone] .ll-tag {
-    flex: none;
-    margin-right: var(--ll-space-4);
-  }
-  @container (max-width: 270px) {
-    .ll-f-in {
-      display: grid;
-      grid-template-columns: auto minmax(0, 1fr) auto;
-      column-gap: var(--ll-space-10);
-    }
-    .ll-f-in > .ll-f-ic {
-      grid-row: 1 / span 2;
-    }
-    .ll-f-in > .ll-f-name {
-      grid-column: 2;
-      grid-row: 1;
-      line-height: 1.3;
-    }
-    .ll-f-in > .ll-f-meta {
-      grid-column: 2;
-      grid-row: 2;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      line-height: 1.3;
-    }
-    .ll-f-in > :is(.ll-f-dl, .ll-tag) {
-      grid-column: 3;
-      grid-row: 1 / span 2;
-    }
-  }
-
-  /* ---------- 单独的图片、视频 ---------- */
+  /* ---------- 单张图、单个视频 ---------- */
   .ll-f-media {
     position: relative;
-    display: inline-block;
+    display: block;
     max-width: 100%;
-    line-height: 0;
-    vertical-align: top;
   }
   .ll-f-vbox {
-    display: block;
-    border-radius: var(--ll-radius-14);
     overflow: hidden;
+    border-radius: var(--ll-radius-16);
     background: var(--ll-black);
-    box-shadow: 0 6px 14px -6px color-mix(in srgb, var(--ll-black) 70%, transparent);
   }
   .ll-f-video {
     display: block;
@@ -234,7 +171,7 @@
     position: absolute;
     inset: 0;
   }
-  /* 视频在裁掉溢出的圆角框里（单独的视频、放大播放的相册）：焦点环画在里面，不然外面那一圈被裁掉 */
+  /* 在裁掉溢出的圆角框里，焦点的框画在里面 */
   .ll-f-video:focus-visible {
     outline-offset: -2px;
   }
@@ -244,19 +181,24 @@
     position: relative;
     display: grid;
     grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: 2px;
-    width: var(--f-w);
+    gap: var(--ll-space-3);
+    width: 376px;
     max-width: 100%;
-    border-radius: var(--ll-radius-16);
     overflow: hidden;
-    box-shadow: 0 6px 14px -6px color-mix(in srgb, var(--ll-black) 70%, transparent);
+    border-radius: var(--ll-radius-18);
+  }
+  .ll-f-grid[data-three] {
+    grid-template: repeat(2, 92px) / 2fr 1fr;
+  }
+  .ll-f-grid[data-three] > .ll-f-cell:first-child {
+    grid-row: 1 / 3;
   }
   .ll-f-cell {
     position: relative;
     min-width: 0;
     min-height: 0;
     overflow: hidden;
-    background: var(--ll-well);
+    background: var(--ll-l1);
   }
   .ll-f-cell > :is(img, .ll-f-thumb) {
     position: absolute;
@@ -269,7 +211,7 @@
   .ll-f-thumb {
     pointer-events: none;
   }
-  /* 相册里图片格子点开看大图：透明的按钮盖满格子，下载钮（z-index 2）压在它上面；焦点环画在格子里面 */
+  /* 点开看大图：透明的钮盖满格子，下载在它上面 */
   .ll-f-open {
     position: absolute;
     inset: 0;
@@ -278,65 +220,83 @@
     padding: 0;
     border: 0;
     background: transparent;
-    cursor: pointer;
+    cursor: zoom-in;
     appearance: none;
   }
-  .ll-f-open:focus-visible {
-    outline: var(--ll-focus-w) solid var(--ll-accent);
-    outline-offset: calc(var(--ll-focus-gap) * -1);
+  .ll-f-open,
+  .ll-f-play {
+    transition: box-shadow var(--ll-dur-hover);
+  }
+  @media (hover: hover) {
+    :is(.ll-f-open, .ll-f-play):hover {
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+    }
+  }
+  :is(.ll-f-open, .ll-f-play):focus-visible {
+    outline-offset: -3px;
   }
   .ll-f-lost {
     position: absolute;
     inset: 0;
-    display: grid;
-    place-items: center;
-    color: var(--ll-fg-3);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--ll-space-6);
+    color: var(--ll-fg-dim);
     font-size: var(--ll-text-13);
   }
-  /* 视频格子：中间一个播放的圆钮，左下角时长 */
+  .ll-f-lost > svg {
+    width: 20px;
+    height: 20px;
+  }
+  /* 视频的格子整格都能点，中间一个播放的圆，角上时长 */
   .ll-f-play {
     position: absolute;
     inset: 0;
-    margin: auto;
     z-index: 1;
     display: grid;
     place-items: center;
-    width: 38px;
-    height: 38px;
+    margin: 0;
     padding: 0;
     border: 0;
-    border-radius: var(--ll-radius-full);
+    background: transparent;
+    cursor: pointer;
+    appearance: none;
+  }
+  .ll-f-play > span {
+    display: grid;
+    place-items: center;
+    width: 46px;
+    height: 46px;
+    border-radius: 50%;
     background: var(--ll-media-btn-bg);
     color: var(--ll-white);
-    font-size: var(--ll-text-16);
-    cursor: pointer;
-    transition:
-      background-color var(--ll-dur-hover),
-      transform var(--ll-dur-hover) var(--ll-ease-out);
+    transition: background-color var(--ll-dur-hover);
   }
-  .ll-f-play > svg {
-    margin-left: 2px;
+  .ll-f-play > span > svg {
+    width: 20px;
+    height: 20px;
   }
   @media (hover: hover) {
-    .ll-f-play:hover {
+    .ll-f-play:hover > span {
       background: var(--ll-media-btn-bg-hover);
-      transform: scale(1.08);
     }
   }
   .ll-f-dur {
     position: absolute;
-    left: var(--ll-space-6);
-    bottom: var(--ll-space-6);
+    right: 8px;
+    bottom: 8px;
     z-index: 1;
-    padding: 1px var(--ll-space-6);
+    padding: 0 var(--ll-space-8);
     border-radius: var(--ll-radius-full);
     background: var(--ll-media-btn-bg);
     color: var(--ll-white);
     font-size: var(--ll-text-12);
-    line-height: 16px;
+    line-height: 18px;
     font-variant-numeric: tabular-nums;
+    pointer-events: none;
   }
-  /* 相册里的视频点了播放：在整个相册的位置上放大（格子被盖住），右上角「关闭」回到相册 */
   .ll-f-theater {
     position: absolute;
     inset: 0;
@@ -345,21 +305,24 @@
   }
   .ll-f-close {
     position: absolute;
-    top: var(--ll-space-6);
-    right: var(--ll-space-6);
+    top: 8px;
+    right: 8px;
     z-index: 4;
     display: grid;
     place-items: center;
-    width: 26px;
-    height: 26px;
+    width: 30px;
+    height: 30px;
     padding: 0;
     border: 0;
-    border-radius: var(--ll-radius-full);
+    border-radius: 50%;
     background: var(--ll-media-btn-bg);
     color: var(--ll-white);
-    font-size: 14px;
     cursor: pointer;
     transition: background-color var(--ll-dur-hover);
+  }
+  .ll-f-close > svg {
+    width: 15px;
+    height: 15px;
   }
   @media (hover: hover) {
     .ll-f-close:hover {
@@ -367,51 +330,37 @@
     }
   }
 
-  /* ---------- 音频播放条 ---------- */
-  .ll-f-audio {
-    --f-tone: var(--ll-file-audio);
-    box-sizing: border-box;
-    display: flex;
-    align-items: center;
-    gap: var(--ll-space-10);
-    width: var(--f-w);
-    max-width: 100%;
-    padding: var(--ll-space-8) var(--ll-space-6) var(--ll-space-8) var(--ll-space-8);
-  }
+  /* ---------- 音频 ---------- */
   .ll-f-pp {
     flex: none;
     display: grid;
     place-items: center;
-    width: 34px;
-    height: 34px;
+    width: 38px;
+    height: 38px;
     padding: 0;
     border: 0;
-    border-radius: var(--ll-radius-full);
-    background: color-mix(in srgb, var(--f-tone) 26%, transparent);
-    color: var(--ll-fg);
-    font-size: 14px;
+    border-radius: 50%;
+    background: var(--ll-accent);
+    color: var(--ll-on-accent);
     cursor: pointer;
     transition: background-color var(--ll-dur-hover);
   }
   .ll-f-pp > svg {
-    margin-left: 1px;
+    width: 16px;
+    height: 16px;
   }
   @media (hover: hover) {
     .ll-f-pp:hover {
-      background: color-mix(in srgb, var(--f-tone) 42%, transparent);
+      background: var(--ll-accent-hover);
     }
-  }
-  .ll-f-ab {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: var(--ll-space-2);
   }
   .ll-f-abrow {
     display: flex;
     align-items: baseline;
-    gap: var(--ll-space-8);
+    gap: var(--ll-space-10);
+  }
+  .ll-f-abrow > .ll-f-name {
+    flex: 1;
   }
   .ll-f-seek {
     --p: 0%;
@@ -425,32 +374,33 @@
     cursor: pointer;
   }
   .ll-f-seek::-webkit-slider-runnable-track {
-    height: 3px;
-    border-radius: var(--ll-radius-5);
-    background: linear-gradient(
-      to right,
-      var(--f-tone) var(--p),
-      color-mix(in srgb, var(--ll-fg) 18%, transparent) var(--p)
-    );
+    height: 4px;
+    border-radius: var(--ll-radius-3);
+    background: linear-gradient(to right, var(--ll-accent-text) var(--p), var(--ll-l3) var(--p));
   }
   .ll-f-seek::-webkit-slider-thumb {
     appearance: none;
     width: 10px;
     height: 10px;
-    margin-top: -3.5px;
+    margin-top: -3px;
     border: 0;
     border-radius: 50%;
     background: var(--ll-white);
+    opacity: 0;
+    transition: opacity var(--ll-dur-hover);
+  }
+  .ll-f-seek:is(:hover, :focus-visible, :active)::-webkit-slider-thumb {
+    opacity: 1;
   }
   .ll-f-seek::-moz-range-track {
-    height: 3px;
-    border-radius: var(--ll-radius-5);
-    background: color-mix(in srgb, var(--ll-fg) 18%, transparent);
+    height: 4px;
+    border-radius: var(--ll-radius-3);
+    background: var(--ll-l3);
   }
   .ll-f-seek::-moz-range-progress {
-    height: 3px;
-    border-radius: var(--ll-radius-5);
-    background: var(--f-tone);
+    height: 4px;
+    border-radius: var(--ll-radius-3);
+    background: var(--ll-accent-text);
   }
   .ll-f-seek::-moz-range-thumb {
     width: 10px;
@@ -458,30 +408,5 @@
     border: 0;
     border-radius: 50%;
     background: var(--ll-white);
-  }
-
-  /* ---------- 部分失败：下面一行小字，点开看原因 ---------- */
-  .ll-f-unsent {
-    max-width: var(--f-w);
-    font-size: var(--ll-text-12);
-  }
-  .ll-f-unsent > summary {
-    gap: var(--ll-space-4);
-    color: var(--ll-fg-dim);
-    font-size: var(--ll-text-12);
-  }
-  .ll-f-warn {
-    flex: none;
-    width: 13px;
-    height: 13px;
-    color: var(--ll-warn);
-  }
-  .ll-f-why {
-    margin: var(--ll-space-4) 0 0;
-    padding-left: var(--ll-space-16);
-    color: var(--ll-fg-3);
-    font-size: var(--ll-text-12);
-    line-height: 1.6;
-    overflow-wrap: anywhere;
   }
 }

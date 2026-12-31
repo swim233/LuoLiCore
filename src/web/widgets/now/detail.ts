@@ -1,7 +1,7 @@
-/* 「此刻」终端里思考行、工具行展开的内容：纯逻辑和几个数（画法在 TermDetail.tsx） */
+/* 「此刻」里一步展开的内容：纯逻辑和几个数（画法在 Step.tsx） */
 
-/** 展开时限高几行：思考和工具结果按终端放在哪（小窗、全屏），参数一律这么多 */
-export const DETAIL_LINES = { pane: 6, col: 10 } as const;
+/** 展开时限高几行：思考和工具结果（卡片矮，少几行），参数 */
+export const DETAIL_LINES = { card: 6, full: 10 };
 export const PARAM_LINES = 4;
 
 /** 工具参数里要显示的值：实时的是 JSON 字符串（能解析就按对象排版，截断了解析不了的原样）。没有参数（空串、空对象、空数组）是 undefined */

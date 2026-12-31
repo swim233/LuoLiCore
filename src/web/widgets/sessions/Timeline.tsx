@@ -1,93 +1,108 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
-import { useStore } from '@luoli/ui/store';
-import { VirtualLog } from '@luoli/ui/scroll';
-import type { LogItem, ScrollState } from '@luoli/ui/scroll';
-import { isSliding, maxScrollTop } from '@luoli/ui/slide';
-import { wheelDir } from '@luoli/ui/wheel';
 import { ChatMentionLink } from '@luoli/ui/chat';
 import type { MentionLinkProps } from '@luoli/ui/chat';
-import { Button, Empty, Notice } from '@luoli/ui/controls';
-import { MentionLink } from '../../components/Profile';
+import { Button, Notice } from '@luoli/ui/controls';
+import { VirtualLog } from '@luoli/ui/scroll';
+import type { ScrollState } from '@luoli/ui/scroll';
+import { useStore } from '@luoli/ui/store';
 import { jumpShown } from '../../components/jump-rules';
+import { Moon } from '../../components/Moon';
+import { MentionLink } from '../../components/Profile';
 import { RetryButton } from '../../components/ReadFailed';
 import { isFresh, openFresh } from '../../lib/fresh';
 import type { Fresh } from '../../lib/fresh';
-import { desk } from '../../state/desk';
-import { motionBusy, morphStore } from '../../shell/morph';
 import { bus } from '../../model/bus';
-import { useBusRev } from '../../model/rev';
 import { db } from '../../model/db';
-import { link, useLinkPhase } from '../../model/link';
+import { eventOf } from '../../model/events';
+import { useLinkPhase } from '../../model/link';
 import { replyInfo } from '../../model/replyInfo';
-import { useAssistantName } from '../../model/who';
+import { useBusRev } from '../../model/rev';
 import { getSource } from '../../model/source';
 import { status } from '../../model/status';
-import { watchRead } from '../../model/sync';
-import type { MsgRow, Segment } from '../../model/types';
-import type { ConversationRow } from '../../../server/types';
+import type { Conversation } from '../../model/types';
+import { useAssistantName } from '../../model/who';
 import { creatingReq, startedFrom } from '../chat/chatCore';
 import type { Req } from '../chat/chatCore';
-import { chatItems, EMPTY_KEY, EMPTY_WEB, segItem, startedItems } from '../chat/items';
-import { useGone } from './gone-timeline';
-import { logOf } from './ConvPane';
-import { LogMsg, LogNote, newDivider, peerOf } from './LogParts';
-import { followsNew, readTarget, settledOf } from './read-rules';
-import { TypingView } from './SegView';
 import { chatState } from '../chat/chatState';
-import { anchorOf, dividerSeqOf, openOf, startOf } from './timeline-rules';
-import type { Place } from './timeline-rules';
+import { chatRows, startedRows } from '../chat/items';
+import { namedIn } from './conv-rules';
+import { logOf } from './ConvPane';
+import { focusLog } from './focus';
+import { useGone } from './gone-timeline';
+import { LogMsg, LogNote, LogTyping, peerOf } from './LogParts';
+import { gapOf } from './row-gaps';
+import { weave } from './rows';
+import type { TlRow } from './rows';
+import { enterLog } from './swap';
+import { anchorOf, dividerSeqOf, openOf } from './timeline-rules';
 import { getOpen, placeOf, savePlace, setOpen } from './timeline-state';
+import { useRead } from './useRead';
 
-/* 时间线：聊天气泡、段分隔与摘要、折叠的工具调用和思考内容。放在中间的对话里（SessionsSheet.tsx）。
-   用 @tanstack/react-virtual 排（动态高度，贴底）。数据按需取：打开会话时取最近一批（有未读就一次取到分隔线那条），滚到顶部时取更早的一批。
-   两种会话的画法：网页会话自己在右、洛璃在左（chat/items.tsx，这个标签页发出的回复逐字出来，生成中、排队、出错重试都在）；
-   别的会话（Telegram、命令行）洛璃在右、别人在左（sessions/LogParts.tsx，带头像，正在回复时是三个点）。写新对话（还没建）时是一块空的。
-   「打开」的规矩只在选中一个会话的那一刻用（timeline-rules.ts）：有未读（未读数大于 0）停在分隔线「以下是新消息」那里，它在第一条未读前面（网页会话是洛璃的第一条，别的会话是已读位置之后的第一条，不管是谁发的）；
-   没有未读就到底，不画分隔线。那一刻定下的几样和上次停在哪里不放在组件里（timeline-state.ts）：重建时停在原来看的位置，按视野里的第一条消息和它离顶边多远对上，不按像素。
-   已读：滚到最底下、浏览器窗口有焦点才算（判定见 read-rules.ts）：已读位置落后于最后一条消息就标已读，不管未读数是不是 0（只有洛璃新回复的群，已读位置也要往前走）；
-   正看着时来的新消息一来就算读过（followsNew、sync.ts 的 watchRead），未读数不闪一下；
-   整页盖着、形变没走完时不算看得见；形变走完、窗口重新得到焦点时主动再查一次（那一刻没有滚动事件）。
-   「到底部」的钮：时间线告诉外面离底够不够远（onFar），钮由外面画（components/JumpDown.tsx）。
-   放在窗格里（Pane）：时间线自己就是滚动区，标题行盖在上面，内容从它下面滚过去（VirtualLog）。 */
+/* 当前会话的时间线，自己就是窗格的滚动区。网页会话的消息由 chat/items.tsx 画，别的由 LogParts.tsx 画，
+   排好的一条条（TlRow）补上换日和分隔线（rows.tsx），再定行距、收起移出了上下文的（gone-timeline.tsx） */
 
-/** 别的会话（Telegram、命令行）没有消息时的一句话 */
-const EMPTY_OTHER = '有人发言后会出现在这里';
+const LABEL = '时间线';
+const empty = (text: string) => (
+  <LogNote
+    label={LABEL}
+    host="pane"
+    title={
+      <>
+        <Moon size={44} />
+        尚无消息
+      </>
+    }
+  >
+    {text}
+  </LogNote>
+);
+const emptyWeb = () => empty('在下方输入消息以开始对话');
 
-/* 时间线的条目：段分隔、空状态、打字气泡直接带着要画的节点；消息只带 row，画的时候再决定是不是新来的 */
-type Entry = LogItem | { key: string; row: MsgRow };
-function entriesOf(convId: string, unreadSeq: number | null): Entry[] {
-  const segs = db.segs(convId),
-    list = db.msgs(convId);
-  const hasMore = db.msgInfo.get(convId)?.hasMore ?? false;
-  const firstSeq = list[0]?.seq ?? 0;
-  const out: Entry[] = [];
-  const segLine = (seg: Segment) => {
-    const line = segItem(seg, hasMore, firstSeq);
-    if (line) out.push(line);
-  };
-  let si = 0;
-  for (const row of list) {
-    while (si < segs.length && segs[si].startSeq <= row.seq) segLine(segs[si++]);
-    if (row.seq === unreadSeq) out.push(newDivider());
-    out.push({ key: row.id, row });
-  }
-  while (si < segs.length) segLine(segs[si++]);
-  if (!list.length)
-    out.push({
-      key: EMPTY_KEY,
-      node: <Empty title="尚无消息">{EMPTY_OTHER}</Empty>,
-    });
-  // 和消息一样套一层 .lm：气泡在纵向的 flex 里才能靠右
-  if (status.conv.has(convId))
-    out.push({
-      key: 'typing',
-      node: (
-        <div className="lm">
-          <TypingView side="end" />
-        </div>
+/** Telegram、命令行会话里的消息 */
+function logRows(conv: Conversation, resetKey: string | null, seen: { current: Fresh }): TlRow[] {
+  const rows = db.msgs(conv.id);
+  if (seen.current.key !== resetKey)
+    seen.current = openFresh(
+      resetKey,
+      rows.map((r) => r.id),
+      rows[0]?.seq ?? 0,
+    );
+  const now = Date.now();
+  const peers = rows.map(peerOf);
+  const named = namedIn(
+    conv.kind,
+    peers.map((p) => p && (p.id || p.name)),
+  );
+  const out = rows.map((row, i): TlRow => {
+    const who = peers[i];
+    const isNew = isFresh(seen.current, row.id, row.seq > seen.current.minSeq, now);
+    const failReason = row.message.metadata?.failed
+      ? replyInfo.failureOfRow(conv.id, row.id)
+      : undefined;
+    return {
+      key: row.id,
+      kind: eventOf(row) ? 'line' : who ? 'peer' : 'her',
+      at: Date.parse(row.createdAt),
+      seq: row.seq,
+      who: who && (who.id || who.name || '?'),
+      row,
+      draw: (head, spare) => (
+        <LogMsg
+          row={row}
+          convId={conv.id}
+          platform={conv.platform}
+          named={named}
+          head={head}
+          spare={spare}
+          isNew={isNew}
+          failReason={failReason}
+        />
       ),
-    });
+    };
+  });
+  if (status.conv.has(conv.id))
+    out.push({ key: 'typing', kind: 'her', at: NaN, draw: () => <LogTyping named={named} /> });
   return out;
 }
 
@@ -104,79 +119,66 @@ function useJumpOnSend(convId: string | null) {
   return n;
 }
 
-/* 时间线的版面：消息不满一屏时贴着底排（bottomAlign）。网页会话多一个 cx-tl（自己在右、洛璃在左，洛璃的框按内容收紧） */
-const layoutOf = (web: boolean) => ({
-  className: 'lm-tl' + (web ? ' cx-tl' : ''),
-  gap: 14,
-  // 网页会话以外的行距收进各条里（styles/gone.css 的 .tl-it）
-  gapInItems: !web,
-  // 消息不满一屏时贴着底排，空在上面
-  bottomAlign: true,
-});
+/* 消息不满一屏时贴着底排，空在上面；行距算在各条里（gone-timeline.tsx） */
+const LAYOUT = { className: 'lm-tl', gap: 0, gapInItems: true, bottomAlign: true };
 
-/* 刚发出的第一句和它的回复（新对话发出以后；会话刚建好、消息还没取到时）：只有这几条的长列表 */
-const startedLog = (req: Req, resetKey: string, jump: number) => (
-  <VirtualLog
-    {...layoutOf(true)}
-    label="时间线"
-    items={startedItems(req)}
-    resetKey={resetKey}
-    live
-    jumpKey={jump}
-  />
-);
+/* 刚发出的第一句和它的回复：新对话发出以后；会话刚建好、消息还没取到时 */
+function startedLog(req: Req, resetKey: string, jump: number) {
+  const rows = startedRows(req);
+  return (
+    <VirtualLog
+      {...LAYOUT}
+      label={LABEL}
+      items={rows.map((r, i) => ({
+        key: r.key,
+        node: (
+          <div
+            className="tl-it"
+            style={{ '--after': `${rows[i + 1] ? gapOf(r.kind, rows[i + 1]!.kind) : 0}px` }}
+          >
+            {r.draw(true, false)}
+          </div>
+        ),
+      }))}
+      resetKey={resetKey}
+      live
+      jumpKey={jump}
+    />
+  );
+}
 
-/* 离底够不够远：每次报告位置时看一眼，变了才告诉外面（外面是 React 状态，值没变就别设）；这个时间线卸掉、换成提示时告诉外面「不远」 */
+/* 「回到最新」出不出现：每次报告位置时看一眼，变了才告诉外面；没画出长列表（换成了提示）、卸掉时告诉外面不出现 */
 function useFar(onFar: (far: boolean) => void) {
-  const last = useRef<boolean | null>(null);
+  const last = useRef(false);
   const shown = useRef(false);
-  /** 这一次渲染有没有画出长列表：没画（换成了提示）就告诉外面「不远」 */
-  const setLogShown = (v: boolean) => {
-    shown.current = v;
-  };
+  const tell = useCallback(
+    (far: boolean) => {
+      if (far === last.current) return;
+      last.current = far;
+      onFar(far);
+    },
+    [onFar],
+  );
   useEffect(() => {
-    if (!shown.current && last.current !== false) {
-      last.current = false;
-      onFar(false);
-    }
+    if (!shown.current) tell(false);
   });
-  useEffect(
-    () => () => {
-      onFar(false);
+  useEffect(() => () => tell(false), [tell]);
+  return {
+    report: (s: ScrollState) => tell(jumpShown(s.fromBottom, s.viewH, s.parked)),
+    /** 这一次渲染有没有画出长列表 */
+    setLogShown: (v: boolean) => {
+      shown.current = v;
     },
-    [onFar],
-  );
-  const report = useCallback(
-    (s: ScrollState) => {
-      const f = jumpShown(s.fromBottom, s.viewH);
-      if (f !== last.current) {
-        last.current = f;
-        onFar(f);
-      }
-    },
-    [onFar],
-  );
-  return { report, setLogShown };
+  };
 }
 
 /* 还没建的新对话：发出第一句以后，服务还没回应时，先显示发出的那条 */
-function NewTimeline({ onFar }: { onFar: (far: boolean) => void }) {
+function NewTimeline() {
   useBusRev(['chat:flight', 'reply:info', 'conv:messages']);
   useStore(chatState, (s) => s.creating);
   const jump = useJumpOnSend(null);
-  const { setLogShown } = useFar(onFar);
   const req = creatingReq();
-  const note = (
-    <LogNote label="时间线" title="尚无消息" host="pane">
-      {EMPTY_WEB}
-    </LogNote>
-  );
-  if (!req) {
-    setLogShown(false);
-    return note;
-  }
-  setLogShown(true);
-  return startedLog(req, 'new', jump);
+  return req ? startedLog(req, 'new', jump) : emptyWeb();
 }
 
 function ConvTimeline({
@@ -217,8 +219,7 @@ function ConvTimeline({
     if (conv && phase === 'ready') getSource().openConversation(convId);
   }, [convId, !!conv, phase, hasInfo]);
 
-  /* 「打开」那一刻定下的：换会话或重新取才重算。已读位置之后的第一条消息还没取到时（未读超过一次能取的 1000 条）：
-     先不画分隔线，停在取到的最上面；往上翻取到它以后再画 */
+  /* 「打开」那一刻定下的：换会话或重新取才重算 */
   let open = getOpen();
   if (conv && info?.state === 'ready' && (open?.conv !== convId || open.token !== info.token)) {
     open = openOf({
@@ -233,131 +234,39 @@ function ConvTimeline({
     setOpen(open);
   }
   const resetKey = info ? `${convId}:${info.token}` : null;
-  /* 新来的气泡淡入（动画放完之前重渲染也算刚出现，见 lib/fresh.ts）；打开时已有的、往上翻取回的更早的消息不放 */
   const seen = useRef<Fresh>(openFresh(null, [], 0));
-  /* 滚动位置（VirtualLog 报告）：在最底下就标已读，快到顶就取更早的 */
-  const scroll = useRef<ScrollState>({
-    atBottom: false,
-    nearTop: false,
-    fromBottom: 0,
-    viewH: 0,
-  });
-  const lastReset = useRef<string | null>(null);
-  if (lastReset.current !== resetKey) {
-    lastReset.current = resetKey;
-    scroll.current = { atBottom: false, nearTop: false, fromBottom: 0, viewH: 0 };
-  }
-  /* 第一次摆好时用的位置：新建这个时间线时取记着的，摆好一次就作废 */
-  const resume = useRef<Place | null | undefined>(undefined);
-  if (resume.current === undefined) resume.current = placeOf();
-  const settled = () => settledOf(desk.get().full !== null, motionBusy());
-  /* 消息取到了、连着核心服务，才谈得上读过、取更早的 */
-  const usable = () => {
-    const i = db.msgInfo.get(convId);
-    return i?.state === 'ready' && link.get().phase === 'ready' ? i : undefined;
-  };
-  const loadedSeq = () => db.msgs(convId).at(-1)?.seq ?? 0;
-  const targetOf = (c: ConversationRow, atBottom: boolean, loaded = loadedSeq()) =>
-    readTarget({
-      atBottom,
-      lastSeq: c.last?.seq ?? null,
-      readSeq: c.readSeq,
-      loadedSeq: loaded,
-      // 有人在看：标签页在前台，而且浏览器窗口有焦点（切到别的程序时没有）
-      active: document.visibilityState === 'visible' && document.hasFocus(),
-      settled: settled(),
-    });
-  const check = () => {
-    const c = db.conv(convId);
-    const i = usable();
-    if (!c || !i) return;
-    const { atBottom, nearTop } = scroll.current;
-    if (nearTop && i.hasMore && i.older === 'idle') getSource().loadOlder(convId);
-    const seq = targetOf(c, atBottom);
-    if (seq !== null) getSource().markRead(convId, seq);
-  };
-  /* 正看着时来了新消息：消息先到、会话那一行紧跟着到。消息到的那一刻（还没画出来）记下时间线会不会跟着它到底，那一行到时据此当场算读过 */
-  const followed = useRef(0);
-  const isRead = (row: ConversationRow) => {
-    if (row.id !== convId) return false;
-    const last = row.last?.seq ?? 0;
-    // 新对话的第一句，消息还没取到、还没摆出来：发出的那句和她的回复已经照请求画着（startedLog），贴着底
-    if (startedFrom(convId) && getOpen()?.token !== db.msgInfo.get(convId)?.token)
-      return targetOf(row, true, last) !== null;
-    return !!usable() && targetOf(row, last <= followed.current) !== null;
-  };
-  const isReadRef = useRef(isRead);
-  isReadRef.current = isRead;
-  useEffect(() => {
-    const offs = [
-      bus.on('message', (e) => {
-        const el = e.convId === convId ? logOf(wrap) : null;
-        if (!el || !e.row) return;
-        const fromBottom = maxScrollTop(el) - el.scrollTop;
-        if (followsNew({ sliding: isSliding(el), fromBottom, wheelDir: wheelDir(el) }))
-          followed.current = e.row.seq;
-      }),
-      watchRead((row) => isReadRef.current(row)),
-    ];
-    return () => offs.forEach((off) => off());
-  }, [convId, wrap]);
-  /* 形变（打开、切换过来、还原）走完以后主动再查一次：停稳的那一刻没有滚动事件。晚一帧：交接那一帧不挤别的活 */
-  const checkRef = useRef(check);
-  checkRef.current = check;
-  useEffect(() => {
-    let raf = 0;
-    const off = morphStore.subscribe(() => {
-      if (motionBusy() || raf) return;
-      raf = requestAnimationFrame(() => {
-        raf = 0;
-        checkRef.current();
-      });
-    });
-    return () => {
-      off();
-      cancelAnimationFrame(raf);
-    };
-  }, []);
-  const onScrollState = (s: ScrollState) => {
-    scroll.current = s;
-    savePlace(
-      s.atBottom ? { conv: convId, at: 'bottom' } : s.view ? { conv: convId, at: s.view } : null,
-    );
-    report(s);
-    checkRef.current();
-  };
-  /* 窗口重新得到焦点、标签页回到前台：再查一次（失去焦点时来的新消息，回到窗口才算读过） */
-  useEffect(() => {
-    const on = () => checkRef.current();
-    document.addEventListener('visibilitychange', on);
-    window.addEventListener('focus', on);
-    return () => {
-      document.removeEventListener('visibilitychange', on);
-      window.removeEventListener('focus', on);
-    };
-  }, []);
+  const onPlace = useRead(convId, wrap, resetKey);
+  /* 摆好时用的位置：换到这个会话、重新取了一遍时取记着的，摆好一次就作废 */
+  const resume = useRef<{ key: string | null; place: ReturnType<typeof placeOf> }>(null);
+  if (resume.current?.key !== resetKey) resume.current = { key: resetKey, place: placeOf(convId) };
 
-  /* 没有内容时：一块居中的 Empty，也是滚动区（标题行盖在上面）。连不上核心服务时不写「连接中断」（左列的头说过了）：
-     已经取到的消息照样留着；还没取到的什么也不写 */
-  const note = (title?: string, text?: string, action?: ReactNode) => {
+  /* 等了一会儿才取到的：到的时候淡进来 */
+  const waited = useRef(false);
+  const waiting = info?.state === 'loading';
+  useLayoutEffect(() => {
+    if (waited.current && !waiting) enterLog(logOf(wrap));
+    waited.current = waiting;
+  }, [waiting, wrap]);
+
+  const note = (title?: string, text?: string, action?: ReactNode, wait?: boolean) => {
     setLogShown(false);
     return (
-      <LogNote label="时间线" title={title} action={action} host="pane">
+      <LogNote label={LABEL} host="pane" title={title} action={action} wait={wait}>
         {text}
       </LogNote>
     );
   };
   if (!conv) return note('未选择会话', '在左栏选择一个会话');
-  // 刚从新对话发出第一句、切过来，消息还没取到（服务的 SSE 不通时 phase 也是 down，但这个请求是通的）：先显示发出的那句和它的回复
-  const started = web && (!info || info.state === 'loading') ? startedFrom(convId) : undefined;
+  // 刚从新对话发出第一句、切过来，消息还没取到（服务的 SSE 不通时 phase 也是 down，但这个请求是通的）
+  const started = web && (!info || waiting) ? startedFrom(convId) : undefined;
   if (started) {
     setLogShown(true);
     return startedLog(started, 'new:' + convId, jump);
   }
-  // 连不上、消息又没取到过：和取失败同一种写法，「重试」等于「立即重连」（连上后消息自己会取）
+  // 连不上、消息又没取到过：「重试」等于「立即重连」，连上后消息自己会取
   if (phase === 'down' && info?.state !== 'ready')
     return note('消息读取失败', undefined, <RetryButton />);
-  if (!info || info.state === 'loading') return note('加载中…');
+  if (!info || waiting) return note('加载中…', undefined, undefined, true);
   if (info.state === 'error')
     return note(
       '消息读取失败',
@@ -368,92 +277,60 @@ function ConvTimeline({
     );
 
   const rows = db.msgs(convId);
-  // 分隔线：第一条未读前面；它还没取到（更早的消息没取完）时先不画
   const dividerSeq = dividerSeqOf(open, rows, info.hasMore);
-  let items: LogItem[];
-  if (web) {
-    items = chatItems(convId, rows, info.hasMore, resetKey, seen, dividerSeq);
-  } else {
-    const raw = entriesOf(convId, dividerSeq);
-    /* 群友的头像：同一个人连着说的只有第一条带；段的分隔线、「以下是新消息」、事件、洛璃的消息把一串断开（它们的 who 是 null） */
-    const whos = raw.map((e) => ('row' in e ? peerOf(e.row) : null));
-    const at = gone.layout(
-      raw.map((e) => e.key),
-      raw.map((e) => ('row' in e ? e.row : null)),
-      whos.map((w) => (w ? w.id || w.name : null)),
-      luoli,
-    );
-    if (seen.current.key !== resetKey)
-      seen.current = openFresh(
-        resetKey,
-        rows.map((r) => r.id),
-        rows[0]?.seq ?? 0,
-      );
-    const now = Date.now();
-    items = raw.map((e, i): LogItem => {
-      if (!('row' in e)) return { ...e, node: at.other(e.node) };
-      const isNew = isFresh(seen.current, e.key, e.row.seq > seen.current.minSeq, now);
-      const failReason =
-        e.row.role === 'assistant' && e.row.message.metadata?.failed
-          ? replyInfo.failureOfRow(convId, e.row.id)
-          : undefined;
-      return {
-        key: e.key,
-        loose: at.loose(i),
-        node: at.message(i, (head, spare) => (
-          <LogMsg
-            row={e.row}
-            who={whos[i]}
-            convId={convId}
-            platform={conv.platform}
-            head={head}
-            spare={spare}
-            isNew={isNew}
-            failReason={failReason}
-          />
-        )),
-      };
-    });
+  const said = web ? chatRows(convId, rows, resetKey, seen) : logRows(conv, resetKey, seen);
+  const segs = db.segs(convId);
+  if (!said.length && !segs.length) {
+    setLogShown(false);
+    return web ? emptyWeb() : empty('有人发言后会出现在这里');
   }
-  // 一条消息也没有（也没有段的分隔线）：和还没建的新对话一样居中写一句，不当成一条放进长列表（那样会贴着底排）
-  if (items.length === 1 && items[0].key === EMPTY_KEY)
-    return note('尚无消息', web ? EMPTY_WEB : EMPTY_OTHER);
-  /* 打开时停在哪：画了分隔线就停在分隔线（离浮着的标题下沿 40px；渐变带最长 82px，分隔线可能落在带里，但那里按指数曲线几乎不糊，看得清）；
-     第一条未读还没取到、没画分隔线时停在取到的最上面那条；没有未读到底。摆好用记着的位置时按它（timeline-rules.ts） */
-  const start = startOf(resume.current ?? null, convId, (k) => items.some((it) => it.key === k));
-  const anchor = anchorOf(start, dividerSeq, open);
-  const topNotice =
-    info.older === 'loading' ? (
-      <Notice role="status" className="log-pill">
-        加载中…
-      </Notice>
-    ) : info.older === 'error' ? (
-      <Notice tone="danger" className="log-pill">
-        更早的消息读取失败
-        <Button size="xs" onClick={() => getSource().loadOlder(convId, true)}>
-          重试
-        </Button>
-      </Notice>
-    ) : null;
+  const items = gone.layout(weave(said, { segs, hasMore: info.hasMore, dividerSeq }), luoli);
+  const anchor = anchorOf(
+    resume.current.place,
+    (k) => items.some((it) => it.key === k),
+    dividerSeq,
+    open,
+  );
   setLogShown(true);
   return (
     <VirtualLog
-      {...layoutOf(web)}
-      // 只有段的分隔线、没有消息（「尚无消息」那一条在里面）时从顶上排，贴着底的话那条提示会孤零零地挂在输入区上面
-      bottomAlign={!items.some((it) => it.key === EMPTY_KEY)}
+      {...LAYOUT}
+      // 只有段的分隔线、没有消息时从顶上排，贴着底的话它孤零零地挂在输入区上面
+      bottomAlign={said.length > 0}
       // 这一处的时间线只属于这个会话（换会话是整个重建），resetKey 变只会是占位换成真的、重新取了一遍
       keepPush
-      label="时间线"
+      label={LABEL}
       live={web}
       items={items}
       resetKey={resetKey}
       anchorKey={anchor.key}
       anchorTop={anchor.top}
       onPositioned={() => {
-        resume.current = null;
+        resume.current!.place = null;
       }}
-      topNotice={topNotice}
-      onScrollState={onScrollState}
+      topNotice={
+        info.older === 'loading' ? (
+          <Notice role="status">加载中…</Notice>
+        ) : info.older === 'error' ? (
+          <Notice tone="danger">
+            更早的消息读取失败
+            <Button
+              size="xs"
+              onClick={() => {
+                getSource().loadOlder(convId, true);
+                focusLog();
+              }}
+            >
+              重试
+            </Button>
+          </Notice>
+        ) : null
+      }
+      onScrollState={(s) => {
+        savePlace(convId, s.atBottom ? undefined : s.view);
+        report(s);
+        onPlace(s);
+      }}
       jumpKey={web ? jump : undefined}
       unstickKey={gone.unstickKey}
       onRowsMoved={gone.onRowsMoved}
@@ -461,16 +338,7 @@ function ConvTimeline({
   );
 }
 
-/* 正文里能点的 @用户名（库的 Hl 认出来、交给这里画）：点了弹出资料卡（components/Profile.tsx）。时间线里的气泡（人的、洛璃的）都算 */
-function Mentions({ convId, children }: { convId: string; children: ReactNode }) {
-  const link = useCallback(
-    (p: MentionLinkProps) => <MentionLink convId={convId} {...p} />,
-    [convId],
-  );
-  return <ChatMentionLink value={link}>{children}</ChatMentionLink>;
-}
-
-/** 当前会话的时间线（convId 是 null 时是还没建的新对话）。wrap：外面装着它的容器；onFar：离底够不够远（「到底部」的钮出不出现） */
+/** 当前会话的时间线（convId 是 null 时是还没建的新对话）。wrap：外面装着它的容器；onFar：「回到最新」的钮出不出现 */
 export const Timeline = memo(function Timeline({
   convId,
   wrap,
@@ -480,11 +348,16 @@ export const Timeline = memo(function Timeline({
   wrap: RefObject<HTMLElement | null>;
   onFar: (far: boolean) => void;
 }) {
+  /* 正文里能点的 @用户名：点了弹出资料卡 */
+  const mention = useCallback(
+    (p: MentionLinkProps) => (convId ? <MentionLink convId={convId} {...p} /> : null),
+    [convId],
+  );
   return convId ? (
-    <Mentions key={convId} convId={convId}>
+    <ChatMentionLink key={convId} value={mention}>
       <ConvTimeline convId={convId} wrap={wrap} onFar={onFar} />
-    </Mentions>
+    </ChatMentionLink>
   ) : (
-    <NewTimeline key="new" onFar={onFar} />
+    <NewTimeline key="new" />
   );
 });

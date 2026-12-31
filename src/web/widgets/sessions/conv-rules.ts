@@ -1,7 +1,10 @@
+import { formatTimeAt } from '@luoli/ui/controls';
 import { convNameOf } from '../../model/conv-kind';
+import { STATE_TEXT } from '../../model/status';
+import type { State } from '../../model/status';
 import type { ConvKind } from '../../model/types';
 
-/* 「会话」部件的纯逻辑，不碰界面：会话的数据取到过没有、未读数、左列的筛选和搜索、当前会话是哪个、哪些消息带头像和名字。 */
+/* 「会话」部件的纯逻辑，不碰界面：会话的数据取到过没有、未读数、左列的筛选和搜索、当前会话是哪个、名字下面写什么、哪些消息带头像和名字。 */
 
 /** 当前会话要用到的会话字段（列表是 db.sorted()：按最后一条消息的时间，新的在前） */
 interface PvConv {
@@ -41,7 +44,7 @@ export function defaultConv(convs: readonly PvConv[]): string | null {
   return (convs.find((c) => c.unread > 0) ?? convs[0])?.id ?? null;
 }
 
-/** 当前会话：卡片和全屏共用这一个。写一个新对话（isNew）时没有；用户选过的（还在列表里）就是它；
+/** 当前会话只有这一个。写一个新对话（isNew）时没有；用户选过的（还在列表里）就是它；
     没选过、选过的已经不在了，用默认的。别的会话来了新消息不会换：默认的选出来以后由界面记进状态里，之后只随用户的选择变（sessionsState.ts） */
 export function currentOf(
   convs: readonly PvConv[],
@@ -50,6 +53,22 @@ export function currentOf(
   if (st.isNew) return null;
   return st.cur && convs.some((c) => c.id === st.cur) ? st.cur : defaultConv(convs);
 }
+
+/** 会话名下面的一行：她在这个会话里忙着时是状态，不忙时是上次回复。last 是上次回复的时间，没有是 null；
+    known 是手上的消息取到了没有：没取到就先空着，免得先写「空闲」、取到以后又换成时间 */
+export function convSub(
+  { state, last, known }: { state?: State; last: number | null; known: boolean },
+  now: number,
+): string {
+  if (state) return STATE_TEXT[state];
+  if (last !== null) return `上次回复 ${formatTimeAt(last, now)}`;
+  return known ? STATE_TEXT.idle : '';
+}
+
+/** 要不要写名字、放头像：群里要；别的会话平时只有两个人，不写，真有不止一个人说过话也写。
+    who 是每条消息的发言人标识，洛璃的、事件是 undefined，没记是谁的是空的（不算一个人） */
+export const namedIn = (kind: ConvKind, who: readonly (string | undefined)[]): boolean =>
+  kind === 'group' || kind === 'other' || new Set(who.filter(Boolean)).size > 1;
 
 /** 哪些消息带头像和名字：群友的消息里，同一个人连着说的只有第一条带。who 是每条消息的发言人标识，不是群友的消息（洛璃、自己、事件）是 null，
     这样的消息不带头像（它们的名字照旧在气泡上），也把一串断开。返回和 who 一样长，true 的是带头像的第一条 */

@@ -382,7 +382,7 @@ class MockServer implements Api {
     this.fire(() => this.hooks!.message({ conversationId: convId, message: row, edited: true }));
     return !dismissed;
   }
-  /** 数据统计换了数据档位：按现在的档位把汇总推给客户端（卡片、全屏跟着变） */
+  /** 数据统计换了数据档位：按现在的档位把汇总推给客户端（卡片、整页跟着变） */
   pushToday() {
     this.fire(() => this.hooks!.today(this.todayNow()));
   }
@@ -975,9 +975,6 @@ class MockServer implements Api {
   }
   savePrompt(id: string, text: string): Promise<PromptItem> {
     return this.promptsMock.save(id, text, (item) => this.fire(() => this.hooks!.prompts(item)));
-  }
-  restorePrompt(id: string): Promise<PromptItem> {
-    return this.promptsMock.restore(id, (item) => this.fire(() => this.hooks!.prompts(item)));
   }
 
   /* ---------- 记忆（mock-memory.ts） ---------- */

@@ -120,7 +120,6 @@ export const listEditPage = definePage({
   stageHeight: 460,
   preset: 'size',
   related: ['input', 'form-field', 'form-sample'],
-  glow: () => 'rgba(83, 233, 241, 0.3)',
   script: [
     { wait: 1200, to: { sel: '.ll-listedit-add' } },
     { wait: 800, press: true, set: { items: 'nori\n洛璃\n' }, focus: ROW3 },

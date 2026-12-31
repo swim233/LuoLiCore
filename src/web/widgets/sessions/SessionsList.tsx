@@ -80,7 +80,7 @@ export function SessionsList() {
           title="新对话"
           onClick={() => {
             void closeFull();
-            startNewChat('chat-input');
+            startNewChat();
           }}
         >
           <IconPlus />

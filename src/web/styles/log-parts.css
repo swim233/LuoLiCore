@@ -1,55 +1,279 @@
-/* ---------- 会话的消息的零件（widgets/sessions/LogParts.tsx） ----------
-   对话的时间线（.lm-tl）：一条消息 .lm、群友的头像 .lm-av、「以下是新消息」.lm-new。
-   全屏主栏里还有：栏头里的标题 .lm-title、没有内容时的一块 .lm-note。
-   留白、淡出的边由放它们的地方定；两处各自写的只有：
-   - --lm-max：一条消息最宽多少（卡片 72cqw，全屏 62cqw，按放它们的栏的宽度算）；
-   - --lm-gap：消息之间的行距（同一个人连着说的靠得近一点：4，写在 .lm[data-cont] 上，要把这个行距抵掉）。 */
-/* 一条消息：外层是纵向的 flex（库的气泡靠 align-self 靠边）；群友的头像放在左边留出的那一条里，和气泡的顶对齐（名字一行的下面） */
+/* ---------- 对话的时间线（widgets/sessions/Timeline.tsx） ----------
+   一条是 .tl-it（下面的空 --after 由 gone-timeline.tsx 写）> .lm > 库的气泡、事件的一行 .evr。居中的几行：换日 .lm-day、以下是新消息 .lm-new、段的分隔线 .lm-seg */
+
+/* 它自己就是窗格的滚动区。两边各留 60：左右两边的气泡对在这两条线上，头像在左边留出的一条里 */
+.lm-tl {
+  --ll-pane-sc-pt: var(--ll-space-8);
+  --ll-pane-sc-pb: var(--ll-space-20);
+  --ll-msg-max: min(72cqw, 640px);
+  --side: 60px;
+  padding-left: var(--side);
+  /* 上下各盖着对话的头和输入区：Tab 走到的东西滚到露得出来的地方 */
+  scroll-padding-block: calc(var(--ll-pane-ht, 0px) + var(--ll-space-28))
+    calc(var(--ll-pane-hb, 0px) + var(--ll-space-28));
+}
+/* 按整块的宽算，滚动条占不占地方两边都是 60 */
+.lm-tl > .ll-vlog-wrap {
+  width: calc(100cqw - 2 * var(--side));
+}
+.lm-tl:focus-visible {
+  outline: none;
+}
+.tl-it {
+  display: flow-root;
+  padding-bottom: calc(var(--after) + var(--close, 0px));
+}
 .lm {
-  --lm-meta-h: 15.9px; /* 库的气泡里名字一行的高（名字 12/600、时间 11 对基线排出来的；头像的位置按它算） */
   position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
-.lm .ll-msg {
-  max-width: var(--lm-max, min(72cqw, 640px));
-}
+/* 头像和气泡的顶对齐：名字一行 18 加 4 的空 */
 .lm-av {
   position: absolute;
-  top: calc(var(--lm-meta-h) + var(--ll-space-4));
-  right: 100%;
-  margin-right: var(--ll-space-8);
+  top: 22px;
+  left: -36px;
 }
-/* 同一个人连着说的：只有第一条带头像和名字，后面的靠得近一点 */
 .lm[data-cont] .ll-msg-meta {
   display: none;
 }
-.lm[data-cont] {
-  margin-top: calc(var(--ll-space-4) - var(--lm-gap, var(--ll-space-14)));
-}
-.lm[data-kind='event'] {
+
+/* ---- 事件的一行，点开在下面看正文（components/EventLine.tsx）；移出了上下文的那一行也是它 ---- */
+.evr {
+  box-sizing: border-box;
+  align-self: center;
+  display: flex;
   align-items: center;
+  gap: var(--ll-space-6);
+  max-width: 100%;
+  height: 28px;
+  margin: 0 auto;
+  padding: 0 var(--ll-space-10);
+  border: 0;
+  border-radius: var(--ll-radius-14);
+  background: none;
+  color: var(--ll-fg-dim);
+  font: inherit;
+  font-size: var(--ll-text-13);
+  line-height: 20px;
+  transition:
+    background-color var(--ll-dur-hover),
+    color var(--ll-dur-hover);
 }
-/* 「以下是新消息」：金色的字，两边各一道淡金的线 */
-.lm-new {
+button.evr {
+  cursor: pointer;
+}
+@media (hover: hover) {
+  button.evr:hover {
+    background: var(--ll-hover);
+    color: var(--ll-fg-3);
+  }
+}
+button.evr:active {
+  background: var(--ll-press);
+}
+.evr[data-bad],
+button.evr[data-bad]:hover {
+  color: var(--ll-danger);
+}
+.evr-ic {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.evr-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.evr > time {
+  flex: none;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+  font-variant-numeric: tabular-nums;
+}
+.evr > .ll-chev {
+  --ll-chev-size: 13px;
+  --ll-chev-ink: 4.85px;
+}
+.evt-box {
+  width: 100%;
+}
+.evt-text {
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: min(100%, 560px);
+  max-height: 240px;
+  margin: var(--ll-space-6) auto var(--ll-space-4);
+  padding: var(--ll-space-12) var(--ll-space-16);
+  overflow-y: auto;
+  border-radius: var(--ll-radius-18);
+  background: var(--ll-l1);
+  box-shadow: var(--ll-edge);
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-13);
+  line-height: 21px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.evt-text:focus-visible {
+  outline-offset: -2px;
+}
+/* 位移一格一格走，深浅另走一条平的 */
+@keyframes lm-up {
+  from {
+    transform: translateY(10px);
+  }
+}
+@keyframes lm-fade {
+  from {
+    opacity: 0;
+  }
+}
+.motion :is(.evr, .evt-box)[data-new] {
+  animation:
+    lm-fade var(--ll-dur-soft) var(--ll-ease-soft) backwards,
+    lm-up var(--ll-dur-soft) var(--ll-ease-soft-10) backwards;
+}
+
+/* 往下长开的一块：事件的正文、段的摘要 */
+.lm-fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--ll-dur-soft) var(--ll-ease-soft),
+    opacity 0.25s;
+}
+.lm-fold[data-open] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+/* 里面这一层开着也裁：刚点开时高度还没长出来，不裁的话整块画在下面的消息上。它不能有内边距、外边距，收起来会剩一截 */
+.lm-fold > * {
+  min-height: 0;
+  overflow: clip;
+}
+
+/* ---- 居中的几行 ---- */
+.lm-day {
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+  line-height: 20px;
+  text-align: center;
+}
+.lm-new,
+.lm-seg-line {
   display: flex;
   align-items: center;
   gap: var(--ll-space-12);
-  font-size: var(--ll-text-13);
-  font-weight: 500;
-  line-height: 1.3;
+  font-size: var(--ll-text-12);
+  line-height: 20px;
+}
+.lm-new {
   color: var(--ll-accent-text);
+}
+.lm-seg-line {
+  color: var(--ll-fg-dim);
+}
+:is(.lm-new, .lm-seg-line)::before,
+:is(.lm-new, .lm-seg-line)::after {
+  content: '';
+  flex: 1 0 24px;
+  height: 1px;
+  background: var(--ll-line);
 }
 .lm-new::before,
 .lm-new::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: color-mix(in srgb, var(--ll-accent-text) 30%, transparent);
+  background: color-mix(in srgb, var(--ll-accent-text) 22%, transparent);
+}
+.lm-seg-text {
+  display: flex;
+  min-width: 0;
+  white-space: pre;
+}
+.lm-seg-who {
+  min-width: 0;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lm-seg-btn {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-3);
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ll-radius-5);
+  background: none;
+  color: var(--ll-fg-3);
+  font: inherit;
+  cursor: pointer;
+  transition: color var(--ll-dur-hover);
+}
+@media (hover: hover) {
+  .lm-seg-btn:hover {
+    color: var(--ll-fg);
+  }
+}
+.lm-seg-btn > .ll-chev {
+  --ll-chev-size: 12px;
+  --ll-chev-ink: 4.5px;
+}
+.lm-seg-sum {
+  max-width: 560px;
+  margin: 0 auto;
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-14);
+  line-height: 23px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.lm-seg-sum > small {
+  display: block;
+  margin-bottom: var(--ll-space-3);
+  padding-top: var(--ll-space-10);
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+  line-height: 18px;
 }
 
-/* 能点的头像和 @（资料卡的触发，components/Profile.tsx）：头像包在一个没有样子的按钮里，悬停手形，焦点环用全局的；@ 悬停有下划线 */
+/* ---- 没有内容时的一块：居中的一句，也是滚动区 ---- */
+.lm-note {
+  display: flex;
+  flex-direction: column;
+}
+.lm-note > .ll-empty {
+  margin-block: auto;
+}
+.lm-note .ll-empty-title {
+  display: grid;
+  justify-items: center;
+  gap: var(--ll-space-16);
+}
+@keyframes lm-late {
+  from,
+  to {
+    opacity: 0;
+  }
+}
+.lm-note[data-wait] > .ll-empty {
+  animation: lm-late 0.3s;
+}
+
+/* 能点的头像和 @（资料卡的触发，components/Profile.tsx） */
 .pf-av {
   display: inline-grid;
   flex: none;
@@ -67,48 +291,11 @@
 .pf-at:hover {
   text-decoration: underline;
 }
-/* 全屏主栏栏头里的会话头像：栏头里的字对基线，头像自己竖直居中 */
-.ll-head-line > .lm-head-av {
-  flex: none;
-  align-self: center;
-}
-/* 主栏的栏头：标题长了截断，标签和计数不缩 */
-.lm-title {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+
+/* 标题那一行里的标签和计数不缩 */
 .ll-head-line > :is(.ll-tag, .ll-count) {
   flex: none;
 }
-/* 对话的时间线：它自己就是窗格的滚动区，两边各留 60：气泡的边在这条线上，头像（28）在左边留出的一条里。上面、下面的留白在浮着的标题、输入区之外 */
-.lm-tl {
-  --ll-pane-sc-pt: var(--ll-space-8);
-  --ll-pane-sc-pb: var(--ll-space-20);
-  padding-left: calc(var(--ll-page-inset) + 32px);
-  padding-right: calc(var(--ll-page-inset) + 32px);
-  --lm-gap: 14px;
-}
-.lm-tl.cx-tl {
-  --ll-pane-sc-pb: var(--ll-space-12);
-}
-/* 时间线顶上的小提示（「加载中」「重试」）要点得到 */
-.lm-tl .log-pill {
-  pointer-events: auto;
-}
-/* 没有内容时的一块：居中的 Empty，也是滚动区 */
-.lm-note {
-  display: flex;
-  flex-direction: column;
-}
-.lm-note > .ll-empty {
-  margin-block: auto;
-}
-
-/* 别的会话里出错的回复下面的「查看日志」：跟气泡同一边 */
-.lm-log {
-  display: flex;
-  justify-content: flex-end;
+.still .lm-fold {
+  transition: none !important;
 }

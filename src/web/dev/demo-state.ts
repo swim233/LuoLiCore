@@ -23,7 +23,7 @@ export const devUi = createStore<{
   today: TodayPreset;
   /** 模拟的合并往事怎么回：真合并（照种子里的计划动，没有可动的回无需合并）、无需合并、失败（500） */
   memoryMerge: 'real' | 'nothing' | 'fail';
-  /** 模拟的核心服务在不在：连接中断时点顶栏的「立即重连」，在就连上，不在就还是断着 */
+  /** 模拟的核心服务在不在：连接中断时点左上角的「立即重连」，在就连上，不在就还是断着 */
   serverUp: boolean;
   /** 刚打开就连不上：手上什么数据都没有（从来没取到过），各处写「读取失败」；连上后数据一次到位 */
   neverLoaded: boolean;

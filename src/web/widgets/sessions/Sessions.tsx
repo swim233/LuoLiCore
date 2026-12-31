@@ -1,4 +1,3 @@
-import { IconSessions } from '../../components/icons';
 import { dropGone } from './sessionsState';
 import type { WidgetDef } from '../types';
 
@@ -7,7 +6,7 @@ import type { WidgetDef } from '../types';
 export const SESSIONS_DEF: WidgetDef = {
   id: 'sessions',
   name: '会话',
-  icon: IconSessions,
+  errorNote: '重新加载会保留未发送的消息。',
   init(w) {
     w.on('conv:remove', dropGone);
     w.on('data:reset', dropGone);

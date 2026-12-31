@@ -12,7 +12,7 @@ import type { DropdownKind, DropdownSize } from './dropdown';
    - Popover（根，不渲染元素）：props 原样给 Base UI。hoverOnly：只认悬停，点击、键盘焦点都不打开；
    - PopoverButton：库的下拉钮，点开弹出框用它（kind、size、icon、children 同 MenuButton，放在 <Popover> 里面）；
    - PopoverTrigger（渲染 <button>，没有样式：要库的按钮就 render={<Button … />}）、createPopoverHandle：原样转出；
-   - 悬停打开只认「鼠标真的在动」：页面变了、触发按钮正好跑到不动的鼠标底下时（比如退出全屏），Chrome 会补发 pointerover / mouseover / mouseenter，
+   - 悬停打开只认「鼠标真的在动」：页面变了、触发按钮正好跑到不动的鼠标底下时（比如收起整页），Chrome 会补发 pointerover / mouseover / mouseenter，
      Base UI 听的是 mouseenter，会当成鼠标移进来而打开；但补发的这一串后面没有带位移的 pointermove（movementX、movementY 都是 0），真的移进来时有
      （同一个时间戳，Chrome 里排在 mouseenter 后面）。根在这里看：悬停打开的前后 50 毫秒里有没有一次带位移的 pointermove，没有就不让它开
      （马上开的会先让它开，等这一轮事件发完再看一眼，没有就关掉，用户看不到；这一轮事件还没发完时主线程卡住也不会误拦）；和 hoverOnly 无关，所有悬停打开都这样；
@@ -29,7 +29,7 @@ import type { DropdownKind, DropdownSize } from './dropdown';
    - PopoverContent：Portal、Positioner、Popup 合成一个。位置的 props（side、align、sideOffset 默认 6、alignOffset、collisionPadding 默认 12、
      collisionAvoidance、anchor……）给 Positioner，container 给 Portal，其余（className、children、initialFocus、finalFocus……）给 Popup；
    - 悬停打开：PopoverTrigger 的 openOnHover（delay 默认 300、closeDelay 默认 0），弹出框默认能移进去、不会马上关；
-   - 挂在哪：默认挂到 <body>（Base UI 的默认）；container 指到某个元素里，浮层就留在那里面（被它裁、糊的是它里面的东西、它被复制时跟着走）。
+   - 挂在哪：默认挂到 <body>（Base UI 的默认）；container 指到某个元素里，浮层就留在那里面（被它裁、它被复制时跟着走）。
    样子（圆角、宽高上限、进出场）见 popover.css。入口加载时不碰 DOM。 */
 export type PopoverProps<Payload = unknown> = BasePopover.Root.Props<Payload> & {
   /** 只认悬停：点触发按钮、键盘焦点都不会打开（也不会让悬停打开的那个「粘住」不关）；

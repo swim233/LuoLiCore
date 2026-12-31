@@ -351,11 +351,8 @@ export function applyHello(h: Hello) {
   // 在这条连接的实时事件之前：记下手上的消息到哪为止，会话列表取回来以后按它补取（sync.ts）
   markGaps();
   if (h.workers) applyWorkers(h.workers);
-  /* 连上时状态里的变化（上次回复换了、Telegram 连上断开）和现场一起算补发的：「此刻」卡片不为它们放切换的动画（status.asReplay） */
-  status.asReplay(() => {
-    applyStatus(h);
-    applySnapshot(h.live);
-  });
+  applyStatus(h);
+  applySnapshot(h.live);
 }
 
 /** 全部清掉（开发模式切换数据） */

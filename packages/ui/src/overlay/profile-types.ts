@@ -37,9 +37,10 @@ export interface ProfileCardProps {
   open: boolean;
   /** 想开、想关（点触发的东西、点外面、Esc）时调；同一时刻只开一张由用的地方管 */
   onOpenChange: (open: boolean) => void;
-  /** 点的那个东西（一个元素，如头像按钮、@ 的 span）：卡片从它那里长出来，关了焦点回到它。库把它当作弹出框的触发元素 */
+  /** 点的那个东西（一个元素，如头像按钮、@ 的 span）：卡片盖在它上面，它里面有库的 Avatar 时卡片里的头像从那里长出来；关了焦点回到它。
+      库把它当作弹出框的触发元素 */
   trigger: ReactElement;
-  /** 头部：头像（用的地方画好，80 左右，用库的 Avatar size={80}）；missing 时不画 */
+  /** 头部：头像（用的地方画好，用库的 Avatar size={64}）；missing 时不画 */
   avatar?: ReactNode;
   /** 名字；missing 时是标题（如「@xiaoming」） */
   name: string;
@@ -56,6 +57,8 @@ export interface ProfileCardProps {
   label?: string;
   /** 卡片画在哪个元素里（Portal 的挂载点）；不给是 <body> */
   container?: HTMLElement | null;
+  /** 选择器：点的东西在它里面时，卡片的右边不出它的右边；不给只管不出窗口 */
+  within?: string;
   /** 打开时焦点进卡片、关了回到触发的东西，默认 true；写 false 时焦点哪也不去（展示页同时摆几张卡片、自动演示用，免得抢焦点） */
   autoFocus?: boolean;
   labels?: Partial<ProfileLabels>;

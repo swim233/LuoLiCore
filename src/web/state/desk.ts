@@ -20,8 +20,13 @@ interface DeskState {
   activeId: string | null;
   /** 开着的整页；正在收回去时已经是 null */
   full: FullState | null;
-  /** 页面上现在有的整页内容：切换时旧的淡完才拿掉，收回去时走完才拿掉 */
-  views: { key: number; id: string; params: FullParams }[];
+  /** 页面上现在有的整页内容：切换时旧的淡完才拿掉，收回去时走完才拿掉。size 是挂上那一刻多大，以后由 shell/morph.ts 直接改 */
+  views: {
+    key: number;
+    id: string;
+    params: FullParams;
+    size: { width: number; height: number };
+  }[];
   /** 右列换成当前会话的资料（记忆、任务、信息） */
   info: boolean;
 }
@@ -61,9 +66,6 @@ export function registerWidget(def: WidgetDef) {
     },
     openFull(target, params) {
       hooks.openFull(target || def.id, params);
-    },
-    get isFull() {
-      return desk.get().full?.id === def.id;
     },
     afterMorph(fn) {
       return hooks.afterMorph(fn);

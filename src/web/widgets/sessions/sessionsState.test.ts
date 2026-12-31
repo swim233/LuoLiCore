@@ -4,7 +4,7 @@ import type { Conversation } from '../../model/types';
 import { currentOf } from './conv-rules';
 import { dropGone, pickConv, recordCurrent, resetSessState, sessState } from './sessionsState';
 
-/* 「会话」部件的共用状态：卡片和全屏共用的当前会话 */
+/* 「会话」部件的共用状态：当前会话 */
 const NOW = Date.parse('2026-12-14T08:00:00Z');
 /** ago：最后一条消息在几分钟前（列表按它排，新的在前） */
 const conv = (id: string, unread = 0, ago = 0) =>

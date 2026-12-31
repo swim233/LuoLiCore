@@ -71,7 +71,7 @@ const controls = [
     definePage({ ...base, controls: [], related: ['no-such-entry'] });
   }
 
-  /* plain 只能写 true（舞台里摆的是光面窗口时才写） */
+  /* plain 只能写 true（舞台里摆的是一扇窗口时才写） */
   {
     definePage({ ...base, controls, plain: true });
     // @ts-expect-error plain 不能写 false，不需要时不写
@@ -80,32 +80,8 @@ const controls = [
     definePage({ ...base, controls, plain: 'yes' });
   }
 
-  /* clear 只能写 true（舞台要透出页面后面的东西时才写） */
+  /* 用法里读了没有的项 */
   {
-    definePage({ ...base, controls, clear: true });
-    // @ts-expect-error clear 不能写 false，不需要时不写
-    definePage({ ...base, controls, clear: false });
-    // @ts-expect-error clear 不能写别的值
-    definePage({ ...base, controls, clear: 'yes' });
-  }
-
-  /* status（舞台角上的标记）：收各项的值和动画开关，返回字；读了没有的项、返回的不是字都报错 */
-  {
-    definePage({
-      ...base,
-      controls,
-      status: (v, motion) => (motion && v.on ? v.text : '静态'),
-    });
-    // @ts-expect-error 项里没有 colour
-    definePage({ ...base, controls, status: (v) => String(v.colour) });
-    // @ts-expect-error 返回的是字，不是数
-    definePage({ ...base, controls, status: () => 3 });
-  }
-
-  /* 光的颜色（glow）、用法里读了没有的项 */
-  {
-    // @ts-expect-error 项里没有 colour
-    definePage({ ...base, controls, glow: (v) => String(v.colour) });
     // @ts-expect-error 项里没有 colour
     definePage({ ...base, controls, usage: (v) => String(v.colour) });
   }
@@ -113,7 +89,7 @@ const controls = [
   /* 各项的值带着类型：文字是字符串，不能当数用 */
   {
     // @ts-expect-error 文字项的值是字符串，没有 toFixed
-    definePage({ ...base, controls, glow: (v) => v.text.toFixed(2) });
+    definePage({ ...base, controls, usage: (v) => v.text.toFixed(2) });
   }
 
   /* 脚本改了没有的项、改成了类型不对的值 */

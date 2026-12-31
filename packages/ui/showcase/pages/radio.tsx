@@ -60,7 +60,6 @@ export const radioPage = definePage({
   stageHeight: 380,
   preset: 'orientation',
   related: ['checkbox', 'seg', 'form-field'],
-  glow: () => 'rgba(83, 233, 241, 0.3)',
   script: [
     { wait: 900, to: { sel: '.ll-check:nth-of-type(2) .ll-check-box' } },
     { wait: 800, click: true, result: { value: 'page' } },

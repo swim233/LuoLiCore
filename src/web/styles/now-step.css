@@ -1,0 +1,173 @@
+/* 「此刻」里的一步（widgets/now/Step.tsx），卡片和整页共用：一行头，下面是展开的内容（限高的那块见 grow.tsx） */
+.now-step {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-6);
+  width: calc(100% + var(--ll-row-bleed) * 2);
+  height: 28px;
+  margin: calc(var(--ll-space-2) * -1) calc(var(--ll-row-bleed) * -1);
+  padding: 0 var(--ll-row-bleed);
+  border: 0;
+  border-radius: var(--ll-radius-14);
+  background: transparent;
+  color: var(--ll-fg-dim);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--ll-dur-hover),
+    color var(--ll-dur-hover);
+}
+.now-step:focus-visible {
+  outline-offset: -2px;
+}
+.now-l > .now-step {
+  height: 26px;
+  margin-block: 0;
+}
+@media (hover: hover) {
+  .now-step:hover:not([aria-disabled='true']) {
+    background: var(--ll-hover);
+    color: var(--ll-fg-3);
+  }
+}
+.now-step[data-run],
+.now-step[data-run]:hover {
+  color: var(--ll-accent-text);
+}
+.now-step[aria-disabled='true'] {
+  cursor: default;
+}
+.now-step[aria-disabled='true'] > .ll-chev {
+  visibility: hidden;
+}
+.now-step-t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.now-step-d,
+.now-tool-d {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-5);
+  font-size: var(--ll-text-12);
+  font-variant-numeric: tabular-nums;
+}
+.now-step-d {
+  margin-left: auto;
+}
+:is(.now-step-d, .now-tool-d)[data-bad] {
+  color: var(--ll-danger);
+}
+:is(.now-step-d, .now-tool-d) > svg {
+  width: 13px;
+  height: 13px;
+}
+.now-step > .ll-chev {
+  --ll-chev-size: 12px;
+  margin-right: calc(var(--ll-space-4) * -1);
+  color: var(--ll-fg-dim);
+}
+
+/* 卡片里平时不画小箭头，鼠标或焦点在上面、开着时才画；没有鼠标的一直画 */
+@media (hover: hover) {
+  .now-l > .now-step:not(:hover, :focus-visible, [aria-expanded='true']) > .ll-chev {
+    visibility: hidden;
+  }
+}
+
+/* 展开的内容，高度由 grow.tsx 写。里层 flow-root：内容的外边距算在高度里 */
+.now-grow {
+  transition: opacity 0.25s;
+}
+.now-grow[data-shut] {
+  opacity: 0;
+}
+.still .now-grow {
+  transition: none !important;
+}
+.now-grow > div {
+  display: flow-root;
+}
+.now-more-in {
+  padding: var(--ll-space-6) 0 var(--ll-space-12) var(--ll-space-20);
+}
+.now-more-in small {
+  display: block;
+  margin: var(--ll-space-10) 0 var(--ll-space-4);
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+  line-height: 18px;
+}
+.now-more-in > small:first-child {
+  margin-top: 0;
+}
+.now-more-in small[data-bad] {
+  color: var(--ll-danger);
+}
+.now-new {
+  animation: now-in 0.25s ease;
+}
+.now-io {
+  padding: var(--ll-space-10) var(--ll-space-14);
+  border-radius: var(--ll-radius-14);
+  background: var(--ll-code);
+  box-shadow: inset 0 0 0 1px var(--ll-line);
+  color: var(--ll-fg-2);
+  font: var(--ll-text-12) / 19px var(--ll-font-mono-ui);
+}
+.now-io[data-kind='think'] {
+  color: var(--ll-fg-3);
+  font: var(--ll-text-13) / 22px var(--ll-font-ui);
+}
+.now-io[data-kind='bad'] {
+  color: var(--ll-danger);
+}
+.now-io span {
+  color: var(--ll-fg-dim);
+}
+.now-io[data-kind='think'] span {
+  color: inherit;
+}
+/* 限高的那一块：裁掉了的那一边淡出 */
+.now-clip {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(var(--now-lines) * 1lh);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.now-clip > div {
+  flex: none;
+}
+/* 「显示全部」长开的途中也贴着底：字从裁掉的那一头露出来，不会先跳回开头 */
+.now-clip:is([data-cut], [data-tweening='all'])[data-anchor='end'] {
+  justify-content: flex-end;
+}
+.now-clip[data-all] {
+  max-height: none;
+}
+.now-clip[data-cut] {
+  mask-image: linear-gradient(var(--ll-mask) calc(100% - 30px), transparent);
+}
+.now-clip[data-cut][data-anchor='end'] {
+  mask-image: linear-gradient(transparent, var(--ll-mask) 30px);
+}
+.now-more {
+  display: block;
+  margin: var(--ll-space-6) 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ll-radius-5);
+  background: transparent;
+  color: var(--ll-accent-text);
+  font: inherit;
+  font-size: var(--ll-text-12);
+  line-height: 20px;
+  cursor: pointer;
+}

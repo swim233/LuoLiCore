@@ -5,7 +5,7 @@ import { definePage, propsTable } from './types';
 import type { Control, ValuesOf } from './types';
 
 /* 标题的页面定义：只是摆着看的，没有指针。五种标题（页面、栏、小节、导航、卡片）一页换着看，
-   小节能带计数和折叠，卡片前面有部件色的点；自动演示依次换这五种，小节再加上计数、折叠 */
+   小节能带计数和折叠；自动演示依次换这五种，小节再加上计数、折叠 */
 
 const KINDS: readonly (readonly [TitleLevel, string, string])[] = [
   ['page', '页面', '设置'],
@@ -46,7 +46,6 @@ export const titlePage = definePage({
   controls,
   preset: 'level',
   related: ['tag', 'row', 'chevron'],
-  glow: () => 'rgba(83, 233, 241, 0.3)',
   script: [
     { wait: 1400, set: { level: 'col', text: '全部会话' } },
     { wait: 1400, set: { level: 'sec', text: '定时任务' } },

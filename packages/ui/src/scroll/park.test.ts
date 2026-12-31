@@ -79,7 +79,7 @@ describe('长列表里点开折叠', () => {
     expect(park.on).toBe(true);
   });
 
-  it('换了会话、点了「到底部」：不再停着，之前点开的也不算了', () => {
+  it('换了会话、点了「回到最新」：不再停着，之前点开的也不算了', () => {
     const park = parked();
     park.clear();
     expect(park.on).toBe(false);

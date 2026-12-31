@@ -13,7 +13,7 @@
     flex-direction: column;
     min-width: 0;
     min-height: 0;
-    overflow: hidden;
+    overflow: clip;
     border-radius: var(--ll-radius-24);
     background: var(--ll-sheet);
     color: var(--ll-fg-2);

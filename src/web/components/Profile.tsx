@@ -23,12 +23,13 @@ import type { Conversation } from '../model/types';
 import { viewer } from '../model/viewer';
 import { Catch } from './ErrorBoundary';
 
-/* 资料卡：点时间线里群友的头像、会话的头像（卡片的标题行、全屏主栏的栏头）、正文里的 @用户名弹出来（库的 ProfileCard）。
+/* 资料卡：点时间线里群友的头像、会话的头像（资料那一列最上面）、正文里的 @用户名弹出来（库的 ProfileCard）。
+   - 卡片盖在点的头像上，头像长大成卡片里的，收起时飞回去；@用户名没有头像飞；
    - 同一时刻只开一张（model/profile.ts）；看图层开着时不开；
    - 人的卡片：头部先用手上有的（这条消息里存的名字、用户名、面板里的头像），统计那一块加载中，取回来换成接口给的；
    - 会话的头像：群的是群的卡片（头像、群名、「群」、ID，统计是这个群里的消息数、说话的人数、最早的一条）；私聊的是对方的人的卡片；网页、命令行的会话不能点；
    - @用户名：点了才按用户名找（所有会话里找，取最近一次用这个用户名发过言的人），找不到写「@xxx」加「未找到此用户」。
-   - 资料卡出错时退成不能点的头像（@用户名退成普通的字），不算到所在的窗口上；
+   - 资料卡出错时退成不能点的头像（@用户名退成普通的字），不算到所在的那一块上；
    能点的头像是按钮（Tab 走得到，读屏名字「查看 小明 的资料」，悬停手形），@ 悬停有下划线（样式在 styles/log-parts.css）。 */
 
 /** 这一个触发的东西开没开：全页同一时刻只有一个 id 是开着的 */
@@ -45,6 +46,9 @@ function useCardOpen(): [boolean, (open: boolean) => void] {
   );
   return [open, setOpen];
 }
+
+/** 对话那一栏：时间线里点开的卡片不出它的右边 */
+const LOG = '.chat';
 
 /* 资料卡出错时换成 fallback；开着的那一张一起关掉 */
 const Card = ({ fallback, children }: { fallback: ReactNode; children: ReactNode }) => (
@@ -68,6 +72,8 @@ interface PersonProps {
   avatarSrc?: string;
   /** 私聊的对方（会话的头像）：对方在平台里一条消息都没有时，服务给的名字是会话的标题「与 X 的私聊」，取出 X */
   peer?: boolean;
+  /** 选择器：卡片的右边不出它的右边（时间线里的不盖到资料那一列） */
+  within?: string;
   /** 点的那个东西 */
   trigger: (label: string) => ReactElement;
 }
@@ -79,6 +85,7 @@ function PersonCardInner({
   username,
   avatarSrc,
   peer,
+  within,
   trigger,
 }: PersonProps) {
   const [open, setOpen] = useCardOpen();
@@ -93,6 +100,7 @@ function PersonCardInner({
       open={open}
       onOpenChange={setOpen}
       trigger={trigger(DETAIL_TEXT.openProfile(name))}
+      within={within}
       avatar={
         <Avatar
           size={64}
@@ -151,6 +159,7 @@ export const PersonAvatar = memo(function PersonAvatar({
         name={who.name}
         username={username}
         avatarSrc={avatarSrc}
+        within={LOG}
         trigger={(label) => (
           <button type="button" className={`pf-av ${className ?? ''}`} aria-label={label}>
             {avatar}
@@ -197,7 +206,7 @@ function GroupCardInner({
   );
 }
 
-/** 会话的头像（卡片的标题行 22、全屏主栏的栏头 28）：Telegram 的群、私聊能点（群的卡片、对方的人的卡片），别的就是头像 */
+/** 会话的头像（资料那一列最上面）：Telegram 的群、私聊能点（群的卡片、对方的人的卡片），别的就是头像 */
 export function ConvProfileAvatar({
   conv,
   size,
@@ -267,6 +276,7 @@ function MentionCard({
       open={open}
       onOpenChange={setOpen}
       trigger={<span className={`${className} pf-at`}>{children}</span>}
+      within={LOG}
       avatar={
         <Avatar
           size={64}

@@ -1,62 +1,82 @@
-import { useId, useState } from 'react';
-import { Chevron, Empty, RowButton, RowList } from '@luoli/ui/controls';
-import { ColScroll } from '@luoli/ui/layout';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { Chevron, Empty } from '@luoli/ui/controls';
 import { useNow } from '../../lib/now';
 import { fmtWhen } from '../../lib/zone';
 import { useLinkPhase } from '../../model/link';
 import { useBusRev } from '../../model/rev';
-import { activeTasks, scheduleLine, serverZone, tasksReady } from '../../model/tasks';
+import { activeTasks, scheduleLine, serverZone } from '../../model/tasks';
 import type { TaskRow } from '../../model/types';
-import { CancelTask, CheckBrief, TaskDescription, TaskKv, TaskLastRun } from '../tasks/TaskParts';
+import { groupTasks, plainSlots } from '../tasks/groups';
+import { sideOf } from '../tasks/item-rules';
+import { TaskDetail } from '../tasks/TaskDetail';
+import { useCut } from '../tasks/TaskItem';
+import { TaskList } from '../tasks/TaskList';
 import { tasksNotice } from '../tasks/TasksNotice';
-import { scheduledFirst } from './related-rules';
+import { useUnfold } from '../tasks/unfold';
 
-/* 右栏「任务」页：这个会话进行中的任务，定时的在前、监听的在后（related-rules.ts 的 scheduledFirst）。样式在 styles/related.css。
-   - 一行（库的 RowButton，整行能点）：任务内容、一句人话的周期加「由 … 创建」；右边是下次触发的时间，监听任务是检查的情况（「上次执行 21:38」「尚未执行」，
-     执行失败是红色的标签，条件成立的任务当前成立时是状态色的「条件成立」标签），再右边一个箭头；
-   - 点整行在原地展开（定时的、监听的都能展开；可以同时开几个，数据更新时展开的状态不变：状态在这个组件里，组件按任务编号一直在）：
-     名称和值、上次执行、描述原文、「取消任务」都是任务全屏的详情用的同一套（widgets/tasks/TaskParts.tsx）：定时的写周期、下次触发，监听的写服务给的人话的几行，
-     然后是由谁创建、创建于（不写所在会话：已经在这个会话里了）；监听的再有检查的情况、触发的次数、描述原文（默认收着）；
-   - 「取消任务」要点两次（第一次变成「再点一次确认」，3 秒内再点才取消）；成功后这个任务离开这一页，失败时在按钮上面写原因。 */
+/* 会话资料里的「任务」：这个会话进行中的任务，定时的在前。点一行就地展开，可以同时开几个；展开的和整页里是同一套。
+   右边写下次触发的时刻（整页里写的是还有多久），监听任务写检查的情况。样式在 styles/task-parts.css 最后 */
 
-function TaskItem({ task, now }: { task: TaskRow; now: number }) {
+function Item({
+  task,
+  now,
+  onOpen,
+}: {
+  task: TaskRow;
+  now: number;
+  onOpen: (el: HTMLElement) => void;
+}) {
+  const id = useId();
   const [open, setOpen] = useState(false);
-  const detailId = useId();
+  const [shown, setShown] = useState(false);
+  const row = useRef<HTMLDivElement>(null);
+  const text = useRef<HTMLSpanElement>(null);
+  const cut = useCut(text, open);
   const tz = serverZone();
-  const next = task.nextDueAt ? Date.parse(task.nextDueAt) : 0;
+  const side = sideOf(task, tz, now, false);
+  const next = task.nextDueAt ? fmtWhen(Date.parse(task.nextDueAt), tz, now) : '';
+  useLayoutEffect(() => {
+    if (open) onOpen(row.current!);
+  }, [open]);
   return (
-    <div className="rl-task" role="listitem" data-id={task.id}>
-      <RowButton
-        wrap
-        className="rl-task-row"
-        selected={open}
+    <div className="tk-box" data-open={open ? '' : undefined} ref={row}>
+      <button
+        type="button"
+        className="tk-row"
         aria-expanded={open}
-        aria-controls={detailId}
-        onClick={() => setOpen(!open)}
-        title={task.title ?? task.action}
-        sub={[scheduleLine(task, tz), `由 ${task.requestedBy.name} 创建`].join(' · ')}
-        side={
-          <span className="rl-task-side">
-            {task.monitor ? (
-              <CheckBrief task={task} now={now} />
-            ) : (
-              <span className="tk-next" data-size="sm" title="下次触发">
-                {next ? fmtWhen(next, tz, now) : ''}
-              </span>
-            )}
-            <Chevron edge="end" dir={open ? 'down' : 'right'} />
-          </span>
-        }
-      />
-      <div id={detailId} className="detail-grow" data-open={open ? '' : undefined} inert={!open}>
-        <div className="detail-grow-in ll-inset" data-size="sm">
-          <TaskKv task={task} now={now} scope="conv" />
-          <TaskLastRun task={task} now={now} />
-          <TaskDescription task={task} />
-          <div className="detail-grow-foot">
-            <CancelTask task={task} />
-          </div>
-        </div>
+        aria-controls={id}
+        onClick={() => {
+          setShown(true);
+          setOpen(!open);
+        }}
+      >
+        <span className="tk-title" ref={text}>
+          {task.title ?? task.action}
+        </span>
+        <span
+          className="tk-side"
+          data-tone={side.tone}
+          title={task.monitor ? side.hint : '下次触发'}
+        >
+          {task.monitor ? side.text : next}
+        </span>
+        <Chevron edge="end" />
+        <span className="tk-sub">
+          <span>{scheduleLine(task, tz)}</span>
+          <span>{`· 由 ${task.requestedBy.name} 创建`}</span>
+        </span>
+      </button>
+      <div className="tk-fold" id={id} data-open={open ? '' : undefined} inert={!open}>
+        {shown && (
+          <TaskDetail
+            task={task}
+            scope="info"
+            shown={open}
+            whole={cut || task.action !== (task.title ?? task.action)}
+            tz={tz}
+            now={now}
+          />
+        )}
       </div>
     </div>
   );
@@ -66,19 +86,16 @@ export function TasksTab({ convId }: { convId: string }) {
   useBusRev(['tasks:update', 'data:reset', 'link', 'today:update']);
   const phase = useLinkPhase();
   const now = useNow(30_000, { wake: true });
-  // 连不上核心服务时已经取到的任务照样留着（顶栏说过了）
-  const list = tasksReady() ? scheduledFirst(activeTasks(convId)) : [];
-  // 还没取到任务时写什么和任务的卡片、全屏是同一套（widgets/tasks/TasksNotice.tsx）；取到了、这个会话没有任务才写「尚无任务」
-  const note = tasksNotice(phase) ?? (list.length ? null : <Empty title="尚无任务" />);
+  const box = useRef<HTMLDivElement>(null);
+  const unfold = useUnfold(box, null);
+  const notice = tasksNotice(phase);
+  const slots = notice ? [] : groupTasks(activeTasks(convId)).flatMap((g) => plainSlots(g));
   return (
-    <ColScroll className="rl-scroll">
-      {note ?? (
-        <RowList role="list" aria-label="此会话进行中的任务">
-          {list.map((t) => (
-            <TaskItem key={t.id} task={t} now={now} />
-          ))}
-        </RowList>
-      )}
-    </ColScroll>
+    <div className="tk-info ll-col-scroll" ref={box}>
+      <TaskList slots={slots}>
+        {({ task }) => <Item task={task} now={now} onOpen={unfold} />}
+      </TaskList>
+      {notice ?? (!slots.length && <Empty title="尚无任务" />)}
+    </div>
   );
 }

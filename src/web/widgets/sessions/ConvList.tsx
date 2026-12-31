@@ -6,7 +6,6 @@ import { colorOf } from '@luoli/ui/chat';
 import { motionOn } from '@luoli/ui/motion';
 import { db } from '../../model/db';
 import type { LinkPhase } from '../../model/link';
-import { useBusRev } from '../../model/rev';
 import { status } from '../../model/status';
 import { convsLoaded } from './conv-rules';
 import { useAssistantName } from '../../model/who';
@@ -17,7 +16,7 @@ import { SEARCH_ID } from './list-filter';
 import { createListSlide } from './list-slide';
 
 /* 会话的列表（左列）：两行的行（头像、标题、最后一条的预览、右边时间和未读数）。 */
-/** 列表里显示的会话：取到过就是手上的（连不上时也是，顶栏说过了，这里不另写），没取到过是空的。
+/** 列表里显示的会话：取到过就是手上的（连不上时也是，左上角说过了，这里不另写），没取到过是空的。
     取到过没有看数据统计在不在（数据层整批换进来时它和会话一起到，见 sync.ts 的 applyReset） */
 const loaded = (phase: LinkPhase): boolean => convsLoaded(phase, db.today !== null);
 export const convsOf = (phase: LinkPhase): Conversation[] => (loaded(phase) ? db.sorted() : []);
@@ -40,34 +39,6 @@ export function emptyOf(
     <Empty flat={flat} title={none.title}>
       {none.text}
     </Empty>
-  );
-}
-
-/** 会话的头像，给只有编号和名称的地方用（「此刻」的左栏、任务的左栏、数据统计的排行）：有图是会话那一行里的图（群的头像、私聊对方的头像），没有的时候命令行会话是 >_，
-    别的是标题的第一个字，颜色按编号定。图按编号从会话列表里取，会话那一行变了（头像换了、没了）跟着变 */
-export function ConvIdAvatar({
-  convId,
-  name,
-  kind,
-  size,
-}: {
-  convId: string;
-  name: string;
-  /** 会话列表里没有这个会话时按它算（任务带着的种类） */
-  kind?: ConvKind;
-  size: 22 | 28 | 34;
-}) {
-  useBusRev(['conv:update', 'conv:add', 'data:reset']);
-  const conv = db.conv(convId);
-  return (
-    <Avatar
-      size={size}
-      name={convNameOf(name, conv?.kind ?? kind)}
-      src={conv?.avatar}
-      mark={conv?.kind === 'cli' ? '>_' : undefined}
-      color={colorOf(convId)}
-      aria-hidden="true"
-    />
   );
 }
 
@@ -239,7 +210,7 @@ export function ConvList({
 const toneOf = (state: string | undefined) =>
   state === undefined ? undefined : state === 'error' ? 'error' : 'run';
 
-/* 有新用户消息进来的行，整行亮一下（1.4 秒，强调色的底和外圈淡出）。
+/* 有新用户消息进来的行，整行亮一下（1.4 秒，靛蓝的底和外圈淡出）。
    到时间要摘掉 is-lit：屏幕外的行浏览器跳过不画（sessions.css），它上面的动画等画出来才开始，类一直挂着的话，过了多久滚到它都会亮，像刚来的消息。
    定时器比动画（sessions.css 的 1.4 秒）稍长一点：动画从下一帧起算，掐着点摘会少最后一两帧 */
 const LIT_MS = 1500;

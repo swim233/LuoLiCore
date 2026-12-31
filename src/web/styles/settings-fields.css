@@ -1,0 +1,168 @@
+/* 设置里的几种控件：名称在上的一项、左右两栏、几选一、密钥、唤醒词，和「账号」自己的几样 */
+
+/* ---------- 名称在上、控件在下的一项 ---------- */
+.set-field + .set-field {
+  margin-top: var(--ll-space-14);
+}
+.set-field-h {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ll-space-8);
+  height: 20px;
+  margin-bottom: var(--ll-space-6);
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-13);
+  line-height: 20px;
+}
+.set-field-note {
+  margin-left: auto;
+}
+.set-field > .set-row-ctl {
+  max-width: none;
+}
+.set-field > .set-row-ctl > * {
+  flex: 1;
+  width: 100%;
+  margin-block: 0;
+}
+.set-field-desc {
+  margin: var(--ll-space-4) 0 0;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+  line-height: 18px;
+  text-wrap: pretty;
+}
+
+/* ---------- 左右两栏 ---------- */
+.set-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: var(--ll-space-20);
+}
+
+/* ---------- 几选一 ---------- */
+.set-seg {
+  --ll-mark-bg: var(--ll-l3);
+  height: var(--ll-ctl-h-lg);
+  padding: var(--ll-space-3);
+  border-radius: var(--ll-radius-full);
+  background: var(--ll-well);
+}
+.set-seg > button {
+  flex: 1;
+  padding: 0;
+}
+
+/* ---------- 密钥 ---------- */
+.set-secret {
+  gap: var(--ll-space-12);
+  cursor: default;
+}
+.set-secret > span:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ll-fg-dim);
+  font-family: var(--ll-font-mono);
+  white-space: nowrap;
+}
+.set-secret > .set-secret-note:first-child {
+  font-family: inherit;
+}
+.set-secret-edit {
+  --set-cancel-w: 50px; /* 「放弃」两个字和它两边的空 */
+  position: relative;
+}
+.set-secret-edit > .set-secret-cancel {
+  position: absolute;
+  z-index: 1;
+  right: var(--ll-space-14);
+  top: 9px;
+}
+.set-secret-edit:has(> .set-secret-cancel) > .ll-input {
+  padding-right: var(--set-cancel-w);
+}
+.set-code :is(textarea, input) {
+  font-family: var(--ll-font-mono-ui);
+  font-size: var(--ll-text-13);
+}
+
+/* ---------- 唤醒词 ---------- */
+.set-words {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--ll-space-6);
+}
+.set-word {
+  --set-word-pad: 13px;
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-5);
+  height: var(--ll-ctl-h-sm);
+  padding: 0 var(--ll-space-6) 0 var(--set-word-pad);
+  border-radius: var(--ll-radius-full);
+  background: var(--ll-l3);
+  font-size: var(--ll-text-13);
+}
+.set-word > button {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ll-radius-full);
+  background: none;
+  color: var(--ll-fg-dim);
+  cursor: pointer;
+}
+.set-word > button > svg {
+  width: 12px;
+  height: 12px;
+}
+.set-word > button:hover:not(:disabled) {
+  color: var(--ll-fg);
+}
+.set-word > button:disabled {
+  color: var(--ll-fg-off);
+  cursor: default;
+}
+.set-word-add {
+  width: 76px;
+}
+
+/* ---------- 账号 ---------- */
+.set-formfoot > .set-row-main {
+  justify-content: flex-end;
+}
+.set-formfoot .set-err {
+  flex: 1;
+  margin: 0;
+}
+.set-key .set-row-ctl {
+  gap: var(--ll-space-8);
+}
+/* 改名：字留在原来的位置，框往外伸；下面一行让开 */
+.set-rename.ll-input {
+  --set-rename-pad: 12px;
+  width: min(260px, 100%);
+  height: 26px;
+  margin: -1px 0 -1px calc(var(--set-rename-pad) * -1);
+  padding: 0 var(--set-rename-pad);
+  font-size: var(--ll-text-15);
+}
+.set-row-text:has(.set-rename) > .set-row-desc {
+  position: relative;
+  top: 5px;
+}
+.set-row-word:has(> .set-rename) {
+  flex: 1;
+}
+.set-pwform {
+  margin-top: var(--ll-space-14);
+}
+.set-pwform > .set-err {
+  margin-top: var(--ll-space-6);
+}

@@ -14,7 +14,7 @@
   --sh-fg2: #c8c8d4;
   --sh-dim: #8a8a9c;
   --sh-glow: rgba(138, 156, 240, 0.13);
-  /* 大舞台只留暗底时的颜色（页面定义写 plain：舞台里摆的东西自己是光面） */
+  /* 大舞台只留页面的底时的颜色（页面定义写 plain） */
   --sh-stage-plain: #07080f;
   --sh-font: 'Geist Variable', var(--ll-font-ui);
 }
@@ -23,10 +23,6 @@ html {
 }
 body {
   background-color: var(--sh-bg);
-}
-/* 背景星空的画布：外壳是近黑的，平时藏着（App 同时让它停住）；只有「背景星空」那一页露出来 */
-.sc-sky:not([data-on]) {
-  visibility: hidden;
 }
 
 /* ---------- 顶栏 ---------- */

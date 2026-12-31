@@ -1,6 +1,7 @@
+import { useLayoutEffect, useRef, useState } from 'react';
 import { ConfirmButton } from '@luoli/ui/controls';
 import { focusWhileHeld } from '../../lib/held-key';
-import { stopWorker } from '../../model/workers';
+import { stopWorker, useWorkers } from '../../model/workers';
 
 const FOCUSABLE = 'button:not(:disabled), [tabindex="0"]';
 
@@ -25,31 +26,41 @@ function neighbour(slot: Element) {
       if (!n.hasAttribute('data-gone')) return n.querySelector<HTMLElement>('.wk-item-main');
 }
 
-/** 确认以后这个钮就没了：用键盘按的，先把焦点交出去，不让它掉到页面上；回车可能还按着，接手的钮、折叠头不能被自动重复按下 */
-function handOff() {
-  const at = document.activeElement;
-  if (!at?.matches('.wk-stop:focus-visible')) return;
+/** 钮要没了，焦点还在它上面：先交出去，不让它掉到页面上。回车可能还按着，接手的钮、折叠头不能被自动重复按下 */
+function handOff(at: HTMLElement) {
   const slot = at.closest('.wk-slot');
   const to = slot
     ? (neighbour(slot) ?? outside(slot.closest('.wk-now')!))
-    : (at.closest('.wk-row')?.querySelector('summary') ??
+    : (at.closest('.wk-fold')?.querySelector('summary') ??
       at.closest('.wk-dlg')?.querySelector<HTMLElement>('[aria-current="true"]'));
-  if (to) focusWhileHeld(to);
+  if (to) focusWhileHeld(to, { preventScroll: true });
 }
 
-/** 两次点击的「中止」 */
+/** 两次点击的「中止」。请求回来以前写「中止中…」：变灰、再点不重复，焦点和宽度都不变 */
 export function StopButton({ workerRef }: { workerRef: string }) {
+  const el = useRef<HTMLButtonElement>(null);
+  const [width, setWidth] = useState<number>();
+  const busy = useWorkers((s) => !!s.stopping[workerRef]);
+  useLayoutEffect(() => {
+    const own = el.current!;
+    return () => {
+      if (document.activeElement === own) handOff(own);
+    };
+  }, []);
   return (
     <ConfirmButton
-      size="xs"
+      ref={el}
+      size="sm"
       className="wk-stop"
       armedLabel="确认中止"
+      aria-disabled={busy || undefined}
+      style={busy ? { minWidth: width } : undefined}
       onConfirm={() => {
-        handOff();
+        setWidth(el.current!.offsetWidth);
         void stopWorker(workerRef);
       }}
     >
-      中止
+      {busy ? '中止中…' : '中止'}
     </ConfirmButton>
   );
 }

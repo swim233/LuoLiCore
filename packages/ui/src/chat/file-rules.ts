@@ -1,7 +1,6 @@
 import type { ChatFile } from './types';
 
-/* 她发出的文件（Files.tsx）的纯逻辑：时长怎么写、按种类和扩展名选图标和颜色、相册怎么排、缩放到方框里。
-   库不算大小、不分组：一行类型和大小（meta）、分好的组都由用的项目给；这里只管画的时候要用的几样。 */
+/* 相册和她发出的文件的纯逻辑：时长怎么写、用哪个图标、相册怎么排、缩放到方框里 */
 
 /** 扩展名，小写；没有就是空字符串 */
 export function extOf(name: string): string {
@@ -22,8 +21,6 @@ export type FileGlyph = 'image' | 'film' | 'music' | 'archive' | 'sheet' | 'code
 const SHEET = /^(xlsx?|ods|csv)$/;
 const CODE = /^(json|html?|js|ts|py|css|xml|ya?ml)$/;
 const TEXT = /^(pdf|docx?|odt|rtf|md|txt)$/;
-const WORD = /^(docx?|odt|rtf)$/;
-const SLIDE = /^(pptx?|odp)$/;
 
 export function glyphOf(f: Pick<ChatFile, 'kind' | 'name'>): FileGlyph {
   switch (f.kind) {
@@ -46,36 +43,9 @@ export function glyphOf(f: Pick<ChatFile, 'kind' | 'name'>): FileGlyph {
   }
 }
 
-/** 图标底色和图标的颜色：按种类，文档再按扩展名；写在元素的 data-tone 上，颜色在 files.css */
-export type FileTone =
-  'pdf' | 'word' | 'sheet' | 'slide' | 'zip' | 'text' | 'audio' | 'video' | 'image';
-
-export function toneOf(f: Pick<ChatFile, 'kind' | 'name'>): FileTone {
-  switch (f.kind) {
-    case 'image':
-    case 'animation':
-      return 'image';
-    case 'video':
-      return 'video';
-    case 'audio':
-      return 'audio';
-    case 'archive':
-      return 'zip';
-    default: {
-      const e = extOf(f.name);
-      if (e === 'pdf') return 'pdf';
-      if (WORD.test(e)) return 'word';
-      if (SHEET.test(e)) return 'sheet';
-      if (SLIDE.test(e)) return 'slide';
-      return 'text';
-    }
-  }
-}
-
-/* 相册：一行 6 份宽，每行几格按张数定（一格占 6 ÷ 几份）；每行的高度按这一行几格定（相册宽 300 时的像素） */
+/* 相册宽 376：一行 6 份，每行几格按张数定，格子大约是 4:3。三张的另排（左边一张大的），见 Album.tsx */
 const ROWS: Record<number, number[]> = {
   2: [2],
-  3: [1, 2],
   4: [2, 2],
   5: [2, 3],
   6: [3, 3],
@@ -84,7 +54,7 @@ const ROWS: Record<number, number[]> = {
   9: [3, 3, 3],
   10: [1, 3, 3, 3],
 };
-const ROW_H: Record<number, number> = { 1: 190, 2: 150, 3: 100 };
+const ROW_H: Record<number, number> = { 1: 212, 2: 140, 3: 92 };
 
 /** 相册每行几格；超过 10 张（库里不限，这里兜底）每行三格，最后一行不满 */
 export function albumRows(n: number): number[] {

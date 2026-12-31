@@ -1,0 +1,230 @@
+/* 日志的卡片、一行、展开的详情（widgets/settings/LogRow.tsx、LogDetail.tsx）。变量在 logs.css 的 .log 上 */
+
+/* ---------- 卡片 ---------- */
+/* 长列表里每一条自己画卡片的一截：细边画得比这一截高，伸出去的裁掉，只有头一截、最后一截露出圆角 */
+.log-slice {
+  --ll-btn-bg: var(--set-well);
+  --ll-btn-bg-hover: var(--set-btn-hover);
+  position: relative;
+  overflow: clip;
+  background: var(--set-card);
+}
+.log-slice::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  inset: calc(var(--ll-radius-20) * -1) 0;
+  border-radius: var(--ll-radius-20);
+  padding: 1px;
+  background: rgba(255, 255, 255, 0.05);
+  mask:
+    linear-gradient(var(--ll-mask) 0 0) content-box exclude,
+    linear-gradient(var(--ll-mask) 0 0);
+  pointer-events: none;
+}
+.log-slice[data-top] {
+  border-radius: var(--ll-radius-20) var(--ll-radius-20) 0 0;
+}
+.log-slice[data-top]::after {
+  top: 0;
+  background: linear-gradient(
+    rgba(255, 255, 255, 0.15),
+    rgba(255, 255, 255, 0.05) var(--ll-edge-fall)
+  );
+}
+.log-slice[data-bottom] {
+  border-radius: 0 0 var(--ll-radius-20) var(--ll-radius-20);
+}
+.log-slice[data-bottom]::after {
+  bottom: 0;
+}
+.log-slice[data-top][data-bottom] {
+  border-radius: var(--ll-radius-20);
+}
+
+/* ---------- 一行 ---------- */
+.log-item {
+  position: relative;
+}
+.log-item::before {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  inset: 0 var(--set-in) auto;
+  height: 1px;
+  background: var(--set-hair);
+}
+.log-slice[data-top] > .log-item::before {
+  display: none;
+}
+.log-row {
+  position: relative;
+  align-content: center;
+  width: 100%;
+  height: var(--log-row);
+  margin: 0;
+  border: 0;
+  background: none;
+  color: var(--ll-fg-3);
+  font: inherit;
+  font-size: var(--ll-text-13);
+  line-height: 20px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+.log-row:focus-visible {
+  outline-offset: -4px;
+  border-radius: var(--ll-radius-14);
+}
+/* 悬停、展开的底从卡片的一边到另一边，和它挨着的两条线让开 */
+.log-item[data-open] {
+  background: var(--log-open);
+}
+.log-item[data-open]::before,
+.log-item[data-open] + .log-item::before,
+[data-index]:has(> .log-slice > .log-item[data-open])
+  + [data-index]
+  > .log-slice
+  > .log-item::before {
+  opacity: 0;
+}
+@media (hover: hover) {
+  .log-item:not([data-open]) > .log-row:hover {
+    background: var(--ll-hover);
+  }
+  .log-item:has(> .log-row:hover)::before,
+  .log-item:has(> .log-row:hover) + .log-item::before,
+  [data-index]:has(> .log-slice > .log-item > .log-row:hover)
+    + [data-index]
+    > .log-slice
+    > .log-item::before {
+    opacity: 0;
+  }
+}
+.log-item:not([data-open]) > .log-row:active {
+  background: rgba(255, 255, 255, 0.065);
+}
+.log-item {
+  --log-tone: var(--ll-fg-3);
+}
+.log-item[data-tone='warn'] {
+  --log-tone: var(--ll-warn);
+}
+.log-item[data-tone='danger'] {
+  --log-tone: var(--ll-danger);
+}
+.log-row > :is(.log-event, .log-conv, .log-text, .log-raw) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.log-row > .log-level > i {
+  display: block;
+  width: fit-content;
+  padding: 0 var(--ll-space-6);
+  border-radius: var(--ll-radius-full);
+  background: color-mix(in srgb, var(--log-tone) 14%, transparent);
+  color: var(--log-tone);
+  font-size: var(--ll-text-12);
+  font-style: normal;
+  font-weight: 500;
+}
+.log-row > .log-event {
+  color: var(--ll-fg);
+  font-family: var(--ll-font-mono-ui);
+  font-size: var(--ll-text-12);
+}
+.log-row > .log-conv {
+  color: var(--ll-fg-2);
+}
+.log-row > .log-text > * + *::before {
+  content: ' · ';
+  color: var(--ll-fg-dim);
+}
+.log-row > .log-text > em {
+  color: var(--log-tone);
+  font-style: normal;
+}
+.log-row > .log-text > b {
+  color: var(--ll-fg);
+  font-weight: 400;
+}
+/* 不是 JSON 的一行：没有时间和别的列，原文从「事件」那一列一直写到右边 */
+.log-row > .log-raw {
+  grid-column: 3 / -1;
+  color: var(--ll-fg-2);
+  font-family: var(--ll-font-mono-ui);
+  font-size: var(--ll-text-12);
+}
+.log-row:has(> .ll-chev) > .log-text {
+  padding-right: var(--ll-space-24);
+}
+.log-row > .ll-chev {
+  position: absolute;
+  right: calc(var(--set-in) - var(--ll-chev-ink));
+  top: calc(50% - var(--ll-chev-size) / 2);
+  color: var(--ll-fg-dim);
+}
+
+/* ---------- 展开的 ---------- */
+.log-grow {
+  overflow: clip;
+}
+.log-detail {
+  padding: var(--ll-space-6) var(--set-in) var(--ll-space-16) var(--log-ev);
+}
+.log-detail > dl {
+  display: grid;
+  grid-template-columns:
+    var(--log-field) minmax(0, 1.27fr)
+    var(--log-field) minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--ll-space-4) var(--ll-space-12);
+  margin: 0;
+  font-size: var(--ll-text-13);
+  line-height: 20px;
+}
+.log-detail dt {
+  color: var(--ll-fg-dim);
+  overflow-wrap: anywhere;
+}
+.log-detail dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--ll-fg-2);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.log-detail [data-code] {
+  font-family: var(--ll-font-mono-ui);
+  font-size: var(--ll-text-12);
+}
+.log-detail dt:has(+ [data-wide]) {
+  grid-column: 1;
+}
+.log-detail dd[data-wide] {
+  grid-column: 2 / -1;
+  white-space: pre-wrap;
+}
+.log-detail dd[data-url] {
+  word-break: break-all;
+}
+.log-detail dd[data-tone='warn'] {
+  color: var(--ll-warn);
+}
+.log-detail dd[data-tone='danger'] {
+  color: var(--ll-danger);
+}
+.log-detail .log-link {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.log-acts {
+  display: flex;
+  gap: var(--ll-space-8);
+  margin-top: var(--ll-space-12);
+}

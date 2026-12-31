@@ -1,26 +1,32 @@
 import { createStore, useStore } from '@luoli/ui/store';
-import { toggleSel, viewGroupState } from './settings-nav-rules';
-import type { NavState, Sel } from './settings-nav-rules';
+import { tabOf, toggleSel, viewGroupState } from './settings-nav-rules';
+import type { NavState, Sel, ToolTab } from './settings-nav-rules';
 
-/* 设置全屏里上次看的分组、右栏里选中的项（只留在页面的状态里，不存进浏览器）：关掉全屏再打开、从桌面卡片点最上面的入口时用。
-   没看过的分组是 undefined，没有选中是 null；换分组时选中的清掉（规矩在 settings-nav-rules.ts） */
-export const settingsNav = createStore<NavState>({ group: undefined, sel: null });
+/* 设置里上次看的分组、点开的项（只留在页面的状态里，不存进浏览器）：关掉设置再打开、从别处直接打开某一项时用。
+   没看过的分组是 undefined，没有点开是 null；换分组时点开的清掉（规矩在 settings-nav-rules.ts） */
+export const settingsNav = createStore<NavState>({
+  group: undefined,
+  sel: null,
+  tab: 'plugins',
+});
 
 export const viewGroup = (id: string) => settingsNav.set((s) => viewGroupState(s, id));
 
 export const useSel = (): Sel | null => useStore(settingsNav, (s) => s.sel);
 
-/** 关右栏 */
+/** 退回分组的列表；日志里是收起展开的那一行 */
 export function closeDetail() {
   if (settingsNav.get().sel) settingsNav.set({ sel: null });
 }
 
-/** 右栏直接换成这一项（点「来自 插件 xxx」跳到插件、点插件里的工具跳到那一组）：不像点名称那样再点关掉 */
+/** 打开这一项的详情。已经在别的详情里（点「来自 插件 xxx」、点插件里的工具）就直接换成它 */
 export function openDetail(sel: Sel) {
-  settingsNav.set({ sel });
+  settingsNav.set((s) => ({ sel, tab: tabOf(sel, s.tab) }));
 }
 
-/** 点一行的名称：再点一次已选中的就关右栏 */
-export function pickDetail(sel: Sel) {
+/** 点日志的一行：再点一次收起 */
+export function toggleDetail(sel: Sel) {
   settingsNav.set((s) => ({ sel: toggleSel(s.sel, sel) }));
 }
+
+export const showTab = (tab: ToolTab) => settingsNav.set({ tab });

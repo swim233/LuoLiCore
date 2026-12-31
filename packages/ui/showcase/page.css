@@ -49,36 +49,15 @@
   position: relative;
   container: sp-stage / inline-size;
 }
-/* 舞台是一张放大的光面（DemoStage.tsx：.ll-lit 加 LitLayers 加盖在上面的细线），光的颜色、大小、亮度写在舞台上的 --ll-lit-*。
-   光是 .ll-lit-glow（z-index -1，在舞台自己的层叠上下文里），组件那一层（.sp-zoom，z-index 1）在它上面，细线（.ll-lit-line）盖在最上面 */
 .sp-stage {
   position: relative;
   display: grid;
   place-items: center;
   height: var(--sp-stage-h, 400px);
-  /* 换颜色的过渡（换预设、色调时光的颜色跟着变）：和面板里部件色换色一样 0.9 秒；动画关着时直接换 */
-  transition: --ll-accent-text 0.9s ease;
 }
-.still .sp-stage {
-  transition: none;
-}
-.sp-stage > .ll-lit-line {
-  z-index: 2;
-}
-/* 舞台里摆的东西自己是光面（页面定义写 plain：「在窗口里」「星尘」）：舞台只留暗的底，不放光 */
+/* 舞台里摆的东西自己是一扇窗口（页面定义写 plain）：舞台只留页面的底 */
 .sp-stage.sp-plain {
   background: var(--sh-stage-plain);
-}
-/* 舞台透明（页面定义写 clear：背景星空）：不画底、不要外阴影，透出垫在页面最底下的那张画布；细线、预设、「重播」照旧 */
-.sp-stage.sp-clear {
-  background: transparent;
-  box-shadow: none;
-}
-/* 透明的舞台没有底，细线亮一点，看得出这里有一个舞台的框（别抢星空） */
-.sp-stage.sp-clear > .ll-lit-line {
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.26),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.16);
 }
 /* 舞台里的组件放大摆在中间；舞台窄了（窄屏、窄的容器）放大的倍数分两档收一收，免得顶出去 */
 .sp-zoom {
@@ -259,7 +238,7 @@
 .sp-replay:hover svg {
   transform: rotate(180deg);
 }
-/* 舞台里的内容：能量槽页（一个数加一条槽）、星尘页（一个窗口加两个钮） */
+/* 舞台里的内容：能量槽页（一个数加一条槽） */
 .sp-meter {
   display: flex;
   flex-direction: column;
@@ -280,41 +259,12 @@
   font-style: normal;
   font-weight: 400;
 }
-.sp-dust {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 20px;
-  width: 100%;
-  height: 400px;
-  cursor: crosshair;
-}
-.sp-stage:has(.sp-dust) .sp-zoom {
-  width: 100%;
-}
-.sp-dust .sc-fx-rect {
-  /* 窄屏时 showcase-fx.css 把窗口撑到整宽，这里两边留一点 */
-  width: min(360px, calc(100% - 32px));
-  min-height: 110px;
-  cursor: default;
-}
-.sp-dust-btns {
-  display: flex;
-  gap: 8px;
-}
 
 /* 窗格页：窗口是固定的 340 宽（全部状态里也是），舞台窄了收到放得下 */
 .sp-zoom > .sc-scr-win {
   width: min(340px, var(--sp-fit));
 }
 /* 悬停高亮页：列表是固定宽度的（全部状态里也是），舞台窄了收到放得下 */
-.sp-zoom > .sc-scr-rows {
-  width: min(360px, var(--sp-fit));
-}
-.sp-zoom > .sc-scr-menu {
-  width: min(200px, var(--sp-fit));
-}
 /* 滚轮缓动页：一个能滚的框（滚到头时接着滚谁由 data-edge 的值决定） */
 .sp-wheel-box {
   box-sizing: border-box;
@@ -436,7 +386,7 @@
 
 /* 舞台里的内容：空状态、骨架条、表单项、统计格、数字滚动、折叠、标签页、列表行、小件（提示条、链接直接放组件，没有样式）。
    宽度都按放大以前写，舞台里再整体放大（zoom） */
-/* 空状态：一个虚线框的小窗，空状态在里面居中（flat 时没有外边距，贴到框的左上） */
+/* 空状态：一个虚线框，空状态在里面居中（flat 时没有外边距，贴到框的左上） */
 .sp-empty-box {
   display: flex;
   flex-direction: column;
@@ -588,6 +538,16 @@
   background: var(--sh-cell);
   font-family: var(--ll-font-ui);
 }
+/* 分段选择的项多，一格放不下：占两列（只有一列时换到名称下面） */
+.sp-cell[data-wide] {
+  grid-column: span 2;
+}
+@container sp-tune (max-width: 459px) {
+  .sp-cell[data-wide] {
+    grid-column: auto;
+    flex-wrap: wrap;
+  }
+}
 .sp-cell-label {
   flex: none;
   color: var(--sh-fg2);
@@ -711,16 +671,16 @@
   color: var(--ll-fg-dim);
 }
 .sp-ln [data-t='string'] {
-  color: var(--ll-who-1);
+  color: var(--ll-ok);
 }
 .sp-ln [data-t='tag'] {
-  color: var(--ll-who-0);
+  color: var(--ll-kind-group);
 }
 .sp-ln [data-t='keyword'] {
-  color: var(--ll-who-3);
+  color: var(--ll-kind-web);
 }
 .sp-ln [data-t='number'] {
-  color: var(--ll-who-4);
+  color: var(--ll-warn);
 }
 .sp-ln [data-t='attr'] {
   color: var(--ll-fg);
@@ -820,7 +780,7 @@
   gap: 14px;
 }
 
-/* 「在窗口里」页的舞台：一个光面的窗口，宽度不超过舞台宽（窗口的样子是 showcase.css 里的 .sc-ov-win） */
+/* 「在窗口里」页的舞台：一扇窗口，宽度不超过舞台宽（窗口的样子是 showcase.css 里的 .sc-ov-win） */
 .sp-ovl-win {
   width: min(480px, var(--sp-fit));
 }
@@ -832,8 +792,7 @@
   width: min(1280px, var(--sp-fit));
   height: 740px;
 }
-.sp-win-box > .ll-win,
-.sp-win-box > .sp-win-frame {
+.sp-win-box > .ll-win {
   flex: 1;
   min-width: 0;
 }
@@ -938,7 +897,7 @@
   object-fit: cover;
 }
 
-/* 资料卡页的舞台：触发的钮（头像加名字）摆在偏上的位置，卡片从它下面长出来 */
+/* 资料卡页的舞台：触发的钮（头像加名字）摆在偏上的位置，卡片盖在它上面 */
 .sp-pc {
   display: flex;
   justify-content: flex-start;

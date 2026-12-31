@@ -1,7 +1,7 @@
 import { CopyName } from '../../components/CopyName';
 import { dedicatedText, textTiers } from '../../lib/tiers';
 
-/* 字号：每档两行示例（界面字体、等宽字体），专用值（统计数字的 28 和 42）一排 */
+/* 字号：每档两行示例（界面字体、等宽字体），专用值（统计的大数字）一排 */
 
 export function FontScale() {
   const tiers = textTiers();
@@ -43,9 +43,7 @@ export function FontScale() {
               <span className="sc-tag is-ded">专用，不在档上</span>
             </div>
             <b style={{ fontSize: `var(${d.name})` }}>1,284</b>
-            <span className="sc-dim">
-              {d.px === 28 ? '数据统计数字格里的数字' : '数据统计头条的大数字'}
-            </span>
+            <span className="sc-dim">统计的大数字</span>
           </div>
         ))}
       </div>

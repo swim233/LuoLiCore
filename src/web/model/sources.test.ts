@@ -11,6 +11,7 @@ import {
   fetchModels,
   moveSource,
   patchSource,
+  probeAdd,
   probeSource,
   removeModel,
   resetSources,
@@ -209,6 +210,33 @@ describe('新来源', () => {
     answer(0, { id: 'n1' });
     expect(await done).toBe('n1');
     expect(draftCount('model')).toBe(0);
+  });
+
+  it('测试连接：用填的接口和第一个模型，不带来源；没填地址、没有模型时不送', async () => {
+    const probe = () => sources.get().add.probe;
+    expect(await probeAdd()).toBe('baseURL');
+    setAdd('baseURL', ' https://c.test/v1 ');
+    await probeAdd();
+    expect(probe().phase).toBe('invalid');
+    expect(sourceCalls).toEqual([]);
+    fill();
+    expect(probe()).toEqual({ phase: 'idle' });
+    const done = probeAdd();
+    await tick();
+    expect(sourceCalls[0].args).toEqual([{ baseURL: 'https://c.test/v1', model: 'demo-chat' }]);
+    sourceCalls[0].ok({ ok: true, model: 'demo-chat', durationMs: 812 });
+    await done;
+    expect(probe()).toEqual({ phase: 'ok', model: 'demo-chat', seconds: '0.8' });
+  });
+
+  it('测的过程中改了密钥：回来的结果作废', async () => {
+    fill();
+    const done = probeAdd();
+    await tick();
+    setAdd('apiKey', 'k');
+    sourceCalls[0].ok({ ok: true, model: 'demo-chat', durationMs: 812 });
+    await done;
+    expect(sources.get().add.probe).toEqual({ phase: 'idle' });
   });
 });
 

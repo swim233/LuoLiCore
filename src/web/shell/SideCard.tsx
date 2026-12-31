@@ -42,7 +42,6 @@ export function SideCard({ id }: { id: string }) {
             <span data-fly="title">{def.name}</span>
           </button>
         </h2>
-        <Catch at={`${id}-tag`}>{quietly(() => def.headTag?.() ?? null, null)}</Catch>
         <span className="card-sub">{sub}</span>
         <div className="card-btns">
           <Catch at={`${id}-btns`}>{quietly(() => def.headBtns?.() ?? null, null)}</Catch>

@@ -18,7 +18,7 @@ import { LitWin } from '../../components/LitWin';
 import { Stage } from '../../components/Stage';
 import { Group } from '../shared';
 
-/* 「在窗口里」一块：光面的窗口（overflow: hidden，带 transform），里面的菜单和弹出框（都用库的下拉钮，长开）用 container 留在窗口里 */
+/* 「在窗口里」一块：一扇窗口（overflow: hidden，带 transform），里面的菜单和弹出框（都用库的下拉钮，长开）用 container 留在窗口里 */
 const CONVS = ['星空观测站', '周末打球', '读书会', '推荐几部科幻小说', '周一的例会', '旅行计划'];
 
 function Win({ name, height }: { name: string; height: number }) {

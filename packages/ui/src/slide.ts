@@ -5,9 +5,10 @@
    - 一个滚动区同一时刻只有一个目标（sliderOf(el) 每个元素一个 Slider）。再调 to() 就是换目标：从此刻的位置接着走，不回头；
    - 目标可以是函数，每帧重新取：「最底下」会随着内容变高而往下走，滑到一半内容又长了也不会停在半路；
    - 两种走法：
-     * ease：固定时长、ease-out 曲线（发出消息后滑回底部：离得远也不超过 SLIDE_SEND_MAX）。开始时的距离按这条曲线滑完；
+     * ease：固定时长、ease-out 曲线。开始时的距离按这条曲线滑完；
        途中目标又往下走了（内容长高了），新长的部分另外按 exp（SLIDE_PUSH_TAU）滑完，位置不跳；时长到了以后新长的部分原样跟上；
-     * exp：每帧 pos += (目标 − pos) × (1 − e^(−dt/τ))，差不到 0.5 px 就停（上推、思考框跟随）。
+     * exp：每帧 pos += (目标 − pos) × (1 − e^(−dt/τ))，差不到 0.5 px 就停（上推、发出消息后回到底、思考框跟随）。
+       dt 最多按 STEP_MAX 算：新消息挂上的那一帧排版要几十毫秒，照实算的话头一步就跳过去一大截；
        目标是函数时可以加 passthrough：目标在途中的变化（内容逐字长高，「最底下」一直往下走）原样加到位置上，不被 τ 拖慢；
        只有开始滑的那一刻已有的差距（新来的一条把底部推下去一截）才按 τ 慢慢滑完。不加的话，内容一直在长时位置永远追不上目标，滑动停不下来、始终落后；
    - 位置用内部的浮点数记，不每帧从 scrollTop 读回来（整数像素的屏上读回来的是取整过的值，慢下来以后每帧不到 1 px 的挪动会被吃掉，停在半路）；
@@ -24,14 +25,14 @@ export type Motion =
   { kind: 'ease'; ms: number } | { kind: 'exp'; tau: number; passthrough?: boolean };
 export type EndReason = 'done' | 'cancel' | 'replace';
 
-/** 上推（贴底时来了新内容）的时间常数（毫秒）：约 0.18 秒到位 */
-export const SLIDE_PUSH_TAU = 40;
+/** 上推（贴底时来了新内容）的时间常数（毫秒）：144 Hz 的屏上每帧走剩下的两成，约 0.15 秒到位 */
+export const SLIDE_PUSH_TAU = 31;
 /** 思考内容框跟到最新的时间常数 */
 export const SLIDE_FOLLOW_TAU = 60;
-/** 发出消息后滑到底：时长随距离，最长这么久（毫秒） */
-const SLIDE_SEND_MAX = 450;
-export const slideSendMs = (distance: number) =>
-  Math.min(SLIDE_SEND_MAX, 160 + Math.abs(distance) * 0.24);
+/** exp 一帧最多按这么久算（毫秒） */
+const STEP_MAX = 8;
+/** exp：过了 dt 毫秒，剩下的还有几成 */
+export const expLeft = (dt: number, tau: number) => Math.exp(-Math.min(dt, STEP_MAX) / tau);
 /** 差不到这么多 px 就算到了 */
 const EPS = 0.5;
 /** 两帧之间超过这么久（毫秒）就不插值，直接到位 */
@@ -149,7 +150,7 @@ export class Slider {
   }
 
   /* 每帧：位置 = 目标 − 还没滑完的距离 rest，rest 按走法变小。
-     exp：rest 乘 e^(−dt/τ)；带 passthrough 时这一帧目标的变化先原样加到位置上（不计入 rest）。
+     exp：rest 乘 e^(−dt/τ)（dt 封顶）；带 passthrough 时这一帧目标的变化先原样加到位置上（不计入 rest）。
      ease：rest = main + extra。main 是开始时的距离，按曲线剩下的比例（1 − ease(p)）缩小，p 到 1 就是 0；
      extra 是途中目标又往下走的部分（内容长高），按 exp 缩小；时长到了以后目标的变化原样跟上，extra 滑完就结束。 */
   private frame = () => {
@@ -177,14 +178,14 @@ export class Slider {
         this.extra += dT;
       } else this.main = 0;
       if (dt > SNAP_DT) return this.finish('done');
-      this.extra *= Math.exp(-dt / SLIDE_PUSH_TAU);
+      this.extra *= expLeft(dt, SLIDE_PUSH_TAU);
       if (p1 >= 1 && Math.abs(this.extra) < EPS) return this.finish('done');
       this.pos = target - this.main - this.extra;
     } else {
       if (dt > SNAP_DT) return this.finish('done');
       let rest = target - this.pos;
       if (m.passthrough) rest -= dT;
-      rest *= Math.exp(-dt / m.tau);
+      rest *= expLeft(dt, m.tau);
       if (Math.abs(rest) < EPS) return this.finish('done');
       this.pos = target - rest;
     }

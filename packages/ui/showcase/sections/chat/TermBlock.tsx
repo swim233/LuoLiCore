@@ -12,10 +12,10 @@ export function TermBlock() {
         <div className="sp-term-box" data-demo="term">
           <Term>
             <TermDay value={Date.now() - 3 * DAY_MS} />
-            <TermRow kind="user" time="14:00" who="小明" whoColor="var(--ll-who-0)">
+            <TermRow kind="user" time="14:00" who="小明" whoColor="var(--ll-kind-group)">
               第 5 章看哭了
             </TermRow>
-            <TermRow kind="user" time="14:20" who="小雨" whoColor="var(--ll-who-3)">
+            <TermRow kind="user" time="14:20" who="小雨" whoColor="var(--ll-kind-web)">
               “我想变聪明”这句太难受了
             </TermRow>
             <TermRow kind="luoli" time="14:21" who="洛璃">

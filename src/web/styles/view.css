@@ -7,7 +7,7 @@
   z-index: 20;
   left: 0;
   top: 0;
-  overflow: hidden;
+  overflow: clip; /* 不用 hidden：那样还能被滚，长开的途中里面有谁拿焦点、scrollIntoView，整页就跟着挪 */
   border-radius: var(--ll-radius-24);
   background: var(--ll-sheet);
   contain: layout paint;
@@ -88,8 +88,9 @@
   font-weight: 600;
   line-height: 38px;
 }
-/* 换到设置、从设置换来时，头里的标题和标签条跟着内容一起淡入（shell/morph.ts 的 FADE_WAIT、FADE_IN）；三个标签互换时标签条不重建，不淡 */
-.vh > :is(.vh-t, .ll-tabs, [role='tablist']) {
+/* 换到设置、从设置换来时，头里的标题和标签条跟着内容一起淡入（shell/morph.ts 的 FADE_WAIT、FADE_IN）；三个标签互换时标签条不重建，不淡。
+   从卡片、齿轮长出来的头跟着整个头淡，不另外淡 */
+.vh > [data-swapped] {
   animation: vh-in 0.2s ease-out 0.08s backwards;
 }
 @keyframes vh-in {

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
-import type { ReactNode, RefObject } from 'react';
+import type { CSSProperties, RefObject } from 'react';
 import { SOFT } from '@luoli/ui/easing';
+import type { LogItem } from '@luoli/ui/scroll';
 import { maxScrollTop } from '@luoli/ui/slide';
 import { useStore } from '@luoli/ui/store';
 import { eventOf } from '../../model/events';
@@ -8,13 +9,15 @@ import { authorOf, isFile } from '../../model/parts';
 import type { MsgRow } from '../../model/types';
 import { headOf } from './conv-rules';
 import { GoneFold, GoneLine } from './Gone';
-import { goneLabel, gonePositions } from './gone-rules';
+import { goneLabel, gonePositions, spanEase } from './gone-rules';
 import type { GoneMember, GoneText } from './gone-rules';
 import { logOf } from './ConvPane';
 import { goneOpen, toggleGone } from './goneOpen';
+import { estOf, gapsOf } from './row-gaps';
+import type { TlRow } from './rows';
 
-/* 移出了上下文的消息接到时间线（网页会话以外）上的那一层：分组、点开收回、放在每一条外面的框。
-   长列表的行距在这里收进各条里（.tl-it，长列表开 gapInItems） */
+/* 时间线的最后一步：一条条排好的（rows.tsx）套上外面的框（.tl-it），定下谁带名字、各自下面空多少，移出了上下文的收成一行。
+   行距算在各条里（长列表开 gapInItems），收起一条时跟着收掉 */
 
 /* 别人移出、放回消息（面板上没人点）而人正往上翻着：看着的那条不动。长列表自己只补整条在视口上面的变化，
    移出的消息露在视口里时下面的会往上挪。这里在移出的名单变了的那次渲染里（DOM 还是旧的）记下看着的气泡，过渡的每一帧把它按回原处；
@@ -47,7 +50,7 @@ function useHoldSeen(wrap: RefObject<HTMLElement | null>, convId: string) {
       const edge = sc.getBoundingClientRect().top;
       for (const item of sc.querySelectorAll('[data-key]')) {
         if (changed.has(item.getAttribute('data-key')!)) continue;
-        const el = item.querySelector('.tl-it:not([data-shut]) .ll-bubble');
+        const el = item.querySelector('.tl-it:not([data-shut]) .ll-msg-body');
         if (!el || el.getBoundingClientRect().top < edge) continue;
         seen.current = {
           el,
@@ -69,14 +72,22 @@ function useHoldSeen(wrap: RefObject<HTMLElement | null>, convId: string) {
   }).current;
 }
 
-/* 组展开的内容高过时间线的一半算高（收着时内容高也量得到） */
-const NOT_TALL: { ids: readonly string[]; gone: string } = { ids: [], gone: '' };
-function isTall(sc: HTMLElement | null, ids: readonly string[]) {
-  if (!sc) return false;
-  let h = 0;
-  for (const id of ids)
-    h += sc.querySelector(`[data-key="${CSS.escape(id)}"] .gi-fold`)?.scrollHeight ?? 0;
-  return h > sc.clientHeight / 2;
+/* 点开、收回一组：整组是一块，从上往下露出来，字不动。各条是长列表里各自的条目，所以每一条只在露到它的那一段时间里变高：
+   照它还要走的一截在整组里的起止给一条曲线（半路掉头也从眼前的样子接着走；收着时内容高也量得到） */
+const SOFT_POINTS = SOFT.css.slice('linear('.length, -1).split(',').map(Number);
+function curvesOf(sc: HTMLElement | null, ids: readonly string[], open: boolean) {
+  const ways = ids.map((id) => {
+    const el = sc?.querySelector<HTMLElement>(`[data-key="${CSS.escape(id)}"] .gi-fold`);
+    return el ? (open ? el.scrollHeight - el.offsetHeight : el.offsetHeight) : 0;
+  });
+  const all = ways.reduce((a, b) => a + b, 0);
+  const curves = new Map<string, string>();
+  let from = 0;
+  ways.forEach((way, i) => {
+    if (way > 0) curves.set(ids[i]!, spanEase(SOFT_POINTS, from / all, (from + way) / all, open));
+    from += way;
+  });
+  return curves;
 }
 
 const memberOf = (row: MsgRow, luoli: string): GoneMember => {
@@ -90,8 +101,7 @@ const memberOf = (row: MsgRow, luoli: string): GoneMember => {
   };
 };
 
-/* 过渡用得到的东西（框、不带头像那条的头像、裁切和过渡本身）只给移出过的条目和紧挨着它的，那一行只给移出过的：没移出过消息的
-   时间线和不接这一层时画得一样。所以一条消息第一次被移出时分两次提交：先按原来的样子把这些备好，强制算一次样式，紧接着
+/* 过渡用得到的东西（框、不带头像那条的头像、裁切和过渡本身）只给移出过的条目和紧挨着它的，那一行只给移出过的。所以一条消息第一次被移出时分两次提交：先按原来的样子把这些备好，强制算一次样式，紧接着
    （绘制之前）再换成移出的样子。长列表滚出去又挂回来的条目直接是换好的样子，不重放动画 */
 export function useGone(wrap: RefObject<HTMLElement | null>, convId: string) {
   const opened = useStore(goneOpen, (s) => s.ids);
@@ -99,32 +109,31 @@ export function useGone(wrap: RefObject<HTMLElement | null>, convId: string) {
   const lines = useRef(new Map<string, GoneText>());
   /* 点开、收回时加一，长列表不再贴底：点的那一行原地不动，内容往下长 */
   const [unstickKey, setUnstick] = useState(0);
-  /* 刚点开、收回的高组：它们的过渡放慢。移出的名单一变就不算了 */
-  const [tall, setTall] = useState(NOT_TALL);
+  /* 刚点开、收回的那一组的曲线。移出的名单一变就不算了 */
+  const [turn, setTurn] = useState({ gone: '', curves: new Map<string, string>() });
   const hold = useHoldSeen(wrap, convId);
   /* 移出过（含移出着）的条目 */
   const touched = useRef(new Set<string>());
   /* 各条备没备好（那一行放上了没有）：上一次画出来的，和这一次渲染的 */
   const ready = useRef(new Map<string, boolean>());
   let drawn: Map<string, boolean> | null = null;
+  /* 上一次画出来时收着的 */
+  const wasShut = useRef(new Set<string>());
+  let shutNow = wasShut.current;
   /* 这一次有条目还按原样画着，备好以后要再画一次 */
   let held = false;
   const [, again] = useReducer((n: number) => n + 1, 0);
   useLayoutEffect(() => {
     if (drawn) ready.current = drawn;
+    wasShut.current = shutNow;
     if (!held) return;
     void wrap.current?.offsetHeight;
     again();
   });
 
-  /** keys、rows 按时间线的条目给（不是消息的 rows 是 null），peers 是各条里群友的标识（别的是 null） */
-  const layout = (
-    keys: readonly string[],
-    rows: readonly (MsgRow | null)[],
-    peers: readonly (string | null)[],
-    luoli: string,
-  ) => {
-    const dismissed = rows.map((r) => !!r?.message.metadata?.dismissed && !eventOf(r));
+  const layout = (rows: readonly TlRow[], luoli: string): LogItem[] => {
+    const keys = rows.map((r) => r.key);
+    const dismissed = rows.map(({ row }) => !!row?.message.metadata?.dismissed && !eventOf(row));
     dismissed.forEach((d, i) => d && touched.current.add(keys[i]!));
     const near = (i: number) => i >= 0 && i < keys.length && touched.current.has(keys[i]!);
     const fx = keys.map((_, i) => near(i - 1) || near(i) || near(i + 1));
@@ -135,62 +144,77 @@ export function useGone(wrap: RefObject<HTMLElement | null>, convId: string) {
       return d && !wait;
     });
     const places = gonePositions(gone);
-    const goneIds = rows.flatMap((r, i) => (gone[i] ? [r!.id] : [])).join();
+    const goneIds = rows.flatMap(({ row }, i) => (gone[i] ? [row!.id] : [])).join();
     hold.check(goneIds);
     /* 收着的那几条照原样带不带名字（正在淡出，不该这时多出一个名字）；别的把移出了的另算一串：框外第一条重新带头像和名字 */
+    const peers = rows.map((r) => r.who ?? null);
     const plain = headOf(peers);
     const split = headOf(peers.map((id, i) => (id && gone[i] ? 'x ' + id : id)));
     const items = rows.map((_, i) => {
       const at = places[i];
-      const members = at ? rows.slice(at.group[0], at.group[1] + 1).map((r) => r!) : [];
+      const members = at ? rows.slice(at.group[0], at.group[1] + 1).map((r) => r.row!) : [];
       const ids = members.map((r) => r.id);
       const shut = !!at && !ids.some((id) => opened.includes(id));
       const head = shut ? plain[i]! : split[i]!;
       return { at, members, ids, shut, head };
     });
-    return {
-      /** 不是消息的条目（分隔线、空状态、打字气泡） */
-      other: (node: ReactNode) => <div className="tl-it">{node}</div>,
-      /** 移出了的消息：取回更早的、并进同一组时高度会变 */
-      loose: (i: number) => gone[i]!,
-      /** 第 i 条消息；body 按带不带头像和名字画出它，spare：不带头像时也要画着（看不见） */
-      message: (i: number, body: (head: boolean, spare: boolean) => ReactNode) => {
-        const row = rows[i]!;
-        const { at, members, ids, shut, head } = items[i]!;
-        const open = !!at && !shut;
-        const first = !!at?.groupFirst;
-        const toggle = () => {
-          setUnstick((n) => n + 1);
-          setTall(isTall(logOf(wrap), ids) ? { ids, gone: goneIds } : NOT_TALL);
-          toggleGone(ids);
+    const looks = items.map(({ at, shut, head }, i) => ({
+      kind: shut ? ('line' as const) : rows[i]!.kind,
+      head,
+      joined: !shut && !!peers[i] && !head,
+      lined: !!at?.groupFirst && !shut,
+      hidden: shut && !at!.groupFirst,
+    }));
+    const gaps = gapsOf(looks);
+    shutNow = new Set(keys.filter((_, i) => items[i]!.shut));
+    return rows.map(({ key, row, draw }, i): LogItem => {
+      const style: Record<string, string> = { '--after': `${gaps[i]}px` };
+      const { at, members, ids, shut, head } = items[i]!;
+      const est = estOf(looks[i]!, gaps[i]!);
+      if (!row)
+        return {
+          key,
+          est,
+          node: (
+            <div className="tl-it" style={style as CSSProperties}>
+              {draw(head, false)}
+            </div>
+          ),
         };
-        let text = lines.current.get(row.id);
-        if (first) {
-          text = goneLabel(members.map((r) => memberOf(r, luoli)));
-          lines.current.set(row.id, text);
-        }
-        const mark = first ? 'first' : '';
-        return (
-          <div
-            className="tl-it"
-            data-fx={fx[i] ? '' : undefined}
-            data-cont={!shut && peers[i] && !head ? '' : undefined}
-            data-shut={shut ? mark : undefined}
-            data-open={open ? mark : undefined}
-            data-tall={tall.gone === goneIds && tall.ids.includes(row.id) ? '' : undefined}
-            data-last={at?.groupLast ? '' : undefined}
-          >
-            {/* 紧挨着的不放：它盖在气泡上会多一个合成层，又用不着（组的第一条一定是移出了的） */}
-            {touched.current.has(row.id) && (
-              <GoneLine text={text} on={first} open={first && open} onToggle={toggle} />
-            )}
-            <GoneFold gone={gone[i]!} shut={shut}>
-              {body(head, fx[i]!)}
-            </GoneFold>
-          </div>
-        );
-      },
-    };
+      const open = !!at && !shut;
+      const first = !!at?.groupFirst;
+      const toggle = () => {
+        setUnstick((n) => n + 1);
+        setTurn({ gone: goneIds, curves: curvesOf(logOf(wrap), ids, shut) });
+        toggleGone(ids);
+      };
+      let text = lines.current.get(row.id);
+      if (first) {
+        text = goneLabel(members.map((r) => memberOf(r, luoli)));
+        lines.current.set(row.id, text);
+      }
+      const mark = first ? 'first' : '';
+      const curve = turn.gone === goneIds && turn.curves.get(row.id);
+      if (curve) style['--gl-ease'] = curve;
+      const node = (
+        <div
+          className="tl-it"
+          style={style as CSSProperties}
+          data-fx={fx[i] ? '' : undefined}
+          data-shut={shut ? mark : undefined}
+          data-open={open ? mark : undefined}
+          data-back={!shut && !open && wasShut.current.has(key) ? '' : undefined}
+          data-last={at?.groupLast ? '' : undefined}
+        >
+          {touched.current.has(row.id) && (
+            <GoneLine text={text} on={first} open={first && open} onToggle={toggle} />
+          )}
+          <GoneFold shut={shut}>{draw(head, fx[i]!)}</GoneFold>
+        </div>
+      );
+      /* 移出了的：取回更早的、并进同一组时高度会变 */
+      return { key, est, loose: gone[i], node };
+    });
   };
   return { layout, unstickKey, onRowsMoved: hold.apply };
 }

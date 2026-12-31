@@ -2,7 +2,7 @@ import { daysFromToday, fmtClockIn, fmtDateTime, fmtWhen } from '../lib/zone';
 import { db } from './db';
 import type { TaskMonitor, TaskRow } from './types';
 
-/* 任务：从 db 里取出来给任务部件、全屏会话的头部用。数据是服务给的那一行（TaskRow），按 id 放在 db.tasks 里，
+/* 任务：从 db 里取出来给任务部件、对话的头用。数据是服务给的那一行（TaskRow），按 id 放在 db.tasks 里，
    服务每次推 task 事件整行替换（sync.ts 的 applyTask）。时间都按核心服务的时区显示（今天的汇总里的 timeZone） */
 
 /** 已结束的只列最近这么多天里结束的（和服务给的一样；页面开得久了，旧的自己掉出去） */
@@ -10,7 +10,7 @@ const ENDED_DAYS = 30;
 
 export const serverZone = () => db.today?.timeZone || undefined;
 
-/** 取到任务了（没取到、取失败时界面不显示任务：任务部件写原因，全屏头部不显示任务数；见 db.taskLoad） */
+/** 取到任务了（没取到、取失败时界面不显示任务：任务部件写原因，对话的头不显示任务数；见 db.taskLoad） */
 export const tasksReady = () => db.taskLoad.state === 'ready';
 /** 取任务失败时给人看的说法：接口是 404 说明服务的版本比网页旧；detail 是失败的原因（旧版本不用写） */
 export function tasksProblem(): { title: string; detail?: string } | null {

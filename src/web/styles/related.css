@@ -1,28 +1,459 @@
-/* ---------- 会话的右栏：记忆、任务、信息（widgets/related/） ----------
-   栏（库的 Col）、标签页（库的 Tabs，行的样子）、行（库的 Row）、名称和值（库的 Kv）、按钮、输入框、分段选择、提示、确认框都是库的；
-   这里只写版面和自己的字、线：每一页竖着排（顶上一行、分段选择、能滚的列表、底部），各页里的行字对在栏的线上、底往外多出 10（ColScroll 里的 RowList）。
-   不在层里，盖得过库的。 */
+/* ---------- 会话资料：记忆、任务、信息（widgets/related/） ----------
+   外面的框和头在 shell.css（.info）。内容两边离边 18：能滚的一块 .rl-list 里再包一层 .rl-in，宽按整列算，滚动条占不占地方字都对在线上 */
 .rl-tabs {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  container-type: inline-size;
 }
-.rl-panel {
+.rl-tabs > .ll-tabs-list {
+  padding-top: var(--ll-space-14);
+}
+.rl-panel,
+.rl-page {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
 }
-/* 里面没有能用 Tab 键走到的东西时面板自己能聚焦（库的 TabPanel），焦点框画在面板里面（面板的全局焦点环不在层里，会盖过库的，这里照库的写） */
 .rl-panel:focus-visible {
   outline-offset: -2px;
 }
-.rl-none {
-  justify-content: center;
+/* 换了页签：整块从下面 8 淡入上来。位移一格一格走，深浅另走一条平的 */
+@keyframes rl-up {
+  from {
+    transform: translateY(8px);
+  }
+}
+@keyframes rl-fade {
+  from {
+    opacity: 0;
+  }
+}
+.motion :is(.rl-in[data-turned], .rl-in > [data-late-in]) {
+  animation: rl-fade 0.2s ease-out;
+}
+.motion .rl-tabs[data-turned] > .rl-panel {
+  animation:
+    rl-fade var(--ll-dur-soft) var(--ll-ease-soft),
+    rl-up var(--ll-dur-soft) var(--ll-ease-soft-8);
+}
+/* 要走的那一页当场撤掉。Base UI 至少留它一帧，它身上有动画时要等放完，两页会挤成上下两半 */
+.rl-panel[data-ending-style] {
+  display: none;
+}
+.rl-list {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 0 var(--ll-space-12) var(--ll-card-inset);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  outline: none;
+}
+/* 记忆的列表外面一层：上下边还有内容时淡进底色，滚到头就不淡，和对话的窗格一样（库的 scroll/pane.css） */
+.rl-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  timeline-scope: --rl-sc;
+}
+.rl-scroll > .rl-list {
+  padding-bottom: var(--ll-space-16);
+  scroll-timeline: --rl-sc y;
+}
+.rl-scroll::before,
+.rl-scroll::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  inset-inline: 0;
+  height: 28px;
+  opacity: 0;
+  pointer-events: none;
+  animation: ll-pane-ot linear both;
+  animation-timeline: --rl-sc;
+  animation-range: 0 32px;
+}
+.rl-scroll::before {
+  top: 0;
+  background: linear-gradient(var(--ll-l1), transparent);
+}
+.rl-scroll::after {
+  bottom: 0;
+  background: linear-gradient(transparent, var(--ll-l1));
+  animation-name: ll-pane-ob;
+  animation-range: calc(100% - 32px) 100%;
+}
+.rl-in {
+  box-sizing: border-box;
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  width: calc(100cqw - 2 * var(--ll-card-inset));
+}
+.rl-in > .ll-empty {
+  margin-block: auto;
+}
+@keyframes rl-late {
+  from,
+  to {
+    opacity: 0;
+  }
+}
+.rl-in > .rl-wait {
+  animation: rl-late 0.3s;
 }
 
-/* 每一页的滚动区（库的 ColScroll）：上 8 下 16，空的 Empty 居中 */
+/* ---- 记忆：上面一行 ---- */
+.rl-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-8);
+  min-height: 36px;
+  padding: 0 var(--ll-card-inset) var(--ll-space-4);
+  font-size: var(--ll-text-13);
+  line-height: 20px;
+}
+.rl-views {
+  display: flex;
+  gap: var(--ll-space-16);
+  margin-right: auto;
+}
+.rl-views > button {
+  margin: 0;
+  padding: var(--ll-space-6) 0;
+  border: 0;
+  border-radius: var(--ll-radius-5);
+  background: none;
+  color: var(--ll-fg-dim);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--ll-dur-hover);
+}
+@media (hover: hover) {
+  .rl-views > button:hover {
+    color: var(--ll-fg-3);
+  }
+}
+.rl-views > button[aria-pressed='true'] {
+  color: var(--ll-fg);
+}
+.rl-cnt {
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* 上面一行放不下时（窄窗口、正在合并），「已合并」那一段整段不画，只剩条数，全文在 title 里。
+   倒着折行：条数折到上面一行，前面那段留在下面，被这一行的高裁掉 */
+.rl-bar > .rl-cnt {
+  min-width: 0;
+  height: 18px;
+  display: flex;
+  flex-wrap: wrap-reverse;
+  align-content: flex-end;
+  justify-content: flex-end;
+  overflow: clip;
+}
+.rl-bar > .rl-cnt > span {
+  white-space: pre;
+}
+.rl-cnt[data-over] {
+  color: var(--ll-danger);
+}
+.rl-merging {
+  flex: none;
+  padding-left: var(--ll-space-8);
+  color: var(--ll-accent-text);
+  outline: none;
+}
+.rl-note {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ll-space-12);
+  margin: var(--ll-space-4) var(--ll-card-inset) var(--ll-space-8);
+  padding: var(--ll-space-8) var(--ll-space-14);
+  border-radius: var(--ll-radius-14);
+  background: var(--ll-l2);
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-13);
+  line-height: 20px;
+}
+
+/* ---- 一条 ---- */
+.rl-fold {
+  position: relative;
+  flex: none;
+}
+.rl-fold[data-run] {
+  overflow: clip;
+}
+.rl-row {
+  position: relative;
+  padding: var(--ll-space-10) 0;
+}
+.rl-fold + .rl-fold::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1px;
+  background: var(--ll-line);
+}
+.rl-fold[data-out]:first-child + .rl-fold::before {
+  opacity: 0;
+  transition: opacity var(--ll-dur-hover);
+}
+.rl-text {
+  margin: 0;
+  color: var(--ll-fg);
+  font-size: var(--ll-text-14);
+  line-height: 22px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+:is(.rl-row, .rl-meta) > small {
+  display: block;
+  overflow-x: clip;
+  margin-top: var(--ll-space-2);
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.rl-meta > small b {
+  color: var(--ll-accent-text);
+  font-weight: 400;
+}
+.rl-row > .rl-now {
+  color: var(--ll-fg-3);
+  overflow-wrap: anywhere;
+}
+/* 点画在每一段前面，整行往左挪一个点的宽：排在行首的点伸到框外裁掉，换行时行尾也就不会剩一个点 */
+.rl-parts {
+  --dot: 17.4px;
+  display: block;
+  margin-left: calc(-1 * var(--dot));
+}
+.rl-part::before {
+  content: '·' / '';
+  display: inline-block;
+  width: var(--dot);
+  color: var(--ll-fg-dim);
+  text-align: center;
+}
+.rl-part {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+/* 给右下角的两颗钮留地方：放不下时最后一段折到下一行，前面几行照样写满 */
+.rl-meta:has(> .rl-acts) .rl-part:last-child {
+  max-width: calc(100% - var(--acts));
+  margin-right: var(--acts);
+}
+.rl-meta {
+  --acts: 64px;
+  position: relative;
+}
+.rl-acts {
+  position: absolute;
+  right: 0;
+  bottom: -6px;
+  display: flex;
+}
+@media (hover: hover) {
+  .rl-acts {
+    opacity: 0.4;
+    transition: opacity var(--ll-dur-tip);
+  }
+  .rl-row:not([data-off]):hover .rl-acts,
+  .rl-acts:focus-within {
+    opacity: 1;
+  }
+}
+.rl-row[data-off] .rl-acts {
+  opacity: 0.4;
+}
+.rl-err {
+  margin: 0;
+  color: var(--ll-danger);
+  font-size: var(--ll-text-12);
+  line-height: 18px;
+}
+.rl-row > .rl-err {
+  margin-top: var(--ll-space-2);
+}
+.rl-ghost {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-13);
+}
+
+/* ---- 修改 ---- */
+.rl-edit > .ll-input {
+  font-size: var(--ll-text-14);
+}
+.rl-edit-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ll-space-8);
+  margin-top: var(--ll-space-8);
+}
+.rl-edit-id {
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+}
+.rl-edit-foot > .rl-err {
+  flex: 1;
+}
+.rl-edit-foot > .rl-cnt {
+  margin-right: var(--ll-space-4);
+}
+
+/* ---- 最近的改动 ---- */
+.rl-bk {
+  --back: 70px;
+}
+.rl-bk > .ll-btn {
+  position: absolute;
+  top: 7px;
+  right: 0;
+}
+.rl-bk > .rl-text {
+  padding-right: var(--back);
+}
+.rl-foot {
+  margin: 0;
+  padding: var(--ll-space-14) 0 var(--ll-space-4);
+  border-top: 1px solid var(--ll-line);
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+  line-height: 18px;
+  text-wrap: pretty;
+}
+
+/* ---- 来自群聊 ---- */
+.rl-groups > h3 {
+  margin: var(--ll-space-18) 0 0;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+  font-weight: 400;
+  line-height: 18px;
+}
+.rl-group {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-8);
+  width: 100%;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ll-radius-8);
+  background: none;
+  color: var(--ll-fg-dim);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.rl-group > b {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ll-fg);
+  font-size: var(--ll-text-14);
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rl-group > :is(.ll-tag, small) {
+  flex: none;
+}
+.rl-group > small {
+  margin-left: auto;
+  font-size: var(--ll-text-12);
+}
+.rl-group > .ll-chev {
+  --ll-chev-size: 14px;
+  --ll-chev-ink: 5.2px;
+}
+@media (hover: hover) {
+  .rl-group:hover > :is(small, .ll-chev) {
+    color: var(--ll-fg-3);
+  }
+}
+.rl-group + .rl-row {
+  padding-top: var(--ll-space-4);
+}
+.rl-row + .rl-row {
+  border-top: 1px solid var(--ll-line);
+}
+
+/* ---- 手写一条新的 ---- */
+.rl-add {
+  flex: none;
+  padding: var(--ll-space-8) var(--ll-card-inset) var(--ll-card-inset);
+}
+.rl-add > .rl-err {
+  padding: 0 var(--ll-space-14) var(--ll-space-6);
+}
+.rl-add > .ll-input {
+  height: 44px;
+  padding: 0 var(--ll-space-6) 0 var(--ll-space-14);
+  background: var(--ll-l2);
+  font-size: var(--ll-text-14);
+}
+
+/* 出错的一块按过「重新加载」，焦点落到这一列上，不画框（SessionsInfo.tsx） */
+.info:focus {
+  outline: none;
+}
+
+/* ---- 信息 ---- */
+.rl-kv {
+  margin: 0;
+}
+.rl-kv > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--ll-space-16);
+  padding: var(--ll-space-8) 0;
+  font-size: var(--ll-text-14);
+  line-height: 22px;
+}
+.rl-kv > div + div {
+  border-top: 1px solid var(--ll-line);
+}
+.rl-kv dt {
+  flex: none;
+  color: var(--ll-fg-3);
+}
+.rl-kv dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--ll-fg);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* ---- 任务（TasksTab.tsx，照旧） ---- */
 .rl-scroll {
   --ll-scroll-pt: var(--ll-space-8);
   --ll-scroll-pb: var(--ll-space-16);
@@ -32,237 +463,4 @@
 }
 .rl-scroll > .ll-empty {
   margin-block: auto;
-}
-
-/* ---------- 记忆页 ---------- */
-.rl-page .rl-scroll {
-  --ll-scroll-pt: 0px;
-  --ll-scroll-pb: var(--ll-space-8);
-}
-.rl-page {
-  --rl-id-w: 52px; /* 编号一列的宽（等宽小字，#加六位） */
-  --rl-top-h: 36px;
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-/* 顶上一行：条数（不含往事），右边「合并往事」「清空」（「记忆」「最近的改动」两页都在，内容不变；数据还没到时没有内容，高度留着，分段选择不跳） */
-.rl-top {
-  box-sizing: border-box;
-  flex: none;
-  min-height: var(--rl-top-h);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--ll-space-10) var(--ll-page-inset) var(--ll-space-4);
-}
-.rl-count {
-  font-size: var(--ll-text-13);
-  color: var(--ll-fg-dim);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.rl-top-acts {
-  display: flex;
-  align-items: center;
-  gap: var(--ll-space-4);
-  margin-right: calc(var(--ll-space-10) * -1);
-}
-.rl-seg {
-  flex: none;
-  padding: var(--ll-space-4) var(--ll-page-inset) var(--ll-space-8);
-}
-/* 分段选择下面的提示（开关关着） */
-.rl-note {
-  align-self: flex-start;
-  margin: 0 var(--ll-page-inset) var(--ll-space-8);
-  max-width: calc(100% - var(--ll-page-inset) * 2);
-}
-
-/* 一条：库的行，编号在左边（等宽小字），内容、小字，右边「修改」「删除」；内容原样换行。
-   记忆的行不是能点的行：悬停没有底；行与行之间一道细线（第一行上面没有），线两头落在字的线上（行的底往外多出 10，线比行两边各短 10） */
-.rl-row {
-  column-gap: var(--ll-space-8);
-  padding-block: var(--ll-space-10);
-  cursor: default;
-  /* 屏幕外的行让浏览器跳过（原因见 sessions.css 里会话的行）。高度随内容变：没画过的按估的高占位（不含上下内边距，这里是两行内容加一行小字），
-     画过一次以后 auto 记着量到的高 */
-  content-visibility: auto;
-  contain-intrinsic-block-size: auto 56px;
-}
-/* 新增以后滚到底的那一下（MemoryTab.tsx）：所有行都画出来，列表总高才是真的 */
-.rl-scroll[data-whole] .rl-row {
-  content-visibility: visible;
-}
-/* 小字（谁写的、什么时候）11，一行：400 宽的右栏里放得下「面板于 … 更新」那一句 */
-.rl-row .ll-row-sub {
-  font-size: var(--ll-text-12);
-  line-height: 1.3;
-}
-.rl-page .ll-row-list > * + * {
-  background-image: linear-gradient(var(--ll-line), var(--ll-line));
-  background-position: var(--ll-space-10) 0;
-  background-repeat: no-repeat;
-  background-size: calc(100% - var(--ll-space-20)) 1px;
-}
-.rl-page .rl-row:hover {
-  background-color: transparent;
-}
-.rl-row .ll-row-title {
-  color: var(--ll-fg);
-  font-weight: 400;
-  white-space: pre-wrap;
-}
-.rl-id {
-  display: inline-block;
-  width: var(--rl-id-w);
-  font-family: var(--ll-font-mono);
-  font-size: var(--ll-text-12);
-  line-height: 1.55;
-  color: var(--ll-fg-3);
-}
-.rl-id[data-digest] {
-  font-family: var(--ll-font-ui);
-}
-.rl-row .ll-row-lead {
-  align-self: flex-start;
-  padding-top: var(--ll-space-2);
-}
-.rl-row .ll-row-acts {
-  align-self: flex-start;
-  margin-block: calc(var(--ll-space-2) * -1);
-}
-/* 处理中：这一条淡一点，按钮不能点（按钮自己的 disabled 样子） */
-.rl-row[data-busy],
-.rl-edit[data-busy] {
-  opacity: 0.6;
-}
-.rl-row-err {
-  display: block;
-  margin-top: var(--ll-space-2);
-  font-size: var(--ll-text-13);
-  line-height: 1.4;
-  color: var(--ll-danger);
-}
-/* 删掉以后的占位：和那一行同高（高度写在行内），淡淡的一行字，字对在栏的线上 */
-.rl-ghost {
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  padding: 0 var(--ll-space-10);
-  font-size: var(--ll-text-13);
-  color: var(--ll-fg-dim);
-  opacity: 0.7;
-}
-
-/* 修改：这一行变成多行输入框。这一行自己不画底和边线，只留输入框自己的框（用户定的：不要两个框） */
-.rl-edit {
-  display: grid;
-  grid-template-columns: var(--rl-id-w) minmax(0, 1fr);
-  gap: 0 var(--ll-space-8);
-  padding: var(--ll-space-10);
-}
-.rl-edit > .rl-id {
-  padding-top: var(--ll-space-6);
-}
-.rl-edit-main {
-  min-width: 0;
-}
-.rl-edit-foot {
-  display: flex;
-  align-items: center;
-  gap: var(--ll-space-8);
-  margin-top: var(--ll-space-6);
-  min-height: 22px;
-}
-.rl-err {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: var(--ll-text-13);
-  line-height: 1.4;
-  color: var(--ll-danger);
-}
-/* 已在别处更新的提醒：单独一行，排在字数和按钮下面（出现时按钮不动） */
-.rl-edit-main > .rl-err {
-  margin-top: var(--ll-space-6);
-}
-.rl-cnt {
-  font-size: var(--ll-text-12);
-  color: var(--ll-fg-dim);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.rl-cnt[data-over] {
-  color: var(--ll-danger);
-}
-
-/* 最近的改动：小字两行（哪一种加时间，更新的那种下面一行现在的内容） */
-.rl-bk .ll-row-sub {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ll-space-2);
-  white-space: normal;
-}
-.rl-bk-now {
-  overflow-wrap: anywhere;
-}
-.rl-bk .ll-row-side {
-  align-self: flex-start;
-  margin-block: calc(
-    var(--ll-space-2) * -1
-  ); /* 「恢复」22 高，和「记忆」页行尾的钮同一档、同一个位置 */
-}
-
-/* 底部：手写一条新的；「最近的改动」那页是一行说明 */
-.rl-add {
-  flex: none;
-  padding: var(--ll-space-12) var(--ll-page-inset);
-  border-top: 1px solid var(--ll-line);
-}
-.rl-add-row {
-  display: flex;
-  align-items: center;
-  gap: var(--ll-space-8);
-}
-.rl-add-row > .ll-input {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.rl-add > .rl-err {
-  margin-top: var(--ll-space-6);
-  padding-left: var(--ll-space-2);
-}
-.rl-foot {
-  flex: none;
-  margin: 0;
-  padding: var(--ll-space-10) var(--ll-page-inset) var(--ll-space-12);
-  border-top: 1px solid var(--ll-line);
-  font-size: var(--ll-text-13);
-  line-height: 1.5;
-  color: var(--ll-fg-dim);
-}
-
-/* 面板的全局焦点环（app.css，不在层里）会画在库的输入框里面那个 <input>、<textarea> 上，和外壳自己的焦点样子叠成两圈
-   （外面一圈直角的蓝框）：这里留一条，只要库外壳自己的（做法同 settings.css 的 .st-main）。只管右栏里的输入框 */
-.rl-edit .ll-input-el:focus-visible,
-.rl-add .ll-input-el:focus-visible {
-  outline: none;
-}
-
-/* ---------- 任务页 ---------- */
-/* 一个任务：整行是库的 RowButton，下面是展开的内容；右边是下次触发的时间（强调色）或检查的情况，再右边一个箭头 */
-.rl-task-row .ll-row-side {
-  align-self: center;
-  flex-direction: row;
-  align-items: center;
-  justify-content: center;
-}
-.rl-task-side {
-  display: flex;
-  align-items: center;
-  gap: var(--ll-space-8);
-}
-.rl-task-side .ll-chev {
-  color: var(--ll-fg-dim);
 }

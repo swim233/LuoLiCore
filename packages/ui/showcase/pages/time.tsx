@@ -44,7 +44,6 @@ export const timePage = definePage({
   controls,
   preset: 'when',
   related: ['row', 'avatar', 'title'],
-  glow: () => 'rgba(141, 148, 163, 0.16)',
   script: [
     { wait: 2200, set: { when: 'yesterday' } },
     { wait: 2200, set: { when: 'earlier' } },

@@ -1,0 +1,255 @@
+/* 设置 → 模型：来源的列表（拖着换先后）、来源详情的模型表、获取模型列表的弹出框 */
+
+/* ---------- 来源的列表 ---------- */
+.set-srcs[data-dragging] > .set-src {
+  transition: top 0.26s cubic-bezier(0.3, 0.8, 0.3, 1);
+}
+/* 拖着的时候行间线、悬停的底都收起来 */
+.set-srcs[data-dragging] .set-row:is([data-go], :hover) {
+  background: none;
+}
+.set-srcs[data-dragging] .set-row::before,
+.set-srcs[data-dragging] + .set-row::before {
+  opacity: 0;
+}
+.set-srcs[data-dragging],
+.set-srcs[data-dragging] * {
+  cursor: grabbing;
+  user-select: none;
+}
+.set-src {
+  position: relative;
+}
+.set-src[data-dragging] {
+  z-index: 8;
+}
+.set-srcs > .set-src[data-dragging='held'] {
+  transition: none;
+}
+.set-srcs > .set-src[data-dragging='dropping'] {
+  transition-duration: 0.24s;
+}
+/* 拿起来的那一行垫一块浮着的底 */
+.set-src::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 2px 6px;
+  border-radius: var(--ll-radius-14);
+  background: var(--set-lift);
+  box-shadow:
+    0 10px 26px rgba(0, 0, 0, 0.42),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.24s;
+}
+.set-src[data-dragging='held']::before {
+  opacity: 1;
+  transition: none;
+}
+.set-grip {
+  width: 20px;
+  height: 34px;
+  --ll-ib-icon: 14px;
+  border-radius: var(--ll-radius-8);
+  cursor: grab;
+  touch-action: none;
+}
+.set-choice {
+  display: flex;
+  gap: var(--ll-space-4);
+  min-width: 0;
+}
+.set-choice > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.set-choice > span:first-child {
+  flex: 0 1 auto;
+}
+.set-choice > span:last-child {
+  flex: 0 0 auto;
+}
+
+/* ---------- 测试连接 ---------- */
+.set-probe {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-12);
+  margin-top: var(--ll-space-16);
+}
+.set-probe-note {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--ll-space-6);
+  min-width: 0;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-13);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.set-probe-note:is([data-phase='fail'], [data-phase='invalid']) {
+  color: var(--ll-danger);
+}
+
+/* ---------- 模型的表 ---------- */
+.set-model {
+  position: relative;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 148px 48px 24px;
+  column-gap: var(--ll-space-10);
+  align-items: center;
+  min-height: 60px;
+  padding: var(--ll-space-8) var(--set-in);
+}
+.set-models[data-plain] .set-model {
+  grid-template-columns: minmax(0, 1fr) 24px;
+}
+.set-model-h {
+  min-height: 0;
+  padding-block: var(--ll-space-14) 0;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+  line-height: 20px;
+  text-align: center;
+  white-space: nowrap;
+}
+.set-model-list {
+  max-height: 420px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+.set-model + .set-model::before {
+  content: '';
+  position: absolute;
+  inset: 0 var(--set-in) auto;
+  height: 1px;
+  background: var(--set-hair);
+}
+.set-model-name {
+  min-width: 0;
+}
+.set-model-name > b {
+  display: block;
+  overflow: hidden;
+  font-size: var(--ll-text-14);
+  font-weight: 400;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.set-model-name > .set-mark {
+  display: flex;
+}
+.set-model .set-num {
+  width: 100%;
+}
+.set-model-img {
+  display: grid;
+  justify-items: center;
+}
+.set-model-x {
+  --ll-ib-icon: 14px;
+  justify-self: end;
+  margin-right: calc(var(--ll-space-8) * -1);
+}
+.set-adder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ll-space-8);
+}
+.set-card > .set-models + .set-adder {
+  padding-top: var(--ll-space-12);
+  background: linear-gradient(var(--set-hair) 0 0) center top / calc(100% - 2 * var(--set-in)) 1px
+    no-repeat;
+}
+.set-adder > .set-err {
+  flex: 1 0 100%;
+}
+
+/* ---------- 弹出框 ---------- */
+.set-pop.ll-popover {
+  --ll-popover-pad: var(--ll-space-16);
+}
+.set-pop-list.ll-popover {
+  display: flex;
+  flex-direction: column;
+  width: var(--anchor-width);
+  max-width: none;
+  overflow: hidden;
+}
+.set-pop-list > .us-search {
+  flex: none;
+}
+.set-opts {
+  max-height: 264px;
+  margin: var(--ll-space-8) calc(var(--ll-space-14) * -1) var(--ll-space-8)
+    calc(var(--ll-space-10) * -1);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.set-opt {
+  box-sizing: border-box;
+  display: flex;
+  gap: var(--ll-space-10);
+  width: 100%;
+  min-height: 38px;
+  padding: 0 var(--ll-space-10);
+  border-radius: var(--ll-radius-14);
+  font-size: var(--ll-text-14);
+}
+.set-opt:hover {
+  background: var(--ll-press);
+}
+.set-opt > .ll-check-label {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: var(--ll-space-10);
+  min-width: 0;
+}
+.set-opt b {
+  flex: 1;
+  overflow: hidden;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.set-opt small {
+  flex: none;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+}
+.set-opts-none {
+  margin: 0;
+  padding: var(--ll-space-10);
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-13);
+}
+.set-opts-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-12);
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+}
+.set-opts-foot > span {
+  flex: 1;
+}
+.set-opts-tip {
+  margin: var(--ll-space-6) 0 0;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+  line-height: 18px;
+}
+.set-pop-manual.ll-popover {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-8);
+  width: 300px;
+}

@@ -207,13 +207,12 @@ export function groupProbeTool(
 
 /* ---------- 用量 ---------- */
 
-/** 用量条：已用的、上限、条的比例（超过上限时画满，数照实写）、右边的数 */
+/** 用量条：已用的、上限、条的比例（超过上限时画满） */
 export interface QuotaView {
   title: string;
   used: number;
   cap: number;
   ratio: number;
-  text: string;
 }
 
 export function quotaView(title: string, used: number, cap: number): QuotaView {
@@ -222,7 +221,6 @@ export function quotaView(title: string, used: number, cap: number): QuotaView {
     used,
     cap,
     ratio: cap > 0 ? Math.min(1, Math.max(0, used / cap)) : used > 0 ? 1 : 0,
-    text: `${used} / ${cap}`,
   };
 }
 

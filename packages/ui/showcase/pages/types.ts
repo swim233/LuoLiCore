@@ -3,12 +3,12 @@ import type { EntryId } from '../entry-ids';
 
 /* 一个组件页的定义（手写，一个组件一份，放在 showcase/pages/ 下）。
    预览里的舞台、预设、自动演示、调节的格子、用法代码、代码标签、属性表、相关条目都从这一份里来。
-   定义用 definePage 写：能调的项（controls）定下以后，舞台、光的颜色（glow）、演示的脚本、用法代码收到的「各项当前的值」
+   定义用 definePage 写：能调的项（controls）定下以后，舞台、演示的脚本、用法代码收到的「各项当前的值」
    都是带类型的（v.variant 是字符串、v.pressed 是布尔值），写错项的名字类型检查就报错。
    属性表、方法表用 propsTable、methodsTable 写：每一行的名字必须是组件属性类型、对象的键；相关条目的 id 必须是真有的条目。
    舞台里的组件能把值写回去（Stage 收到的 set，用户在舞台里直接拨开关、点分段，调节的格子和用法代码跟着变）；
    自动演示的指针能挪到舞台里指定的一处、真的点一下（step 的 to、click）；表可以没有、可以不止一张（tables，几张时每张写组件名）；
-   舞台可以要高一点（stageHeight）；预设的圆点颜色由定义给（dots）；舞台里摆的东西自己是光面窗口时写 plain（暗底），要透出页面后面的东西时写 clear（透明）；没有脚本、又要在舞台角上写一句现在的状态时写 status。
+   舞台可以要高一点（stageHeight）；预设的圆点颜色由定义给（dots）；舞台里摆的东西自己是一扇窗口时写 plain（只留页面的底）。
    表单控件还要三样：多行的值（multiline 项，换行在值里）、脚本的一步里让舞台里某个元素显示成有焦点（focus，不真的聚焦）、
    一个字一个字打出来的简便写法（typing）。
    浮层类还要三样：靠悬停打开的（提示气泡、悬停打开的弹出框）指针到那里时派发鼠标进入、挪开时派发鼠标离开（Aim 的 hover）、
@@ -144,10 +144,10 @@ export interface PropRow<Name extends string = string> {
   def?: string;
 }
 export interface MethodRow extends PropRow {
-  /** 显示用的写法，如 fx.burst(x, y, options?) */
+  /** 显示用的写法，如 toast.dismiss(id?) */
   sig: string;
 }
-/** 属性表（组件）或方法表（星尘这样只有方法的）。表头的名字和「N 项」都从这里来；
+/** 属性表（组件）或方法表（toast 这样有方法的）。表头的名字和「N 项」都从这里来；
     of 是这张表讲的组件名：一页只有一张表时不用写，几张时每张都要写（标题是「属性」后面跟这个名字） */
 export type Table = (
   | {
@@ -222,15 +222,8 @@ interface PageSpec<C extends readonly Control[]> {
   };
   /** 预设按钮前面小圆点的颜色，按选项的值给；不写就没有小圆点 */
   dots?: Partial<Record<OptionValues<C>, PresetDot>>;
-  /** 这一页的光的颜色和强弱，跟着当前的值算：写 rgba，颜色去掉透明度当光面的光的颜色，透明度折成亮度（0.3 算平常的亮）；
-      现在没有地方用 */
-  glow?: (v: ValuesOf<C>) => string;
-  /** 舞台里摆的东西自己是光面（窗口）：舞台只留一个暗的底、不放光，窗口的边界才看得出 */
+  /** 舞台里摆的东西自己是一扇窗口：舞台只留页面的底，窗口的边界才看得出 */
   plain?: true;
-  /** 舞台透明：不放光、不画底，透出页面后面的东西（背景星空那一页：舞台是一扇看得见后面星空的窗）；细线、预设、「重播」照旧。和 plain 不同时写 */
-  clear?: true;
-  /** 舞台右上角的标记（「重播」左边，样子同「演示中」）：写一句话，跟着当前各项的值和动画开关变；没有脚本的页（背景星空）用它写现在的状态。有脚本的页不写：那里是「演示中」「已暂停」 */
-  status?: (v: ValuesOf<C>, motion: boolean) => string;
   /** 自动演示的脚本，循环播放；自己会动的、交给用户玩的组件不写 */
   script?: readonly Step<ValuesOf<C>>[];
   /** 引入的那几行；不写就是没有 */
@@ -256,10 +249,7 @@ export interface PageDef {
   preset?: string;
   presetTexts?: { key: string; items: readonly (readonly [label: string, text: string])[] };
   dots?: Readonly<Record<string, PresetDot>>;
-  glow?: (v: Values) => string;
   plain?: true;
-  clear?: true;
-  status?: (v: Values, motion: boolean) => string;
   script?: readonly Step<Values>[];
   imports: (v: Values) => string;
   usage: (v: Values) => string;

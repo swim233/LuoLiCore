@@ -48,7 +48,7 @@ function Cell({ c }: { c: (typeof CELLS)[number] }) {
                 <span>{missing ? '@ghost_user' : p.name}</span>
               </button>
             }
-            avatar={<Avatar size={80} name={p.name} color="var(--ll-who-1)" />}
+            avatar={<Avatar size={64} name={p.name} color="var(--ll-who-1)" />}
             name={missing ? '@ghost_user' : p.name}
             tag={p.tag}
             rows={p.rows}

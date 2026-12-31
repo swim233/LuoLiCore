@@ -12,14 +12,14 @@ export function TypingBlock() {
             <ChatTyping side="start" name="洛璃" />
           </div>
           <div className="sc-chat-col">
-            <ChatTyping side="end" name="Nori" label="typing" labels={{ typing: 'Replying' }} />
+            <ChatTyping side="end" name="Nori" labels={{ typing: 'Replying' }} />
           </div>
           <div className="sc-chat-col">
             <ChatBubble
               role="assistant"
               side="start"
               name="Nori"
-              label="11:20"
+              at={new Date(2026, 11, 8, 11, 20)}
               abortMark="(stopped)"
               isNew={false}
               labels={{

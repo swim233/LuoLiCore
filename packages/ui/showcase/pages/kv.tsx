@@ -45,7 +45,6 @@ export const kvPage = definePage({
   blurb: '详情里成组出现的名称和值',
   controls,
   related: ['setrow', 'window', 'title'],
-  glow: () => 'rgba(83, 233, 241, 0.3)',
   script: [
     { wait: 2000, set: { width: 120 } },
     { wait: 2500, set: { long: true } },

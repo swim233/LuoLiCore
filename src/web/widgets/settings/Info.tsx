@@ -1,160 +1,44 @@
 import { useEffect } from 'react';
-import { Button, Dot } from '@luoli/ui/controls';
-import { Kv, KvItem } from '@luoli/ui/layout';
+import type { ReactNode } from 'react';
 import { useNow } from '../../lib/now';
-import { changedRows, restoreProblemText, rowName } from '../../model/changed-rules';
-import {
-  dateTimeText,
-  settingsFilePath,
-  startupRows,
-  stateText,
-  telegramLine,
-} from '../../model/info-rules';
+import { dateTimeText, stateText, telegramLine } from '../../model/info-rules';
 import { useLinkPhase } from '../../model/link';
-import { usePrompts } from '../../model/prompts';
-import { clearRestoreErrors, useRestoring } from '../../model/restore';
 import { useStartedAt } from '../../model/service';
-import { refreshInfo, useSettings } from '../../model/settings';
+import { refreshInfo } from '../../model/settings';
 import { status, useStatus } from '../../model/status';
 import { useAssistant } from '../../model/who';
-import { SecBlock } from './parts';
-import { ErrLine, restoreWithToast } from './rows';
-import { CHANGED_LAYOUT, PROMPT_COPY, STARTUP_LABELS } from './schema';
+import { Mark, Row, SecBlock } from './parts';
 
-/* 只读的「运行信息」分组（核心服务的状态、在面板中修改过的项和恢复、启动项；「工具与服务」从 ADR-0023 起能改了，在 Tools.tsx、ToolDetail.tsx）。
-   数据来自 GET /api/settings 的 startup（model/settings.ts，打开分组时悄悄再取一次）和面板已有的服务状态（hello、status 事件）；
-   表里列什么、字怎么写是纯逻辑（model/info-rules.ts、changed-rules.ts）。 */
+/* 只读的「运行信息」：核心服务在不在运行、什么时候启动的、Telegram 连没连上 */
 
-/* ---------- 运行信息 ---------- */
+const Fact = ({ name, children }: { name: string; children: ReactNode }) => (
+  <Row name={name}>
+    <span className="set-val">{children}</span>
+  </Row>
+);
 
-function Runtime() {
-  const s = useSettings();
+export function AboutBody() {
   const startedAt = useStartedAt();
   const now = useNow(60_000); // 运行了多久，每分钟更新一次
   const snap = useStatus();
   const down = useLinkPhase() === 'down';
   const { username } = useAssistant();
+  useEffect(() => void refreshInfo(), []);
   const tg = telegramLine({
     enabled: snap.tgEnabled,
     online: status.online,
     username,
     lastOnlineAt: status.lastOnlineAt,
   });
-  const file = settingsFilePath(s.startup);
   return (
-    <Kv>
-      <KvItem label="状态">
-        <Dot tone={down ? 'danger' : 'ok'} /> {stateText(startedAt, now, down)}
-      </KvItem>
-      {startedAt !== null && <KvItem label="启动时间">{dateTimeText(startedAt)}</KvItem>}
-      <KvItem label="Telegram">
-        <Dot tone={tg.tone} /> {tg.text}
-      </KvItem>
-      {file !== undefined && (
-        <KvItem label="面板的设置" mono>
-          {file}
-        </KvItem>
-      )}
-    </Kv>
-  );
-}
-
-/** 在面板中修改过的项：值的来历只在这里看，也只在这里恢复（行上不标）。项、当前的值、恢复为、「恢复」钮 */
-function Changed() {
-  const s = useSettings();
-  const p = usePrompts();
-  const r = useRestoring();
-  const down = useLinkPhase() === 'down';
-  const rows = changedRows(
-    CHANGED_LAYOUT,
-    s.items,
-    p.load === 'ready' ? p.items : [],
-    (id) => PROMPT_COPY[id]?.name ?? id,
-    { services: s.services, tools: s.tools, toolGroups: s.toolGroups },
-  );
-  if (!rows.length) {
-    return (
-      <div className="st-card">
-        <p className="st-none">尚无在面板中修改过的项。各项取 .env 中的值，未设置的取默认值。</p>
-      </div>
-    );
-  }
-  return (
-    <div className="st-card" role="table" aria-label="在面板中修改过的项">
-      <div className="st-changed-row st-changed-head" role="row">
-        <span role="columnheader">项</span>
-        <span role="columnheader">当前的值</span>
-        <span role="columnheader">恢复为</span>
-        <span role="columnheader" />
-      </div>
-      {rows.map((row) => {
-        const problem = r.errors[row.key];
-        return (
-          <div className="st-changed-item" key={row.key}>
-            <div className="st-changed-row" role="row">
-              <span role="cell" title={`${row.group} ${row.label}`}>
-                <span className="st-changed-g">{row.group}</span>
-                {row.label}
-              </span>
-              <span role="cell" title={row.now}>
-                {row.now}
-              </span>
-              <span role="cell" title={row.to}>
-                {row.to}
-              </span>
-              <span role="cell">
-                <Button
-                  size="sm"
-                  disabled={down || !!r.busy[row.key]}
-                  aria-label={`恢复 ${rowName(row)}`}
-                  onClick={() => void restoreWithToast(row)}
-                >
-                  恢复
-                </Button>
-              </span>
-            </div>
-            {problem && <ErrLine>{restoreProblemText(problem)}</ErrLine>}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function Startup() {
-  const s = useSettings();
-  const rows = startupRows(s.startup, STARTUP_LABELS, s.items);
-  return (
-    <>
-      <div className="st-card">
-        {rows.map((x) => (
-          <div className="st-info-row" key={x.name}>
-            <span>{x.label}</span>
-            <span className={x.status ? 'st-status' : 'st-mono'}>{x.value}</span>
-            <code className="st-path">{x.name}</code>
-          </div>
-        ))}
-      </div>
-      <p className="st-foot">以上各项仅在启动时读取。修改时请编辑 .env，然后重启核心服务。</p>
-    </>
-  );
-}
-
-export function AboutBody() {
-  useEffect(() => void refreshInfo(), []);
-  // 离开这个分组时，没恢复成的红字清掉
-  useEffect(() => clearRestoreErrors, []);
-  return (
-    <>
-      <SecBlock title="核心服务">
-        <Runtime />
-      </SecBlock>
-      <SecBlock title="在面板中修改过的项" note="优先使用配置文件中的值">
-        <Changed />
-      </SecBlock>
-      <SecBlock title="启动项">
-        <Startup />
-      </SecBlock>
-    </>
+    <SecBlock title="核心服务">
+      <Fact name="状态">
+        <Mark tone={down ? 'danger' : undefined}>{stateText(startedAt, now, down)}</Mark>
+      </Fact>
+      {startedAt !== null && <Fact name="启动时间">{dateTimeText(startedAt)}</Fact>}
+      <Fact name="Telegram">
+        <Mark tone={tg.tone === 'ok' ? undefined : 'dim'}>{tg.text}</Mark>
+      </Fact>
+    </SecBlock>
   );
 }

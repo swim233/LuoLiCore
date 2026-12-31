@@ -16,7 +16,7 @@ import { ListStatus, useUserList } from './pick-shared';
 import type { FieldDef } from './schema';
 import { PersonInfo, PickSearch, USER_SEARCH } from './user-parts';
 
-/* 弹出的小面板里选一个人（所有者、登录通知）：点中栏那一行的值打开。焦点一直在搜索框，上下键移高亮、回车选、整行能点。
+/* 弹出的小面板里选一个人（所有者、登录通知）：点行上的值打开。焦点一直在搜索框，上下键移高亮、回车选、整行能点。
    选了就关；换所有者、撤销所有者先确认，确认框盖在小面板上面。 */
 
 /** 要确认的那一次：换成谁（id 是空的就是撤销）。关的动画期间字还要在，开合另记 */
@@ -134,8 +134,7 @@ function Panel({
     } else if (e.key === 'Enter') {
       e.preventDefault();
       const p = rows[active];
-      // 按住不放的不算
-      if (p && !e.repeat) choose(p);
+      if (p) choose(p);
     }
   };
 
@@ -204,11 +203,8 @@ function Panel({
   );
 }
 
-/** 顶上那一行的高（和 styles/users.css 里的一致）：设着人时，没设人时（一行「未设置」） */
-const HEAD_HEIGHT = { set: 60, empty: 40 };
-/** 头以外的部分整块的高度（搜索框、八行） */
-const BODY_HEIGHT = 460;
-
+/** 整块小面板大约多高：搜索框、五行，设着人时再加顶上一行（样式在 styles/users.css） */
+const PANEL_H = { set: 382, empty: 322 };
 /** 上下都放不下时留在原来那一侧、名单在里面滚，不翻到左右 */
 const UP_OR_DOWN = { fallbackAxisSide: 'none' } as const;
 
@@ -222,8 +218,8 @@ const EDGE = 10;
 function sideOf(trigger: Element, win: Element, full: number): 'top' | 'bottom' {
   const r = trigger.getBoundingClientRect();
   const w = win.getBoundingClientRect();
-  const below = w.bottom - EDGE - r.top;
-  return below >= full || below >= r.bottom - (w.top + EDGE) ? 'bottom' : 'top';
+  const below = w.bottom - EDGE - r.bottom;
+  return below >= full || below >= r.top - EDGE - w.top ? 'bottom' : 'top';
 }
 
 /** 鼠标离开打开时的位置多远（像素）才算动过：点一下时手会抖一两个像素 */
@@ -256,10 +252,8 @@ export function UserPopover({ f, children }: { f: FieldDef; children: ReactNode 
   const [ask, setAsk] = useState(NO_ASK);
   const s = useSettings();
   const down = useLinkPhase() === 'down';
-  // 打开时记下：小面板停在哪个窗口里、往哪边开、有没有设人（头的高开着时不变，撤销以后收起的途中不跳）
-  const [place, setPlace] = useState<{ side: 'top' | 'bottom'; win?: Element; empty?: boolean }>({
-    side: 'bottom',
-  });
+  // 往哪边开在打开时定，开着时不变
+  const [place, setPlace] = useState<{ side: 'top' | 'bottom'; win?: Element }>({ side: 'bottom' });
   const openedAt = useRef(0);
   const [still, setStill] = useStill();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -276,24 +270,28 @@ export function UserPopover({ f, children }: { f: FieldDef; children: ReactNode 
     <Popover
       open={open}
       onOpenChange={(next, { event }) => {
-        const win = next ? trigger.current?.closest('.w') : null;
+        const win = next ? trigger.current?.closest('.view') : null;
         if (win) {
           openedAt.current = performance.now();
           setStill(!(event instanceof PointerEvent && event.pointerType === 'touch'));
-          const empty = !valueOf(s, f.name);
-          const full = BODY_HEIGHT + HEAD_HEIGHT[empty ? 'empty' : 'set'];
-          setPlace({ side: sideOf(trigger.current!, win, full), win, empty });
+          const full = PANEL_H[valueOf(s, f.name) ? 'set' : 'empty'];
+          setPlace({ side: sideOf(trigger.current!, win, full), win });
         }
         setOpen(next);
       }}
     >
-      <PopoverButton ref={trigger} kind="slot" aria-label={f.label} data-user-pick={f.name}>
+      <PopoverButton
+        ref={trigger}
+        kind="slot"
+        size="lg"
+        aria-label={f.label}
+        data-user-pick={f.name}
+      >
         {children}
       </PopoverButton>
       <PopoverContent
         className="us-pop"
         aria-label={f.label}
-        data-empty={place.empty ? '' : undefined}
         side={place.side}
         collisionBoundary={place.win}
         collisionPadding={EDGE}

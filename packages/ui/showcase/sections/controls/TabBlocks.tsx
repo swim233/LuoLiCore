@@ -4,7 +4,7 @@ import { IconCheck, IconEye, IconSearch } from '../../../src/icons';
 import { Stage } from '../../components/Stage';
 import { Group, Matrix, useStageKind } from '../shared';
 
-/* 「标签页」一块：「此刻」的会话标签、全屏的部件切换栏、设置的侧栏 */
+/* 「标签页」一块：「此刻」的会话标签、整页的切换栏、设置的侧栏 */
 
 const SESSIONS = [
   ['a', '星空观测站'],

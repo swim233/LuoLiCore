@@ -6,7 +6,7 @@ import type { Changed } from '../../model/sources';
 export function changedToast(out: Changed | undefined, id: string, text?: string) {
   if (!out) return;
   if (!out.ok) {
-    toast(out.reason, { id });
+    toast(out.reason, { id, tone: 'danger' });
     return;
   }
   if (!text) return;

@@ -17,8 +17,6 @@ export interface Att {
   /** 预览用的 blob 地址 */
   url: string;
   name: string;
-  type: string;
-  bytes: number;
   /** ready：还没上传（发送时才传）；uploading；done：已经传上去了；failed：上传失败，error 是原因 */
   state: 'ready' | 'uploading' | 'done' | 'failed';
   error?: string;
@@ -58,7 +56,7 @@ export function endComposition() {
 /**
  * creating：从新对话里发出的那个请求的 id，服务还没回应（不知道会话 id）时，时间线里先显示它；
  *   服务一回应（收下）就选中新建的会话，不等 SSE 把会话推来。回应之前新对话里不能再发。
- * 当前会话是哪个、是不是正在写新对话在 sessions/sessionsState.ts（卡片和全屏共用）
+ * 当前会话是哪个、是不是正在写新对话在 sessions/sessionsState.ts
  */
 export const chatState = createStore<{ creating: string | null }>({ creating: null });
 

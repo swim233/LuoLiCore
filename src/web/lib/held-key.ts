@@ -7,7 +7,7 @@ export const ignoreRepeat = (e: { repeat: boolean; key: string; preventDefault()
   if (e.repeat && isPress(e.key)) e.preventDefault();
 };
 
-/* 只拦按在这个元素自己身上的：它可能是整个全屏窗口，里面输入框的自动重复要照常 */
+/* 只拦按在这个元素自己身上的：它可能是一整页，里面输入框的自动重复要照常 */
 function ignoreOwnRepeat(e: KeyboardEvent) {
   if (e.target === e.currentTarget) ignoreRepeat(e);
 }

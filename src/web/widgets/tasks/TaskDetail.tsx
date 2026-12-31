@@ -1,80 +1,103 @@
-import { Empty, Tag, Title } from '@luoli/ui/controls';
-import type { ReactNode } from 'react';
-import { Col, ColHead, ColScroll } from '@luoli/ui/layout';
-import { checkBrief, END_TEXT, endKind, serverZone } from '../../model/tasks';
+import { Fragment } from 'react';
+import { Button, Chevron, Fold } from '@luoli/ui/controls';
+import { fmtDateTime } from '../../lib/zone';
+import { checkLines, descriptionText, dueSentence, scheduleLine } from '../../model/tasks';
 import type { TaskRow } from '../../model/types';
-import { lastRunLines } from './last-run';
-import { CancelTask, TaskDescription, TaskKv, TaskLastRun } from './TaskParts';
+import { showConv } from '../../state/actions';
+import { CancelTask } from './CancelTask';
 
-/* 「任务」全屏的右栏：选中的任务的详情。栏头写「任务详情」，下面是任务内容（标题）、一排标签、名称和值、「上次执行」（监听任务）、描述原文（监听任务，收着），
-   「取消任务」固定在最下面（进行中的才有，已结束的没有）。名称和值、上次执行、描述原文、取消都是 TaskParts.tsx 里的，会话右栏里任务的展开用的是同一套。
-   没选中（或选中的任务不在了）时居中写一句。数据更新时详情跟着更新；选中的任务结束了，详情留着、变成已结束的样子。 */
+/** 卡片里、整页里、会话的资料里 */
+export type Scope = 'card' | 'page' | 'info';
 
-/** 状态标签：进行中、条件成立、执行失败（监听任务），已结束的写怎么结束的 */
-function statusTag(task: TaskRow, now: number): ReactNode {
-  const end = endKind(task);
-  if (end) return <Tag>{END_TEXT[end]}</Tag>;
-  const mon = task.monitor;
-  if (mon) {
-    const b = checkBrief(mon, serverZone(), now);
-    if (b.kind === 'failing') return <Tag tone="danger">{b.text}</Tag>;
-    if (b.kind === 'matching') return <Tag tone="accent">{b.text}</Tag>;
-  }
-  return <Tag tone="ok">进行中</Tag>;
+/* 卡片里地方小，只写要紧的几项，其余的在整页里看 */
+const CARD_FACTS = ['周期', '监听间隔', '由谁创建', '下次触发'];
+
+/* 监听任务的几项由核心服务写成人话，面板不自己拼 */
+function factsOf(task: TaskRow, tz: string | undefined, now: number): [string, string][] {
+  const mon = task.monitor?.facts.map((f): [string, string] => [f.label, f.text]);
+  const next = task.nextDueAt && fmtDateTime(Date.parse(task.nextDueAt), tz, now);
+  return [
+    ...(mon ?? [['周期', scheduleLine(task, tz)] as [string, string]]),
+    ...(next ? [['下次触发', next] as [string, string]] : []),
+    ...(task.modeText ? [['处理方式', task.modeText] as [string, string]] : []),
+    ['由谁创建', task.requestedBy.name],
+    ['创建于', fmtDateTime(Date.parse(task.createdAt), tz, now)],
+  ];
 }
 
+/** 展开以后的：任务内容的全文、检查的情况和触发过几次、几项名称和值、描述原文（监听任务）、两颗钮。样式在 styles/task-parts.css */
 export function TaskDetail({
   task,
-  idle,
+  scope,
+  shown,
+  whole,
+  tz,
   now,
-  onOpenConv,
 }: {
-  task: TaskRow | null;
-  /** 任务还没取到：栏头以外什么也不写 */
-  idle?: boolean;
+  task: TaskRow;
+  scope: Scope;
+  /** 展开着 */
+  shown: boolean;
+  /** 写不写任务内容的全文：上面那一行已经写全了的不写 */
+  whole: boolean;
+  tz: string | undefined;
   now: number;
-  onOpenConv: (convId: string) => void;
 }) {
+  const card = scope === 'card';
+  const live = task.status === 'active';
+  const due = dueSentence(task, tz, now);
+  const lines = [
+    ...(task.monitor && live ? checkLines(task.monitor, tz, now) : []),
+    ...(due ? [{ text: due, failing: undefined }] : []),
+  ].filter((l) => !card || l.failing);
+  const all = factsOf(task, tz, now);
+  const facts = card ? CARD_FACTS.flatMap((label) => all.filter(([name]) => name === label)) : all;
   return (
-    <Col side="right" aria-label="任务详情">
-      <ColHead>
-        <Title level="col">任务详情</Title>
-      </ColHead>
-      {task ? (
-        <>
-          <ColScroll className="tk-det-scroll">
-            <div className="tk-det" data-id={task.id}>
-              <div className="tk-det-top">
-                <h4 className="tk-det-title">{task.title ?? task.action}</h4>
-                <div className="tk-det-tags">
-                  <Tag>{task.monitor ? '监听' : '定时'}</Tag>
-                  {statusTag(task, now)}
-                </div>
-              </div>
-              <TaskKv task={task} now={now} scope="all" onOpenConv={onOpenConv} />
-              {lastRunLines(task, serverZone(), now).length > 0 && (
-                <div className="tk-det-last">
-                  <Title level="sec">上次执行</Title>
-                  <div className="ll-inset" data-size="sm">
-                    <TaskLastRun task={task} now={now} />
-                  </div>
-                </div>
-              )}
-              <TaskDescription task={task} />
-            </div>
-          </ColScroll>
-          {task.status === 'active' && (
-            <div className="tk-foot">
-              {/* 按任务分开：上一个任务的「取消中…」「取消失败」不能带到这一个上 */}
-              <CancelTask key={task.id} task={task} />
-            </div>
-          )}
-        </>
-      ) : idle ? null : (
-        <div className="tk-det-none">
-          <Empty flat title="点一个任务，查看其详情" />
+    /* 卡片里点到文字上不算点空处，不长成整页（shell/SideCard.tsx） */
+    <div className="tk-more" data-aside="" onClick={(e) => e.stopPropagation()}>
+      {whole && <p className="tk-text">{task.action}</p>}
+      {lines.length > 0 && (
+        <div className="tk-runs">
+          {lines.map((l) => (
+            <p key={l.text} data-failing={l.failing ? '' : undefined}>
+              {l.text}
+            </p>
+          ))}
         </div>
       )}
-    </Col>
+      <dl className="tk-facts">
+        {facts.map(([label, text]) => (
+          <Fragment key={label}>
+            <dt>{label}</dt>
+            <dd>{text}</dd>
+          </Fragment>
+        ))}
+      </dl>
+      {task.monitor && !card && (
+        <Fold
+          className="tk-json"
+          head={
+            <>
+              描述原文
+              <Chevron />
+            </>
+          }
+        >
+          <pre className="ll-scrollbar" tabIndex={0}>
+            {descriptionText(task.monitor)}
+          </pre>
+        </Fold>
+      )}
+      {(scope !== 'info' || live) && (
+        <div className="tk-acts">
+          {scope !== 'info' && (
+            <Button size={card ? 'sm' : undefined} onClick={() => showConv(task.conversation.id)}>
+              在会话中打开
+            </Button>
+          )}
+          {live && <CancelTask id={task.id} shown={shown} size={card ? 'sm' : undefined} />}
+        </div>
+      )}
+    </div>
   );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dividerSeqOf, openOf } from './timeline-rules';
+import { anchorOf, DIVIDER_KEY, dividerSeqOf, openOf } from './timeline-rules';
 
 /** 单数是用户的，双数是洛璃的 */
 const rows = (n: number) =>
@@ -38,5 +38,17 @@ describe('「以下是新消息」画在哪', () => {
       const w = open({ web: true, unread: 2, readSeq });
       expect(dividerSeqOf(w, rows(10), false)).toBe(hers);
     }
+  });
+});
+
+describe('摆好时停在哪', () => {
+  const place = { key: 'm3', top: 90 };
+  const has = (key: string) => key === 'm3';
+  it('离开时翻在上面的，回来还在那里，有没有未读都一样', () => {
+    expect(anchorOf(place, has, 8, open({ unread: 3, readSeq: 7 }))).toEqual(place);
+  });
+  it('那一条不在了、没有记着的：有分隔线停在分隔线，没有未读到底', () => {
+    expect(anchorOf(place, () => false, 8, open({ unread: 3, readSeq: 7 })).key).toBe(DIVIDER_KEY);
+    expect(anchorOf(null, has, null, open()).key).toBeNull();
   });
 });

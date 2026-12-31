@@ -1,1138 +1,395 @@
-/* 设置（第十阶段）的样式。不在层里：盖过组件库（层里）的规则，照面板 app.css 的做法。
-   骨架是库的三栏（Col）：左栏分组、主栏（页面标题加一节节设置，内容列最宽 760、居中）、右栏（一直在：选中项的详情，或一句提示）；行是库的设置行（SetRow）。
-   颜色都用库的变量（--ll-*）；字号、间距、圆角都取库的刻度。这里只写版面，和几样库里还没有的小东西（一行的状态、操作条）。 */
+/* 设置的窗口：左边分组栏 200，右边是标题栏、放页的地方、保存条。行和卡片在 settings-rows.css，数字控件在 settings-num.css，
+   模型、提示词各有自己的文件。怎么换页见 widgets/settings/Stage.tsx。
+   尺子：--set-px 是右边的左右线，卡片的外沿在线上，里面的字再进 --set-in */
 
-/* 面板的全局焦点环不在层里，会画在库的输入框里面那个 <input> 上，和外壳自己的焦点样子叠成两圈：这里留一条，只要外壳的。
-   只管设置里的输入框（别处用到库的输入框时不动它们的焦点环） */
-.set-main .ll-input-el:focus-visible,
-.set-dscroll .ll-input-el:focus-visible,
-.set-edit .ll-input-el:focus-visible,
-.set-main textarea:focus-visible,
-.set-dscroll textarea:focus-visible,
-.set-edit textarea:focus-visible {
-  outline: none;
+/* 外壳那一条头在设置里只剩「设置」和叉：右边由 .set-head 垫底，双击也交给它 */
+.view-in[data-id='settings'] {
+  padding-top: 0;
 }
-
-/* ---------- 左栏：分组 ---------- */
-/* 分组的小字 56 高（第一个和别的栏的栏头同高同中线），下面各页一行（库的 RowButton，36 高） */
-.set-nav {
-  --ll-scroll-pt: 0px;
-  --ll-scroll-pb: var(--ll-space-16);
-  display: flex;
-  flex-direction: column;
-  gap: var(--ll-space-2);
-}
-.set-nav > [role='group'] {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ll-space-2);
-}
-.set-navcap {
-  display: flex;
-  align-items: center;
-  height: var(--ll-col-head-h);
-}
-
-/* ---------- 主栏 ---------- */
-/* 内容列：最宽 760、在主栏里居中（栏头里的标题也在这一列里，和下面的字左边对齐）；开不开右栏都不变 */
-.set-col {
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  gap: var(--ll-space-24);
-  width: min(100%, 760px);
-  margin-inline: auto;
-}
-/* 标题在栏头里：栏头 56 高、竖直居中；下面第一节离栏头 24（设计稿里标题那一行 56、再隔 24）。
-   栏头右边比滚动区的内容多留 12（滚动条的位置不被盖住），居中的列在栏头里要往右挪一半（6），标题才和下面的字左边对齐 */
-.set-main {
-  --ll-scroll-pt: calc(var(--ll-col-head-h) + var(--ll-space-24));
-  --ll-scroll-pb: var(--ll-space-24);
-}
-.ll-col-head > .set-col {
-  position: relative;
-  left: var(--ll-space-6);
-}
-.set-blurb {
-  margin: 0;
-  color: var(--ll-fg-3);
-  font-size: var(--ll-text-13);
-  line-height: 1.55;
-}
-.set-sec {
-  display: flex;
-  flex-direction: column;
-}
-/* 小节标题行：标题后面隔 10 一句最淡的说明（设计稿的 .set-sec-h），下面隔 8 */
-.set-sec-h {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: var(--ll-space-2) var(--ll-space-10);
-  padding-bottom: var(--ll-space-8);
-}
-.set-sec-h > .ll-title {
-  flex: none;
-}
-.set-sec-note {
-  color: var(--ll-fg-dim);
-  font-size: var(--ll-text-13);
-}
-/* 小节标题旁边的控件（「凭据」旁的「测试」和结果） */
-.set-sec-aside {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--ll-space-4) var(--ll-space-10);
-  min-width: 0;
-}
-.set-rows {
-  display: flex;
-  flex-direction: column;
-}
-/* 行里的小东西：说明下面的插件状态、整行宽的小字、密钥那一行的点和一句话 */
-.set-status {
-  align-self: flex-start;
-  max-width: 100%;
-  margin-top: var(--ll-space-6);
-  padding: var(--ll-space-2) var(--ll-space-8);
-  border-radius: var(--ll-radius-8);
-  background: var(--ll-l2);
-  color: var(--ll-fg-3);
-  font-size: var(--ll-text-13);
-  line-height: 1.55;
-  overflow-wrap: anywhere;
-}
-.set-foot {
-  margin: 0;
-  color: var(--ll-fg-dim);
-  font-size: var(--ll-text-13);
-  line-height: 1.55;
-}
-.set-mask {
-  color: var(--ll-fg-3);
-  font: var(--ll-text-14) / 1 var(--ll-font-mono);
-  letter-spacing: var(--ll-space-2);
-}
-/* 输入框、编辑框这类要打中文、读中文的等宽字，中文用界面字的字形（--ll-font-mono-ui），不用终端那种宽的中文等宽 */
-.st-mono {
-  font-family: var(--ll-font-mono-ui);
-  font-size: var(--ll-text-13);
-}
-/* 「已设置」「未设置」这样的状态字：界面的字体（等宽只给代码、编号、数字、环境变量名），字号同 .st-mono */
-.st-status {
-  font-size: var(--ll-text-13);
-}
-/* 一个零宽的等宽字符：这一格的行高和同一行里别的等宽字的格一样，各行一样高 */
-.st-status::before {
-  content: '\200b';
-  font-family: var(--ll-font-mono-ui);
-}
-/* 数字框外面包的一层（手打、点加减钮的存法要在它上面接事件）：不改数字框的样子，贴身靠右 */
-.st-numwrap {
-  display: flex;
-}
-/* 出错的一句：在控件下面，靠右（wide 的行靠左，库的 .ll-setrow-foot 管） */
-.st-err {
-  justify-content: flex-end;
-  text-align: right;
-}
-.ll-setrow[data-wide] .st-err {
-  justify-content: flex-start;
-  text-align: left;
-}
-/* 一行的状态：保存中、已保存（能撤销）、没存进去（能重试、放弃） */
-.st-state {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ll-space-6);
-  color: var(--ll-fg-dim);
-  font-size: var(--ll-text-13);
-  line-height: 1.55;
-  white-space: nowrap;
-}
-.st-state svg {
-  width: var(--ll-chev-size);
-  height: var(--ll-chev-size);
-}
-.st-state[data-tone='ok'] {
-  color: var(--ll-ok);
-}
-.st-state[data-tone='accent'] {
-  color: var(--ll-accent);
-}
-.st-state[data-tone='danger'] {
-  color: var(--ll-danger);
-}
-
-/* 整行能点（Telegram 的两个白名单和唤醒词：右边只是一句概况）：名称那个按钮的 ::after 盖满整行，概况不接鼠标 */
-.set-pickrow .ll-setname::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: var(--ll-radius-14);
-}
-.set-pickrow .ll-setname:focus-visible {
-  outline: none;
-}
-.set-pickrow .ll-setname:focus-visible::after {
-  outline: 2px solid var(--ll-accent);
-  outline-offset: -2px;
-}
-.set-pickrow .ll-setrow-ctl {
-  min-width: 0;
-  max-width: 50cqw;
+.vh:has(> .vh-t) {
+  height: 72px;
+  padding: var(--ll-space-16) var(--ll-page-inset) 0 var(--ll-space-28);
+  background: none;
   pointer-events: none;
 }
-.set-sum {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--ll-fg-2);
-  font-size: var(--ll-text-13);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.vh > .vh-t {
+  line-height: 40px;
 }
-@media (hover: hover) {
-  .set-pickrow:not([aria-current='true']):hover {
-    background: var(--ll-l2);
-  }
-}
-
-/* ---------- 来源的接口：四行下面的一条（测试连接；有草稿时「放弃」「保存 n 项修改」） ---------- */
-.set-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ll-space-12);
-  padding-top: var(--ll-space-12);
-  border-top: 1px solid var(--ll-line);
-}
-.set-actions-side {
-  display: flex;
-  align-items: center;
-  gap: var(--ll-space-10);
-  min-width: 0;
-}
-.set-probe-note,
-.st-probe-note {
-  min-width: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ll-space-6);
-  color: var(--ll-fg-3);
-  font-size: var(--ll-text-13);
-  overflow-wrap: anywhere;
-}
-.set-probe-note[data-tone='danger'],
-.st-probe-note[data-tone='danger'] {
-  color: var(--ll-danger);
-}
-/* 保存没成功时底下一条的红字 */
-.set-footerr {
-  padding-top: var(--ll-space-8);
-}
-.set-footerr .st-err {
-  justify-content: flex-start;
-  text-align: left;
-}
-
-/* ---------- 右栏 ---------- */
-/* 换选中项时里面快速换掉；关动画时直接出现 */
-@keyframes set-dsw {
-  from {
-    opacity: 0;
-  }
-}
-.set-dswap {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-.motion .set-dswap {
-  animation: set-dsw 0.14s ease-out;
-}
-/* 没有选中：一句话居中 */
-.set-dnone {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-}
-.set-dtitle {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.set-dh-sp {
-  flex: 1 1 0;
-  /* 名称长时它被挤成 0 宽，来源和状态两段小字就连成一串，留一个最小宽 */
-  min-width: var(--ll-space-16);
-}
-.ll-col-head > .set-dtitle + * {
-  margin-left: var(--ll-space-8);
-}
-/* 栏头右边组的状态（已关闭、部分关闭、不可用）和开关之间留出间距 */
-.ll-col-head > .st-mark + .st-sw {
-  margin-left: var(--ll-space-12);
-}
-.set-dbody {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ll-space-14);
-}
-.set-dbody > .set-sec + .set-sec {
-  margin-top: var(--ll-space-6);
-}
-.set-about-desc {
-  margin: 0;
-  color: var(--ll-fg-2);
-  font-size: var(--ll-text-14);
-  line-height: 1.55;
-}
-.set-about-foot {
-  margin: 0;
-  color: var(--ll-fg-dim);
-  font-size: var(--ll-text-13);
-  line-height: 1.55;
-}
-/* 右栏里的行（工具、服务的参数和限制，Telegram 的编辑控件）：行不往两边多出、不画线 */
-.set-dscroll .ll-setrow {
-  margin-inline: 0;
-  padding-inline: 0;
-}
-.set-dscroll .ll-setrow + .ll-setrow::before {
-  right: 0;
-  left: 0;
-}
-.set-dscroll .ll-setname {
-  flex-wrap: wrap;
-  row-gap: var(--ll-space-4);
-}
-.set-dscroll .ll-setrow-ctl > .ll-input {
-  width: auto;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.st-dctl {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ll-space-10);
-}
-/* 右栏里存的时候的转圈：不占宽（宽 0，往回缩 8 抵掉和控件之间的间距），转圈挂在控件左边的空隙里，出现、消失时旁边下面都不动；
-   Telegram 的编辑控件的转圈在栏头里（不用挂） */
-.st-spin {
-  position: relative;
-  flex: none;
-  width: 0;
-  height: 0;
-  margin-right: -8px;
-}
-.st-spin > .ll-spin {
-  position: absolute;
-  top: 50%;
-  right: 4px;
-  translate: 0 -50%;
-}
-.st-spin-bare {
-  display: inline-flex;
-  align-items: center;
-  color: var(--ll-fg-dim);
-}
-/* 右栏里红字后面的「重试」「放弃修改」 */
-.st-err-acts {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ll-space-4);
-  margin-left: var(--ll-space-8);
-  vertical-align: middle;
-}
-.st-dctl .st-err {
-  justify-content: flex-start;
-  text-align: left;
-}
-.st-desc {
-  margin: 0;
-  color: var(--ll-fg-3);
-  font-size: var(--ll-text-13);
-  line-height: 1.55;
-}
-
-/* ---------- 白名单、唤醒词 ---------- */
-.st-words {
-  min-width: 0;
-}
-/* ---------- 工具与服务、运行信息 ---------- */
-.st-card {
-  display: flex;
-  flex-direction: column;
-}
-.st-card > * + * {
-  box-shadow: inset 0 1px 0 var(--ll-line);
-}
-.st-foot,
-.st-none {
-  margin: 0;
-  padding: var(--ll-space-10) 0 0;
-  color: var(--ll-fg-dim);
-  font-size: var(--ll-text-13);
-  line-height: 1.55;
-}
-.st-from {
-  display: block;
-  color: var(--ll-fg-dim);
-  font-size: var(--ll-text-12);
-}
-.st-usage {
-  display: grid;
-  grid-template-columns: var(--ll-kv-w, 88px) minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--ll-space-12);
-  color: var(--ll-fg-3);
-  font-size: var(--ll-text-13);
-}
-.st-usage-n {
-  color: var(--ll-fg-2);
-  font-variant-numeric: tabular-nums;
-}
-.st-info-row {
-  display: grid;
-  grid-template-columns: 8em minmax(0, 1fr) auto;
-  align-items: baseline;
-  gap: var(--ll-space-16);
-  padding: var(--ll-space-10) 0;
-  font-size: var(--ll-text-14);
-}
-.st-info-row > span:first-child {
-  color: var(--ll-fg-3);
-  font-size: var(--ll-text-13);
-}
-.st-info-row > span:nth-child(2) {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.st-path {
-  color: var(--ll-fg-3);
-  font: var(--ll-text-12) / 1.5 var(--ll-font-mono);
-}
-/* 在面板中修改过的项：一张表（项、当前的值、恢复为、恢复钮） */
-.st-changed-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--ll-space-16);
-  min-height: var(--ll-ctl-h-md);
-  padding: var(--ll-space-8) 0;
-  font-size: var(--ll-text-14);
-}
-.st-changed-row > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.st-changed-row > span:nth-child(3) {
-  color: var(--ll-fg-3);
-}
-.st-changed-head {
-  min-height: 0;
-  padding-block: var(--ll-space-8) var(--ll-space-6);
-  color: var(--ll-fg-dim);
-  font-size: var(--ll-text-12);
-}
-.st-changed-head > span:nth-child(3) {
-  color: inherit;
-}
-.st-changed-head > span:last-child {
-  width: 3em;
-}
-.st-changed-g {
-  margin-right: var(--ll-space-8);
-  color: var(--ll-fg-dim);
-  font-size: var(--ll-text-13);
-}
-/* 恢复没成功的原因：在这一行下面 */
-.st-changed-item > .st-err {
-  padding: 0 0 var(--ll-space-8);
-  justify-content: flex-start;
-  text-align: left;
-}
-
-/* ---------- 提示词：列表（库的行）和主栏里的编辑器 ---------- */
-.set-prow .ll-row-title {
-  font-weight: 500;
-}
-.set-prow .ll-row-side {
-  flex-direction: row;
-  align-items: center;
-  gap: var(--ll-space-10);
-  color: var(--ll-fg-dim);
-}
-/* 栏头：「返回」（图形对在离栏边 24 的线上）、名字、「未保存」 */
-.set-edhead {
-  display: flex;
-  align-items: center;
-  gap: var(--ll-space-10);
-  min-width: 0;
-}
-.set-back {
-  flex: none;
-  margin-left: -10px;
-  gap: var(--ll-space-2);
-}
-.set-ed-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* 编辑框占满主栏剩下的高度，宽占满主栏（最宽 960、居中）；高度不够 240 时主栏自己滚 */
-.set-edit {
-  display: flex;
-  flex-direction: column;
-}
-.set-ed {
-  box-sizing: border-box;
-  flex: 1 0 240px;
-  display: flex;
-  flex-direction: column;
-  gap: var(--ll-space-6);
-  width: min(100%, 960px);
-  margin-inline: auto;
-}
-.set-ed > .ll-input {
-  flex: 1 1 auto;
-}
-.set-ed .st-err {
-  justify-content: flex-start;
-  text-align: left;
-}
-.set-ed-area textarea {
-  font-family: var(--ll-font-mono-ui);
-  font-size: var(--ll-text-13);
-  line-height: 1.75;
-}
-/* 右栏里的变量：标签一排排折行，下面一句说明 */
-.set-vars {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ll-space-8);
-}
-.st-vars {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--ll-space-8);
-}
-/* 变量的小标签：用库的按钮，这里只换成等宽字 */
-.st-var {
-  font-family: var(--ll-font-mono);
-  font-size: var(--ll-text-13);
-}
-
-/* ---------- 右栏最下面的操作条（服务、提示词的「放弃 · 保存」）：改了以后升起 ---------- */
-.st-bar-wrap {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows 0.34s var(--ll-ease-out);
-}
-.st-bar-wrap[data-on] {
-  grid-template-rows: 1fr;
-}
-.st-bar-clip {
-  min-height: 0;
-  overflow: hidden;
-}
-.st-bar {
-  box-sizing: border-box;
-  padding: var(--ll-space-12) var(--ll-page-inset);
-  border-top: 1px solid var(--ll-line);
-  opacity: 0;
-  transform: translateY(var(--ll-space-14));
-  transition:
-    transform 0.34s var(--ll-ease-out),
-    opacity 0.2s;
-}
-.st-bar-in {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--ll-space-8) var(--ll-space-12);
-}
-/* 编辑器在主栏里：条里的内容和编辑框一样最宽 960、居中；窄的时候说明自己折行，钮不换行 */
-.set-ed-bar .st-bar-in {
-  flex-wrap: nowrap;
-  width: min(100%, 960px);
-  margin-inline: auto;
-}
-.set-ed-bar .st-bar-title {
-  flex: none;
-}
-.set-ed-bar .st-bar-note {
-  flex: 1 1 0;
-}
-.set-ed-bar .st-bar-sp {
-  display: none;
-}
-.set-ed-bar .st-bar-in > .ll-btn {
-  flex: none;
-}
-.st-bar-wrap[data-on] .st-bar {
-  opacity: 1;
-  transform: none;
-}
-.st-bar-title {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ll-space-8);
-  color: var(--ll-fg);
-  font-size: var(--ll-text-14);
-}
-.st-bar-note {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  color: var(--ll-fg-3);
-  font-size: var(--ll-text-13);
-}
-.st-bar[data-tone='danger'] .st-bar-note {
-  color: var(--ll-danger);
-}
-.st-bar-sp {
-  flex: 1 1 0;
-}
-/* 操作条右边的几个钮：放不下时一起折到下一行，靠右 */
-.st-bar-btns {
-  display: flex;
-  align-items: center;
-  gap: var(--ll-space-8);
-  flex: none;
-  margin-left: auto;
-}
-.still .st-bar-wrap,
-.still .st-bar {
-  transition: none;
-}
-
-/* ---------- 工具与服务：中栏的行（库的设置行，整行能点，右边是状态和开关） ---------- */
-/* 名称后面的代码标签一排排接着，放不下折行；右边的状态、开关叠在盖满整行的名称按钮上面，只有开关接鼠标 */
-.set-swrow .ll-setname {
-  flex-wrap: wrap;
-  row-gap: var(--ll-space-4);
-}
-.set-swrow .ll-setrow-ctl {
-  position: relative;
-  z-index: 2;
-  gap: var(--ll-space-12);
-}
-.set-swrow .st-sw {
+.vh-t + .vh-x {
   pointer-events: auto;
 }
-.st-sw {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ll-space-8);
-}
-.st-mark {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ll-space-6);
-  color: var(--ll-fg-3);
-  font-size: var(--ll-text-13);
-  white-space: nowrap;
-}
-.st-reqs {
-  color: var(--ll-fg-dim);
-  font-size: var(--ll-text-13);
-  font-variant-numeric: tabular-nums;
+
+.set {
+  /* 设置自己的一组底色，比整页的暗一档，卡片才浮得出来 */
+  --set-bg: #161821;
+  --set-side: #0f1118;
+  --set-card: #1c1f29;
+  --set-card-hover: #262a37;
+  --set-well: #12141c;
+  --set-well-hover: #151823;
+  --set-btn-hover: #30364a;
+  --set-on: #1f222d;
+  --set-lift: #282c3a;
+  --set-hair: rgba(255, 255, 255, 0.06);
+  --set-px: var(--ll-page-inset);
+  --set-in: var(--ll-space-18);
+  --set-col: 240px;
+  --set-head-h: 72px;
+  --set-back-w: 46px; /* 返回钮 34 加它后面的 12 */
+  --set-save-h: 60px;
+  --set-list-pad: 88px;
+
+  flex: 1;
+  display: grid;
+  grid-template: minmax(0, 1fr) / 200px minmax(0, 1fr);
+  min-width: 0;
+  background: var(--set-bg);
+
+  /* 直接铺在窗口上的控件和卡片一样亮；卡片里的见 .set-card */
+  --ll-well: var(--set-card);
+  --ll-well-hover: var(--set-card-hover);
+  --ll-btn-bg: var(--set-card);
+  --ll-btn-bg-hover: var(--set-card-hover);
 }
 
-/* ---------- 工具与服务：右栏 ---------- */
-/* 栏头里名称后面的几个标签（代码标签、来源、状态）：一排，不折行 */
-.set-dtags {
-  display: flex;
-  align-items: center;
-  gap: var(--ll-space-8);
-  white-space: nowrap;
+/* 正在保存时框只是暂时不能改，底不跟着没了 */
+.set .ll-input:has(.ll-input-el[readonly]) {
+  background: var(--ll-well);
 }
-/* 一组工具里的一个工具：库的设置行，名称后面是工具名的代码标签，说明那一格是收着的「发给模型的说明」；开关在第一行的右边，展开时不往下掉 */
-.set-tline .ll-setrow-ctl {
-  align-self: start;
-}
-.st-fold-h {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ll-space-6);
-  padding: var(--ll-space-2) 0;
-  color: var(--ll-fg-3);
-  font-size: var(--ll-text-13);
+
+/* 自己画的钮：去掉浏览器给的样子 */
+:is(.set-navi, .set-crumb, .set-row-go, .set-act, .set-var, .set-num-arrow) {
+  margin: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
   cursor: pointer;
 }
-.st-prompt {
-  margin: var(--ll-space-8) 0 var(--ll-space-2);
-  padding: var(--ll-space-10) var(--ll-space-12);
-  border-radius: var(--ll-radius-14);
-  background: var(--ll-l2);
-  color: var(--ll-fg-2);
-  font-family: var(--ll-font-ui);
-  font-size: var(--ll-text-13);
-  line-height: 1.75;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-/* 凭据的输入（密码框或多行）加旁边的钮 */
-.st-credbox {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--ll-space-8);
-}
-.st-credbox > :first-child {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.st-secret {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--ll-space-8);
-}
-/* 右栏里（控件占满一行）：点和一句话靠左，钮靠右 */
-.st-secret > .set-mask,
-.st-secret > .st-secret-note {
-  margin-right: auto;
-}
-.st-secret-note {
-  color: var(--ll-warn);
-  font-size: var(--ll-text-13);
-}
-.st-grow {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.st-pk textarea {
-  font-family: var(--ll-font-mono-ui);
-  font-size: var(--ll-text-13);
-  line-height: 1.6;
-}
-.st-testrow {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--ll-space-10) var(--ll-space-12);
-  min-height: var(--ll-ctl-h-lg);
-  padding-top: var(--ll-space-10);
-}
-.st-quota-note {
-  color: var(--ll-fg-dim);
-  font-size: var(--ll-text-13);
-}
-/* 历史消息的语义检索五项底下：测试连接加它的结果一行；有草稿时「放弃」「应用」靠右另起一行（右栏窄，放不下一行）。再下面是索引的状态一行 */
-.st-hact {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ll-space-6);
-}
-.st-hbtns {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--ll-space-10);
-}
-.st-hstatus {
-  margin: 0;
-}
-.st-dusage {
-  padding: var(--ll-space-6) 0 var(--ll-space-2);
-}
-.st-uline {
-  padding: var(--ll-space-8) 0 0;
-}
-.st-eps {
-  list-style: none;
-  margin: 0;
+:is(.set-crumb, .set-row-go, .set-num-arrow) {
   padding: 0;
 }
-.st-eps li {
+
+/* 滚动条 8 宽，从右边的留白里扣：出不出来右线都不动。鼠标在上面才看得见 */
+:is(.set-page, .set-nav, .set-model-list, .set-opts) {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+:is(.set-page, .set-nav, .set-model-list, .set-opts)::-webkit-scrollbar {
+  width: 8px;
+}
+:is(.set-page, .set-nav, .set-model-list, .set-opts)::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: var(--ll-radius-full);
+  background: var(--ll-scrollbar) content-box;
+}
+:is(.set-page, .set-nav, .set-model-list, .set-opts):not(:hover)::-webkit-scrollbar-thumb {
+  background-color: transparent;
+}
+.set-page::-webkit-scrollbar-track {
+  margin-top: var(--set-head-h);
+}
+
+/* ---------- 分组栏 ---------- */
+.set-side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding-top: var(--set-head-h);
+  border-right: 1px solid var(--ll-line);
+  background: var(--set-side);
+}
+/* 滚动条从右边的 14 里扣 */
+.set-nav {
+  --ll-mark-bg: var(--set-on);
+  position: relative;
+  isolation: isolate;
+  min-height: 0;
+  padding: 0 var(--ll-space-6) var(--ll-space-16) var(--ll-space-14);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.set-nav > div + div {
+  margin-top: var(--ll-space-18);
+}
+.set-nav small {
+  display: block;
+  margin-bottom: var(--ll-space-6);
+  padding: 0 var(--ll-space-14);
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+  line-height: 18px;
+}
+.set-navi {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--ll-space-10);
-  padding: var(--ll-space-10) 0;
-  font-size: var(--ll-text-14);
-}
-.st-eps li + li {
-  box-shadow: inset 0 1px 0 var(--ll-line);
-}
-
-/* ---------- 工具与服务：插件 ---------- */
-/* 中栏的行里，失败的原因在说明下面：靠左，最多两行（全文在右栏）；长的路径、报错照字折行 */
-.st-prow-reason {
-  margin-top: var(--ll-space-4);
-}
-.st-prow-reason .st-err {
-  justify-content: flex-start;
-  text-align: left;
-}
-.st-prow-reason .st-err > span {
-  display: -webkit-box;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-/* 右栏里失败的原因：全文，靠左 */
-.st-reason .st-err {
-  justify-content: flex-start;
-  text-align: left;
-}
-.st-reason .st-err > span {
-  overflow-wrap: anywhere;
-}
-/* 一排代码标签（用到的核心服务模块、留着的设置的键名）：放不下折行 */
-.st-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ll-space-6);
-}
-.st-chips-keys {
-  margin-top: var(--ll-space-6);
-}
-/* 栏头里的「插件 xxx」是钮时：样子同旁边的小字，悬停下面出一道线；键盘焦点框用 app.css 里全局的那一条，圆角跟着钮 */
-.st-from-link {
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: var(--ll-radius-5);
-  background: none;
-  font: inherit;
-  font-size: var(--ll-text-12);
-  text-decoration: underline transparent;
-  text-decoration-thickness: 1px;
-  text-underline-offset: var(--ll-space-2);
-  cursor: pointer;
-  transition: text-decoration-color var(--ll-dur-hover);
-}
-@media (hover: hover) {
-  .st-from-link:hover {
-    color: var(--ll-fg-3);
-    text-decoration-color: var(--ll-fg-3);
-  }
-}
-
-/* ---------- 账号（widgets/settings/Account.tsx） ----------
-   通行密钥的列表在 .st-card 里：一把一行，名字和小字在左，状态和「重命名」「删除」在右；改名时名字原地换成输入框；
-   没存进去的原因占满下面一整行。最下面的「退出登录」和上面的节隔一道线 */
-.ac-key {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--ll-space-6) var(--ll-space-12);
-  padding: var(--ll-space-10) 0;
-}
-.ac-key-main {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ll-space-2);
-  min-width: 0;
-}
-.ac-key-main > .ll-input {
-  max-width: 300px;
-}
-.ac-key-name {
-  overflow: hidden;
-  color: var(--ll-fg);
-  font-size: var(--ll-text-14);
-  line-height: 1.55;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ac-key-meta {
+  width: 100%;
+  height: 36px;
+  padding: 0 var(--ll-space-14);
+  border-radius: var(--ll-radius-full);
   color: var(--ll-fg-3);
-  font-size: var(--ll-text-13);
-  line-height: 1.55;
-  font-variant-numeric: tabular-nums;
-}
-.ac-key-side {
-  display: flex;
-  align-items: center;
-  gap: var(--ll-space-4);
-}
-.ac-key-side > .st-state {
-  margin-right: var(--ll-space-8);
-}
-.ac-key > .st-err {
-  grid-column: 1 / -1;
-  justify-content: flex-start;
+  font-size: var(--ll-text-15);
   text-align: left;
+  transition: color var(--ll-dur-hover);
 }
-.ac-logout {
-  padding-top: var(--ll-space-12);
-  border-top: 1px solid var(--ll-line);
-}
-/* 添加通行密钥前输密码的小对话框：框在标题下面，出错的一句在框下面；对话框的窗体在 Portal 里，不在 .set-main 里，焦点环要自己留一条 */
-.ac-dialog-form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ll-space-8);
-  margin-top: var(--ll-space-16);
-}
-.ac-dialog-form .ll-input-el:focus-visible {
-  outline: none;
-}
-.ac-dialog-form .ll-dialog-footer {
-  margin-top: var(--ll-space-8);
-}
-.ac-dialog-form .st-err {
-  justify-content: flex-start;
-  text-align: left;
+.set-navi:is(:hover, [aria-pressed='true']) {
+  color: var(--ll-fg);
 }
 
-/* ---------- 模型来源：中栏的两节 ---------- */
-.ms-srcs {
-  display: flex;
-  flex-direction: column;
-}
-.ms-src {
+/* ---------- 标题栏 ---------- */
+.set-main {
   position: relative;
-  border-radius: var(--ll-radius-14);
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  min-width: 0;
+  overflow: clip;
 }
-.ms-src + .ms-src::before {
+.set-head {
+  position: absolute;
+  z-index: 3;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-8);
+  height: var(--set-head-h);
+  /* 右边让开叉；左边先空出返回钮的地方，列表时分组名自己退回线上 */
+  padding: 0 calc(var(--set-px) + 36px) 0 calc(var(--set-px) + var(--set-back-w));
+}
+/* 内容从标题栏下面滚过去才有底。模糊的范围四边多伸 48 再裁掉：Chrome 会在模糊范围的边上漏出没糊的字 */
+.set-head::before {
   content: '';
   position: absolute;
-  top: 0;
-  right: 0;
-  left: 0;
+  z-index: -1;
+  inset: -48px;
+  clip-path: inset(48px);
+  background: rgba(22, 24, 33, 0.76);
+  backdrop-filter: blur(16px);
+}
+.set-head::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
   height: 1px;
   background: var(--ll-line);
 }
-/* 拖动的把手占行左边 36 */
-.ms-src[data-movable] > .ll-setrow {
-  padding-left: calc(var(--ll-row-bleed) + var(--ll-space-12) + var(--ll-space-24));
+.set-head::before,
+.set-head::after {
+  opacity: 0;
+  transition: opacity var(--ll-dur-hover);
 }
-.ms-grip {
+.set-main[data-scrolled] > .set-head::before,
+.set-main[data-scrolled] > .set-head::after {
+  opacity: 1;
+}
+.set-main[data-cut] > .set-head::before,
+.set-main[data-cut] > .set-head::after {
+  transition: none;
+}
+.set-back {
   position: absolute;
-  top: 50%;
-  left: 0;
-  translate: 0 -50%;
-  z-index: 2;
-  cursor: grab;
-  touch-action: none;
+  left: var(--set-px);
+  top: 19px;
+  background: var(--set-card);
+  box-shadow: var(--ll-edge);
+  color: var(--ll-fg-2);
+  opacity: 0;
+  transition:
+    background-color var(--ll-dur-hover),
+    color var(--ll-dur-hover);
 }
-.motion .ms-srcs[data-dragging] > .ms-src:not([data-dragging]) {
-  transition: transform 0.16s ease-out;
+.set-back:hover {
+  background: var(--ll-l3);
+  color: var(--ll-fg);
 }
-.ms-src[data-dragging] {
-  z-index: 3;
-  background: var(--ll-l2);
+.set-head[data-deep] > .set-back {
+  opacity: 1;
 }
-.ms-src[data-dragging] .ms-grip {
-  cursor: grabbing;
-}
-.ms-current.ll-dd {
-  width: 160px;
-}
-.ms-purpose.ll-dd {
-  width: 260px;
-}
-/* 「来源 · 模型」：放不下时先省略来源的名字，模型名至少看得到大半 */
-.ms-choice {
-  display: flex;
-  gap: var(--ll-space-4);
-  min-width: 0;
-  max-width: 100%;
+:is(.set-gname, .set-dname) {
+  margin: 0;
+  font-size: var(--ll-text-18);
+  font-weight: 600;
+  line-height: 40px;
   white-space: nowrap;
 }
-.ms-choice-src,
-.ms-choice-model {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.set-head:not([data-deep]) > .set-gname {
+  margin: 0 var(--set-back-w) 0 calc(var(--set-back-w) * -1);
 }
-.ms-choice-src {
-  flex: 0 1 auto;
-  min-width: var(--ll-space-24);
-}
-.ms-choice-model {
-  flex: 0 0 auto;
-  max-width: 70%;
-}
-.ms-srcname {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ms-src .ll-setname > .ll-chev {
+.set-gname {
   flex: none;
 }
-.ms-addrow {
-  padding-top: var(--ll-space-12);
-  border-top: 1px solid var(--ll-line);
+/* 颜色都写在分组名上，里面的钮只跟着：两层各有过渡的话，里面那层会一直追着外面的，慢一截 */
+.set-head[data-deep] > .set-gname {
+  color: var(--ll-fg-dim);
+  transition: color var(--ll-dur-hover);
+}
+.set-head[data-turning] > .set-gname {
+  transition: color var(--ll-dur-soft) var(--ll-ease-soft);
+}
+.set-head[data-deep] > .set-gname:has(> .set-crumb:hover) {
+  color: var(--ll-fg);
+}
+.set-crumb {
+  border-radius: var(--ll-radius-8);
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+}
+.set-head-slot {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-8);
+  min-width: 0;
+}
+.set-crumb-sep {
+  flex: none;
+  margin: 0 calc(var(--ll-space-2) * -1);
+  color: var(--ll-fg-dim);
+}
+.set-dname {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.set-dside {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--ll-space-8);
+}
+.set-dside > :not(.ll-tag, .ll-code, :empty) {
+  margin-left: var(--ll-space-4);
+}
+/* 正在退出去的那一份：看不见，留在原来的位置给飞回去的名称量 */
+.set-head-slot > [data-gone] {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.set-dname[data-gone] {
+  left: calc(var(--ll-chev-size) + var(--ll-space-4));
 }
 
-/* ---------- 模型来源：右栏 ---------- */
-.ms-actions {
-  flex-wrap: wrap;
+/* ---------- 放页的地方 ---------- */
+/* 卡片的细边有自己的层级，关在里面，不盖到标题栏上 */
+.set-stage {
+  position: relative;
+  isolation: isolate;
+  min-height: 0;
 }
-.ms-save {
-  margin-left: auto;
-}
-.ms-addactions {
-  justify-content: flex-end;
-}
-.ms-note {
-  padding-bottom: var(--ll-space-4);
-}
-.ms-mrow .ll-setname,
-.ms-newrow .ll-setname {
-  flex-wrap: nowrap;
-  min-width: 0;
-}
-.ms-mrow .ll-setrow-text,
-.ms-newrow .ll-setrow-text {
-  min-width: 0;
-}
-.ms-mname {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--ll-font-mono-ui);
-  font-size: var(--ll-text-13);
-}
-.ms-mctl {
-  flex: 1 1 auto;
-  display: flex;
-  align-items: center;
-  gap: var(--ll-space-8);
-}
-.ms-limit > * {
-  width: 156px;
-}
-.ms-lbl {
-  color: var(--ll-fg-3);
-  font-size: var(--ll-text-13);
-  white-space: nowrap;
-}
-.ms-sp {
-  flex: 1 1 0;
-}
-.ms-remove[aria-disabled='true'],
-.ms-getrow > [aria-disabled='true'] {
-  opacity: 0.45;
-  cursor: default;
-}
-.ms-adder {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ll-space-10);
-  padding-top: var(--ll-space-10);
-  border-top: 1px solid var(--ll-line);
-}
-.ms-getrow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ll-space-8) var(--ll-space-10);
-}
-.ms-getrow > .ms-fail {
-  white-space: normal;
-}
-.ms-addmodel {
-  display: flex;
-  gap: var(--ll-space-8);
-}
-.ms-addmodel > .ll-input {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.ms-list {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  gap: var(--ll-space-8);
-}
-/* 搜索框（users.css）在横排里撑满用的 flex 在这里会把它压扁 */
-.ms-list > .us-search {
-  flex: none;
-}
-.ms-opts {
-  max-height: 260px;
-  overflow-y: auto;
+.set-page {
+  position: absolute;
+  inset: 0;
+  overflow: hidden auto;
   overscroll-behavior: contain;
-  border-block: 1px solid var(--ll-line);
+  scrollbar-gutter: stable;
+  scroll-padding: var(--set-head-h) 0 var(--ll-space-28);
 }
-.ms-opt {
-  display: block;
+.set-page:focus {
+  outline: none;
 }
-.ms-opt > .ll-check {
-  display: flex;
-  min-height: 32px;
-  padding-inline: var(--ll-space-6);
-  border-radius: var(--ll-radius-5);
+.set-page:not([data-place='on']) {
+  pointer-events: none;
 }
-@media (hover: hover) {
-  .ms-opt > .ll-check:hover {
-    background: var(--ll-l2);
-  }
+/* 换页时标题栏的底先没了：正在淡掉的不画到它后面，字才不透出来 */
+.set-page:not([data-place='on'], [data-still]) {
+  clip-path: inset(var(--set-head-h) 0 0);
 }
-.ms-opt > .ll-check:has([data-disabled]) {
-  cursor: default;
+.set-page[data-still] {
+  visibility: hidden;
 }
-.ms-opt .ll-check-label {
-  display: flex;
-  flex: 1 1 auto;
-  min-width: 0;
-  align-items: center;
-  gap: var(--ll-space-10);
+.set-in {
+  padding: var(--set-head-h) calc(var(--set-px) - 8px) var(--ll-space-28) var(--set-px);
 }
-.ms-oname {
-  flex: 1 1 auto;
-  min-width: 0;
+/* 占满高、自己里面滚的页：编辑器、日志 */
+.set-page:has(> :is(.set-in[data-full], .log)) {
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--ll-font-mono-ui);
-  font-size: var(--ll-text-13);
+  scrollbar-gutter: auto;
 }
-.ms-oinfo {
-  flex: none;
-  color: var(--ll-fg-3);
-  font-size: var(--ll-text-12);
-}
-.ms-nomatch {
-  padding: var(--ll-space-10) var(--ll-space-6);
-  color: var(--ll-fg-3);
-  font-size: var(--ll-text-13);
-}
-.ms-listfoot {
-  display: flex;
-  align-items: center;
-  gap: var(--ll-space-8);
-}
-.ms-listfoot > :first-child {
-  margin-right: auto;
-}
-.ms-newmodels {
+.set-in[data-full] {
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
+  height: 100%;
+  padding-right: var(--set-px);
+}
+/* 名单：滚到底时让开提示条（离底 28、高 44，再空 16），末一行右边的钮不被盖住 */
+.set-in[data-list] {
+  padding-bottom: var(--set-list-pad);
+}
+/* 加载中、读取失败：在正中 */
+.set-in:has(> .set-none) {
+  box-sizing: border-box;
+  display: grid;
+  min-height: 100%;
+  place-items: center;
+}
+.set-page > .err {
+  box-sizing: border-box;
+  min-height: 100%;
+  padding: var(--set-head-h) var(--set-px) var(--ll-space-28);
+}
+/* 飞着的名称 */
+.set-fly {
+  position: absolute;
+  z-index: 4;
+  inset: 0;
+  pointer-events: none;
+}
+.set-fly > * {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+
+/* ---------- 保存条 ---------- */
+/* 里面的一行一直在正中：条长高时从中间露出来，字只走一半的路 */
+.set-save {
+  display: flex;
+  align-items: center;
+  height: 0;
+  overflow: clip;
+  visibility: hidden;
+  background: var(--set-card);
+  transition:
+    height var(--ll-dur-soft) var(--ll-ease-soft),
+    visibility 0s var(--ll-dur-soft);
+}
+.set-save[data-on] {
+  height: var(--set-save-h);
+  visibility: visible;
+  box-shadow: 0 -1px 0 var(--ll-line);
+  transition: height var(--ll-dur-soft) var(--ll-ease-soft);
+}
+.set-save-in {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  min-width: 0;
   gap: var(--ll-space-8);
-  padding-block: var(--ll-space-10);
-  border-top: 1px solid var(--ll-line);
-}
-.ms-newmodels > .ms-adder {
-  padding-top: 0;
-  border-top: 0;
-}
-.ms-newlabel {
+  height: var(--set-save-h);
+  padding: 0 calc(var(--set-px) + var(--set-in));
   color: var(--ll-fg);
   font-size: var(--ll-text-14);
 }
-.ms-delete {
-  padding-top: var(--ll-space-12);
-  border-top: 1px solid var(--ll-line);
+.set-save-sp {
+  flex: 1;
+}
+/* 「保存」变成「保存中…」时不变宽 */
+.set-save-yes {
+  min-width: 83px;
+}
+.set-save-note {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-13);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.set-save-note[data-tone='danger'] {
+  color: var(--ll-danger);
 }

@@ -8,7 +8,7 @@ export const devSlot: {
   crash: { Probe: ComponentType<{ at: string }>; caught: (at: string) => void } | null;
 } = { Panel: null, crash: null };
 
-/* Esc 的额外处理：排在「对话生成中先中止」之后、「退出全屏」之前。返回 true 表示这次 Esc 已经处理了 */
+/* Esc 的额外处理：排在「对话生成中先中止」之后、「收起整页」之前。返回 true 表示这次 Esc 已经处理了 */
 export const escHooks: ((e: KeyboardEvent) => boolean)[] = [];
 
 /* 数据统计「现在是几点几分」的开发模式替身：演示面板选了固定的数据档位（示例）时 dev/ 里填一个钟面时间，卡片用它代替按核心服务的时区算的；

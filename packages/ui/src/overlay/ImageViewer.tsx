@@ -2,7 +2,8 @@ import { Dialog as BaseDialog } from '@base-ui/react/dialog';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { IconButton } from '../controls/IconButton';
-import { EASE_OUT, bezierAt } from '../easing';
+import { SOFT, SPRING_SOFT, settled, softSteps, springStep } from '../easing';
+import type { Body } from '../easing';
 import { IconChevronLeft, IconChevronRight } from '../icons';
 import { motionOn } from '../motion';
 import { zoomOf } from '../zoom';
@@ -35,29 +36,34 @@ import {
 import type { Limits, Pt, Size, View, ZoomGoal } from './viewer/zoom-math';
 
 /* 看图层：整页的一层，压暗页面，图放到放得下的最大。Base UI 的 Dialog 打底（模态：焦点锁在里面、Esc 关、页面滚动锁住；
-   不给 container 时画在 <body> 下面，盖住整页包括顶栏；给了 container（展示页的舞台）就铺满那个元素、非模态）。
+   不给 container 时画在 <body> 下面，盖住整个面板；给了 container（展示页的舞台）就铺满那个元素、非模态）。
    库不认识消息、文件、服务：一组图（items，每张写好发图的人、时间、文字、尺寸大小、描述、下载地址）和现在看哪张（index）都由用的地方给，类型见 viewer/types.ts。
    - 打开：图从小图（getThumb 给的元素）此刻的位置和大小连续地放大到中间，同一张图在变；暗层和信息淡入。
      关闭（open 变假，由 Esc、点图和信息以外的暗处、「关闭」钮发起，用 onOpenChange(false) 交给用的地方，用的地方再把 open 设成假）：缩回小图此刻的位置，暗层和信息淡出。
      途中列表滚了，每帧跟着小图走；小图被列表的边、浮着的标题挡住的那一段，图也裁掉，不浮到标题上面。
      小图已经不在页面上（滚走、被删、没有面积、一点也没露出来）、或者没有 getThumb 时，打开和关闭都改成淡入淡出。
      做法：一个进度 p（0 在小图、1 在静止），图盒的位置、大小、裁剪（小图是被裁的格子时按 cover 裁，图不变形）、圆角都在小图和静止的样子之间插值（viewer/morph-math.ts）；
-     p 每帧往目标走一点，中途反向就从此刻的 p 往回走，原路回去、不跳；关动画（motionOn() 为假）时直接到位。
+     p 由弹簧推着走（和别的位移同一条），中途反向就从此刻的位置和快慢接着走，不跳；暗层、信息、没有小图时的图各淡各的（FADE）；关动画（motionOn() 为假）时直接到位。
      图是 transform 缩放的，所以放大时仍然清楚；量位置都除以 CSS zoom（zoomOf），放在缩放里也对得上；
    - 打开期间原来的小图藏起来（visibility: hidden，关闭动画走完、焦点还回去之前恢复）：图是从它那里「拿起来」的，不是复制一份；图还没加载好时先不藏，免得露出空洞；
    - 放大、拖动（viewer/zoom-math.ts）：滚轮以鼠标所在处为中心缩放（触控板捏合是带 Ctrl 的滚轮，同样处理），连续平滑地逼近目标；双击在适合窗口和原图大小之间切换；
      放大到超出舞台以后按住拖动（手形光标），图的边不能拖进舞台里面；最小是适合窗口，最大是原图的 4 倍，比舞台小的图按原图大小显示；换一张图、舞台大小变了回到适合窗口（舞台变了是平滑过去的）；
      打开的路上描述才取到时，信息那一块变高、舞台变矮：图从此刻画着的地方接着走，不跳（Engine 的 lag）；
-   - 翻页：同一组里有几张时，舞台两边的箭头钮、左右方向键、舞台上方「2 / 5」；到头不绕回（那边的箭头变淡、点不动）；只有一张时都不出；
+   - 翻页：同一组里有几张时，舞台两边的箭头钮、左右方向键、舞台上方「2 / 5」；到头不绕回（那边的箭头变淡、点不动）；只有一张时都不出。旧图往翻过去的那边滑开淡掉，新图从另一边滑进来；
    - 信息：viewer/ViewerInfo.tsx；复制图片钮只在浏览器让写剪贴板图片时出（copyImage 不给时自己判断，给 false 一律不出）；
    - autoFocus 默认真：打开时焦点进看图层，关了回到小图（getThumb 给的元素里第一个能聚焦的，没有就是打开时有焦点的那个元素）；写 false 时焦点哪也不去（展示页的自动演示用）。
    - 关闭的动画是自己走的（不是 CSS 过渡），所以底下的 Dialog 是受控的、不用 Base UI 的 preventUnmountOnClose：open 变假时先走完缩回去的动画，
      走完才把 Dialog 关掉（焦点这时才回到小图），Base UI 没有 CSS 过渡，关了立刻卸载，onOpenChangeComplete 再通知外层卸掉整个看图层；
-   - 窗体上写给样式和脚本看的：--ll-vp（0 到 1，暗层和信息的透明度，和图的形变同一条进度）、data-busy（形变在走时有）、data-drag（正在拖）。
+   - 窗体上写给样式和脚本看的：--ll-vp、--ll-vi（0 到 1，暗层、信息的透明度）、data-busy（形变在走时有）、data-drag（正在拖）。
    入口加载时不碰 DOM。样子见 viewer.css。 */
 
-const OPEN_MS = 240;
-const CLOSE_MS = 220;
+/** 各淡多久（毫秒）：打开、关闭 */
+const FADE = { dim: [260, 240], info: [260, 120], pic: [260, 200] } as const;
+type Fade = keyof typeof FADE;
+const FADES = Object.keys(FADE) as Fade[];
+/** 翻页：滑多远（像素），旧图走多久（毫秒） */
+const TURN_PX = 60;
+const TURN_MS = 160;
 /** 滚轮缩放逼近目标的时间常数、双击的、舞台变了回适合窗口的（毫秒，越小越快） */
 const TAU_WHEEL = 55;
 const TAU_TOGGLE = 85;
@@ -67,8 +73,11 @@ const STALL_MS = 400;
 
 /** 此刻要显示的一张图的几何和状态，放在 ref 里：每帧改，不走 React 的渲染 */
 interface Engine {
-  p: number;
+  body: Body;
+  lit: Record<Fade, number>;
   target: 0 | 1;
+  /** 刚翻过来的图从哪边进来，画出来的那一刻开始滑 */
+  turn: -1 | 0 | 1;
   raf: number;
   last: number;
   started: boolean;
@@ -136,8 +145,10 @@ function Viewer({
   const canCopy = copyProp === false ? false : copyProp === true || canCopyImage();
 
   const E = useRef<Engine>({
-    p: 0,
+    body: { p: 0, v: 0 },
+    lit: { dim: 0, info: 0, pic: 0 },
     target: 1,
+    turn: 0,
     raf: 0,
     last: 0,
     started: false,
@@ -188,9 +199,10 @@ function Viewer({
     const root = popup;
     const box = boxRef.current;
     if (!root || !box) return;
-    const e = bezierAt(EASE_OUT, E.p);
-    root.style.setProperty('--ll-vp', String(e));
-    const busy = E.p < 1 || E.target < 1;
+    const e = E.body.p;
+    root.style.setProperty('--ll-vp', String(E.lit.dim));
+    root.style.setProperty('--ll-vi', String(E.lit.info));
+    const busy = e !== 1 || E.target < 1;
     if (busy) root.setAttribute('data-busy', '');
     else root.removeAttribute('data-busy');
     if (!E.nat || !E.view || !E.limits || E.loadedKey !== E.key) {
@@ -210,7 +222,15 @@ function Viewer({
     const s = styleOf(f, E.base);
     box.style.transform = s.transform;
     box.style.clipPath = s.clipPath;
-    box.style.opacity = E.thumb ? '1' : String(e);
+    box.style.opacity = E.thumb ? '1' : String(E.lit.pic);
+    if (E.turn) {
+      if (motionOn()) {
+        const x = `${E.turn * TURN_PX}px`;
+        box.animate([{ opacity: 0 }, {}], { duration: SOFT.ms, easing: SOFT.css });
+        box.animate([{ translate: x }, {}], { duration: SOFT.ms, easing: softSteps(TURN_PX) });
+      }
+      E.turn = 0;
+    }
     if (canPan(E.view, E.nat, E.stage)) box.setAttribute('data-pan', '');
     else box.removeAttribute('data-pan');
   }, [popup, E]);
@@ -269,6 +289,7 @@ function Viewer({
   /* ---------- 动画循环 ---------- */
   const schedule = useCallback(() => {
     if (E.raf) return;
+    const there = () => settled(E.body, E.target) && FADES.every((k) => E.lit[k] === E.target);
     E.last = performance.now();
     const tick = (now: number) => {
       E.raf = 0;
@@ -276,11 +297,14 @@ function Viewer({
       E.last = now;
       let again = false;
       let arrived = false;
-      if (E.p !== E.target) {
+      if (!there()) {
         if (E.scrolled) followThumb();
-        const step = dt / (E.target === 1 ? OPEN_MS : CLOSE_MS);
-        E.p = E.target === 1 ? Math.min(1, E.p + step) : Math.max(0, E.p - step);
-        if (E.p === E.target) arrived = true;
+        springStep(E.body, E.target, dt / 1000, SPRING_SOFT);
+        for (const k of FADES) {
+          const step = dt / FADE[k][E.target ? 0 : 1];
+          E.lit[k] = Math.min(1, Math.max(0, E.lit[k] + (E.target ? step : -step)));
+        }
+        if (there()) arrived = true;
         else again = true;
       }
       if (E.lag) {
@@ -321,7 +345,8 @@ function Viewer({
       E.target = target;
       E.done = done ?? null;
       if (!motionOn()) {
-        E.p = target;
+        E.body = { p: target, v: 0 };
+        for (const k of FADES) E.lit[k] = target;
         render();
         E.done = null;
         done?.();
@@ -386,7 +411,6 @@ function Viewer({
     relayout(true);
     if (!E.started && (E.nat || isLost)) {
       E.started = true;
-      E.p = 0;
       captureThumb();
       run(latest.current.open ? 1 : 0);
     }
@@ -398,7 +422,6 @@ function Viewer({
     const t = setTimeout(() => {
       if (E.started) return;
       E.started = true;
-      E.p = 0;
       E.thumb = null;
       run(latest.current.open ? 1 : 0);
     }, STALL_MS);
@@ -540,7 +563,25 @@ function Viewer({
     /* 文字、描述那一块随图重建，里面的「展开」钮也可能在下一张上没有：焦点在那里时先挪回弹出层，不然丢到 body，方向键就没人接了 */
     if (document.activeElement?.closest('.ll-viewer-secs'))
       popupRef.current?.focus({ preventScroll: true });
+    slideOut(d);
+    E.turn = d;
     onIndexChange(next);
+  };
+  /* 旧图留一份，从此刻的样子滑开淡掉 */
+  const slideOut = (d: -1 | 1) => {
+    const box = boxRef.current;
+    if (!box || !motionOn()) return;
+    const { opacity, translate } = getComputedStyle(box);
+    const old = box.cloneNode(true) as HTMLElement;
+    old.querySelector('img')!.decoding = 'sync';
+    box.after(old);
+    old.animate(
+      [
+        { opacity, translate },
+        { opacity: 0, translate: `${-d * TURN_PX}px` },
+      ],
+      { duration: TURN_MS, fill: 'forwards' },
+    ).onfinish = () => old.remove();
   };
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;

@@ -50,16 +50,6 @@ const controls = [
 ] as const satisfies readonly Control[];
 type ButtonValues = ValuesOf<typeof controls>;
 
-/** 舞台里光的颜色（glow）：跟着样式走 */
-const GLOW: Record<string, string> = {
-  soft: 'rgba(200, 210, 255, 0.2)',
-  primary: 'rgba(83, 233, 241, 0.5)',
-  danger: 'rgba(229, 138, 138, 0.34)',
-  glass: 'rgba(70, 110, 220, 0.4)',
-  ghost: 'rgba(200, 210, 255, 0.1)',
-  link: 'rgba(200, 210, 255, 0.1)',
-};
-
 /** 预设按钮前面的小圆点：和各个样式的主色对应（两步确认页也用） */
 export const VARIANT_DOTS: Readonly<Record<ButtonVariant, PresetDot>> = {
   soft: 'var(--ll-fg-dim)',
@@ -107,7 +97,6 @@ export const buttonPage = definePage({
   controls,
   preset: 'variant',
   dots: VARIANT_DOTS,
-  glow: (v) => GLOW[v.variant] ?? GLOW.soft!,
   related: ['icon-button', 'confirm', 'link'],
   script: [
     { wait: 900, to: 'target' },

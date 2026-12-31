@@ -1,0 +1,268 @@
+/* 数字框和滑杆（widgets/settings/num/）。和下拉、输入框是同一颗深色胶囊：高 38，左右都在一条线上。
+   颜色平时收着，停在上面、拖着才亮。--set-num-r 是滑杆里数那一段的宽，几条滑杆的数才在一条线上；写不下的往左占，竖格跟着变短 */
+.set-num {
+  --set-num-r: 98px;
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: var(--ll-ctl-h-lg);
+  border-radius: var(--ll-radius-full);
+  background: var(--ll-well);
+  text-align: left;
+  touch-action: pan-y;
+  transition: background-color var(--ll-dur-hover);
+}
+.set-num::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1.5px rgba(170, 180, 255, 0.5);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s;
+}
+/* 正在打字：整颗压深、亮一圈 */
+.set-num:has([data-editing]) {
+  background: var(--set-side);
+}
+.set-num:has([data-editing])::after {
+  opacity: 1;
+}
+/* 鼠标、手指点到这里的（data-mouse）不画焦点框 */
+.set-num:not([data-mouse]):has(:is(.set-num-v, .set-num-track):focus-visible) {
+  outline: 2px solid var(--ll-focus-c);
+  outline-offset: 2px;
+}
+
+/* ---------- 数 ---------- */
+/* 滚出去的数字裁在胶囊里 */
+.set-num-v {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  height: var(--ll-ctl-h-lg);
+  overflow-y: clip;
+  outline: none;
+  color: var(--ll-fg);
+  font-size: var(--ll-text-15);
+  line-height: 30px;
+  white-space: nowrap;
+  cursor: text;
+  user-select: none;
+}
+.set-num-row {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: var(--ll-space-5);
+}
+.set-num-digits {
+  position: relative;
+  display: block;
+  flex: none;
+}
+.set-num-digits::before {
+  content: '0';
+  visibility: hidden;
+}
+.set-num-probe {
+  position: absolute;
+  visibility: hidden;
+}
+.set-num-c {
+  position: absolute;
+  top: 0;
+  width: var(--dw);
+  text-align: center;
+}
+.set-num-c > b {
+  display: block;
+  font-weight: 400;
+}
+.set-num-c > i {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 100%;
+  font-style: normal;
+}
+/* 数的右边一条竖线、单位的左边一条竖线：单位占两个字宽，再长的把数往左顶 */
+.set-num-unit {
+  min-width: 26px;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-13);
+}
+.set-num-unit[data-tight] {
+  margin-left: calc(var(--ll-space-4) * -1);
+}
+.set-num-none {
+  display: none;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-14);
+}
+[data-none]:not([data-editing]) .set-num-none {
+  display: block;
+}
+[data-none]:not([data-editing]) :is(.set-num-digits, .set-num-unit),
+[data-editing] .set-num-none {
+  display: none;
+}
+[data-editing] .set-num-c {
+  visibility: hidden;
+}
+.set-num-in {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: calc(100% + 3px);
+  height: 30px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: var(--dg);
+  caret-color: var(--ll-accent-text);
+  user-select: text;
+}
+.set-num-in::selection {
+  background: rgba(94, 113, 224, 0.55);
+  color: var(--ll-on-accent);
+}
+.set-num[data-invalid] .set-num-c {
+  color: var(--ll-danger);
+}
+
+/* ---------- 滑杆 ---------- */
+.set-num-track {
+  position: relative;
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+  border-radius: inherit;
+  outline: none;
+  cursor: pointer;
+  user-select: none;
+}
+.set-num-comb {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 38px;
+  pointer-events: none;
+  transition: opacity 0.16s;
+}
+.set-num[data-kind='slide'] > .set-num-v {
+  box-sizing: border-box;
+  min-width: var(--set-num-r);
+  padding-right: var(--ll-space-14);
+}
+.set-num:has([data-editing]) .set-num-comb {
+  opacity: 0.4;
+}
+
+/* ---------- 数字框 ---------- */
+/* 数从左边写起，和下拉的字对齐；最右边一对小箭头，和下拉的箭头同一个位置 */
+.set-num[data-kind='box'] {
+  cursor: text;
+}
+.set-num[data-kind='box'][data-over]:not([data-locked], :has([data-editing])) {
+  background: var(--ll-well-hover);
+}
+.set-num[data-kind='box'] > .set-num-v {
+  flex: 1;
+  justify-content: flex-start;
+  min-width: 0;
+  padding-left: var(--ll-space-16);
+}
+.set-num[data-kind='box'] .set-num-unit {
+  min-width: 0;
+}
+.set-num-arrow {
+  position: absolute;
+  right: 7px;
+  display: grid;
+  justify-items: center;
+  width: 28px;
+  height: 19px;
+  color: var(--ll-fg-dim);
+  touch-action: manipulation;
+  transition: color 0.16s;
+}
+.set-num-arrow[data-dir='up'] {
+  top: 0;
+  align-items: end;
+}
+.set-num-arrow[data-dir='down'] {
+  bottom: 0;
+  align-items: start;
+}
+.set-num-arrow[data-dir='up'] > .ll-chev {
+  margin-bottom: calc(var(--ll-space-3) * -1);
+}
+.set-num-arrow[data-dir='down'] > .ll-chev {
+  margin-top: calc(var(--ll-space-3) * -1);
+}
+.set-num[data-over]:not([data-locked]) > .set-num-arrow {
+  color: var(--ll-fg-3);
+}
+@media (hover: hover) {
+  .set-num:not([data-locked]) > .set-num-arrow:not([data-end]):hover {
+    color: var(--ll-fg);
+  }
+}
+/* 到头的那边变淡，按了没反应 */
+.set-num > .set-num-arrow[data-end] {
+  color: var(--ll-fg-off);
+  cursor: default;
+}
+
+/* ---------- 不能改 ---------- */
+.set-num[data-locked],
+.set-num[data-locked] * {
+  cursor: default;
+}
+.set-num[data-locked] * {
+  pointer-events: none;
+}
+.set-num[data-locked] .set-num-v {
+  color: var(--ll-fg-3);
+}
+.set-num[data-locked] .set-num-comb {
+  opacity: 0.45;
+}
+.set-num[data-locked] .set-num-arrow {
+  color: var(--ll-fg-off);
+}
+
+/* ---------- 触屏 ---------- */
+/* 按得到的范围够 44。上下两个箭头改成左右并排：叠着的容易按反 */
+@media (pointer: coarse) {
+  .set-num::before {
+    content: '';
+    position: absolute;
+    inset: -3px 0;
+  }
+  .set-num-arrow {
+    inset: -3px 0 auto auto !important;
+    align-items: center !important;
+    width: 40px;
+    height: 44px;
+  }
+  .set-num-arrow > .ll-chev {
+    margin: 0 !important;
+  }
+  .set-num-arrow[data-dir='down'] {
+    right: 40px !important;
+  }
+  .set-model .set-num-arrow {
+    width: 28px;
+  }
+  .set-model .set-num-arrow[data-dir='down'] {
+    right: 28px !important;
+  }
+}

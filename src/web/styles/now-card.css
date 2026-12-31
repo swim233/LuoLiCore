@@ -1,15 +1,43 @@
-/* 「此刻」的卡片（widgets/now/NowCard.tsx）：终端铺满标题下面，往两边伸到卡片的边，上下在卡片的底色里淡掉 */
+/* 「此刻」的卡片（widgets/now/NowCard.tsx）：头像和名字一行，下面是终端，最下面是 worker（now-worker.css） */
 .now-tabs {
+  flex: none;
   flex-wrap: wrap;
   margin-bottom: var(--ll-space-6);
 }
-.now-pane {
-  --ll-pane-tint-t: var(--ll-l1);
-  --ll-pane-tint-b: var(--ll-l1);
+.now-none {
   flex: 1;
-  margin: 0 calc(var(--ll-space-6) * -1);
-}
-.now-empty {
   display: grid;
   place-items: center;
+}
+
+/* 正看着哪个会话：卡片里 28 高，整页里 32 高 */
+.now-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-8);
+  height: 28px;
+  min-width: 0;
+}
+.now-head-n {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--ll-text-14);
+  font-weight: 500;
+  line-height: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.now-head-k {
+  flex: none;
+  display: flex;
+}
+.now-head-t {
+  flex: none;
+  margin-left: auto;
+  font-size: var(--ll-text-12);
+  font-variant-numeric: tabular-nums;
+}
+.now-head-t[data-run] {
+  color: var(--ll-accent-text);
 }

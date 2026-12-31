@@ -1,16 +1,27 @@
-/* ---------- 中间的对话（widgets/sessions/SessionsSheet.tsx）和右列资料的头 ----------
-   时间线铺满整块，上面浮着标题、下面浮着输入区（库的窗格 Pane）。时间线、消息的零件在 log-parts.css，输入区在 chat.css */
+/* ---------- 中间的对话（widgets/sessions/SessionsSheet.tsx） ----------
+   时间线铺满整块，上面浮着标题 .ch、下面浮着输入区 .cf（库的窗格 Pane）。时间线在 log-parts.css，输入区在 chat.css */
 .chat {
   position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  /* 一条消息的最大宽度（宽度按中间这一块算，.sheet 是容器） */
-  --lm-max: min(72cqw, 640px);
 }
 .chat-pane {
   flex: 1;
+}
+/* 时间线出错时的那一块：让开标题和输入区 */
+.chat-pane > .err {
+  position: absolute;
+  inset: var(--ll-pane-ht) 0 var(--ll-pane-hb);
+}
+/* 换会话时旧的那一份，淡掉就没了（swap.tsx） */
+.chat-ghost {
+  position: absolute;
+  top: 0;
+  left: 0;
+  flex: none;
+  pointer-events: none;
 }
 .ch-none {
   flex: 1;
@@ -22,51 +33,94 @@
   font-size: var(--ll-text-14);
   font-weight: 500;
 }
-.ch-none .moon > svg {
-  fill: var(--ll-accent-text);
+:is(.ch-none, .lm-note) .moon > svg {
+  fill: #8f99d8;
 }
+
+/* ---- 标题 ---- */
 .ch {
   box-sizing: border-box;
   height: var(--ll-page-head-h);
   display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ll-space-12);
+  --top: 9px;
+  padding: var(--top) var(--ll-page-inset) 0 var(--ll-space-24);
+}
+/* 头像的左边对在 24 的线上，停上去的底往左伸出 6 */
+.ch-id {
+  display: flex;
   align-items: center;
   gap: var(--ll-space-12);
-  padding: 0 var(--ll-page-inset) var(--ll-space-16);
+  min-width: 0;
+  height: 44px;
+  margin: 0 0 0 -6px;
+  padding: 0 var(--ll-space-14) 0 var(--ll-space-6);
+  border: 0;
+  border-radius: var(--ll-radius-22);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  transition: background-color var(--ll-dur-hover);
+}
+button.ch-id {
+  cursor: pointer;
+}
+@media (hover: hover) {
+  button.ch-id:hover {
+    background: var(--ll-hover);
+  }
+}
+button.ch-id:active {
+  background: var(--ll-press);
+}
+.ch-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.ch-line {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-6);
+  min-width: 0;
+}
+.ch-line > .ll-tag {
+  flex: none;
 }
 .ch-name {
   min-width: 0;
-  margin: 0;
   overflow: hidden;
+  color: var(--ll-fg);
   font-size: var(--ll-text-16);
   font-weight: 600;
   line-height: 22px;
-  color: var(--ll-fg);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-:is(.ch, .info-hd) > .ll-tag {
-  flex: none;
+/* 时间还没取到时是空的，也占一行：不然取到时名字往上跳半行 */
+.ch-sub {
+  min-height: 17px;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+  line-height: 17px;
+  font-variant-numeric: tabular-nums;
+  transition: color 0.3s;
 }
-/* 条数和名字一条基线：前面垫一个和名字同字号、同行高的空字，自己的行高不算，这一行就和名字那一行一模一样 */
-.ch-n {
-  line-height: 0;
+.ch-sub[data-live] {
+  color: var(--ll-accent-text);
 }
-.ch-n::before {
-  content: '';
-  font-size: var(--ll-text-16);
-  line-height: 22px;
+.ch-sub[data-live='error'] {
+  color: var(--ll-danger);
 }
 .ch-more {
-  margin-left: auto;
+  margin-top: 2px;
 }
-/* 下面浮着的：网页会话（和新对话）的输入区；别的会话没有输入区，这一层没有高度，「到底部」的钮（jump-down.css）挂在它的上沿 */
+
+/* ---- 输入区那一条 ---- */
 .cf {
   position: relative;
-}
-.cf[data-input] {
-  padding: 0 var(--ll-page-inset) var(--ll-space-18);
-}
-.cf > .ci {
-  max-width: 764px;
-  margin: 0 auto;
+  padding: 0 var(--ll-page-inset) 32px;
 }

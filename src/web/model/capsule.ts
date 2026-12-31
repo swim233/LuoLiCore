@@ -1,6 +1,6 @@
 import { plainPreview } from '@luoli/ui/md';
 
-/* 顶栏胶囊里「正在输出的那一句」的纯逻辑（画法在 shell/CapsuleText.tsx） */
+/* 左上角「正在输出的那一句」的纯逻辑（画在 widgets/sessions/SayLine.tsx） */
 
 const plainLines = new Map<string, string>();
 function plainLine(line: string): string {
@@ -23,7 +23,7 @@ function plainLine(line: string): string {
   return out;
 }
 
-/** 放出来的字在胶囊里怎么写：换行并成一个空格；洛璃的回复不带 Markdown 的符号（和会话列表的预览一个去法） */
+/** 放出来的字怎么写成一行：换行并成一个空格；洛璃的回复不带 Markdown 的符号（和会话列表的预览一个去法） */
 export function capsuleLine(released: string, kind: 'reply' | 'think'): string {
   const text = kind === 'reply' ? released.split('\n').map(plainLine).join('\n') : released;
   return text.replace(/\s+/g, ' ').trimStart();

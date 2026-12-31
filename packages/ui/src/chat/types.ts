@@ -11,12 +11,12 @@ export interface ChatImage {
   motion?: { src: string; kind: 'video' | 'lottie' };
 }
 
-/** 气泡里的角色：决定底色和名字的颜色。别人、自己、助手 */
+/** 说话的是谁：定气泡的底。别人、自己、助手 */
 export type ChatRole = 'other' | 'self' | 'assistant';
-/** 气泡靠哪边：start 靠左、end 靠右，靠近说话人的那个下角收尖 */
+/** 靠哪边：start 靠左、end 靠右 */
 export type ChatSide = 'start' | 'end';
 
-/** 她发出的文件的种类：图片、动图（照图片画）、视频、音频、文档（PDF、Office、文本等）、压缩包。决定图标、颜色和怎么画 */
+/** 她发出的文件的种类：图片、动图（照图片画）、视频、音频、文档（PDF、Office、文本等）、压缩包。决定图标和怎么画 */
 export type ChatFileKind = 'image' | 'animation' | 'video' | 'audio' | 'document' | 'archive';
 
 /**
@@ -107,11 +107,7 @@ export type ChatQuote =
       label: string;
       /** 被回复者的名称 */
       name: string;
-      /** 名称的颜色取自它（用户 id 或名字），和气泡上发言人名字同一种算法；被回复的是助手时不给 */
-      colorKey?: string;
-      /** 被回复的是助手：名称用助手的颜色 */
-      assistant?: boolean;
-      /** 名称后面淡一些的补充，如「（其他聊天）」 */
+      /** 名称后面的补充，如「（其他聊天）」 */
       note?: string;
       /** 被回复的内容（放不下截断，悬停看全）；没有就只有名称一行 */
       text?: string;
@@ -128,14 +124,6 @@ export interface ChatLive {
   lingerUntil: number;
   /** 回复正常完成、最后一个字出现的那一刻（刚渲染完，光标已经在最后一个字后面）。每次回复只调一次；参数是取光标的函数。中止、出错不给 */
   onRevealed?: (cursor: () => HTMLElement | null) => void;
-}
-
-/** 毛玻璃：默认气泡自己实时模糊（backdrop-filter）；用的项目有别的做法（自己画一层垫在气泡里）时从这里传进来 */
-export interface ChatGlass {
-  /** 气泡自己实时模糊（默认 true）；false 就不模糊，由 layer 画气泡后面的东西 */
-  blur?: boolean;
-  /** 垫在气泡里第一个子元素的位置的一层（气泡后面的星空）：库只给它留位置，铺满气泡、圆角跟着气泡（样子和对位是用的项目的事） */
-  layer?: ReactNode;
 }
 
 /** 正文里「提到助手」的高亮要认的名字：助手的显示名、唤醒词、bot 的 @用户名（不带 @）。没有就不高亮「提到」 */

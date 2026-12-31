@@ -34,7 +34,7 @@ import { db } from './db';
    - 操作（新增、更新、删除、清空、撤销、恢复）各调一个接口，等接口回来再改列表（不先改再回滚）；进行中的那一条有「处理中」的样子（busy），同一条不重复发；
    - 合并（手动的、每天定时的）：「正在合并」以核心服务说的为准，按会话记在 merging 里：列出记忆时带的、merge_start、merge_end；
      合并往事的接口马上回「已开始」，结果由 merge_end 告知，列表靠 memory 事件刷新、不自己再取。提示条只给本页点的那一次出：回了「已开始」的会话记在 mine 里
-     （换会话、关全屏再回来结果到了照样出；刷新页面就没了，之前点的那次结束时不出），结果到了发 bus 的 memory:merged，提示条在 widgets 里接；
+     （换会话、关掉资料再回来结果到了照样出；刷新页面就没了，之前点的那次结束时不出），结果到了发 bus 的 memory:merged，提示条在 widgets 里接；
      出错时接口给的是代号加一句话，换成面板自己的字（memory-rules.ts 的 problemText）；
    - 草稿：新增框里打了一半的字、正在修改的那一条和它的草稿，按会话留在这个 store 里：弹出框关了再开还在，刷新就没了，不进浏览器的存储。
      修改的草稿连改起时的内容一起记：没改过字的切走时丢掉，列表里那一条变了跟着换成新的（settleDrafts）；改过字的留着，框下面提醒（memory-rules.ts 的 editorOf）；
@@ -133,7 +133,7 @@ const gens = new Map<string, number>();
 const bump = (key: string) => gens.set(key, (gens.get(key) ?? 0) + 1);
 /** 正在取的（按键）；取的时候又来了要求就记下 again，这一次取完用最后要求的那个会话再取一次（合并） */
 const fetching = new Map<string, { convId: string; again: boolean }>();
-/** 弹出框开着的会话（数：窗口里和全屏里可能各开一个） */
+/** 正开着看记忆的会话（数开了几处） */
 const watching = new Map<string, number>();
 
 /** 用这一份、又开着的一个会话；没有开着的时为 undefined */

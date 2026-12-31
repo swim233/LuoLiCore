@@ -1,6 +1,7 @@
-/* 时间线里「停在哪里」的规矩（纯逻辑，不碰界面）：打开时停在哪、卡片和全屏之间位置怎么对上、「以下是新消息」画在哪。Timeline.tsx 用。
-   - 「打开」的规矩只在选中一个会话的那一刻用：有未读停在「以下是新消息」，没有就到底。那一刻定下的几样（Open）之后不变：标了已读，分隔线也不动；
-   - 卡片和全屏是同一个当前会话，位置按「视野里的第一条消息和它离顶边多远」记（不按像素：两边的宽度不同，折行、高度都不同）。 */
+/* 时间线里「停在哪里」的规矩：打开时停在哪、换走再回来停在哪、「以下是新消息」画在哪。
+   「打开」的规矩在选中一个会话的那一刻算一次（Open），之后不变：标了已读，分隔线也不动 */
+
+export const DIVIDER_KEY = 'new-divider';
 
 interface Row {
   id: string;
@@ -64,33 +65,20 @@ export function dividerSeqOf(
   return firstUnread(rows, open)?.seq ?? null;
 }
 
-/** 时间线上一次停在哪里：会话、停在最底下，或视野里的第一条（它的 key）和它的顶边离滚动区顶边多少 px */
+/** 离开时停在哪里：视野里的第一条（它的 key）和它的顶边离滚动区顶边多少 px。停在最底下的不记 */
 export interface Place {
-  conv: string;
-  at: 'bottom' | { key: string; top: number };
-}
-/** 时间线摆好时用的起点 */
-export type Start =
-  { kind: 'open' } | { kind: 'bottom' } | { kind: 'at'; key: string; top: number };
-
-/** 摆好时停在哪：记着的位置是这个会话的就用它（停在最底下的回到最底下，停在某一条的回到那一条，那一条已经不在了就照打开的规矩）；不是就照打开的规矩 */
-export function startOf(
-  place: Place | null,
-  conv: string,
-  hasKey: (key: string) => boolean,
-): Start {
-  if (!place || place.conv !== conv) return { kind: 'open' };
-  if (place.at === 'bottom') return { kind: 'bottom' };
-  return hasKey(place.at.key) ? { kind: 'at', ...place.at } : { kind: 'open' };
+  key: string;
+  top: number;
 }
 
-/** 起点换算成 VirtualLog 要的 anchorKey（null 是到底）和 anchorTop：打开的规矩是画了分隔线就停在它那里，没有就停在 open.anchorId（没有未读是 null，到底） */
+/** 摆好时停在哪一条，null 是到底。离开时翻在上面的回到那里；没有记着的、那一条已经不在了的照打开的规矩：
+    画了分隔线停在分隔线，没有就停在 open.anchorId */
 export function anchorOf(
-  start: Start,
+  place: Place | null,
+  hasKey: (key: string) => boolean,
   dividerSeq: number | null,
   open: Open | null,
 ): { key: string | null; top?: number } {
-  if (start.kind === 'at') return { key: start.key, top: start.top };
-  if (start.kind === 'bottom') return { key: null };
-  return { key: dividerSeq !== null ? 'new-divider' : (open?.anchorId ?? null) };
+  if (place && hasKey(place.key)) return place;
+  return { key: dividerSeq !== null ? DIVIDER_KEY : (open?.anchorId ?? null) };
 }

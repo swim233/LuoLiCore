@@ -1,318 +1,112 @@
-/* ---------- 数据统计的图和 token 消耗分布 ----------
-   标记在 widgets/stats/StatsChart.tsx、ReplyChart.tsx、TokenChart.tsx、chart-parts.tsx、TokenUse.tsx；悬停长高和动画的样式在 stats-anim.css。 */
+/* 数据统计里卡片和整页都有的几样：数字、图例、放图的盒子、悬停提示（widgets/stats/Num.tsx、parts.tsx、Chart.tsx）。柱子、横线、时间轴画在画布上（chart-paint.ts） */
 
-/* token 三项的颜色：只写在这里。--stats-k 是图例、柱子、横条的；--stats-ink 是写字用的（命中缓存的原色写成字看不清，它和未命中各提亮一档） */
-:root {
-  --stats-miss: #a79bf0;
-  --stats-hit: color-mix(in srgb, var(--stats-miss) 56%, #04050b);
-  --stats-out: #f3c98b;
-}
-[data-k='hit'] {
-  --stats-k: var(--stats-hit);
-  --stats-ink: #a29dd1;
-}
-[data-k='miss'] {
-  --stats-k: var(--stats-miss);
-  --stats-ink: #c9c1f7;
-}
-[data-k='out'] {
-  --stats-k: var(--stats-out);
-  --stats-ink: var(--stats-out);
-}
-/* 悬停的字（图上的小标签、会话统计的气泡）：三项各用自己那一类的颜色，日子和点是普通的字色 */
-.tk-parts {
-  color: var(--ll-fg-2);
-}
-.tk-parts > [data-k] {
-  color: var(--stats-ink);
-  /* 气泡放不下要折行时只在段和段之间折，名字和它的数不分开 */
+.stats-num {
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-
-/* ---- 标题行：标题、图例、切换 ---- */
-.tk-head {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: calc(var(--ll-space-2) * 9);
-  min-height: 18px;
-}
-.tk-head > .ll-title {
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
-}
-.tk-keys {
-  display: flex;
-  gap: var(--ll-space-14);
-}
-.tk-key {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ll-space-6);
-  font-size: var(--ll-text-12);
-  line-height: 1.3;
+.stats-unit {
+  margin-left: var(--ll-space-2);
   color: var(--ll-fg-3);
-  white-space: nowrap;
+  font-size: var(--ll-text-12);
+  font-weight: 400;
 }
-.tk-key svg {
-  display: block;
-}
-.tk-key rect {
-  fill: var(--stats-k);
-}
-/* 卡片的图例：放得下时在标题行、挨着切换，放不下时在图里。两处都画着，藏掉一处。
-   标题行放得下要：标题 84 + 间隔 18 + 图例 169 + 间隔 18 + 切换 96 = 385（.tc 的内容宽） */
-.tk-head[data-surface='card'] > .tk-keys {
-  margin-left: auto;
-}
-.tk-plot > .tk-in {
+.stats-num > :empty {
   display: none;
 }
-@container tc (max-width: 385px) {
-  .tk-head[data-surface='card'] > .tk-keys {
-    display: none;
-  }
-  .tk-plot > .tk-in {
-    display: block;
-  }
+.stats-unit + .stats-digits {
+  margin-left: var(--ll-space-3);
 }
 
-/* 库的分段选择改成小一号、两头圆、选中的淡青底；卡片里高 22（上下各让 2，标题行的高不变），全屏高 26 */
-.tk-seg.ll-seg {
-  flex: none;
-  height: var(--ll-ctl-h-sm);
-  gap: 0;
-  margin: calc(var(--ll-space-2) * -1) 0;
-  border-radius: var(--ll-radius-full);
-}
-.tk-seg.ll-seg > button {
-  height: var(--ll-ctl-h-xs);
-  padding: 0 var(--ll-space-10);
-  border-radius: var(--ll-radius-full);
+.stats-legend {
+  display: flex;
+  gap: var(--ll-space-12);
+  color: var(--ll-fg-3);
   font-size: var(--ll-text-12);
-  font-weight: 500;
-  color: var(--ll-fg-dim);
+  line-height: 20px;
+  white-space: nowrap;
 }
-.tk-head[data-surface='full'] > .tk-seg.ll-seg {
-  height: calc(var(--ll-ctl-h-sm) + var(--ll-space-4));
-  margin: calc(var(--ll-space-4) * -1) 0;
+.stats-legend > span {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-6);
 }
-.tk-head[data-surface='full'] > .tk-seg.ll-seg > button {
-  height: var(--ll-ctl-h-sm);
-  padding: 0 calc(var(--ll-space-2) * 6.5);
-  font-size: var(--ll-text-13);
+.stats-legend[data-off] {
+  opacity: 0;
 }
-@media (hover: hover) {
-  .tk-seg.ll-seg > button:hover {
-    color: var(--ll-fg);
-  }
+.stats-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--ll-radius-3);
 }
-.tk-seg.ll-seg > button[aria-pressed='true'] {
-  background: color-mix(in srgb, var(--ll-accent-text) 24%, transparent);
-  color: var(--ll-fg);
+:is(.stats-dot, .stats-use-bar > i)[data-k='hit'] {
+  background: var(--ll-c0);
+}
+:is(.stats-dot, .stats-use-bar > i)[data-k='miss'] {
+  background: var(--ll-c1);
+}
+:is(.stats-dot, .stats-use-bar > i)[data-k='out'] {
+  background: var(--ll-c2);
 }
 
-/* ---- 图：容器跟着版面给大小，里面按量到的大小画 ---- */
-/* 卡片里由 flex 给高 */
-.tc-chart {
+.stats-plot {
   position: relative;
-  flex: 1 1 0;
-  min-height: 150px;
-  /* 图的内容不带动外面的滚动高度（图按量到的大小重画，容器变了的那一拍里会短暂伸出去几像素，fitHide 会当成放不下）；
-     两头的钟点可以出去一点 */
-  overflow: clip;
-  overflow-clip-margin: 8px;
 }
-/* 全屏里是嵌进去的一块面，图定高 */
-.tf-chart-well {
-  padding: var(--ll-space-14);
-}
-.tf-chart {
-  position: relative;
-  height: 260px;
-}
-.tk-plot {
-  position: absolute;
-  inset: 0;
-}
-/* 背景（横线、纵轴的数、时间轴）是单独的一张，垫在柱子那一层下面 */
-.tk-back {
+.stats-plot > canvas {
   position: absolute;
   left: 0;
   top: 0;
 }
-.tk-back,
-.tk-plot svg {
-  display: block;
-  overflow: visible;
-}
-.tk-plot > .tk-in {
+.stats-tip {
   position: absolute;
-  top: var(--ll-space-4);
-}
-.tk-plot[data-on] > .tk-in {
-  visibility: hidden;
-}
-.tk-tip {
-  position: absolute;
-  top: 0;
   z-index: 2;
+  padding: var(--ll-space-8) var(--ll-space-12);
+  border-radius: var(--ll-radius-14);
+  background: var(--ll-pop);
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-12);
+  line-height: 18px;
   white-space: nowrap;
   pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--ll-dur-tip);
 }
-.tk-tip > .ll-tag {
-  max-width: none;
+.stats-tip[data-on] {
+  opacity: 1;
 }
-/* 一行放不下、分成两行时（只在卡片里）：往上挪 8，少往柱子那边长；8 是图的 overflow-clip-margin，再往上会被裁掉。底换成不透的 */
-.tk-tip[data-lines] {
-  top: calc(var(--ll-space-8) * -1);
+.stats-tip > :is(.stats-tip-when, b) {
+  display: block;
 }
-.tk-tip[data-lines] > .ll-tag {
-  height: auto;
-  padding-block: var(--ll-space-2);
-  border-radius: var(--ll-radius-8);
-  background: var(--ll-pop);
-  box-shadow: var(--ll-edge);
-  text-align: center;
-  white-space: pre;
-}
-.tf-grid,
-.tf-base {
-  stroke: var(--ll-line-hi);
-  fill: none;
-}
-.tf-label {
-  fill: var(--ll-fg-dim);
-  font-family: var(--ll-font-ui);
-  font-size: var(--ll-text-12);
-  font-variant-numeric: tabular-nums;
-}
-/* 回复的竖条：颜色、不透明度由 ReplyChart.tsx 按回复数逐根写；整格的底是淡的一层 */
-.tc-bar {
-  fill: var(--ll-accent-text);
-}
-.tc-slot {
-  fill: var(--ll-accent-text);
-  fill-opacity: 0.13;
-}
-/* token 的柱子 */
-.tk-slot {
-  fill: var(--stats-miss);
-}
-.tk-hour path {
-  fill: var(--stats-k);
-}
-.tk-hour path.tk-empty {
-  fill: var(--stats-miss);
-  fill-opacity: 0.3;
-}
-.tk-dot {
-  fill: var(--ll-white);
-}
-
-/* ---- token 消耗分布：一种用途一行 ---- */
-/* 各行共用一套列（名字、轨道、「输入」、数、「输出」、数、占比）：数大到哪一行变宽，各行一起变，轨道一样宽、横条的长短能比、数对得齐。
-   列和列之间隔多远不一样，写在各格自己的左右边距上 */
-.tf-use {
-  display: grid;
-  /* 末一列的 58 是占比的 44 加它左边的 14 */
-  grid-template-columns: max-content minmax(0, 1fr) repeat(4, auto) 58px;
-  padding: var(--ll-space-12) var(--ll-space-14);
-}
-.tf-use-row {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: subgrid;
-  /* 一行里几种字号的字按基线对齐，整组在行里竖直居中；横条那一格另外居中 */
-  align-items: baseline;
-  align-content: center;
-  /* 不算分隔线 */
-  box-sizing: content-box;
-  height: 37px;
-}
-.tf-use-row + .tf-use-row {
-  border-top: 1px solid var(--ll-line);
-}
-.tf-use-name {
-  font-size: var(--ll-text-14);
+.stats-tip > b {
   color: var(--ll-fg);
-  white-space: nowrap;
+  font-size: var(--ll-text-14);
+  font-weight: 500;
+  line-height: 20px;
 }
-.tf-use-track {
-  align-self: center;
-  margin-left: var(--ll-space-14);
-}
-.tf-use-bar {
+.stats-line {
   display: flex;
-  height: 10px;
-  border-radius: var(--ll-radius-full);
-  overflow: hidden;
+  align-items: center;
+  gap: var(--ll-space-6);
 }
-.tf-use-bar > i {
-  min-width: 0;
-  background: var(--stats-k);
-}
-.tf-use-nums {
-  --tf-use-unit: 13px;
-  display: contents;
-  font-family: var(--ll-font-ui);
-  font-size: var(--ll-text-14);
-  line-height: 1.3;
-  color: var(--ll-fg-3);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.tf-use-label {
-  font-size: var(--ll-text-13);
-}
-.tf-use-label:first-child {
-  margin-left: var(--ll-space-14);
-}
-.tf-use-label ~ .tf-use-label {
-  margin-left: var(--ll-space-12);
-}
-/* 数和前后隔一个数字的宽（跟着字走，不是间距刻度里的值，用变量写） */
-.tf-use-nums > .tf-use-n {
-  position: relative;
-  text-align: right;
-  font-weight: 600;
+.stats-line > em {
+  margin-left: auto;
+  padding-left: var(--ll-space-16);
   color: var(--ll-fg);
-  /* 按最宽的写法（999.9 加单位）留够，换范围时横条的轨道不变宽窄 */
-  min-width: calc(5ch + var(--tf-use-unit));
-  --tf-use-space: 1ch;
-  margin: 0 var(--tf-use-space);
+  font-style: normal;
 }
-.tf-use-nums > .tf-use-n:last-child {
-  margin-right: 0;
+/* 卡片里的图矮，token 的提示写成两行：时段和合计，三个色点带数 */
+.stats-tip[data-row] {
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  justify-content: space-between;
+  column-gap: var(--ll-space-12);
 }
-.tf-use-pct {
-  margin-left: var(--ll-space-14);
-  font-size: var(--ll-text-13);
-  color: var(--ll-fg-3);
+.stats-tip[data-row] > .stats-tip-when {
+  grid-column: 1 / 3;
+}
+.stats-tip[data-row] > b {
   text-align: right;
-  font-variant-numeric: tabular-nums;
 }
-/* 列宽只按最终的数撑（.ta-num-size）：滚动途中的数不占地方，靠右叠在上面，列宽不跟着抖 */
-.tf-use-row .ta-num {
-  position: relative;
-}
-/* 单位占一样宽的一格，没有单位时空着 */
-.tf-use-unit {
-  display: inline-block;
-  width: calc(var(--tf-use-unit) - var(--ll-space-2));
-  text-align: left;
-}
-/* 盖过 .st-unit 的最淡一档 */
-.tf-use-nums .tf-use-unit {
-  color: var(--ll-fg-3);
-}
-.tf-use-unit:not(:last-child) {
-  margin-right: 0;
-}
-.tf-use-row .ta-num-live {
-  position: absolute;
-  top: 0;
-  right: 0;
+.stats-tip[data-row] .stats-line > em {
+  padding: 0;
 }

@@ -10,6 +10,8 @@ export interface Spot {
   left: number;
   right: number;
   bottom: number;
+  /** 底下挨着「回到最新」的钮 */
+  tight: boolean;
 }
 
 export function spotOf(o: {
@@ -19,20 +21,25 @@ export function spotOf(o: {
   chat: Box | null;
   /** 输入区的上沿；这个会话没有输入区是 null */
   inputTop: number | null;
-  /** 「到底部」的钮的上沿；没出现是 null */
+  /** 「回到最新」的钮的上沿；没出现是 null */
   jumpTop: number | null;
 }): Spot | null {
   const { front } = o;
   const on = front ?? o.chat;
   if (!on) return null;
   const up = (y: number, gap: number) => o.win.height - y + gap;
-  const bottom = front
+  const own = front
     ? up(front.bottom - front.foot, front.foot ? 14 : 28)
-    : Math.max(
-        o.inputTop === null ? up(on.bottom, 28) : up(o.inputTop, 14),
-        o.jumpTop === null ? 0 : up(o.jumpTop, 8),
-      );
-  return { left: on.left, right: o.win.width - on.right, bottom };
+    : o.inputTop === null
+      ? up(on.bottom, 28)
+      : up(o.inputTop, 14);
+  const jump = front || o.jumpTop === null ? 0 : up(o.jumpTop, 8);
+  return {
+    left: on.left,
+    right: o.win.width - on.right,
+    bottom: Math.max(own, jump),
+    tight: jump > own,
+  };
 }
 
 /** 换位置的样子。换了一层：在新地方重新淡入，不滑过去，路上会压住别的；同一层往上让：直接到位，底下的东西已经在那里了；往下回：滑过去 */

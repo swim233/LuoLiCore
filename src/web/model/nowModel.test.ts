@@ -157,20 +157,9 @@ describe('nowModel：这次回复的触发时间和发出请求的时间（顶�
     bus.emit('reply:start', { convId: 'b', replyId: 'r2', at: 4000 });
     expect(nowModel.get('b')!.requestAt).toBe(4000);
   });
-
-  it('几个会话里取最早发出请求的；还在等待合并的、没有这个会话的忽略，一个都没有是 undefined', () => {
-    bus.emit('reply:start', { convId: 'a', replyId: 'r1', at: 5000 });
-    bus.emit('reply:start', { convId: 'b', replyId: 'r2', at: 3000 });
-    bus.emit('reply:wait', { convId: 'c', at: 1000 });
-    expect(nowModel.requestAt(['a', 'b', 'c'])).toBe(3000);
-    expect(nowModel.requestAt(['a', 'zzz'])).toBe(5000);
-    expect(nowModel.requestAt(['c'])).toBeUndefined();
-    expect(nowModel.requestAt(['zzz'])).toBeUndefined();
-    expect(nowModel.requestAt([])).toBeUndefined();
-  });
 });
 
-describe('nowModel：这次回复的步数、结果、用量（「此刻」全屏右栏）', () => {
+describe('nowModel：这次回复的步数、结果、用量（「此刻」整页右栏）', () => {
   beforeEach(() => nowModel.reset());
 
   it('步数是事件里见到的最大一步：思考、输出、工具调用都算；没有带步数的事件时是 0', () => {

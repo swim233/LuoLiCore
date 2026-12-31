@@ -1,5 +1,4 @@
-/* tokens.css 里定义的变量，从页面的样式表里读：@layer ll.tokens 这一层 :root 里的全部自定义属性（选择器的列表里有 :root 就算，
-   由强调色算出来的几个写在「:root, .ll-accent-scope」里），按文件里的顺序
+/* tokens.css 里定义的变量，从页面的样式表里读：@layer ll.tokens 这一层 :root 里的全部自定义属性（选择器的列表里有 :root 就算），按文件里的顺序
    （easing.ts 写进 head 的那份不在层里，不读）。读的是页面上实际生效的样式，不是源文件的文字；
    改了 tokens.css（样式热更新）以后重新读一遍就是新的。
    「变量」页拿它和分组的数据对一遍（lib/token-diff.ts），动画变量的一致性检查（lib/anim-check.ts）也用它 */

@@ -1,49 +1,37 @@
 import { formatTimeAt } from '@luoli/ui/controls';
-import { ColScroll, Kv, KvItem } from '@luoli/ui/layout';
-import { KindTag } from '../../components/ConvName';
+import { KIND_TEXT } from '../../model/conv-kind';
 import { db } from '../../model/db';
-import { eventOf } from '../../model/events';
 import { useBusRev } from '../../model/rev';
-import { status } from '../../model/status';
-import { lastReplyAt } from './related-rules';
+import { lastReplyIn } from './last-reply';
 
-/* 右栏「信息」页：这个会话的几项资料（库的名称和值 Kv）。样式在 styles/related.css。
-   - 类型（会话种类的标识）、会话编号（等宽，Telegram 的会话写平台里的编号，别的是面板里的编号）、消息条数、段数；
-   - 今天的回复：数据统计里这个会话的回复数（数据统计还没取到时写「—」，没回复过是 0）；
-   - 最近一次回复：服务没有单独给这一项，从手上有的里取最晚的（related-rules.ts 的 lastReplyAt），没有时写「—」。 */
+/* 会话资料的「信息」。没有数据的写「—」：数据统计还没取到，手上没有洛璃回复过的时间（last-reply.ts） */
 const NONE = '—';
 
 export function InfoTab({ convId }: { convId: string }) {
   useBusRev(['conv:update', 'message', 'conv:messages', 'today:update', 'reply:end', 'data:reset']);
   const conv = db.conv(convId);
-  if (!conv) return <ColScroll className="rl-scroll" />;
+  if (!conv) return null;
   const today = db.today?.conversations.find((c) => c.id === convId);
   const replies = db.today ? (today?.replies ?? 0) : null;
-  const last = lastReplyAt({
-    last: conv.last,
-    loaded: db.msgs(convId).map((r) => ({
-      role: r.role,
-      createdAt: r.createdAt,
-      event: !!eventOf(r),
-    })),
-    statusConv: status.lastReplyConv,
-    statusAt: status.lastReplyAt,
-    convId,
-  });
+  const last = lastReplyIn(conv);
+  const items: [string, string][] = [
+    ['类型', KIND_TEXT[conv.kind]],
+    ['会话编号', conv.platformConversationId ?? conv.id],
+    ['消息', `${conv.messages} 条`],
+    ['段', `${conv.segments} 段`],
+    ['今天的回复', replies === null ? NONE : `${replies} 次`],
+    ['最近一次回复', last === null ? NONE : formatTimeAt(last)],
+  ];
   return (
-    <ColScroll className="rl-scroll">
-      <Kv>
-        <KvItem label="类型">
-          <KindTag kind={conv.kind} />
-        </KvItem>
-        <KvItem label="会话编号" mono>
-          {conv.platformConversationId ?? conv.id}
-        </KvItem>
-        <KvItem label="消息">{conv.messages} 条</KvItem>
-        <KvItem label="段">{conv.segments} 段</KvItem>
-        <KvItem label="今天的回复">{replies === null ? NONE : `${replies} 次`}</KvItem>
-        <KvItem label="最近一次回复">{last === null ? NONE : formatTimeAt(last)}</KvItem>
-      </Kv>
-    </ColScroll>
+    <div className="rl-list ll-scrollbar">
+      <dl className="rl-in rl-kv">
+        {items.map(([name, value]) => (
+          <div key={name}>
+            <dt>{name}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
   );
 }

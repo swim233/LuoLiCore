@@ -1,0 +1,250 @@
+/* 「工具与服务」：三个分页的列表，插件、工具、服务的详情。行和卡片在 settings-rows.css */
+
+/* 字对着卡片里的字 */
+.set-tabs {
+  margin: 0 0 var(--ll-space-12) var(--ll-space-4);
+}
+
+/* ---------- 列表的行 ---------- */
+/* 名称前面一盏灯，红字和说明对齐 */
+.set-led {
+  --set-lamp: var(--ll-ok);
+}
+.set-led > .set-row-main > .set-row-text {
+  position: relative;
+  padding-left: var(--ll-space-16);
+}
+.set-led > .set-row-main > .set-row-text::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 9px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--ll-radius-full);
+  background: var(--set-lamp);
+}
+.set-led[data-lamp='off'] {
+  --set-lamp: var(--ll-fg-dim);
+}
+.set-led[data-lamp='warn'] {
+  --set-lamp: var(--ll-warn);
+}
+.set-led[data-lamp='busy'] {
+  --set-lamp: var(--ll-accent-text);
+}
+.set-led > .set-err {
+  padding-left: var(--ll-space-16);
+}
+/* 名称旁边的代码标签：和普通标签一样高 */
+:is(.set-row-name, .set-dside) > .ll-code {
+  height: 16px;
+  padding: 0 var(--ll-space-5);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-11);
+  font-weight: 500;
+  line-height: 16px;
+}
+.set-from {
+  border: 0;
+  cursor: pointer;
+  transition:
+    color var(--ll-dur-hover),
+    background-color var(--ll-dur-hover);
+}
+.set-dside > .set-from:hover {
+  background: var(--ll-l3);
+  color: var(--ll-fg);
+}
+
+/* 开关旁边的一句：几种字在同一处，一样大，换的时候不跳 */
+.set-sw {
+  display: inline-flex;
+}
+.set-sw > [aria-busy] {
+  cursor: default;
+}
+.set-swstate {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--ll-space-6);
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-13);
+  line-height: 20px;
+  white-space: nowrap;
+}
+.set-swstate:empty {
+  display: none;
+}
+.set-swstate[data-kind='done'] {
+  color: var(--ll-fg-dim);
+}
+.set-swstate[data-kind='warn'] {
+  color: var(--ll-warn);
+}
+.set-swstate[data-out] {
+  opacity: 0;
+  transition: opacity 0.2s ease-out;
+}
+.set-swstate[data-dot]:is([data-kind='warn'], [data-kind='dim'], [data-kind='ok'])::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: var(--ll-radius-full);
+  background: var(--ll-fg-dim);
+}
+.set-swstate[data-dot][data-kind='ok']::before {
+  background: var(--ll-ok);
+}
+.set-swstate[data-dot][data-kind='warn']::before {
+  background: currentColor;
+}
+
+/* ---------- 详情 ---------- */
+.set-lead {
+  margin: 0 0 var(--ll-space-16);
+  padding: 0 var(--set-in);
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-13);
+  line-height: 20px;
+  text-wrap: pretty;
+}
+/* 没装上的原因 */
+.set-notecard {
+  margin-bottom: var(--ll-space-12);
+  font-size: var(--ll-text-13);
+  line-height: 20px;
+}
+.set-card.set-notecard > span:first-child {
+  display: block;
+  padding-block: var(--ll-space-12);
+  overflow-wrap: anywhere;
+}
+.set-notecard[data-tone='danger'] {
+  color: var(--ll-danger);
+}
+.set-notecard[data-tone='warn'] {
+  color: var(--ll-warn);
+}
+.set-notecard[data-tone='warn'] > span::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: var(--ll-space-6);
+  border-radius: var(--ll-radius-full);
+  background: currentColor;
+  vertical-align: 2px;
+}
+.set-aside {
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-13);
+  line-height: 20px;
+}
+.set-aside-end {
+  margin-left: auto;
+}
+/* 只有一句话的卡片 */
+.set-say {
+  margin: 0;
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-14);
+  line-height: 22px;
+  text-wrap: pretty;
+}
+.set-codes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ll-space-8);
+}
+.set-codes > .ll-code {
+  height: 22px;
+  padding: 0 var(--ll-space-8);
+  border-radius: var(--ll-radius-8);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ll-fg-3);
+  line-height: 22px;
+}
+.set-val {
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-14);
+  line-height: 22px;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.set-mono,
+.set-cmd .set-row-word {
+  font-family: var(--ll-font-mono);
+  font-size: var(--ll-text-13);
+}
+
+/* ---------- 工具 ---------- */
+.set-tool {
+  padding-block: var(--ll-space-14);
+}
+.set-explain-h {
+  gap: var(--ll-space-4);
+  height: 24px;
+  margin: var(--ll-space-4) 0 0 calc(var(--ll-space-10) * -1);
+  padding: 0 var(--ll-space-10);
+  border-radius: var(--ll-radius-full);
+  transition:
+    color var(--ll-dur-hover),
+    background-color var(--ll-dur-hover);
+}
+@media (hover: hover) {
+  .set-explain-h:hover {
+    background: var(--ll-hover);
+  }
+}
+.set-explain p {
+  margin: 0;
+  padding-top: var(--ll-space-4);
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-13);
+  line-height: 21px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.set-explain p.set-explain-k {
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+  line-height: 18px;
+}
+
+/* ---------- 用量 ---------- */
+.set-usage {
+  padding-top: var(--ll-space-14);
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-13);
+  line-height: 20px;
+}
+.set-card > .set-usage:last-child {
+  padding-bottom: var(--ll-space-18);
+}
+.set-usage > div:first-child {
+  display: flex;
+  justify-content: space-between;
+}
+.set-usage > div > span {
+  color: var(--ll-fg);
+  font-variant-numeric: tabular-nums;
+}
+.set-usage > .ll-meter {
+  height: 6px;
+  margin-top: var(--ll-space-6);
+  background: var(--ll-l3);
+}
+
+/* ---------- 语义检索 ---------- */
+.set-index {
+  display: flex;
+  margin: 0;
+  text-wrap: pretty;
+  white-space: normal;
+}
+.set-index + .set-field {
+  margin-top: var(--ll-space-14);
+}

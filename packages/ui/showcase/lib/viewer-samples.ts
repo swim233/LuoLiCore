@@ -204,7 +204,7 @@ export function sampleGroup(
       download: s.src,
       who:
         i % 2 === 0
-          ? { name: '阿远', color: 'var(--ll-who-1)', avatar: { color: 'var(--ll-who-1)' } }
+          ? { name: '阿远', avatar: { color: 'var(--ll-who-1)' } }
           : { name: '洛璃', avatar: undefined },
       at,
       text: texts[i % texts.length],

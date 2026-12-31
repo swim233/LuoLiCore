@@ -3,9 +3,6 @@ import { bus } from './bus';
 import type { DotTone } from '@luoli/ui/controls';
 import { fmtTime } from '@luoli/ui/util';
 import { db } from './db';
-import { tierOf } from './now-rules';
-import type { FxMark } from './now-rules';
-import { ReplayCounter } from './replay';
 import { convNameOf } from './conv-kind';
 
 /* 状态汇总：八种状态。几个会话同时在回复时显示最忙的状态，并给出会话数（数字只由事件推出来，UI 不自己猜）。
@@ -23,21 +20,18 @@ export const STATE_TEXT: Record<State, string> = {
   retry: '重试中',
   error: '出错',
 };
-/** 状态点（组件库的 Dot）的色调：库里只认色调，洛璃的八种状态对到色调在这里；离线不写，是灰点 */
+/** 状态点（组件库的 Dot）的色调：库里只认色调，洛璃的八种状态对到色调在这里；不写的是灰点 */
 export const STATE_TONE: Record<State, DotTone | undefined> = {
   offline: undefined,
   idle: 'ok',
-  waiting: 'state',
-  thinking: 'quote',
-  replying: 'star',
-  tool: 'tool',
-  retry: 'warning',
+  waiting: 'accent',
+  thinking: undefined,
+  replying: 'accent',
+  tool: undefined,
+  retry: 'warn',
   error: 'danger',
 };
 const BUSY_ORDER: State[] = ['error', 'retry', 'tool', 'replying', 'thinking', 'waiting'];
-/** 一个会话是怎么离开「进行中」的：正常完成、正常完成但回复被丢掉（自行决定的回复里洛璃回了标记，什么都没发；监听的或定时的都有）、
-    中止、等待被放弃、出错后的 3.6 秒到了、别的原因（会话被删） */
-export type EndKind = 'end' | 'discard' | 'abort' | 'cancel' | 'error' | 'removed';
 export interface Snap {
   state: State;
   tool?: string;
@@ -45,8 +39,6 @@ export interface Snap {
   list: { id: string; title: string; state: State; tool?: string }[];
   /** 启动了 Telegram 前端。没启动时显示「空闲」 */
   tgEnabled: boolean;
-  /** 最近一个离开进行中的会话是怎么结束的（徽记靠它判断：最后一个会话正常完成才闪一下）；还没有过为 null */
-  ended: EndKind | null;
 }
 
 class Status {
@@ -63,19 +55,7 @@ class Status {
   conv = new Map<string, { state: State; tool?: string; replyId?: string }>();
   errTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** 最近一次 clear 是怎么结束的 */
-  private lastEnd: EndKind | null = null;
-  private snap: Snap = { state: 'idle', count: 0, list: [], tgEnabled: true, ended: null };
-  /** 汇总被推了几次：实时的和按现场补发的（刷新、重连、整批换数据时 asReplay 里的）分开数。
-      「此刻」卡片据此判断一次变化要不要放切换的动画：补发的不放（model/replay.ts、swap-rules.ts） */
-  private counter = new ReplayCounter();
-  get replaying() {
-    return this.counter.replaying;
-  }
-  /** fn 同步执行期间的汇总变化都算补发的（可以嵌套）。hello 里的状态加现场、重连整批换数据都包在里面：
-      补发的和实时的在同一拍里到、React 只画一次，分开数才分得出 */
-  asReplay<T>(fn: () => T): T {
-    return this.counter.asReplay(fn);
-  }
+  private snap: Snap = { state: 'idle', count: 0, list: [], tgEnabled: true };
 
   set(convId: string, state: State, extra: { tool?: string; replyId?: string } = {}) {
     const cur = this.conv.get(convId);
@@ -83,11 +63,8 @@ class Status {
     this.conv.set(convId, Object.assign({ state }, extra));
     this.emit();
   }
-  clear(convId: string, how: EndKind = 'removed') {
-    if (this.conv.delete(convId)) {
-      this.lastEnd = how;
-      this.emit();
-    }
+  clear(convId: string) {
+    if (this.conv.delete(convId)) this.emit();
   }
   setLastReply(convId: string | null, at: number) {
     this.lastReplyConv = convId;
@@ -98,34 +75,27 @@ class Status {
     for (const t of this.errTimers.values()) clearTimeout(t);
     this.errTimers.clear();
     this.conv.clear();
-    this.lastEnd = null;
     this.emit();
   }
   private compute(): Snap {
     const tgEnabled = this.tgEnabled;
-    const ended = this.lastEnd;
-    if (!this.online) return { state: 'offline', count: 0, list: [], tgEnabled, ended };
+    if (!this.online) return { state: 'offline', count: 0, list: [], tgEnabled };
     const list = [...this.conv].map(([id, s]) => ({
       id,
       title: convNameOf(db.conv(id)?.title || '会话', db.conv(id)?.kind),
       state: s.state,
       tool: s.tool,
     }));
-    if (!list.length) return { state: 'idle', count: 0, list, tgEnabled, ended };
+    if (!list.length) return { state: 'idle', count: 0, list, tgEnabled };
     const state = BUSY_ORDER.find((p) => list.some((x) => x.state === p)) || 'idle';
     const tool = list.find((x) => x.state === 'tool')?.tool;
-    return { state, tool, count: list.length, list, tgEnabled, ended };
+    return { state, tool, count: list.length, list, tgEnabled };
   }
   snapshot() {
     return this.snap;
   }
-  /** 此刻的档和两个计数，给 now-rules 的 swapAnimates、burstAnimates 比较 */
-  fxMark(): FxMark {
-    return { tier: tierOf(this.snap.state), ...this.counter.mark() };
-  }
   emit() {
     this.snap = this.compute();
-    this.counter.bump();
     bus.emit('status', this.snap);
   }
 }
@@ -141,14 +111,14 @@ bus.on('reply:delta', ({ convId }) => status.set(convId, 'replying'));
 bus.on('tool:start', ({ convId, name }) => status.set(convId, 'tool', { tool: name }));
 bus.on('tool:end', ({ convId }) => status.set(convId, 'thinking'));
 bus.on('reply:retry', ({ convId }) => status.set(convId, 'retry'));
-/* 回复被丢掉的也算一次正常完成的回复（服务的「上次回复」也这么算），但徽记不闪那一下：结束的方式记成 discard，和中止一样直接回弯月 */
-bus.on('reply:end', ({ convId, discarded }) => {
+/* 回复被丢掉的也算一次回复（服务的「上次回复」也这么算） */
+bus.on('reply:end', ({ convId }) => {
   status.lastReplyAt = Date.now();
   status.lastReplyConv = convId;
-  status.clear(convId, discarded ? 'discard' : 'end');
+  status.clear(convId);
 });
-bus.on('reply:abort', ({ convId }) => status.clear(convId, 'abort'));
-bus.on('reply:cancel', ({ convId }) => status.clear(convId, 'cancel'));
+bus.on('reply:abort', ({ convId }) => status.clear(convId));
+bus.on('reply:cancel', ({ convId }) => status.clear(convId));
 bus.on('reply:error', ({ convId, replyId }) => {
   status.set(convId, 'error', { replyId });
   clearTimeout(status.errTimers.get(convId));
@@ -156,7 +126,7 @@ bus.on('reply:error', ({ convId, replyId }) => {
     convId,
     setTimeout(() => {
       const cur = status.conv.get(convId);
-      if (cur && cur.state === 'error' && cur.replyId === replyId) status.clear(convId, 'error');
+      if (cur && cur.state === 'error' && cur.replyId === replyId) status.clear(convId);
     }, 3600),
   );
 });
@@ -171,8 +141,8 @@ bus.on('bot:online', () => {
   status.online = true;
   status.emit();
 });
-/* 会话列表整批换了（算补发的，状态不是新发生的）、会话改名：标题变了，重算一次（各会话的状态不动） */
-bus.on('data:reset', () => status.asReplay(() => status.emit()));
+/* 会话列表整批换了、会话改名：标题变了，重算一次（各会话的状态不动） */
+bus.on('data:reset', () => status.emit());
 bus.on('conv:add', () => status.conv.size && status.emit());
 bus.on('conv:update', () => status.conv.size && status.emit());
 

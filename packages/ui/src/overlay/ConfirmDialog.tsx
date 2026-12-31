@@ -29,8 +29,6 @@ export interface ConfirmDialogProps {
   focusCancel?: boolean;
   onConfirm?: () => void;
   container?: HTMLElement | null;
-  /** 窗体的光的颜色，同 DialogContent */
-  hue?: string;
   children?: ReactNode;
 }
 

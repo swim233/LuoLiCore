@@ -1,0 +1,55 @@
+/* 左上角：状态那几个字下面的一行，她正在说的那一句（widgets/sessions/SayLine.tsx）。有字时上面一行让上去 8 */
+.lt-words {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+}
+.lt-words > .lt-state {
+  position: relative;
+  top: 0;
+  /* 收掉时等下面那一句淡完（--ll-dur-hover）再回来，不压在它上面 */
+  transition:
+    color 0.3s,
+    top var(--ll-dur-soft) var(--ll-ease-soft-8) var(--ll-dur-hover);
+}
+.lt-words:has(> .lt-say[data-on]) > .lt-state {
+  top: -8px;
+  transition-delay: 0s;
+}
+.lt-say {
+  position: absolute;
+  inset: 14px 0 auto;
+  height: 16px;
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-12);
+  line-height: 16px;
+  opacity: 0;
+  translate: 0 5px;
+  pointer-events: none;
+  transition:
+    opacity var(--ll-dur-hover),
+    translate var(--ll-dur-soft) var(--ll-ease-soft-6);
+}
+.lt-say[data-on] {
+  opacity: 1;
+  translate: none;
+  transition-delay: 0.08s;
+}
+.lt-say-in {
+  display: flow-root;
+  height: 100%;
+  overflow: clip;
+  /* 滚的时候才有蒙版（SayLine.tsx 的 fadeEdges）。这里是停着时的位置：比框上边高 10、下边高 5，淡的两段都在框外 */
+  mask-position: 0 -10px;
+  mask-size: 100% calc(100% + 15px);
+}
+.lt-say-in[data-kind='think'] {
+  color: var(--ll-fg-dim);
+}
+.lt-say-in > span {
+  display: block;
+  word-break: break-all;
+}
+.still :is(.lt-say, .lt-words > .lt-state) {
+  transition: none !important;
+}

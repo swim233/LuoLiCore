@@ -1,11 +1,9 @@
 import { formatTime, formatTimeAt } from '@luoli/ui/controls';
 import { lastReplyText } from '../lib/util';
-import { tierOf } from './now-rules';
-import type { Tier } from './now-rules';
 import { STATE_TEXT } from './status';
 import type { Snap } from './status';
 
-/* 顶栏状态钮显示什么：纯逻辑（画在 shell/StatusButton.tsx）。
+/* 左上角名字下面的状态写什么：纯逻辑（画在 shell/ListHead.tsx）。
    五种样子，连接中断优先于别的：
    - down：面板连不上核心服务，出错的颜色，写「连接中断」，右边一个「立即重连」；
    - offline：连不上 Telegram，写「离线」；
@@ -17,8 +15,6 @@ export interface BarView {
   kind: BarKind;
   /** 状态那一段的字 */
   text: string;
-  /** 颜色的档：空闲、离线是平静（淡蓝），工作中是金，出错和连接中断是红 */
-  tone: Tier;
   /** 空闲：名字后面最淡的一句；还没有过回复时没有 */
   hint?: string;
   /** 工作中：所在的会话（一个会话是它的标题，几个会话是「N 个会话」） */
@@ -52,17 +48,15 @@ export function lastReplyHint(at: number, now: number): string | undefined {
 }
 
 export function barView({ snap, down, lastReplyAt, now }: BarInput): BarView {
-  if (down) return { kind: 'down', text: '连接中断', tone: 'red' };
-  const tone = tierOf(snap.state);
-  if (snap.state === 'offline') return { kind: 'offline', text: STATE_TEXT.offline, tone };
+  if (down) return { kind: 'down', text: '连接中断' };
+  if (snap.state === 'offline') return { kind: 'offline', text: STATE_TEXT.offline };
   if (snap.state === 'idle')
-    return { kind: 'idle', text: STATE_TEXT.idle, tone, hint: lastReplyHint(lastReplyAt, now) };
-  if (snap.state === 'error') return { kind: 'error', text: STATE_TEXT.error, tone };
+    return { kind: 'idle', text: STATE_TEXT.idle, hint: lastReplyHint(lastReplyAt, now) };
+  if (snap.state === 'error') return { kind: 'error', text: STATE_TEXT.error };
   const text = snap.state === 'tool' ? '调用 ' + (snap.tool || '工具') : STATE_TEXT[snap.state];
   return {
     kind: 'work',
     text,
-    tone,
     where: snap.count >= 2 ? snap.count + ' 个会话' : (snap.list[0]?.title ?? ''),
     convId: snap.count === 1 ? snap.list[0]?.id : undefined,
   };

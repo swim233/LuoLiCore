@@ -9,7 +9,7 @@ export interface SwitchProps extends Omit<
   onChange: (checked: boolean) => void;
   /** 轨道旁边的文字；没有文字时要自己给 aria-label */
   label?: ReactNode;
-  /** 外面套一层按钮的底（顶栏的动画开关那样）；size 选 md（默认）或 lg */
+  /** 外面套一层按钮的底；size 选 md（默认）或 lg */
   boxed?: boolean;
   size?: 'md' | 'lg';
   ref?: Ref<HTMLButtonElement>;

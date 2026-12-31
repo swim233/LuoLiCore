@@ -5,7 +5,7 @@ import { leavePanel } from './leave';
 
 /* 面板要走了（退出登录、被撤掉登录）：盖在页面上的东西先收起，不能留在登录页上 */
 
-// 全屏的收回要浏览器，这里当它马上走完
+// 整页的收回要浏览器，这里当它马上走完
 vi.mock('./actions', () => ({ closeFull: vi.fn(async () => {}) }));
 
 describe('换成登录页', () => {

@@ -1,15 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { memoryToKeep, usableMemory } from './term-memory';
+import { keepPlace, placeOf } from './term-memory';
 
-describe('终端记下的位置', () => {
-  const anchor = { id: 'l-3', off: 12 };
-  it('往上翻着时记：视野里的第一行和最后一行是哪行', () => {
-    expect(memoryToKeep(false, anchor, 'l-9')).toEqual({ anchor, lastId: 'l-9' });
+const lines = [{ id: 'a' }, { id: 'stats' }, { id: 'b' }, { id: 'c' }];
+const items = lines.filter((l) => l.id !== 'stats');
+
+describe('终端往上翻着时记下的位置', () => {
+  it('卡片和整页各记各的；贴着底的不记', () => {
+    keepPlace('full', 'k', { id: 'a', off: 3 });
+    keepPlace('card', 'k', { id: 'b', off: -2 });
+    expect(placeOf('full', 'k', items, lines)).toEqual({ id: 'a', off: 3 });
+    expect(placeOf('card', 'k', items, lines)).toEqual({ id: 'b', off: -2 });
+    keepPlace('card', 'k', null);
+    expect(placeOf('card', 'k', items, lines)).toBeNull();
   });
-  it('记着的那一行不在终端里了（这个会话重连后换过对象，行都是新的）就不用，从底部开始', () => {
-    const memory = { anchor, lastId: 'l-9' };
-    expect(usableMemory(memory, [{ id: 'l-3' }, { id: 'l-4' }])).toBe(memory);
-    expect(usableMemory(memory, [{ id: 'l-23' }])).toBeUndefined();
-    expect(usableMemory(undefined, [{ id: 'l-3' }])).toBeUndefined();
+
+  it('记着的行这边不写时用它后面的一行；这一行不在了就当没记过', () => {
+    keepPlace('full', 'k', { id: 'stats', off: 5 });
+    expect(placeOf('full', 'k', items, lines)).toEqual({ id: 'b', off: 5 });
+    expect(placeOf('full', 'k', [{ id: 'x' }], [{ id: 'x' }])).toBeNull();
   });
 });

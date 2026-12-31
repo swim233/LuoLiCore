@@ -33,7 +33,7 @@
   font-size: var(--ll-text-15);
   line-height: 24px;
 }
-/* 有未读的：名字和预览亮一档，时间用强调色 */
+/* 有未读的：名字和预览亮一档，时间用亮的靛蓝 */
 .conv-row[data-new] .ll-row-title {
   color: var(--ll-fg);
   font-weight: 600;
@@ -85,7 +85,7 @@
 .ls-mark[data-none] {
   display: none;
 }
-/* 有新用户消息进来的行，整行亮一下（1.4 秒，强调色的底和外圈淡出） */
+/* 有新用户消息进来的行，整行亮一下（1.4 秒，靛蓝的底和外圈淡出） */
 @keyframes lit {
   0% {
     background-color: color-mix(in srgb, var(--ll-accent) 20%, transparent);

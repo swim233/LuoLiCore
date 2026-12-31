@@ -9,6 +9,12 @@ import type { Control, Values } from '../pages/types';
    改了马上通过 onChange 交出去（整份新的值），舞台和用法代码跟着变；右上角「恢复默认」在各项都是初始值时不能点 */
 type Value = string | number | boolean;
 
+/** 分段选择在一格里放不放得下，按字数估：汉字 14、别的 8，每项两边留白 24，一格能给控件大约 190 */
+const widthOf = (s: string) => [...s].reduce((n, ch) => n + (ch > '\u2e7f' ? 14 : 8), 0);
+const isWide = (c: Control) =>
+  c.kind === 'seg' &&
+  widthOf(c.label) + c.options.reduce((n, [, text]) => n + widthOf(text) + 24, 0) > 215;
+
 function Cell({
   control: c,
   value,
@@ -60,7 +66,12 @@ function Cell({
       />
     );
   return (
-    <div className="sp-cell" data-kind={c.kind} data-key={c.key}>
+    <div
+      className="sp-cell"
+      data-kind={c.kind}
+      data-key={c.key}
+      data-wide={isWide(c) ? '' : undefined}
+    >
       <span className="sp-cell-label">{c.label}</span>
       <span className="sp-cell-ctl">{ctl}</span>
     </div>

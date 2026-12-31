@@ -1,4 +1,3 @@
-import type { Accent } from '@luoli/ui/accent';
 import type { ViewerImage } from '@luoli/ui/overlay';
 import { createStore, useStore } from '@luoli/ui/store';
 import { useMemo } from 'react';
@@ -26,7 +25,6 @@ interface ViewerState {
   sources: ViewerSource[];
   index: number;
   getThumb: ((index: number) => HTMLElement | null) | null;
-  accent: Accent | null;
 }
 
 export const viewer = createStore<ViewerState>({
@@ -34,7 +32,6 @@ export const viewer = createStore<ViewerState>({
   sources: [],
   index: 0,
   getThumb: null,
-  accent: null,
 });
 
 /** 各张图的详情：文件存储里的名字 → 状态 */
@@ -78,7 +75,6 @@ export function openViewer(req: {
   sources: ViewerSource[];
   index: number;
   getThumb: (index: number) => HTMLElement | null;
-  accent: Accent | null;
 }) {
   if (!req.sources.length) return;
   fetched = new Set();
@@ -89,7 +85,6 @@ export function openViewer(req: {
     sources: req.sources,
     index: Math.min(Math.max(req.index, 0), req.sources.length - 1),
     getThumb: req.getThumb,
-    accent: req.accent,
   });
   loadAround(viewer.get().index);
 }

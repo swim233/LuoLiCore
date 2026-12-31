@@ -74,10 +74,7 @@ export function DemoStage({
       onPointerDownCapture={user}
       onKeyDownCapture={user}
     >
-      <div
-        className={`sp-stage ll-face${page.plain ? ' sp-plain' : ''}${page.clear ? ' sp-clear' : ''}`}
-        style={style}
-      >
+      <div className={`sp-stage ll-face${page.plain ? ' sp-plain' : ''}`} style={style}>
         <div className="sp-zoom" key={run}>
           <page.Stage v={values} set={onSet} />
         </div>
@@ -139,11 +136,6 @@ export function DemoStage({
       )}
       <div className="sp-stage-tools">
         {page.script && motion && <span className="sp-auto-tag">{auto ? '演示中' : '已暂停'}</span>}
-        {!page.script && page.status && (
-          <span className="sp-auto-tag" data-status="">
-            {page.status(values, motion)}
-          </span>
-        )}
         <button
           type="button"
           className="sp-replay"

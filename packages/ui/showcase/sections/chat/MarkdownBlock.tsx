@@ -15,7 +15,7 @@ export function MarkdownBlock() {
                 role="assistant"
                 side="start"
                 name="洛璃"
-                label="11:20"
+                at={new Date(2026, 11, 8, 11, 20)}
                 parts={[{ kind: 'text', text: MD_SAMPLE }]}
                 abortMark="（已中止）"
                 isNew={false}
@@ -26,8 +26,7 @@ export function MarkdownBlock() {
                 role="other"
                 side="start"
                 name="星河"
-                colorKey="u-1001"
-                label="11:21"
+                at={new Date(2026, 11, 8, 11, 21)}
                 parts={[
                   {
                     kind: 'text',

@@ -1,3 +1,4 @@
+import { SOFT } from '@luoli/ui/easing';
 import { useEffect } from 'react';
 import { createStore, useStore } from '@luoli/ui/store';
 import { toast } from '@luoli/ui/overlay';
@@ -18,6 +19,8 @@ type Flags = Record<string, true>;
 const empty = () => ({
   rows: {} as Record<string, WorkerRow>,
   leaving: {} as Record<string, Leaving>,
+  /** 中止发出去了、还没回来的 */
+  stopping: {} as Flags,
   /** 点中止时已经结束了的 */
   missed: {} as Flags,
   /** 核心服务说没有这个编号的（清理掉了） */
@@ -52,7 +55,8 @@ export function newerOf(live: WorkerRow | undefined, base: WorkerRow | undefined
   return title === row.title && summary === row.summary ? row : { ...row, title, summary };
 }
 
-type Keyed = 'rows' | 'leaving' | 'missed' | 'cleared' | 'unknown' | 'details' | 'errors';
+type Keyed =
+  'rows' | 'leaving' | 'stopping' | 'missed' | 'cleared' | 'unknown' | 'details' | 'errors';
 function put<K extends Keyed>(key: K, ref: string, value: ReturnType<typeof empty>[K][string]) {
   workers.set({ [key]: { ...workers.get()[key], [ref]: value } });
 }
@@ -61,7 +65,8 @@ function drop(key: Keyed, ref: string) {
 }
 
 const HOLD_MS = 1600;
-const GONE_MS = 260;
+/* 收走的动画走完再拿掉：比 styles/now-worker.css 用的那条弹簧多一两帧 */
+const GONE_MS = SOFT.ms + 30;
 /** 「此 worker 已结束」写多久 */
 const MISSED_MS = 4000;
 
@@ -168,10 +173,9 @@ export function useWorkerDetail(ref: string | null, want: boolean) {
   return { detail, error };
 }
 
-const stopping = new Set<string>();
 export async function stopWorker(ref: string) {
-  if (stopping.has(ref)) return;
-  stopping.add(ref);
+  if (workers.get().stopping[ref]) return;
+  put('stopping', ref, true);
   try {
     putWorker(await boundApi().stopWorker(ref));
   } catch (e) {
@@ -182,7 +186,7 @@ export async function stopWorker(ref: string) {
     } else if (isMissing(e)) forget(ref, 'cleared');
     else toast(`中止失败：${messageOf(e)}`, { tone: 'danger' });
   } finally {
-    stopping.delete(ref);
+    drop('stopping', ref);
   }
 }
 

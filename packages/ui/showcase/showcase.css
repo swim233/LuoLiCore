@@ -80,22 +80,6 @@ a:not(.ll-link) {
   isolation: isolate;
   min-height: 100vh;
 }
-/* 背景星空的画布（库的 @luoli/ui/fx）：铺满视口、在内容后面。星尘的画布（.sc-fx）铺满视口、在所有东西上面 */
-.sc-sky,
-.sc-fx {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  display: block;
-  pointer-events: none;
-}
-.sc-sky {
-  z-index: -1;
-}
-.sc-fx {
-  z-index: 95;
-}
 .sc-bar-group {
   display: flex;
   align-items: center;
@@ -343,17 +327,12 @@ a:not(.ll-link) {
 }
 .sc-fillbox {
   position: relative;
+  background: var(--ll-bg);
+  box-shadow: inset 0 0 0 1px var(--ll-line);
   height: 44px;
   border-radius: var(--ll-radius-14);
   overflow: hidden;
   isolation: isolate;
-}
-.sc-fillbox.is-page {
-  background: var(--ll-bg);
-  box-shadow: inset 0 0 0 1px var(--ll-line);
-}
-.sc-fillbox.is-lit {
-  background: var(--ll-l1);
 }
 .sc-shadowbox {
   display: grid;
@@ -486,47 +465,6 @@ a:not(.ll-link) {
   background: var(--ll-bg);
   box-shadow: inset 0 0 0 1px var(--ll-line);
 }
-/* 光面的底：库的 .ll-lit 加 LitLayers 加盖在上面的细线（Stage.tsx）。这里是不挪的一档（Stage.tsx 在窗口上写 data-lit-still）：光的颜色、圆心、大小、亮度在下面，一页里小舞台有十几二十个，光都在挪太吵也费；
-   舞台自己的外阴影去掉；光、抖动画在内容下面，细线盖在内容上面 */
-.sc-stage.is-lit {
-  --ll-accent-text: #9fb0ff;
-  --ll-lit-x: 0%;
-  --ll-lit-y: 0%;
-  --ll-lit-scale: 1.3;
-  --ll-lit-bright: 0.28;
-  border-radius: var(--ll-radius-22);
-  box-shadow: none;
-}
-.sc-stage.is-lit > .ll-lit-glow,
-.sc-stage.is-lit > .ll-lit-grain,
-.sc-stage.is-lit > .ll-lit-line {
-  position: absolute;
-}
-.sc-stage.is-lit > .ll-lit-glow,
-.sc-stage.is-lit > .ll-lit-grain {
-  z-index: -1;
-}
-.sc-stage.is-lit > .ll-lit-line {
-  z-index: 2;
-}
-/* 抖动贴图的显示大小：库照屏幕的像素算（256 ÷ devicePixelRatio），展示页顶栏的缩放是 CSS 的 zoom，库不知道，
-   这里统一除回去，贴图仍然一个像素对一个屏幕像素、不变粗（大舞台、小舞台、各处的光面窗口、首页都在这一条里） */
-.ll-lit-grain {
-  background-size: calc(var(--ll-lit-grain-size) / var(--sc-zoom, 1))
-    calc(var(--ll-lit-grain-size) / var(--sc-zoom, 1));
-}
-/* 光面的窗口（components/LitWin.tsx）：细线盖在内容上面（窗格的浮层是 z 2、标题是 z 5 里的内容，细线在 3） */
-.sc-litwin > .ll-lit-line {
-  z-index: 3;
-}
-.sc-lit-dot {
-  width: 7px;
-  height: 7px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--ll-accent-text);
-  box-shadow: 0 0 10px var(--ll-accent-text);
-}
 .sc-stage-tag {
   margin-bottom: 8px;
   color: var(--ll-fg-dim);
@@ -541,9 +479,7 @@ a:not(.ll-link) {
   gap: 12px;
   margin-bottom: 14px;
 }
-.sc-group > .sc-stage,
-.sc-group > .sc-glass-stage,
-.sc-group > .sc-win-demo {
+.sc-group > .sc-stage {
   margin-bottom: 14px;
 }
 .sc-textline {
@@ -558,45 +494,6 @@ a:not(.ll-link) {
   width: 8.2em;
   color: var(--ll-fg-dim);
   font-size: var(--ll-text-13);
-}
-.sc-accent-demo {
-  display: grid;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-.sc-accent-pick {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-}
-.sc-accent-box {
-  display: grid;
-  gap: 16px;
-  max-width: 760px;
-}
-.sc-accent-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-}
-.sc-accent-row > .ll-slider,
-.sc-accent-row > .ll-input {
-  width: 180px;
-}
-.sc-accent-select {
-  width: 200px;
-}
-.sc-accent-row > .ll-row {
-  width: 220px;
-}
-.sc-accent-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--ll-fg-2);
-  font-size: var(--ll-text-14);
 }
 .sc-faces {
   display: flex;
@@ -614,144 +511,6 @@ a:not(.ll-link) {
 }
 .sc-face.is-pill {
   border-radius: var(--ll-radius-full);
-}
-.sc-inset {
-  max-width: 460px;
-  padding: 12px 14px;
-  border-radius: var(--ll-radius-16);
-  background: var(--ll-well);
-  box-shadow: inset 0 0 0 1px var(--ll-line);
-}
-.sc-inset-title {
-  margin-bottom: 8px;
-  color: var(--ll-fg-2);
-  font-size: var(--ll-text-14);
-  font-weight: 600;
-}
-.sc-inset-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 6px 0;
-  font-size: var(--ll-text-14);
-}
-.sc-inset-input,
-.sc-inset-fold {
-  padding: 4px 12px;
-  border-radius: var(--ll-radius-14);
-  background: var(--ll-well);
-  box-shadow: inset 0 0 0 1px var(--ll-line);
-  color: var(--ll-fg-3);
-  font-size: var(--ll-text-14);
-}
-.sc-glass-stage {
-  position: relative;
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
-  flex-wrap: wrap;
-  min-height: 188px;
-  padding: 16px 20px;
-  border-radius: var(--ll-radius-16);
-  background: var(--ll-bg);
-  box-shadow: inset 0 0 0 1px var(--ll-line);
-  overflow: hidden;
-  isolation: isolate;
-}
-.sc-blob {
-  position: absolute;
-  width: 120px;
-  height: 120px;
-  border-radius: var(--ll-radius-full);
-  opacity: 0.7;
-  filter: blur(6px);
-}
-.sc-glass {
-  position: relative;
-  z-index: 1;
-  width: 240px;
-  padding: 6px;
-  border-radius: var(--ll-radius-16);
-  background: var(--ll-pop);
-  box-shadow: var(--ll-edge);
-}
-.sc-glass-item {
-  padding: 6px 12px;
-  border-radius: var(--ll-radius-14);
-  color: var(--ll-fg-2);
-  font-size: var(--ll-text-14);
-}
-.sc-glass-item.is-on {
-  background: color-mix(in srgb, var(--ll-accent) 15%, transparent);
-  color: var(--ll-fg);
-}
-.sc-glass.is-toast {
-  width: auto;
-  align-self: flex-end;
-  margin-left: auto;
-  padding: 8px 16px;
-  font-size: var(--ll-text-14);
-}
-.sc-win-demo {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 16px;
-  padding: 16px;
-  border-radius: var(--ll-radius-16);
-  background: var(--ll-bg);
-  box-shadow: inset 0 0 0 1px var(--ll-line);
-}
-.sc-win {
-  position: relative;
-  display: grid;
-  grid-template-columns: 130px minmax(0, 1fr);
-  width: 440px;
-  max-width: 100%;
-  height: 210px;
-  border-radius: var(--ll-radius-24);
-  background: var(--ll-l1);
-  box-shadow: var(--ll-lit-shadow);
-  overflow: hidden;
-  isolation: isolate;
-}
-.sc-win::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  border-radius: inherit;
-  pointer-events: none;
-  box-shadow: inset 0 0 0 1px var(--ll-line);
-}
-.sc-win-side {
-  padding: calc(var(--ll-space-20) * 2) 14px 14px;
-  background: var(--ll-l1);
-  color: var(--ll-fg-dim);
-  font-size: var(--ll-text-13);
-}
-.sc-win-main {
-  padding: 16px 20px;
-  font-size: var(--ll-text-14);
-}
-.sc-win-title {
-  margin-bottom: 4px;
-  font-size: var(--ll-text-16);
-  font-weight: 600;
-}
-.sc-win-tint {
-  position: absolute;
-  inset: auto 0 0 0;
-  z-index: 2;
-  padding: 24px 20px 12px;
-  background: linear-gradient(
-    transparent,
-    color-mix(in srgb, var(--ll-pane-tint) 78%, transparent)
-  );
-  color: var(--ll-fg-3);
-  font-size: var(--ll-text-13);
-  text-align: right;
 }
 .sc-chat {
   display: flex;
@@ -773,9 +532,6 @@ a:not(.ll-link) {
 .sc-msg-name {
   color: var(--ll-fg-3);
   font-size: var(--ll-text-13);
-}
-.sc-msg.is-assistant .sc-msg-name {
-  color: var(--ll-accent-text);
 }
 .sc-bubble {
   padding: 8px 12px;
@@ -803,8 +559,7 @@ a:not(.ll-link) {
 .sc-who {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 20px;
-  font-weight: 600;
+  gap: 8px;
 }
 .sc-fontdemo p {
   margin: 0 0 6px;
@@ -1009,12 +764,8 @@ a:not(.ll-link) {
   background: var(--ll-l3);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ll-accent) 55%, transparent);
 }
-.sc-square.is-window {
-  background: var(--ll-l1);
-  box-shadow: inset 0 0 0 1px var(--ll-line-hi);
-}
 .sc-square.is-bubble {
-  background: var(--ll-bubble-assistant-bg);
+  background: var(--ll-bubble-self-bg);
   box-shadow: none;
 }
 .sc-square-stage {
@@ -1038,9 +789,6 @@ a:not(.ll-link) {
   }
   .sc-curve {
     flex-direction: column;
-  }
-  .sc-win {
-    grid-template-columns: 90px minmax(0, 1fr);
   }
   .sc-textline {
     flex-direction: column;
@@ -1074,32 +822,6 @@ a:not(.ll-link) {
   margin: 0 0 12px;
   max-width: 96ch;
   color: var(--ll-fg-3);
-}
-.sc-ctl-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  margin-bottom: 4px;
-}
-.sc-ctl-index {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.sc-ctl-index button {
-  height: 26px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--ll-radius-full);
-  background: var(--ll-l2);
-  color: var(--ll-fg-3);
-  font-size: var(--ll-text-14);
-  cursor: pointer;
-}
-.sc-ctl-index button:hover {
-  background: var(--ll-l3);
-  color: var(--ll-fg);
 }
 .sc-row {
   display: flex;
@@ -1225,13 +947,13 @@ a:not(.ll-link) {
   gap: 12px;
 }
 .sc-env-fields {
-  /* .set-main：全屏设置的表单页（竖排，项之间 18） */
+  /* 设置的表单页（竖排） */
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
 .sc-env-stats {
-  /* .stats：数据统计窗口里（竖排，gap 10，窗口宽 300 左右） */
+  /* 数据统计的卡片里（竖排） */
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1294,7 +1016,7 @@ a:not(.ll-link) {
 }
 
 /* ---------- 滚动 ---------- */
-/* 窗格演示的「窗口」（LitWin：光面的底），窗口标题浮在最上面（外壳画的那一层），细线在模糊上面、浮层下面（z 3），库的 Pane 里是内容 < 模糊 < 浮层 */
+/* 窗格演示的「窗口」（LitWin）：窗口标题浮在最上面，下面是库的 Pane */
 .sc-scr-win {
   position: relative;
   width: 340px;
@@ -1343,10 +1065,6 @@ a:not(.ll-link) {
 .sc-scr-body p {
   margin: 0 0 10px;
 }
-/* 大动画期间关掉模糊（库对外的约定）：对模糊层写 backdrop-filter: none，渐变的底（.ll-pane-tn）照旧 */
-.sc-scr-noblur .ll-pane-ov > i:not(.ll-pane-tn) {
-  transition: none;
-}
 .sc-scr-ctl {
   margin-bottom: 10px;
   align-items: center;
@@ -1365,42 +1083,6 @@ a:not(.ll-link) {
   line-height: 1.5;
 }
 /* 悬停高亮的演示：列表是定位的、能滚的容器（高亮定位在它里面） */
-.sc-scr-rows,
-.sc-scr-menu {
-  position: relative;
-  box-sizing: border-box;
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  padding: 8px;
-  border-radius: var(--ll-radius-20);
-  background: var(--ll-pop);
-  box-shadow: var(--ll-edge);
-}
-.sc-scr-rows {
-  width: 360px;
-  --ll-glide-radius: 12px;
-}
-.sc-scr-menu {
-  width: 200px;
-  align-self: flex-start;
-  --ll-glide-radius: 9px;
-}
-.sc-scr-menu > button {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  height: 32px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: var(--ll-radius-14);
-  background: transparent;
-  color: var(--ll-fg);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
 /* 滚轮缓动的演示：两个能滚的框，一条横着滚的带子 */
 .sc-scr-box {
   box-sizing: border-box;
@@ -1455,33 +1137,6 @@ a:not(.ll-link) {
 .sc-ov-cap {
   color: var(--ll-fg-dim);
   font-size: var(--ll-text-13);
-}
-/* 对话框「光的颜色」一行：四个格子，每格里一扇非模态的窗体（DialogContent 的 container 指到格子里）；
-   库里铺满视口的遮罩和定位容器改成铺满格子，遮罩不要（窗体直接摆在舞台上） */
-.sc-dlg-hues {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
-  gap: 16px 24px;
-}
-.sc-dlg-hue {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.sc-dlg-box {
-  position: relative;
-  isolation: isolate; /* 窗体的 z-index（库里是 --ll-z-dialog）只在格子里排，不盖到页面的顶栏上 */
-  height: 210px;
-}
-.sc-dlg-box .ll-dialog-portal {
-  position: absolute;
-  inset: 0;
-}
-.sc-dlg-box :is(.ll-dialog-dim, .ll-dialog-view) {
-  position: absolute;
-}
-.sc-dlg-box .ll-dialog-dim {
-  display: none;
 }
 .sc-ov-grid {
   display: grid;
@@ -1565,6 +1220,7 @@ a:not(.ll-link) {
 .sc-ov-win {
   position: relative;
   width: 100%;
+  overflow: hidden;
   border-radius: var(--ll-radius-22);
   transform: translate3d(0, 0, 0);
   transition: transform 0.4s var(--ll-ease-out);
@@ -1603,88 +1259,6 @@ a:not(.ll-link) {
   align-items: center;
   gap: 8px 14px;
   margin: 0 0 12px;
-}
-
-/* ---------- 面：光面（sections/Surfaces.tsx 的 LitBlock） ----------
-   卡片是库的 .ll-lit（光、抖动、细线都是库的），这里只写版面：大小接近面板里的 1×1 卡片、标题那一行（一颗部件色的点加名字）、
-   能操作的那一张旁边的控件。 */
-.sc-lit-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-  padding-bottom: 14px;
-}
-.sc-lit-card {
-  width: 340px;
-  height: 220px;
-  flex: none;
-  box-sizing: border-box;
-  padding: 14px 16px;
-}
-.sc-lit-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--ll-text-13);
-  color: var(--ll-fg-2);
-}
-.sc-lit-sub {
-  display: block;
-  margin-top: 6px;
-  font-family: var(--ll-font-mono-ui);
-  font-size: var(--ll-text-13);
-  color: var(--ll-fg-dim);
-}
-.sc-lit-play {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 16px 24px;
-  padding-bottom: 14px;
-}
-/* 换颜色的过渡：0.9 秒（和面板里部件色换色一样）；动画关着时直接换。点和光跟着变 */
-.sc-lit-live {
-  transition: --ll-accent-text 0.9s ease;
-}
-.still .sc-lit-live {
-  transition-property: none;
-}
-.sc-lit-ctl {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 14px;
-  padding-top: 4px;
-}
-.sc-lit-ctl-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 28px;
-}
-.sc-lit-ctl-label {
-  min-width: 2.5em;
-  font-size: var(--ll-text-14);
-  color: var(--ll-fg-2);
-}
-.sc-lit-sws {
-  display: flex;
-  gap: 8px;
-}
-.sc-lit-sw {
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: var(--sw);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ll-white) 22%, transparent);
-  cursor: pointer;
-}
-.sc-lit-sw[aria-pressed='true'] {
-  box-shadow:
-    0 0 0 2px var(--ll-bg),
-    0 0 0 4px var(--sw);
 }
 
 /* ---------- 看图层 ---------- */

@@ -4,8 +4,8 @@ import { jsx, strAttr } from './jsx';
 import { definePage, propsTable } from './types';
 import type { Control, ValuesOf } from './types';
 
-/* 气泡的页面定义：摆在大舞台上（舞台是光面，气泡的毛玻璃糊开的是光），放大 2 倍；只摆着看，没有指针，隔一会儿换一个值。
-   能调：角色、靠边、名字、时间（label 写一句话，如「正在回复」；at 写时间戳，用库的 Time，悬停看完整的时间；都在名字旁边的一行）、结束的方式（正常、已中止、出错）、出错的原因（出错时写在标记下面，不写就没有那一行）、毛玻璃开不开。预设取角色。
+/* 气泡的页面定义：摆在大舞台上，放大 2 倍；只摆着看，没有指针，隔一会儿换一个值。
+   能调：角色、靠边、名字、时间（at 写时间戳，只写几点，悬停看完整的时间；在名字旁边的一行）、结束的方式（正常、已中止、出错）、出错的原因（出错时写在标记下面，不写就没有那一行）。预设取角色。
    气泡里的块（图片、思考、工具）是「气泡里的块」页的事，逐字输出（live）是「逐字输出」页的事；这里文字就是一句话。
    脚本：换角色、靠边、名字（别人在左、自己在右，助手靠右再靠左），再换一遍「结束的方式」，一轮走完回到初始值。 */
 
@@ -32,7 +32,6 @@ const controls = [
     init: 'start',
   },
   { key: 'name', label: '名字', kind: 'text', init: '洛璃' },
-  { key: 'time', label: '时间', kind: 'text', init: '11:20' },
   {
     key: 'ended',
     label: '结束方式',
@@ -45,8 +44,8 @@ const controls = [
     init: 'ok',
   },
   { key: 'reason', label: '出错原因', kind: 'text', init: '请求失败（429）' },
-  { key: 'blur', label: '毛玻璃', kind: 'switch', init: true },
 ] as const satisfies readonly Control[];
+const AT = new Date(2026, 11, 8, 11, 20);
 type BubbleValues = ValuesOf<typeof controls>;
 
 /** 每种角色一句话，各带一个 @ 的小标签（取自「全部状态」里「角色和靠边」那一块） */
@@ -58,7 +57,7 @@ const TEXT = {
 const roleOf = (role: string): 'other' | 'self' | 'assistant' =>
   role === 'other' || role === 'self' ? role : 'assistant';
 
-/** 用法的几行：live 是输出中的状态（逐字输出页）；和默认值一样的不写（不是中止、出错就没有 aborted、failed、failReason；毛玻璃开着就没有 glass） */
+/** 用法的几行：live 是输出中的状态（逐字输出页）；和默认值一样的不写（不是中止、出错就没有 aborted、failed、failReason） */
 function bubbleUsage(v: BubbleValues): string {
   return [
     '// 外层须为纵向 flex',
@@ -66,7 +65,7 @@ function bubbleUsage(v: BubbleValues): string {
       `role="${v.role}"`,
       `side="${v.side}"`,
       strAttr('name', v.name),
-      strAttr('label', v.time),
+      'at={at}',
       'parts={[',
       "  { kind: 'text', text },",
       ']}',
@@ -78,7 +77,6 @@ function bubbleUsage(v: BubbleValues): string {
         : v.ended === 'failed'
           ? ['failed', ...(v.reason.trim() ? [strAttr('failReason', v.reason.trim())] : [])]
           : []),
-      ...(v.blur ? [] : ['glass={{ blur: false }}']),
     ]),
   ].join('\n');
 }
@@ -106,15 +104,13 @@ export const bubblePage = definePage({
             role={role}
             side={v.side === 'end' ? 'end' : 'start'}
             name={v.name}
-            colorKey={role === 'other' ? 'u-1001' : role === 'self' ? 'u-1003' : undefined}
-            label={v.time}
+            at={AT}
             parts={[{ kind: 'text', text: TEXT[role] }]}
             abortMark="（已中止）"
             isNew={false}
             aborted={v.ended === 'aborted'}
             failed={v.ended === 'failed'}
             failReason={v.reason}
-            glass={{ blur: v.blur }}
           />
         </div>
       </ChatMentions>
@@ -128,8 +124,6 @@ export const bubblePage = definePage({
       { name: 'role', type: 'ChatRole' },
       { name: 'side', type: 'ChatSide' },
       { name: 'name', type: 'string' },
-      { name: 'colorKey', type: 'string' },
-      { name: 'label', type: 'string' },
       { name: 'at', type: 'number | Date' },
       { name: 'queued', type: 'boolean' },
       { name: 'parts', type: 'ChatPart[]' },
@@ -141,7 +135,6 @@ export const bubblePage = definePage({
       { name: 'abortMark', type: 'string' },
       { name: 'isNew', type: 'boolean' },
       { name: 'below', type: 'ReactNode' },
-      { name: 'glass', type: 'ChatGlass', def: '{ blur: true }' },
       { name: 'labels', type: 'Partial<ChatLabels>' },
     ]),
   ],

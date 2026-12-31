@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   SettingItem,
   SettingsKept,
@@ -9,10 +9,20 @@ import type {
 } from '../../server/types';
 import { ApiError } from './api';
 import { link } from './link';
-import { askForget, cancelUninstall, confirmForget, pluginsUi, togglePlugin } from './plugins';
+import {
+  askForget,
+  cancelUninstall,
+  confirmForget,
+  pluginsUi,
+  togglePlugin,
+  watchPlugin,
+} from './plugins';
 import { settings } from './settings';
 import { bindApi } from './sync';
 import { fakeApi, resetSettings } from './test-kit';
+
+const toast = vi.hoisted(() => vi.fn());
+vi.mock('@luoli/ui/overlay', () => ({ toast }));
 
 /* 「插件」一节里的操作：拨「已安装」送什么、存的时候的样子、没装上的原因、关掉先过确认框，删留着的设置。
    接口换成假的，结果由测试里的 deferred 控制 */
@@ -78,6 +88,7 @@ function load(plugin = demo(), on = false, services: SettingsService[] = []) {
 }
 
 beforeEach(() => {
+  toast.mockClear();
   fake.clear();
   deletes = [];
   bindApi(fake.api);
@@ -85,6 +96,7 @@ beforeEach(() => {
   pluginsUi.set({
     want: {},
     failed: {},
+    fresh: {},
     uninstalling: null,
     forgetting: null,
     forgetBusy: null,
@@ -129,6 +141,65 @@ describe('拨「已安装」', () => {
     expect(pluginsUi.get().failed).toEqual({});
     saves[1].ok([installedItem(true)]);
     await again;
+  });
+});
+
+describe('装完以后写在哪', () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+  const refuse = () => new ApiError('设置有误', 400);
+
+  it('这一行在眼前：开关旁边写两秒「已安装」，没装上的原因也在行上，都不出提示条', async () => {
+    const off = watchPlugin('data/demo', () => true);
+    const done = togglePlugin(demo(), true);
+    saves[0].ok([installedItem(true)]);
+    await done;
+    expect(pluginsUi.get().fresh).toEqual({ 'data/demo': true });
+    vi.advanceTimersByTime(2000);
+    expect(pluginsUi.get().fresh).toEqual({});
+    load();
+    const again = togglePlugin(demo(), true);
+    saves[1].fail(refuse());
+    await again;
+    expect(toast).not.toHaveBeenCalled();
+    off();
+  });
+
+  it('不在眼前（换了分页、关了设置）：装好、没装上都用提示条说', async () => {
+    const off = watchPlugin('data/demo', () => false);
+    const done = togglePlugin(demo(), true);
+    saves[0].ok([installedItem(true)]);
+    await done;
+    expect(pluginsUi.get().fresh).toEqual({});
+    expect(toast.mock.lastCall?.[0]).toBe('已安装：demo');
+    off();
+    load();
+    const again = togglePlugin(demo(), true);
+    saves[1].fail(refuse());
+    await again;
+    expect(toast.mock.lastCall).toEqual([
+      '安装失败：demo',
+      expect.objectContaining({ tone: 'danger' }),
+    ]);
+  });
+
+  it('不在眼前时断线：装没装上说不准，不说安装失败', async () => {
+    const done = togglePlugin(demo(), true);
+    saves[0].fail(new ApiError('与核心服务的连接中断', 0));
+    await done;
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it('没卸掉：插件照旧在运行，原因用提示条说', async () => {
+    load(demo({ status: 'running' }), true);
+    const done = togglePlugin(settings.get().plugins[0], false);
+    saves[0].fail(refuse());
+    await done;
+    expect(status()).toBe('running');
+    expect(toast).toHaveBeenCalledWith(
+      pluginsUi.get().failed['data/demo'],
+      expect.objectContaining({ tone: 'danger' }),
+    );
   });
 });
 

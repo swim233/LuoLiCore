@@ -8,7 +8,7 @@ import { definePage, named, propsTable } from './types';
 import type { Control, ValuesOf } from './types';
 
 /* 资料卡的页面定义：带浮层的组件，舞台里按原大小摆，卡片画在舞台里（container）。
-   触发的是头像加名字的钮，卡片从它下面长出来；「展开」是受控的 open，是演示和舞台之间传的状态（hidden），开关由脚本换值。
+   触发的是头像加名字的钮，卡片盖在它上面；「展开」是受控的 open，是演示和舞台之间传的状态（hidden），开关由脚本换值。
    演示不点复制钮（会写用户的剪贴板），只把指针移上去看悬停说明。点「重试」时先转回加载、过一会儿变成已取到。
    打开会把焦点放进卡片，收起以后回到触发的钮：演示照弹出框页的规矩（popup、restore）。 */
 
@@ -49,7 +49,7 @@ function profileCardUsage(v: ProfileCardValues): string {
     '  open={open}',
     '  onOpenChange={setOpen}',
     '  trigger={<button>…</button>}',
-    '  avatar={<Avatar size={80} … />}',
+    '  avatar={<Avatar size={64} … />}',
     v.status === 'missing'
       ? '  name="@ghost_user"'
       : `  name="${v.kind === 'group' ? '星空观测站' : '阿远'}"`,
@@ -105,9 +105,9 @@ export const profileCardPage = definePage({
     { wait: 900, to: { sel: '[data-pc="trigger"]' } },
     { wait: 700, press: true, popup: true, set: { open: true } },
     { wait: 1800, to: { sel: '.ll-profile-copy', hover: true } },
-    { wait: 1800, to: { sel: '[data-pc="trigger"]' } },
+    { wait: 1800, to: 'away' },
     { wait: 700, press: true, set: { open: false }, restore: true },
-    { wait: 900, set: { status: 'loading' } },
+    { wait: 900, to: { sel: '[data-pc="trigger"]' }, set: { status: 'loading' } },
     { wait: 700, press: true, popup: true, set: { open: true } },
     { wait: 1500, set: { status: 'ready' } },
     { wait: 1800 },
@@ -138,7 +138,7 @@ export const profileCardPage = definePage({
                 <span>{missing ? '@ghost_user' : p.name}</span>
               </button>
             }
-            avatar={<Avatar size={80} name={p.name} color="var(--ll-who-1)" />}
+            avatar={<Avatar size={64} name={p.name} color="var(--ll-who-1)" />}
             name={missing ? '@ghost_user' : p.name}
             tag={p.tag}
             rows={p.rows}
@@ -173,6 +173,7 @@ export const profileCardPage = definePage({
         { name: 'onRetry', type: '() => void' },
         { name: 'label', type: 'string', def: 'name' },
         { name: 'container', type: 'HTMLElement | null', def: '<body>' },
+        { name: 'within', type: 'string' },
         { name: 'labels', type: 'Partial<ProfileLabels>' },
       ]),
     ),

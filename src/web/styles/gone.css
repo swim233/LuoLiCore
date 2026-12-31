@@ -1,80 +1,60 @@
-/* ---------- 移出了上下文的消息（widgets/sessions/Gone.tsx）----------
-   长列表的行距收进各条里（.tl-it 的下内边距 --after，长列表开 gapInItems），收起一条时行距跟着收得掉，框和竖线也接得上。
-   放在下面而不是上面：条目的顶边还是内容的顶边，长列表按条目顶边停靠、取回更早的消息时的位置和用 gap 时一样。
-   行距只看自己这一条；同一个人连着说的在 .gi-fold 上往回收。
+/* ---------- 移出了上下文的消息（widgets/sessions/Gone.tsx、gone-timeline.tsx） ----------
    每条消息是 .tl-it > [那一行 .gl] + .gi-fold（消息本身）：移出、放回、展开、收回只改属性，消息的元素不换，过渡中途能反向。
-   带 data-fx 的是移出过消息的条目和紧挨着它的，过渡、定位、裁切都只给它们：没移出过消息的时间线除了行距不多任何样式
-   （不多合成层，像素和不接这一层时一样）。
-   曲线是库里形变的那条，时长同卡片的过渡，高的组用形变的时长；
-   高度、淡入淡出、位移同起同落。气泡的缩放只在移出、放回时有，是一次性的动画（Gone.tsx 的 GoneFold），停着的时候不缩放。气泡的祖先上不能有 opacity（毛玻璃会没掉），淡入淡出放在名字、气泡自己身上 */
-.tl-it {
-  --after: var(--ll-space-14);
-  --close: 0px; /* 展开的组最下面框的下边让出的空 */
-  display: flow-root;
-  padding-bottom: calc(var(--after) + var(--close));
-}
-.tl-it .lm[data-cont] {
-  margin-top: 0;
-}
-.tl-it[data-cont] > .gi-fold {
-  margin-top: calc(var(--ll-space-4) - var(--ll-space-14));
-}
+   带 data-fx 的是移出过消息的条目和紧挨着它的，过渡、定位、裁切都只给它们。
+   字只淡、不缩放也不挪，和高度一起走；点开、收回时各条的 --gl-ease 是分着写的（gone-timeline.tsx） */
 .tl-it[data-fx] {
-  --gl-dur: var(--ll-dur-hover);
   --gl-ease: var(--ll-ease-soft);
-  --gl-h: 30px; /* 展开的组上面那一行连同框的拐角占的高 */
-  /* 框的边和竖线：--ll-line 叠在底上的样子。要实色：两条之间叠 1 像素盖接缝，半透明叠起来会亮一点 */
-  --gone-line: color-mix(in srgb, var(--ll-fg-dim) 28%, var(--ll-bg));
   position: relative;
-  transition: padding-bottom var(--gl-dur) var(--gl-ease);
-}
-.tl-it[data-tall] {
-  --gl-dur: var(--ll-dur-soft);
+  transition: padding-bottom var(--ll-dur-soft) var(--gl-ease);
 }
 .tl-it[data-fx] > .gi-fold {
   interpolate-size: allow-keywords;
   display: flow-root;
   height: auto;
   overflow-y: clip;
-  transition:
-    height var(--gl-dur) var(--gl-ease),
-    margin-top var(--gl-dur) var(--gl-ease);
+  transition: height var(--ll-dur-soft) var(--gl-ease);
 }
-/* 收着的组：第一条留一行的高（那一行盖在上面），别的高度是 0，也不留行距 */
+/* 收着的组：第一条留一行的高（那一行盖在上面），别的高度是 0 */
 .tl-it[data-shut] > .gi-fold {
   height: 0;
-}
-.tl-it[data-shut=''] {
-  --after: 0px;
 }
 .tl-it[data-shut='first'] > .gi-fold {
   height: 28px;
 }
-/* 展开的组：第一条上面让出那一行（和框的上边）的位置 */
-.tl-it[data-open='first'] > .gi-fold {
-  margin-top: var(--gl-h);
-}
-.tl-it[data-fx] .ll-msg > * {
-  transition: opacity var(--gl-dur) var(--gl-ease);
-}
-/* 移出时整条朝那一行的位置（时间线列正中）缩过去，看得出是变成了那一行；.lm 是整列宽的，缩放的原点就在正中 */
 .tl-it[data-fx] > .gi-fold > .lm {
-  transform-origin: 50% var(--ll-space-14);
+  transition:
+    opacity 0.25s,
+    margin-top var(--ll-dur-soft) var(--ll-ease-soft);
 }
-.tl-it[data-shut] .lm > .lm-av,
-.tl-it[data-shut] .ll-msg > * {
+.tl-it[data-shut] > .gi-fold > .lm {
   opacity: 0;
+}
+/* 展开的组：第一条上面是那一行 28、空 6、框的上边、空 14。收着的先空好（刚移出的等淡完），点开时字不挪；放回时已经看不见，直接收掉 */
+.tl-it:is([data-shut='first'], [data-open='first']) > .gi-fold > .lm {
+  margin-top: 48px;
+}
+.tl-it[data-shut='first'] > .gi-fold > .lm {
+  transition:
+    opacity 0.25s,
+    margin-top 0s var(--ll-dur-soft);
+}
+.tl-it[data-back] > .gi-fold > .lm {
+  transition: opacity 0.25s;
+}
+.tl-it[data-open] .ll-bubble {
+  background: var(--ll-l1);
+  color: var(--ll-fg-3);
 }
 /* 名字一行和头像：旁边的消息移出、放回时这条会多出或少掉它们，高度平滑地变 */
 .tl-it[data-fx] .ll-msg > .ll-msg-meta {
   interpolate-size: allow-keywords;
   overflow: clip;
-  /* .ll-msg 是纵向 flex：不写 0 的话最小高度是内容高，高度的过渡不起作用，下面的内容会一下跳过去 */
+  /* .ll-msg 是纵向 flex：不写 0 的话最小高度是内容高，高度的过渡不起作用 */
   min-height: 0;
   transition:
-    height var(--gl-dur) var(--gl-ease),
-    margin var(--gl-dur) var(--gl-ease),
-    opacity var(--gl-dur) var(--gl-ease);
+    height var(--ll-dur-soft) var(--gl-ease),
+    margin var(--ll-dur-soft) var(--gl-ease),
+    opacity var(--ll-dur-soft) var(--gl-ease);
 }
 .tl-it[data-fx] .lm[data-cont] .ll-msg > .ll-msg-meta {
   display: flex;
@@ -84,106 +64,84 @@
 }
 .tl-it[data-fx] .lm > .lm-av {
   transition:
-    opacity var(--gl-dur) var(--gl-ease),
-    visibility var(--gl-dur) var(--gl-ease);
+    opacity var(--ll-dur-soft) var(--gl-ease),
+    visibility var(--ll-dur-soft) var(--gl-ease);
 }
 .tl-it[data-fx] .lm[data-cont] > .lm-av {
   visibility: hidden;
   opacity: 0;
 }
 
-/* 那一行和框的上边：不占高度，盖在下面的内容上；两边伸出一样多，字居中在时间线列上，展开前后不动 */
+/* 那一行：不占高度，盖在下面的内容上 */
 .gl {
   position: relative;
   z-index: 1;
   display: flex;
-  align-items: flex-start;
   height: 0;
-  margin-inline: calc(var(--ll-space-24) * -2);
-}
-/* 上边的两截线：在字的中线上，到两头拐下去接上两边的线 */
-.gl > i {
-  box-sizing: border-box;
-  flex: 1;
-  height: var(--ll-space-16);
-  margin-top: var(--ll-space-14);
-  border-top: 1px solid var(--gone-line);
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity var(--gl-dur) var(--gl-ease);
-}
-.gl > i:first-child {
-  margin-right: var(--ll-space-12);
-  border-left: 1px solid var(--gone-line);
-  border-top-left-radius: var(--ll-radius-20);
-}
-.gl > i:last-child {
-  margin-left: var(--ll-space-12);
-  border-right: 1px solid var(--gone-line);
-  border-top-right-radius: var(--ll-radius-20);
-}
-.gl[data-open] > i {
-  opacity: 1;
-}
-.gl .gone-evt {
-  align-self: flex-start;
-  flex: none;
-  width: auto;
-  max-width: 80%;
   visibility: hidden;
   opacity: 0;
   transition:
-    opacity var(--gl-dur) var(--gl-ease),
-    visibility var(--gl-dur) var(--gl-ease);
+    opacity var(--ll-dur-soft) var(--gl-ease),
+    visibility var(--ll-dur-soft) var(--gl-ease);
 }
-.gl[data-on] .gone-evt {
+.gl[data-on] {
   visibility: visible;
   opacity: 1;
 }
+.gl > .evr {
+  flex: none;
+  align-self: flex-start;
+}
 /* 名字太长时只截名字 */
-.gone-evt .gone-label {
+.gl-text {
   display: flex;
   min-width: 0;
 }
-.gone-name {
+.gl-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.gone-what {
+.gl-what {
   flex: none;
   white-space: pre;
 }
-/* 框的两边和下边：长列表里一条消息是一个条目，框由挨着的几条接成 */
+
+/* 展开的组外面的虚线框，比两条线各宽 46。长列表里一条消息是一个条目，框由挨着的几条接成 */
 .tl-it[data-fx]::before {
   content: '';
   position: absolute;
-  inset: 0 calc(var(--ll-space-24) * -2) calc(var(--ll-space-2) / -2);
-  border-inline: 1px solid var(--gone-line);
+  --out: 46px;
+  inset: 0 calc(var(--out) * -1);
+  border: 0 dashed var(--ll-line-hi);
+  border-inline-width: 1px;
   pointer-events: none;
   opacity: 0;
-  transition: opacity var(--gl-dur) var(--gl-ease);
+  transition: opacity 0.25s;
 }
 .tl-it[data-open]::before {
   opacity: 1;
 }
 .tl-it[data-open='first']::before {
-  top: var(--gl-h);
+  top: 34px;
+  border-top-width: 1px;
+  border-radius: var(--ll-radius-18) var(--ll-radius-18) 0 0;
 }
 .tl-it[data-open][data-last] {
-  --close: var(--ll-space-12);
+  --close: 14px; /* 框的下边离最后一条 */
 }
 .tl-it[data-open][data-last]::before {
   bottom: var(--after);
-  border-bottom: 1px solid var(--gone-line);
-  border-radius: 0 0 var(--ll-radius-20) var(--ll-radius-20);
+  border-bottom-width: 1px;
+  border-bottom-left-radius: var(--ll-radius-18);
+  border-bottom-right-radius: var(--ll-radius-18);
 }
 .still .tl-it,
 .still .tl-it::before,
+.still .gl,
 .still .tl-it .gi-fold,
+.still .tl-it .lm,
 .still .tl-it .lm > .lm-av,
-.still .tl-it .ll-msg > *,
-.still .tl-it .ll-msg > .ll-msg-meta,
-.still .gl > * {
+.still .tl-it .ll-msg > .ll-msg-meta {
   transition: none !important;
 }

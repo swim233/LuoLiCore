@@ -8,11 +8,11 @@ import { Group, Matrix, useStageKind } from '../shared';
 /* 「标题」「时间」两块 */
 
 const LEVELS: readonly (readonly [TitleLevel, string, string])[] = [
-  ['page', '页面 17/600', '设置'],
-  ['col', '栏 15/600', '全部会话'],
-  ['sec', '小节 12/600', '定时任务'],
-  ['nav', '导航 11/500', '核心服务'],
-  ['card', '卡片 13/600', '数据统计'],
+  ['page', '页面 18/600', '设置'],
+  ['col', '栏 16/600', '全部会话'],
+  ['sec', '小节 14/600', '定时任务'],
+  ['nav', '导航 12/400', '核心服务'],
+  ['card', '卡片 14/600', '数据统计'],
 ];
 
 export function TitleBlock() {

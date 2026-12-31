@@ -1,6 +1,6 @@
 import { pad2 } from '@luoli/ui/util';
 
-/* 「此刻」终端里换日的分隔：放在哪几行前面（纯逻辑，样子是库的 TermDay，排进虚拟列表见 Terminal.tsx）。
+/* 「此刻」终端里换日的分隔：放在哪几行前面（纯逻辑，排进行里见 term-items.ts）。
    规矩（日历按浏览器本地的时间算，同终端里的时间一格、会话时间线）：
    - 相邻两行不在同一天时，后面那一天的第一行上面放一条；
    - 最上面的行不是今天的，最上面也放一条（不然看不出它们是哪天的）；全部的行都是今天的，一条都不放；
@@ -38,30 +38,6 @@ export function dayBreaks(ats: readonly number[], now: number): DayBreak[] {
     out.push({ before: i, id: n === 1 ? `day:${key}` : `day:${key}#${n}`, at });
   });
   return out;
-}
-
-/** 终端里排的东西：一行，或一条换日的分隔 */
-export type TermItem<L> = { id: string; line: L } | { id: string; day: number };
-
-/** 在行之间插进换日的分隔（now 是「现在」，用来认「今天」） */
-export function withDays<L extends { id: string; at: number }>(
-  lines: readonly L[],
-  now: number,
-): TermItem<L>[] {
-  const breaks = dayBreaks(
-    lines.map((l) => l.at),
-    now,
-  );
-  const items: TermItem<L>[] = [];
-  let b = 0;
-  lines.forEach((line, i) => {
-    while (b < breaks.length && breaks[b].before === i) {
-      items.push({ id: breaks[b].id, day: breaks[b].at });
-      b++;
-    }
-    items.push({ id: line.id, line });
-  });
-  return items;
 }
 
 /** 离下一个本地零点后 1 秒还有多少毫秒（过了零点要重画：「今天」「昨天」跟着变） */

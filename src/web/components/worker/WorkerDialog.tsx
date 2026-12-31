@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { RowButton, RowList, Tag } from '@luoli/ui/controls';
+import type { ReactNode } from 'react';
+import { Spinner, Tag } from '@luoli/ui/controls';
+import { IconCheck, IconX } from '@luoli/ui/icons';
 import { Dialog, DialogContent, DialogTitle } from '@luoli/ui/overlay';
 import { useNow } from '../../lib/now';
 import { convNameOf } from '../../model/conv-kind';
@@ -9,7 +11,7 @@ import { closeWorker, isActive, newerOf, useWorkerDetail, useWorkers } from '../
 import type { WorkerDetail, WorkerStep } from '../../../server/types';
 import { Catch } from '../ErrorBoundary';
 import { StopButton } from './StopButton';
-import { Conclusion, Files, Instructions, StepBody, StepMark } from './WorkerParts';
+import { Conclusion, Files, StepBody } from './WorkerParts';
 
 /* worker 的详情窗（库的对话框）：上面是状态、用时、步数、编号和「中止」；下面两栏，左边是工作说明、各步、结论、保存的文件，右边是选中的那一项。
    两栏各自滚。开着时 worker 还在做：步数跟着长，两栏都还没动过时跟到最新一步；点过、滚过以后停在选中的那一步。
@@ -33,10 +35,10 @@ function Win() {
           <Body key={detail.ref} d={detail} />
         ) : (
           <>
-            <DialogTitle>分派 worker</DialogTitle>
-            <div className="wk-note wk-gone">
-              {detail === null ? '过程已清理' : (error ?? '加载中…')}
-            </div>
+            <header className="wk-dlg-head">
+              <DialogTitle>分派 worker</DialogTitle>
+            </header>
+            <p className="wk-dlg-none">{detail === null ? '过程已清理' : (error ?? '加载中…')}</p>
           </>
         )}
       </DialogContent>
@@ -45,6 +47,8 @@ function Win() {
 }
 
 type Sel = 'instructions' | 'conclusion' | 'files' | number;
+/** 选中的那一行离左栏的上下边至少这么远（和 .wk-nav 的内边距一样） */
+const PAD = 14;
 
 function Body({ d }: { d: WorkerDetail }) {
   /* 状态那一行看走得远的那份：中止刚返回、详情还没重新取到时也对 */
@@ -84,11 +88,17 @@ function Body({ d }: { d: WorkerDetail }) {
     listRef.current
       ?.querySelector<HTMLElement>('[aria-current="true"]')
       // focusVisible：TypeScript 的类型里还没有
-      ?.focus({ focusVisible: had.visible } as FocusOptions);
+      ?.focus({ focusVisible: had.visible, preventScroll: true } as FocusOptions);
   });
   /* 打开时、跟着最新一步时，选中的那一行要看得见 */
   useEffect(() => {
-    listRef.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
+    const list = listRef.current;
+    const at = list?.querySelector('[aria-current="true"]')?.getBoundingClientRect();
+    if (!list || !at) return;
+    /* 只滚左栏自己（scrollIntoView 会带着外面的一起滚） */
+    const box = list.getBoundingClientRect();
+    list.scrollTop +=
+      Math.min(0, at.top - box.top - PAD) || Math.max(0, at.bottom - box.bottom + PAD);
   }, [sel]);
   useLayoutEffect(() => {
     if (viewRef.current) viewRef.current.scrollTop = 0;
@@ -98,38 +108,59 @@ function Body({ d }: { d: WorkerDetail }) {
   const step = typeof sel === 'number' ? d.steps.find((s) => s.step === sel) : undefined;
   const conv = db.conv(d.conversationId);
   const where = conv && convNameOf(conv.title, conv.kind);
-  const item = (id: Sel, title: string) => (
-    <RowButton
-      lines={1}
-      selected={sel === id}
+  const item = (id: Sel, title: string, more?: ReturnType<typeof briefOf>) => (
+    <button
+      key={id}
+      type="button"
+      className="wk-pick"
+      aria-current={sel === id || undefined}
       onClick={() => setPicked(id)}
-      lead={<span className="wk-li-n" />}
-      title={title}
-    />
+    >
+      <i>{typeof id === 'number' && id}</i>
+      <span>
+        <b>{title}</b>
+        {more?.summary && <small>{more.summary}</small>}
+      </span>
+      {more && <Mark brief={more} />}
+    </button>
   );
+  const view: Record<string, [title: string, body: () => ReactNode]> = {
+    instructions: ['工作说明', () => <p className="wk-text">{d.instructions}</p>],
+    conclusion: [d.error === undefined ? '结论' : '失败原因', () => <Conclusion d={d} />],
+    files: ['保存的文件', () => <Files files={d.files} />],
+  };
+  const [title, body] = step
+    ? [`第 ${step.step} 步`, () => <StepBody step={step} running={briefOf(step).running} />]
+    : view[sel]!;
   return (
     <>
-      <DialogTitle className="wk-dlg-title">{head.title ?? '分派 worker'}</DialogTitle>
-      <div className="wk-dlg-meta">
-        <Tag tone={head.status === 'completed' ? 'ok' : active ? 'accent' : 'danger'}>
-          {WORKER_STATE[head.status]}
-        </Tag>
-        <span>
-          {[where, workerElapsed(head, now), count ? `${count} 步` : '', d.ref]
-            .filter(Boolean)
-            .join(' · ')}
-        </span>
-        {missed ? <span>此 worker 已结束</span> : active && <StopButton workerRef={d.ref} />}
-      </div>
+      <header className="wk-dlg-head">
+        <div>
+          <DialogTitle>
+            {head.title ?? '分派 worker'}{' '}
+            <Tag tone={active ? 'accent' : head.status === 'failed' ? 'danger' : undefined}>
+              {WORKER_STATE[head.status]}
+            </Tag>
+          </DialogTitle>
+          <p>
+            {[where, workerElapsed(head, now), count ? `${count} 步` : '', d.ref]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+        </div>
+        {missed ? <small>此 worker 已结束</small> : active && <StopButton workerRef={d.ref} />}
+      </header>
       {head.summary && (
         <section className="wk-dlg-sum">
-          <div className="wk-h">摘要</div>
+          <small>摘要</small>
           <p>{head.summary}</p>
         </section>
       )}
       <div className="wk-cols" onPointerDown={pin} onWheel={pin} onKeyDown={pin}>
         <div
-          className="wk-list ll-scrollbar"
+          className="wk-nav ll-scrollbar"
+          role="group"
+          aria-label="过程"
           ref={listRef}
           onFocus={(e) =>
             (held.current = { row: e.target, visible: e.target.matches(':focus-visible') })
@@ -139,51 +170,26 @@ function Body({ d }: { d: WorkerDetail }) {
             if (e.target.isConnected && e.relatedTarget) held.current = null;
           }}
         >
-          <RowList role="group" aria-label="过程">
-            {item('instructions', '工作说明')}
-            {d.steps.map((s) => {
-              const b = briefOf(s);
-              return (
-                <RowButton
-                  key={s.step}
-                  className="wk-li"
-                  selected={sel === s.step}
-                  onClick={() => setPicked(s.step)}
-                  lead={<span className="wk-li-n">{s.step}</span>}
-                  title={b.title}
-                  sub={b.summary || undefined}
-                  side={<StepMark brief={b} />}
-                />
-              );
-            })}
-            {hasEnd && item('conclusion', d.error === undefined ? '结论' : '失败原因')}
-            {d.files.length > 0 && item('files', `保存的文件（${d.files.length}）`)}
-          </RowList>
+          {item('instructions', '工作说明')}
+          {d.steps.map((s) => {
+            const b = briefOf(s);
+            return item(s.step, b.title, b);
+          })}
+          {hasEnd && item('conclusion', view.conclusion![0])}
+          {d.files.length > 0 && item('files', `保存的文件（${d.files.length}）`)}
         </div>
         <div className="wk-view ll-scrollbar" ref={viewRef} tabIndex={0}>
-          {step ? (
-            <>
-              <div className="wk-h">{`第 ${step.step} 步`}</div>
-              <StepBody step={step} running={briefOf(step).running} />
-            </>
-          ) : sel === 'instructions' ? (
-            <>
-              <div className="wk-h">工作说明</div>
-              <Instructions text={d.instructions} />
-            </>
-          ) : sel === 'files' ? (
-            <>
-              <div className="wk-h">保存的文件</div>
-              <Files files={d.files} />
-            </>
-          ) : (
-            <>
-              <div className="wk-h">{d.error === undefined ? '结论' : '失败原因'}</div>
-              <Conclusion d={d} />
-            </>
-          )}
+          <div className="wk-view-in" key={sel}>
+            <h4>{title}</h4>
+            {body()}
+          </div>
         </div>
       </div>
     </>
   );
+}
+
+function Mark({ brief }: { brief: { running: boolean; bad: boolean } }) {
+  if (brief.running) return <Spinner />;
+  return brief.bad ? <IconX data-bad="" aria-label="失败" /> : <IconCheck aria-label="成功" />;
 }

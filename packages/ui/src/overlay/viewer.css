@@ -4,7 +4,7 @@
    - 几层，后面的盖在前面的上面：
      .ll-viewer-dim 暗层；.ll-viewer-box 图（JS 摆位置和缩放，见 ImageViewer.tsx）；
      .ll-viewer-main 信息和翻页钮的版面（不接鼠标，里面能点的自己接，所以图上的点击、拖动、双击、滚轮落在图和暗层上）；
-   - 淡入淡出：暗层、版面的透明度都取 --ll-vp（JS 每帧写，0 是还在小图、1 是打开好了，和图的形变同一条进度），所以中途反向、关动画都对得上；
+   - 淡入淡出：暗层、版面的透明度各取 --ll-vp、--ll-vi（JS 每帧写，0 是没打开、1 是打开好了），所以中途反向、关动画都对得上；
      这几层都是 JS 每帧写的，不靠 CSS 过渡：位置、缩放的各层写 transition-property: none、透明度的两层只留 opacity（关动画时要的是位置直接到位，淡一下无妨），页面另有「给所有元素加过渡时长」的规则（面板关动画时的 .still *）也不会让它们滑一下；
    - 图：.ll-viewer-box 在窗体的左上角（transform 摆放），transform-origin 在左上，用 clip-path 裁出小图的样子和圆角，不用 will-change；
      能拖时（data-pan）手形光标，拖着时（窗体上 data-drag）抓着的手；
@@ -28,7 +28,7 @@
     --ll-viewer-out: 36px;
     position: fixed;
     inset: 0;
-    overflow: hidden;
+    overflow: clip;
     color: var(--ll-fg-2);
     font-size: var(--ll-text-14);
     outline: 0;
@@ -76,7 +76,7 @@
     display: flex;
     flex-direction: column;
     pointer-events: none;
-    opacity: var(--ll-vp, 0);
+    opacity: var(--ll-vi, 0);
     transition-property: opacity;
   }
   .ll-viewer-stage {

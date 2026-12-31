@@ -1,254 +1,267 @@
-/* 「设置」里的「日志」（widgets/settings/Logs.tsx、LogDetail.tsx）。主栏占满，不套设置行 760 的限宽：栏头、筛选在上面，下面的列表自己滚 */
+/* 设置里的日志（widgets/settings/Logs.tsx、LogList.tsx、LogRow.tsx、LogDetail.tsx）。标题、筛选、列名浮在上面，列表从设置的最上面滚过去。
+   列名和每一行用同一组列宽，永远对得齐；卡片的外沿在 --set-px 的线上，里面的字再进 --set-in */
 
-/* 栏头里除了标题还有筛选行，高度随内容。库的栏头渐变底按 56 高定的比例，这里换成：整个栏头实底，从下沿起 16px 淡出
-   （列表上面多留 8，再淡下去会压到第一行的字） */
-.ll-col[data-side='main'] > .ll-col-head.lg-head {
-  flex-direction: column;
-  align-items: stretch;
-  height: auto;
-  padding-bottom: var(--ll-space-10);
+.log {
+  --log-cols: 58px 38px 180px 116px minmax(0, 1fr);
+  --log-gap: var(--ll-space-14);
+  /* 展开的详情从「事件」那一列开始 */
+  --log-ev: calc(var(--set-in) + 58px + 38px + var(--log-gap) * 2);
+  --log-open: #242731;
+  --log-row: 36px;
+  --log-field: 116px; /* 放得下 error.statusCode */
+  --log-jump: #343949;
+  --log-jump-hover: #3d4356;
+  position: relative;
+  height: 100%;
+  overflow: clip;
 }
-.ll-col[data-side='main'] > .ll-col-head.lg-head::before {
-  bottom: calc(var(--ll-space-16) * -1);
-  background: linear-gradient(
-    var(--ll-l1) calc(100% - var(--ll-space-16)),
-    color-mix(in srgb, var(--ll-l1) 55%, transparent) calc(100% - var(--ll-space-8)),
-    transparent
-  );
+.log > .set-in {
+  box-sizing: border-box;
+  height: 100%;
 }
-.lg-title {
-  display: flex;
-  align-items: center;
-  height: var(--ll-col-head-h);
+
+/* ---------- 浮在上面的 ---------- */
+.log-top {
+  position: absolute;
+  z-index: 2;
+  inset: 0 0 auto;
+  padding: var(--set-head-h) var(--set-px) 0;
 }
-.lg-filters {
+/* 模糊的范围四边多伸 48 再裁掉，同 .set-head */
+.log-top::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -48px;
+  clip-path: inset(48px);
+  background: rgba(22, 24, 33, 0.8);
+  backdrop-filter: blur(16px);
+}
+.log-top::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 1px;
+  background: var(--ll-line);
+}
+.log-top::before,
+.log-top::after {
+  opacity: 0;
+  transition: opacity var(--ll-dur-hover);
+}
+.log[data-scrolled] > .log-top::before,
+.log[data-scrolled] > .log-top::after {
+  opacity: 1;
+}
+.log-filters {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--ll-space-8) var(--ll-space-12);
+  gap: var(--ll-space-8);
 }
-.lg-conv {
-  width: 160px;
+.log-filters > .set-seg {
+  --ll-edge-fall: 20px;
+  gap: var(--ll-space-4);
 }
-.lg-date {
-  width: 96px;
+.log-filters > .set-seg > button {
+  flex: none;
+  padding: 0 var(--ll-space-10);
 }
-.lg-search {
-  flex: 1 1 200px;
-  max-width: 320px;
+.log-filters > .ll-select {
+  --ll-dd-h: var(--ll-ctl-h-lg);
+  width: 120px;
 }
-/* 面板的全局焦点环不在层里，会和输入框外壳的叠成两圈 */
-.lg-search .ll-input-el:focus-visible {
-  outline: none;
+.log-filters > .log-pick-day {
+  width: 126px;
 }
-.lg-only > button {
-  display: inline-flex;
+.log-search {
+  flex: 1 1 150px;
+}
+.log-routine {
+  flex-direction: row-reverse;
+  gap: var(--ll-space-8);
   margin-left: var(--ll-space-6);
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-13);
+}
+.log-routine[aria-disabled='true'] {
+  color: var(--ll-fg-dim);
+}
+.log-only {
+  gap: var(--ll-space-2);
+  height: 28px;
+  margin-top: var(--ll-space-12);
+  padding: 0 var(--ll-space-4) 0 var(--ll-space-12);
+  border-radius: var(--ll-radius-full);
+  font-size: var(--ll-text-13);
+  font-weight: 400;
+}
+.log-only > button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin: 0;
   padding: 0;
   border: 0;
+  border-radius: var(--ll-radius-full);
   background: none;
   color: inherit;
   cursor: pointer;
 }
-.lg-only > button > svg {
-  width: 12px;
-  height: 12px;
+.log-only svg {
+  width: 10px;
+  height: 10px;
+}
+:is(.log-cols, .log-row) {
+  display: grid;
+  grid-template-columns: var(--log-cols);
+  align-items: baseline;
+  column-gap: var(--log-gap);
+  padding: 0 var(--set-in);
+  white-space: nowrap;
+}
+.log-cols {
+  position: relative;
+  align-content: center;
+  height: 36px;
+  margin-top: var(--ll-space-4);
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+  line-height: 18px;
+}
+.log[data-none] .log-cols {
+  visibility: hidden;
+}
+.log-now {
+  position: absolute;
+  right: var(--set-in);
+  top: 9px;
+  color: var(--ll-fg-3);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.log-now[data-on] {
+  opacity: 1;
 }
 
 /* ---------- 列表 ---------- */
-.lg-wrap,
-.lg-note {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
+.log-wrap {
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
 }
-.lg-note {
-  justify-content: center;
-  padding-top: var(--lg-head-h);
-}
-.lg-sc.ll-col-scroll[data-under-head] {
-  --ll-scroll-pt: calc(var(--lg-head-h, var(--ll-col-head-h)) + var(--ll-space-8));
-  --ll-scroll-pb: var(--ll-space-12);
-  --ll-pane-ht: var(--lg-head-h, var(--ll-col-head-h));
-}
-/* 长列表滚动区的浏览器滚动锚定关掉：位置由长列表自己定 */
-.lg-sc.ll-vlog {
+.log-sc.ll-col-scroll {
+  --ll-pane-ht: var(--log-top-h);
+  --ll-pane-sc-pt: 0px;
+  height: 100%;
+  padding: var(--log-top-h) calc(var(--set-px) - 8px) var(--ll-space-28) var(--set-px);
+  scroll-padding: calc(var(--log-top-h) + var(--ll-space-8)) 0 var(--ll-space-28);
+  overscroll-behavior: contain;
+  /* 位置由长列表自己定 */
   overflow-anchor: none;
 }
-.lg-pill {
-  pointer-events: auto;
+.log-sc::-webkit-scrollbar-track {
+  margin: var(--log-top-h) 0 var(--ll-space-8);
 }
-.lg-row {
-  display: grid;
-  grid-template-columns: 12px 72px 28px 168px 112px minmax(0, 1fr);
-  /* 等宽字和界面字的基线高低不同，各列按基线对齐，整组在行里竖直居中 */
-  align-items: baseline;
-  align-content: center;
-  column-gap: var(--ll-space-8);
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 28px;
-  margin: 0;
-  padding: var(--ll-space-2) var(--ll-space-6);
-  border: 0;
-  border-radius: var(--ll-radius-8);
-  background: transparent;
-  color: var(--ll-fg-2);
-  font: inherit;
-  font-size: var(--ll-text-13);
-  line-height: 1.55;
-  text-align: left;
-  white-space: nowrap;
-  cursor: pointer;
+.log-sc.ll-col-scroll::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  background: var(--ll-scrollbar) content-box;
 }
-@media (hover: hover) {
-  .lg-row:hover {
-    background: var(--ll-l2);
-  }
+.log-sc.ll-col-scroll:not(:hover)::-webkit-scrollbar-thumb {
+  background-color: transparent;
 }
-.lg-row[data-picked] {
-  background: var(--ll-l2);
-}
-.lg-row > * {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-/* 第一列留给合并行的小箭头（图形没有基线，单独居中） */
-.lg-row > .ll-chev {
-  align-self: center;
-}
-.lg-time,
-.lg-raw {
-  grid-column-start: 2;
-  font-family: var(--ll-font-mono);
-  color: var(--ll-fg-3);
-}
-.lg-raw {
-  grid-column-end: -1;
-}
-.lg-row[data-member] {
-  color: var(--ll-fg-3);
-}
-.lg-row[data-member] > .lg-time {
-  padding-left: var(--ll-space-8);
-}
-.lg-level {
-  font-weight: 600;
-}
-.lg-row[data-level='40'] > .lg-level,
-.lg-row[data-level='40'] .lg-reason {
-  color: var(--ll-warn);
-}
-.lg-row[data-level='50'] > .lg-level,
-.lg-row[data-level='50'] .lg-reason,
-.lg-row[data-level='60'] > .lg-level,
-.lg-row[data-level='60'] .lg-reason {
-  color: var(--ll-danger);
-}
-.lg-event {
-  font-family: var(--ll-font-mono);
-  color: var(--ll-fg);
-}
-.lg-convname {
-  color: var(--ll-fg-3);
-}
-/* 当成一行字排：放不下时在末尾截断，排在前面的错误原因先占地方 */
-.lg-text > span {
-  margin-right: var(--ll-space-12);
-}
-.lg-count {
-  color: var(--ll-fg);
-  font-weight: 600;
-}
-/* 日期的分隔、「已到最早的日志」、「之后的日志未显示」 */
-.lg-mark {
+.log-mark {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: var(--ll-space-10);
-  min-height: 28px;
+  height: 36px;
   margin: 0;
-  padding: var(--ll-space-4) 0;
   color: var(--ll-fg-dim);
-  font-size: var(--ll-text-13);
+  font-size: var(--ll-text-12);
+  line-height: 18px;
 }
-.lg-mark[data-day]::before,
-.lg-mark[data-day]::after {
-  content: '';
-  flex: 1;
-  border-top: 1px solid var(--ll-line);
+.log-after {
+  margin: var(--ll-space-12) 0 calc(var(--ll-space-16) * -1);
 }
-/* 右下角的钮：放的位置同「到底部」 */
-.lg-wrap > .jump-down,
-.lg-wrap > .lg-new {
-  right: var(--ll-page-inset);
-  bottom: var(--ll-space-12);
+.log-gap {
+  height: 14px;
+  margin: 0;
 }
-.lg-wrap > .lg-new {
+.log-link {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ll-radius-5);
+  background: none;
+  color: var(--ll-accent-text);
+  font: inherit;
+  cursor: pointer;
+}
+.log-link:hover {
+  text-decoration: underline;
+}
+.log-day {
+  padding: var(--ll-space-24) var(--set-in) var(--ll-space-8);
+}
+.log-day[data-first] {
+  padding-top: 0;
+}
+.log-day > h3 {
+  margin: 0;
+  font-size: var(--ll-text-16);
+  font-weight: 600;
+  line-height: 24px;
+}
+.log-jump {
   position: absolute;
-  z-index: 3;
-}
-
-/* ---------- 右栏 ---------- */
-.lg-dtitle {
-  font-family: var(--ll-font-mono);
-}
-.lg-dhead {
+  z-index: 4;
+  inset: auto 0 20px;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--ll-space-4) var(--ll-space-10);
-}
-.lg-dtime {
-  color: var(--ll-fg-3);
-  font-family: var(--ll-font-mono);
-  font-size: var(--ll-text-13);
-}
-.lg-pre {
-  margin: 0;
+  justify-content: center;
+  gap: var(--ll-space-3);
+  width: fit-content;
+  min-width: 36px;
+  height: 36px;
+  margin: 0 auto;
+  padding: 0 var(--ll-space-8);
+  border: 0;
+  border-radius: var(--ll-radius-full);
+  background: var(--log-jump);
+  box-shadow:
+    0 0 0 4px var(--set-card),
+    0 6px 20px rgba(0, 0, 0, 0.5);
   color: var(--ll-fg);
-  font-family: var(--ll-font-mono-ui);
+  font: inherit;
   font-size: var(--ll-text-13);
-  line-height: 1.55;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  user-select: text;
+  opacity: 0;
+  translate: 0 12px;
+  visibility: hidden;
+  cursor: pointer;
+  transition:
+    translate var(--ll-dur-soft) var(--jump-ease),
+    opacity var(--ll-dur-hover),
+    background-color var(--ll-dur-hover),
+    visibility 0s var(--ll-dur-hover);
 }
-.lg-pre[data-level='40'] {
-  color: var(--ll-warn);
+.log-jump[data-on] {
+  opacity: 1;
+  translate: none;
+  visibility: visible;
+  transition:
+    translate var(--ll-dur-soft) var(--jump-ease),
+    opacity var(--ll-dur-hover),
+    background-color var(--ll-dur-hover);
 }
-.lg-pre[data-level='50'] {
-  color: var(--ll-danger);
+.log-jump:hover {
+  background: var(--log-jump-hover);
 }
-.lg-fields {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ll-space-6);
-  margin: 0;
-  font-family: var(--ll-font-mono-ui);
-  font-size: var(--ll-text-13);
-  line-height: 1.55;
-  user-select: text;
+.log-jump:has(> span) {
+  padding-right: var(--ll-space-14);
 }
-.lg-fields > div {
-  display: grid;
-  grid-template-columns: 136px minmax(0, 1fr);
-  gap: var(--ll-space-8);
-}
-.lg-fields dt {
-  color: var(--ll-fg-dim);
-  overflow-wrap: anywhere;
-}
-.lg-fields dd {
-  margin: 0;
-  color: var(--ll-fg);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.lg-dacts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ll-space-8);
+.log-jump > svg {
+  width: 20px;
+  height: 20px;
 }

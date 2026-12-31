@@ -13,17 +13,16 @@ export function TagBlock() {
       <Matrix
         name="tag"
         rows={[
-          ['sm', 'sm · 高 18'],
-          ['md', 'md · 高 22'],
+          ['sm', 'sm · 高 16'],
+          ['md', 'md · 高 20'],
         ]}
         cols={[
           ['default', '默认'],
           ['accent', 'accent'],
-          ['state', 'state'],
-          ['star', 'star'],
+          ['warn', 'warn'],
           ['ok', 'ok'],
           ['danger', 'danger'],
-          ['part', '部件色'],
+          ['part', '自定颜色'],
         ]}
         render={(r, c) => (
           <Tag
@@ -86,11 +85,7 @@ export function DotBlock() {
         cols={[
           ['', '默认'],
           ['accent', 'accent'],
-          ['state', 'state'],
-          ['quote', 'quote'],
-          ['star', 'star'],
-          ['tool', 'tool'],
-          ['warning', 'warning'],
+          ['warn', 'warn'],
           ['danger', 'danger'],
           ['ok', 'ok'],
         ]}

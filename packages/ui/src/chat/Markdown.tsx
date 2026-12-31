@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import type { Token } from 'marked';
 import { copyText } from '../clipboard';
 import { Link } from '../controls';
+import { IconCheck, IconCopy } from '../icons';
 import { linkHref } from '../url';
 import { freshNodes } from './Fresh';
 import { Hl } from './Hl';
@@ -177,6 +178,7 @@ function CodeBlock({
             });
           }}
         >
+          {copied ? <IconCheck /> : <IconCopy />}
           {copied ? labels.copied : labels.copy}
         </button>
       </div>
@@ -240,10 +242,11 @@ function block(t: Tk, c: Ctx, tail?: Tail): ReactNode {
       return (
         <span
           className="ll-md-box"
+          data-on={t.checked ? '' : undefined}
           role="img"
           aria-label={t.checked ? c.labels.taskDone : c.labels.taskTodo}
         >
-          {t.checked ? '☑' : '☐'}
+          {t.checked && <IconCheck />}
         </span>
       );
     case 'hr':

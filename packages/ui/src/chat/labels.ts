@@ -15,6 +15,10 @@ export interface ChatLabels {
   thoughtPlain: string;
   thinkBroken: string;
   thinkAborted: string;
+  /** 同一个工具用了不止一次 */
+  toolTimes: (name: string, n: number) => string;
+  /** 过程收成一行时，里面有几步出错 */
+  failedSteps: (n: number) => string;
   /** 工具调用展开后：参数、结果（共多少字符、是不是只有开头）、出错、没有错误说明、没有参数、调用中、调用没完成、出错的状态字 */
   params: string;
   result: (chars: number, truncated: boolean) => string;
@@ -61,6 +65,8 @@ export const DEFAULT_LABELS: ChatLabels = {
   thoughtPlain: '思考过程',
   thinkBroken: '思考中断',
   thinkAborted: '思考被中止',
+  toolTimes: (name, n) => `${name} ${n} 次`,
+  failedSteps: (n) => `出错 ${n} 次`,
   params: '参数',
   result: (chars, truncated) => `结果 · 共 ${nf(chars)} 字符${truncated ? '，这里只有开头' : ''}`,
   error: '出错',

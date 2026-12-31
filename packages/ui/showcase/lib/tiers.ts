@@ -24,14 +24,14 @@ export function readTiers(match: (name: string) => boolean): Tier[] {
   return out.sort((a, b) => a.px - b.px);
 }
 
-/** 专用值（不并到档位上，也不算档位）：气泡的各个值、统计数字的两个大字号 */
+/** 专用值（不并到档位上，也不算档位）：气泡的各个值、统计的大数字 */
 export const isDedicated = (name: string) => /^--ll-(bubble-|text-figure)/.test(name);
 
 export const textTiers = () => readTiers((n) => n.startsWith('--ll-text-') && !isDedicated(n));
 export const spaceTiers = () => readTiers((n) => n.startsWith('--ll-space-'));
 export const radiusTiers = () => readTiers((n) => n.startsWith('--ll-radius-') && !isDedicated(n));
 
-/** 字号的专用值：名字 → 页面上读到的 px（统计数字的 28 和 42） */
+/** 字号的专用值：名字 → 页面上读到的 px */
 export function dedicatedText(): Tier[] {
   return readTiers((n) => n.startsWith('--ll-text-') && isDedicated(n));
 }

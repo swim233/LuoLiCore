@@ -62,7 +62,7 @@ function Bubble({ parts, width }: { parts: ChatPart[]; width?: number }) {
         role="assistant"
         side="start"
         name="洛璃"
-        label="11:20"
+        at={new Date(2026, 11, 8, 11, 20)}
         abortMark="（已中止）"
         isNew={false}
         parts={parts}

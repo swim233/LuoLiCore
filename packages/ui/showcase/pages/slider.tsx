@@ -81,7 +81,6 @@ export const sliderPage = definePage({
   controls,
   preset: 'size',
   related: ['number', 'meter', 'form-field'],
-  glow: () => 'rgba(83, 233, 241, 0.3)',
   script: [
     { wait: 1000, to: { sel: '.ll-slider-thumb' } },
     { wait: 700, press: true },

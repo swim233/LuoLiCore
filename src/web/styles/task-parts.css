@@ -1,72 +1,302 @@
-/* ---------- 任务的零件（widgets/tasks/TaskParts.tsx）：任务全屏的详情和会话右栏里任务的展开共用 ---------- */
+/* 任务的零件，卡片、整页、会话资料里共用（widgets/tasks/TaskList.tsx、TaskItem.tsx、TaskDetail.tsx）。
+   大小和留白由用的地方写在这几个变量上；底和圆角画在 .tk-box 上，往两边多出 --out，字对在线上 */
+.tk-list {
+  --out: 10px;
+  --pad-y: var(--ll-space-6);
+  --at: 54px; /* 时刻一列 */
+}
 
-/* 「所在会话」：点了去「会话」的全屏。字的样子是库的链接，这是个按钮：不是手型之外的东西都不带 */
-.tp-conv {
-  display: block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  padding: 0;
+/* ---------- 一格：来了长出来，走了收起来 ---------- */
+.tk-slot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr;
+}
+.tk-slot-in {
+  min-height: 0;
+}
+.tk-slot[data-gone] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--ll-dur-soft) var(--ll-ease-soft),
+    opacity 0.2s;
+}
+/* 只裁上下：底比字宽，两边不能裁成直角 */
+.tk-slot[data-gone] > .tk-slot-in {
+  overflow-y: clip;
+}
+.motion .tk-slot[data-fresh]:not([data-gone]) {
+  animation: tk-come var(--ll-dur-soft) var(--ll-ease-soft);
+}
+.motion .tk-slot[data-fresh]:not([data-gone]) > .tk-slot-in {
+  animation: tk-clip var(--ll-dur-soft);
+}
+.motion .tk-slot[data-fresh]:not([data-gone]) .tk-box {
+  animation: tk-lit 2.4s ease-out;
+}
+@keyframes tk-come {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+@keyframes tk-clip {
+  from,
+  to {
+    overflow-y: clip;
+  }
+}
+@keyframes tk-lit {
+  from {
+    background-color: color-mix(in srgb, var(--ll-accent) 34%, transparent);
+  }
+}
+
+/* ---------- 一行 ---------- */
+.tk-day {
+  margin: 0;
+  color: var(--ll-fg-dim);
+  font-weight: 400;
+  line-height: 18px;
+}
+.tk-box {
+  position: relative;
+  margin: 0 calc(var(--out) * -1);
+  border-radius: var(--ll-radius-14);
+  transition: background-color 0.3s;
+}
+.tk-row {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  width: 100%;
+  margin: 0;
+  padding: var(--pad-y) var(--out);
   border: 0;
+  border-radius: inherit;
   background: none;
+  color: var(--ll-fg);
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
-/* 链接自己截断；外面那一格不裁，不然焦点框缺一圈 */
-.conv-name-t:has(> .tp-conv) {
-  overflow: visible;
+.tk-box[data-at] > .tk-row {
+  grid-template-columns: var(--at) minmax(0, 1fr) auto;
 }
-/* 上次执行：一到两行，再加触发了几次（最淡）；执行失败是出错色 */
-.tp-last {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ll-space-4);
-  min-width: 0;
-  color: var(--ll-fg);
-  font-size: var(--ll-text-14);
-  line-height: 1.55;
-}
-.tp-last > p {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.tp-last > p[data-kind='failing'] {
-  color: var(--ll-danger);
-}
-.tp-last > p[data-kind='dim'] {
+.tk-at {
   color: var(--ll-fg-3);
 }
-/* 描述原文：默认收着，展开是排好版的 JSON，最高 320。头（summary）排成 flex：默认的行内 flex 落在 details 的行盒里，被基线顶低 4。
-   箭头在字的前面：框里放得下（会话右栏的任务页）就在框里（和字隔头的间距 6）；任务全屏里挂在线的外面（tasks-full.css） */
-.tp-desc-head {
+.tk-title,
+.tk-conv {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tk-side {
+  margin-left: var(--ll-space-12);
+  color: var(--ll-fg-dim);
+  white-space: nowrap;
+}
+.tk-side[data-tone='accent'] {
+  color: var(--ll-accent-text);
+}
+.tk-side[data-tone='danger'] {
+  color: var(--ll-danger);
+}
+.tk-sub {
+  grid-column: -3 / -1;
   display: flex;
-  padding: var(--ll-space-2) 0;
-}
-.tp-desc-head > .ll-chev {
-  order: -1;
-}
-.tp-json {
-  max-width: 100%;
-  max-height: 320px;
-  margin: var(--ll-space-4) 0 0;
-  padding: var(--ll-space-6) 0 var(--ll-space-2);
-  overflow: auto;
-  font-family: var(--ll-font-mono);
+  align-items: center;
+  gap: var(--ll-space-6);
+  min-width: 0;
+  color: var(--ll-fg-dim);
   font-size: var(--ll-text-12);
-  line-height: 1.5;
-  color: var(--ll-fg-2);
 }
-/* 取消任务：失败的原因在上面，钮在下面 */
-.tp-cancel {
+.tk-conv {
+  min-width: 0;
+}
+.tk-kind {
+  flex: none;
+  display: flex;
+}
+.tk-kind:empty {
+  display: none;
+}
+/* 周期：头一段一直写全，后面的先让地方，放不下的整段折到看不见的下一行，不断在半句中间；再不够才截会话名 */
+.tk-every {
+  flex: none;
+  white-space: pre;
+}
+.tk-rest {
+  flex: 0 9999 auto;
+  min-width: 0;
+  height: var(--sub-h);
+  margin-left: calc(var(--ll-space-6) * -1);
+  overflow: hidden;
+}
+.tk-rest > span {
+  display: inline-block;
+  white-space: pre;
+  vertical-align: top;
+}
+
+/* ---------- 展开以后的 ---------- */
+.tk-fold {
+  interpolate-size: allow-keywords;
+  height: 0;
+  overflow: clip;
+  opacity: 0;
+  transition:
+    height var(--ll-dur-soft) var(--ll-ease-soft),
+    opacity 0.25s;
+}
+.tk-fold[data-open] {
+  height: auto;
+  opacity: 1;
+}
+.still :is(.tk-fold, .tk-slot) {
+  transition: none !important;
+}
+.tk-more {
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-13);
+  line-height: 20px;
+  cursor: default;
+}
+.tk-more p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.tk-text {
+  white-space: pre-line;
+}
+.tk-runs > p[data-failing],
+.tk-err {
+  color: var(--ll-danger);
+}
+.tk-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--ll-space-4) var(--ll-space-14);
+  margin: 0;
+  line-height: 22px;
+}
+.tk-facts > dt {
+  color: var(--ll-fg-3);
+}
+.tk-facts > dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--ll-fg);
+  overflow-wrap: anywhere;
+}
+.tk-json > summary {
+  height: 28px;
+}
+.tk-json pre {
+  max-height: 200px;
+  margin: var(--ll-space-4) 0 var(--ll-space-6);
+  padding: var(--ll-space-10) var(--ll-space-14);
+  overflow: auto;
+  border-radius: var(--ll-radius-14);
+  background: var(--ll-code);
+  box-shadow: var(--ll-edge);
+  color: var(--ll-fg-2);
+  font: var(--ll-text-12) / 19px var(--ll-font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tk-acts {
+  --ll-btn-bg: var(--ll-chip);
+  --ll-btn-bg-hover: var(--ll-chip-hover);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ll-space-8);
+}
+.tk-err {
+  font-size: var(--ll-text-13);
+  line-height: 20px;
+  scroll-margin-bottom: var(--ll-space-24);
+}
+
+/* ---------- 会话资料里的「任务」（widgets/related/TasksTab.tsx） ---------- */
+.tk-info {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: var(--ll-space-6);
+  padding: var(--ll-space-4) calc(var(--ll-card-inset) - var(--ll-sb)) var(--ll-space-12)
+    var(--ll-card-inset);
+  overflow-anchor: none;
+  overscroll-behavior: contain;
 }
-.tp-err {
+.tk-info .tk-list {
+  --pad-y: var(--ll-space-8);
+}
+/* 可以同时开几个：挨着的两块底不粘在一起 */
+.tk-info .tk-box {
+  margin-block: 1px;
+  border-radius: var(--ll-radius-16);
+}
+.tk-info .tk-box[data-open] {
+  background: var(--ll-l2);
+}
+@media (hover: hover) {
+  .tk-info .tk-box:not([data-open]):hover {
+    background: var(--ll-hover);
+  }
+}
+.tk-info .tk-row {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+}
+.tk-info .tk-title {
+  font-size: var(--ll-text-14);
+  line-height: 22px;
+}
+.tk-info .tk-side {
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-12);
+  line-height: 22px;
+}
+.tk-info .tk-side[data-tone='accent'] {
+  color: var(--ll-accent-text);
+}
+.tk-info .tk-side[data-tone='danger'] {
   color: var(--ll-danger);
-  font-size: var(--ll-text-13);
-  line-height: 1.55;
+}
+.tk-info .tk-row > .ll-chev {
+  margin-left: var(--ll-space-8);
+  color: var(--ll-fg-dim);
+}
+/* 放不下时截周期，由谁创建写全 */
+.tk-info .tk-sub {
+  grid-column: 1 / -1;
+  gap: var(--ll-space-4);
+  line-height: 18px;
+  white-space: nowrap;
+}
+.tk-info .tk-sub > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tk-info .tk-sub > :last-child {
+  flex: none;
+}
+.tk-info .tk-more {
+  padding: 0 var(--out) var(--ll-space-14);
+}
+.tk-info .tk-text,
+.tk-info .tk-runs {
+  margin-bottom: var(--ll-space-8);
+}
+.tk-info .tk-runs {
+  color: var(--ll-fg-dim);
+}
+.tk-info .tk-json {
+  margin-top: var(--ll-space-10);
+}
+.tk-info .tk-acts {
+  margin-top: var(--ll-space-10);
 }

@@ -11,20 +11,11 @@ import { VarCard } from '../components/VarCard';
 import { TOKEN_GROUPS } from '../data/tokens-groups';
 import type { TokenGroup, TokenItem } from '../data/tokens-groups';
 import { useAnimCheck } from '../lib/anim-check';
-import { parseBezier, parseTimeMs } from '../lib/anim-math';
+import { parseBezier, parseLinear, parseTimeMs } from '../lib/anim-math';
 import { cssVar, useCssRev } from '../lib/css-read';
 import { describeDiff, diffTokens } from '../lib/token-diff';
 import { tokenNames } from '../lib/tokens-src';
-import {
-  BubbleDemo,
-  CtlDemo,
-  FontDemo,
-  GlassDemo,
-  InsetDemo,
-  TextDemo,
-  WhoDemo,
-  WindowDemo,
-} from './tokens-demos';
+import { BubbleDemo, CtlDemo, FontDemo, TextDemo, WhoDemo } from './tokens-demos';
 
 /* 「变量」页：tokens.css 里的每个变量按组摆出来——样子、名字（点一下复制）、页面上实际读到的值。
    运行时从样式表里读出 @layer ll.tokens 的全部变量，和分组的数据（data/tokens-groups.ts）对一遍：
@@ -35,9 +26,6 @@ import {
 const DEMOS: Record<string, () => ReactNode> = {
   text: TextDemo,
   ctl: CtlDemo,
-  inset: InsetDemo,
-  glass: GlassDemo,
-  window: WindowDemo,
   bubble: BubbleDemo,
   who: WhoDemo,
   font: FontDemo,
@@ -56,6 +44,7 @@ function curves(cssCurves: TokenItem[]): CurveSpec[] {
     source: 'css',
     usage: item.note ?? '',
     bezier: parseBezier(cssVar(item.name)),
+    points: parseLinear(cssVar(item.name)),
     easing: () => cssVar(item.name),
     defaultMs: 300,
   }));

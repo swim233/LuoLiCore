@@ -1,24 +1,21 @@
 import { memo } from 'react';
+import type { ReactNode } from 'react';
 import { Chat, useChat } from '@ai-sdk/react';
-import { ChatBubble } from '@luoli/ui/chat';
+import { ChatBubble, ChatTyping } from '@luoli/ui/chat';
+import { Button } from '@luoli/ui/controls';
 import { EventLine } from '../../components/EventLine';
 import { LogLink } from '../../components/LogLink';
-import type { LogItem } from '@luoli/ui/scroll';
-import { Button, Empty } from '@luoli/ui/controls';
 import { isFresh, openFresh } from '../../lib/fresh';
 import type { Fresh } from '../../lib/fresh';
 import { partsOfChat, partsOfRow } from '../../model/bubble';
-import { db } from '../../model/db';
 import { eventOf } from '../../model/events';
 import { useImageOpener } from '../../model/open-image';
-import { authorOf } from '../../model/parts';
 import { useBusRev } from '../../model/rev';
 import { replyInfo } from '../../model/replyInfo';
-import type { MsgRow, Segment } from '../../model/types';
-import { useAssistantName, useWebAuthor } from '../../model/who';
+import type { MsgRow } from '../../model/types';
 import type { ChatMessage } from '../../../server/types';
-import { newDivider } from '../sessions/LogParts';
-import { SegView, TypingView } from '../sessions/SegView';
+import { focusChatInput } from '../sessions/focus';
+import type { TlRow } from '../sessions/rows';
 import {
   awaitingReply,
   flightKey,
@@ -27,52 +24,48 @@ import {
   isBusy,
   retryChat,
   retryIsDenied,
+  sentAreIn,
+  waitingSince,
 } from './chatCore';
 import type { Req } from './chatCore';
 import { placeSlots } from './place';
 
-/* 网页会话里的消息怎么画：自己的气泡、洛璃的回复（历史里的行、正在逐字出的回复、两者之间换手）、刚发出还没有历史行的那条、「重试」、会话开始的分隔线，
-   以及把它们按先后排成一串条目（chatItems）。「会话」的时间线（sessions/Timeline.tsx）里，网页会话用这一套（自己在右、洛璃在左），卡片和全屏一样。 */
+/* 网页会话里的消息：用户的靠右，洛璃的靠左，这个标签页发出的回复逐字出来。排好的一条条交给 sessions/Timeline.tsx */
 
 /* 输入框还没有任何对话时（新对话）用的占位：没有消息的 Chat */
 const NO_CHAT = new Chat<ChatMessage>({ messages: [] });
 
-/** 出错的回复下面的一行：「原因：…」（服务推来的那一句，没有就不出）、「重试」（让洛璃对着同样的历史再回复一次，不用重新打字；
-    只在最后一条是出错的回复、没有在生成时有）和「查看日志」（知道回复 id 时有）。三样都没有时没有这一行 */
+/** 出错的回复下面的钮。「重试」让洛璃对着同样的历史再回复一次，只在最后一条是出错的回复、没有在生成时有 */
 function ReplyErr({
   convId,
-  lastSeq,
-  reason,
   retry,
   replyId,
 }: {
   convId: string;
-  lastSeq: number;
-  reason?: string;
   retry: boolean;
   replyId?: string;
 }) {
   return (
-    <div className="cx-err">
-      {reason && <span title={reason}>{'原因：' + reason}</span>}
+    <>
       {retry && (
         <Button
           size="sm"
           onClick={() => {
-            if (!isBusy(convId)) retryChat(convId);
+            if (isBusy(convId)) return;
+            retryChat(convId);
+            /* 这颗钮马上没了，焦点交给输入框 */
+            focusChatInput();
           }}
-          data-seq={lastSeq}
         >
           重试
         </Button>
       )}
       {replyId && <LogLink replyId={replyId} />}
-    </div>
+    </>
   );
 }
 
-/** 用户（自己）的一条消息：名字取这条消息自己存的发言人（和时间线一样，以后改了 LUOLI_WEB_NAME，旧消息照旧）；
-    生成中发的、还没被回复看到的标「排队中」 */
+/** 用户的一条消息。生成中发的、还没被回复看到的标「排队中」 */
 const UserBubble = memo(function UserBubble({
   row,
   queued,
@@ -82,15 +75,11 @@ const UserBubble = memo(function UserBubble({
   queued: boolean;
   isNew: boolean;
 }) {
-  const me = useWebAuthor();
-  const who = authorOf(row);
   const openImage = useImageOpener(row, 'web');
   return (
     <ChatBubble
       role="self"
       side="end"
-      name={who?.name ?? me}
-      colorKey={who?.id || who?.name || me}
       at={Date.parse(row.createdAt)}
       queued={queued}
       parts={partsOfRow(row)}
@@ -101,26 +90,20 @@ const UserBubble = memo(function UserBubble({
   );
 });
 
-/** 刚发出的那条消息：还没有历史里的行时（新对话切过来、消息还没取到）先显示它（只有预览）。
-    名字取服务告诉的网页发言人（和写进历史后的 UserBubble 是同一个名字、同一个颜色，换过去不闪） */
-function PendingBubble({ req }: { req: Req }) {
-  const me = useWebAuthor();
-  return (
-    <ChatBubble
-      role="self"
-      side="end"
-      name={me}
-      colorKey={me}
-      at={req.startedAt}
-      parts={[
-        ...req.preview.images.map((src) => ({ kind: 'image' as const, info: { src } })),
-        ...(req.preview.text ? [{ kind: 'text' as const, text: req.preview.text }] : []),
-      ]}
-      abortMark=""
-      isNew
-    />
-  );
-}
+/** 刚发出、还没有历史里的行的那条（新对话切过来、消息还没取到）：先照发出的画 */
+const PendingBubble = ({ req }: { req: Req }) => (
+  <ChatBubble
+    role="self"
+    side="end"
+    at={req.startedAt}
+    parts={[
+      ...req.preview.images.map((src) => ({ kind: 'image' as const, info: { src } })),
+      ...(req.preview.text ? [{ kind: 'text' as const, text: req.preview.text }] : []),
+    ]}
+    abortMark=""
+    isNew
+  />
+);
 
 /**
  * 洛璃的一条回复：历史里的行，或者这个标签页正在逐字出的回复（req），或者两者都有（刚写入历史、光标还在停）。
@@ -140,7 +123,6 @@ const ReplyBubble = memo(function ReplyBubble({
   isNew: boolean;
   retry: boolean;
 }) {
-  const luoli = useAssistantName();
   const openImage = useImageOpener(row, 'web');
   const { messages } = useChat<ChatMessage>({ chat: req?.chat ?? NO_CHAT, throttle: 30 });
   useBusRev(['reply:info', 'chat:flight']);
@@ -165,9 +147,7 @@ const ReplyBubble = memo(function ReplyBubble({
     <ChatBubble
       role="assistant"
       side="start"
-      name={luoli}
-      label={streaming ? '正在回复' : undefined}
-      at={streaming ? undefined : at}
+      at={at}
       parts={parts}
       live={
         req
@@ -180,62 +160,53 @@ const ReplyBubble = memo(function ReplyBubble({
       }
       aborted={aborted}
       failed={failed}
+      failReason={failReason}
       abortMark="（已中止）"
       isNew={isNew}
       onOpenImage={openImage}
       below={
-        failed && (failReason || retry || logId) ? (
-          <ReplyErr
-            convId={convId}
-            lastSeq={row?.seq ?? 0}
-            reason={failReason}
-            retry={retry}
-            replyId={logId}
-          />
+        failed && (retry || logId) ? (
+          <ReplyErr convId={convId} retry={retry} replyId={logId} />
         ) : undefined
       }
     />
   );
 });
 
-/** 网页会话、新对话没有消息时那块的一句话（下一步）；别的会话没有消息时写 EMPTY_OTHER（sessions/Timeline.tsx） */
-export const EMPTY_WEB = '在下方输入消息以开始对话';
-/** 没有消息时那一条「尚无消息」的键：时间线靠它认出列表里只有这一条 */
-export const EMPTY_KEY = 'empty';
-const emptyItem = (): LogItem => ({
-  key: EMPTY_KEY,
-  node: <Empty title="尚无消息">{EMPTY_WEB}</Empty>,
-});
+/** 等着回复、还什么都没有：三个点，和回复来了以后第一行在同一个地方 */
+const Typing = ({ at }: { at: number }) => <ChatTyping side="start" at={at} />;
 
-/** 段的分隔线的条目（网页会话和别的会话的时间线共用）：还有更早的消息没取（hasMore）、段开始在已取到的最早一条（firstSeq）之前时，它的线在更上面，不画（返回 null） */
-export function segItem(seg: Segment, hasMore: boolean, firstSeq: number): LogItem | null {
-  if (hasMore && seg.startSeq < firstSeq) return null;
-  return { key: 'seg-' + seg.startSeq, est: 40, node: <SegView seg={seg} /> };
-}
+const inLog = (node: ReactNode, cont = false) => (
+  <div className="lm" data-cont={cont ? '' : undefined}>
+    {node}
+  </div>
+);
 
-/* 刚发出的第一句和它的回复：新对话发出以后，服务回应（收下）之前；收下后对话马上换成这个会话，但它的消息还没取到时也先这样显示 */
-export function startedItems(req: Req): LogItem[] {
-  const items: LogItem[] = [{ key: 'pending', node: <PendingBubble req={req} /> }];
-  for (const f of flightsOf(req.convId))
-    items.push({
+/** 新对话刚发出的第一句和它的回复：会话还没建好、建好了消息还没取到时先这样显示 */
+export function startedRows(req: Req): TlRow[] {
+  return [
+    {
+      key: 'pending',
+      kind: 'peer',
+      at: req.startedAt,
+      draw: () => inLog(<PendingBubble req={req} />),
+    },
+    ...flightsOf(req.convId).map((f): TlRow => ({
       key: flightKey(f),
-      node: <ReplyBubble convId={f.convId!} req={f} isNew={false} retry={false} />,
-    });
-  return items;
+      kind: 'her',
+      at: f.startedAt,
+      draw: () => inLog(<ReplyBubble convId={f.convId!} req={f} isNew={false} retry={false} />),
+    })),
+  ];
 }
 
-/** 一个网页会话里要画的条目：段的分隔线、历史里的消息和这个标签页正在出的回复（placeSlots 排好先后）、「正在回复」、最后一条出错时的「重试」。
-    段的分隔线和别的会话的一样（SegView，带「摘要」钮）：开始在已取到的最早一条之前的段，它的分隔线在更上面，不画。
-    dividerSeq 是「以下是新消息」画在哪一条前面（timeline-rules.ts），没有是 null。
-    seen 是「刚出现」的账（打开或重新取时换成新的，resetKey 变了就换） */
-export function chatItems(
+/** 一个网页会话里的消息：历史里的、这个标签页正在出的回复、「正在回复」，按先后（place.ts）。seen 是「刚出现」的账 */
+export function chatRows(
   convId: string,
   rows: readonly MsgRow[],
-  hasMore: boolean,
   resetKey: string | null,
   seen: { current: Fresh },
-  dividerSeq: number | null,
-): LogItem[] {
+): TlRow[] {
   if (seen.current.key !== resetKey)
     seen.current = openFresh(
       resetKey,
@@ -245,76 +216,65 @@ export function chatItems(
   const now = Date.now();
   const flights = flightsOf(convId);
   const queuedFrom = replyInfo.queuedFrom(convId);
-  const busy = isBusy(convId);
-  // 还没写进历史的回复：进行中的放在第一条排队的消息前面（回复开始之后写入的消息排在它后面），没有排队的就放最后；
-  // 已经收尾的（还在思考就被中止的回复不写进历史）留在触发它的那条消息后面，之后发的消息排在它后面（见 place.ts）
   const written = new Set(rows.map((r) => r.id));
   const inflight = flights.filter((f) => !written.has(flightKey(f)));
   const flightOf = new Map(flights.map((f) => [flightKey(f), f]));
-  type Entry = { key: string; row?: MsgRow; req?: Req; typing?: boolean };
-  // 这个标签页发的请求在等回复，可它的内容还没有（刚发出还没有第一段）：先显示「正在回复」，位置和有内容时一样。
-  // 回复已经写进历史、请求的流还没收尾的那一小段不画（历史里已经有这条回复了，画出来会闪一下，时间线跟着跳）；
-  // 别的标签页发的、任务到点触发的（这个标签页没有请求）不画，输入区上面有「正在回复」那一行（ChatInput）。
-  // 留在原处的、已经中止的回复不算（它不是在等的那个）
-  const typing = awaitingReply(convId, written) && !hasOpenFlight(convId, written);
-  const entries: Entry[] = placeSlots(rows, inflight, typing, queuedFrom).map((s) =>
-    s.kind === 'row'
-      ? { key: s.row.id, row: s.row, req: flightOf.get(s.row.id) }
-      : s.kind === 'flight'
-        ? { key: flightKey(s.flight), req: s.flight }
-        : { key: 'typing', typing: true },
-  );
-  // 「重试」：最后一条是出错的回复，没有在生成，服务也没拒绝过
-  const lastE = entries.at(-1);
-  const lastFailed = lastE
-    ? lastE.row
-      ? lastE.row.role === 'assistant' && !!lastE.row.message.metadata?.failed
-      : lastE.req?.how === 'error'
-    : false;
-  const lastSeq = rows.at(-1)?.seq ?? 0;
-  const canRetry = lastFailed && !busy && !retryIsDenied(convId, lastSeq);
-  const items: LogItem[] = [];
-  const segs = db.segs(convId);
-  const firstSeq = rows[0]?.seq ?? 0;
-  let si = 0;
-  const segLine = (seg: Segment) => {
-    const line = segItem(seg, hasMore, firstSeq);
-    if (line) items.push(line);
-  };
-  if (!entries.length) {
-    while (si < segs.length) segLine(segs[si++]);
-    items.push(emptyItem());
-  }
-  entries.forEach((e, i) => {
-    if (e.row) while (si < segs.length && segs[si].startSeq <= e.row.seq) segLine(segs[si++]);
-    if (e.typing) {
-      items.push({ key: e.key, node: <TypingView side="start" /> });
-      return;
+  /* 只算这个标签页发的、还没有内容的。已经写进历史、流还没收尾的那一小段不算，画出来会闪一下；
+     别处发的（别的标签页、任务触发的）看不到过程，输入区上面有「正在回复」那一行 */
+  const typing =
+    awaitingReply(convId, written) &&
+    !hasOpenFlight(convId, written) &&
+    sentAreIn(convId, rows.at(-1)?.seq ?? 0);
+  const slots = placeSlots(rows, inflight, typing, queuedFrom);
+  /* 「重试」：最后一条是出错的回复，没有在生成，核心服务也没拒绝过 */
+  const last = slots.at(-1);
+  const lastFailed =
+    last?.kind === 'row'
+      ? last.row.role === 'assistant' && !!last.row.message.metadata?.failed
+      : last?.kind === 'flight' && last.flight.how === 'error';
+  const canRetry = lastFailed && !isBusy(convId) && !retryIsDenied(convId, rows.at(-1)?.seq ?? 0);
+
+  return slots.map((s): TlRow => {
+    if (s.kind === 'typing') {
+      const at = waitingSince(convId);
+      return { key: 'typing', kind: 'her', at, draw: () => inLog(<Typing at={at} />) };
     }
-    const isNew = isFresh(seen.current, e.key, e.row ? e.row.seq > seen.current.minSeq : true, now);
-    const row = e.row;
-    if (row && row.seq === dividerSeq) items.push(newDivider());
-    const retry = canRetry && i === entries.length - 1;
-    // 事件（任务到点）：居中的一行灰字，不是自己发的消息，不带「排队中」
+    const row = s.kind === 'row' ? s.row : undefined;
+    const req = s.kind === 'flight' ? s.flight : flightOf.get(s.row.id);
+    const key = row?.id ?? flightKey(req!);
+    const at = row ? Date.parse(row.createdAt) : req!.startedAt;
+    const base = { key, at, seq: row?.seq };
+    const isNew = isFresh(seen.current, key, row ? row.seq > seen.current.minSeq : true, now);
     if (row && eventOf(row))
-      items.push({ key: e.key, node: <EventLine row={row} isNew={isNew} /> });
-    else if (row?.role === 'user')
-      items.push({
-        key: e.key,
-        node: (
-          <UserBubble
+      return { ...base, kind: 'line', draw: () => inLog(<EventLine row={row} isNew={isNew} />) };
+    if (row?.role === 'user')
+      return {
+        ...base,
+        kind: 'peer',
+        who: 'self',
+        draw: (head) =>
+          inLog(
+            <UserBubble
+              row={row}
+              queued={queuedFrom !== undefined && row.seq >= queuedFrom}
+              isNew={isNew}
+            />,
+            !head,
+          ),
+      };
+    return {
+      ...base,
+      kind: 'her',
+      draw: () =>
+        inLog(
+          <ReplyBubble
+            convId={convId}
             row={row}
-            queued={queuedFrom !== undefined && row.seq >= queuedFrom}
+            req={req}
             isNew={isNew}
-          />
+            retry={canRetry && s === last}
+          />,
         ),
-      });
-    else
-      items.push({
-        key: e.key,
-        node: <ReplyBubble convId={convId} row={row} req={e.req} isNew={isNew} retry={retry} />,
-      });
+    };
   });
-  while (si < segs.length) segLine(segs[si++]);
-  return items;
 }

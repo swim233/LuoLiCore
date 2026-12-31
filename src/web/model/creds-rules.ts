@@ -145,8 +145,5 @@ export function probeNote(p: ProbeState): string | null {
   }
 }
 
-/** 测试的结果带不带红色：不通、没收 */
-export const probeBad = (p: ProbeState): boolean => p.phase === 'fail' || p.phase === 'invalid';
-
 /** 「测试将计入今日搜索」：这个工具声明了每天的上限时，测试旁边的一句小字 */
 export const quotaNote = (quotaTitle: string): string => `测试将计入${quotaTitle}`;

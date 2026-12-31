@@ -67,7 +67,6 @@ export const numberPage = definePage({
   controls,
   preset: 'size',
   related: ['slider', 'input', 'form-field'],
-  glow: (v) => (v.invalid ? 'rgba(230, 120, 120, 0.26)' : 'rgba(83, 233, 241, 0.3)'),
   script: [
     { wait: 900, to: { sel: '[aria-label="增加"]' } },
     { wait: 800, click: true, result: { value: 51 } },

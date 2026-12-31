@@ -5,9 +5,3 @@ import type { TaskRow } from '../../model/types';
 export function convTitleOf(c: TaskRow['conversation']): string {
   return db.conv(c.id)?.title || c.title || defaultTitle(c.kind);
 }
-
-/** 筛选里一个会话的名字（titles：任务带着的会话信息，按会话 id）：取法同 convTitleOf；titles 里没有这个会话时写「会话」 */
-export function convLabel(titles: ReadonlyMap<string, TaskRow['conversation']>, id: string) {
-  const c = titles.get(id);
-  return c ? convTitleOf(c) : '会话';
-}

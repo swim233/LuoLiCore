@@ -1,0 +1,293 @@
+/* 「此刻」的终端（widgets/now/Terminal.tsx）。行用绝对定位排（use-term.ts），外边距不算在行高里，所以行之间的距离都写成内边距。
+   没量过的行按 Terminal.tsx 里的几个数先排，这里改了行高要一起改 */
+.now-term {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+.now-term-sc {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  /* Tab 走到的行不停在上面淡掉的那一段里 */
+  scroll-padding-top: var(--ll-space-28);
+}
+.now-term-sc:focus {
+  outline: none;
+}
+/* 滚动条鼠标在上面才看得见，位置一直留着 */
+:is(.now-term-sc, .now-side):not(:hover)::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+.now-term-rows {
+  position: relative;
+}
+.now-term-rows > div {
+  position: absolute;
+  right: 0;
+  left: 0;
+  box-sizing: border-box;
+}
+.now-term-rows > .is-new {
+  animation: now-in 0.3s var(--ll-ease-out);
+}
+@keyframes now-in {
+  from {
+    opacity: 0;
+  }
+}
+/* 新的一轮：和上一轮之间一道细线 */
+.now-cut {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 1px;
+  margin: 0;
+  border: 0;
+  background: var(--ll-line);
+}
+
+/* 换日 */
+.now-day {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-14);
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+  line-height: 20px;
+}
+.now-day::before,
+.now-day::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--ll-line);
+}
+
+/* 小件 */
+.now-i {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.now-mark {
+  margin-right: var(--ll-space-8);
+  color: var(--ll-fg-dim);
+}
+.now-note {
+  position: relative;
+  padding-left: var(--ll-space-20);
+  color: var(--ll-fg-dim);
+}
+.now-note::before {
+  content: '';
+  position: absolute;
+  top: calc(0.5lh - 2px);
+  left: 5px;
+  width: 4px;
+  height: 4px;
+  border-radius: var(--ll-radius-full);
+  background: currentColor;
+}
+.now-note[data-look='bad'] {
+  color: var(--ll-danger);
+}
+.now-note[data-look='warn'] {
+  color: var(--ll-warn);
+}
+
+/* ---------- 卡片：一行一条 ---------- */
+.now-term[data-host='card'] {
+  margin: var(--ll-space-8) calc(var(--ll-card-inset) * -1) 0 calc(var(--ll-row-bleed) * -1);
+}
+.now-term[data-host='card'] > .now-term-sc {
+  padding: 0 calc(var(--ll-card-inset) - var(--ll-sb)) 0 var(--ll-row-bleed);
+}
+.now-term[data-host='card'] > .now-term-sc[data-over] {
+  mask-image: linear-gradient(transparent, var(--ll-mask) 24px);
+}
+.now-term[data-host='card'] [data-round] {
+  padding-top: var(--ll-space-20);
+}
+.now-term[data-host='card'] .now-cut {
+  top: 9px;
+}
+.now-term[data-host='card'] .now-day {
+  padding: var(--ll-space-8) 0 var(--ll-space-5);
+}
+.now-l {
+  padding-block: var(--ll-space-3);
+  overflow: hidden;
+  color: var(--ll-fg-2);
+  font-size: var(--ll-text-13);
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.now-l > em {
+  margin-right: var(--ll-space-8);
+  color: var(--ll-fg-dim);
+  font-style: normal;
+}
+.now-l > .now-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.now-l[data-kind='step'] {
+  padding-block: 0;
+  overflow: visible;
+  white-space: normal;
+}
+.now-l[data-only-pics] {
+  display: flex;
+}
+.now-l[data-kind='luoli'] {
+  overflow: visible;
+  color: var(--ll-fg);
+  font-size: var(--ll-text-14);
+  line-height: 23px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.now-l .ll-md-code pre {
+  font-size: var(--ll-text-12);
+  line-height: 19px;
+}
+.now-term[data-host='card'] .jump-down {
+  right: var(--ll-card-inset);
+  bottom: var(--ll-space-8);
+}
+
+/* ---------- 整页：时间、名字、正文三列 ---------- */
+.now-term[data-host='full'] {
+  --now-time-w: 50px;
+  --now-who-w: 74px;
+  margin: 0 calc(var(--ll-row-bleed) * -1);
+}
+.now-term[data-host='full'] > .now-term-sc {
+  margin-top: var(--ll-space-16);
+  padding: var(--ll-space-8) calc(var(--ll-row-bleed) - var(--ll-sb)) 36px var(--ll-row-bleed);
+  mask-image: linear-gradient(transparent, var(--ll-mask) 22px);
+}
+.now-term[data-host='full'] [data-round] {
+  padding-top: var(--ll-space-24);
+}
+.now-term[data-host='full'] .now-cut {
+  top: 13px;
+}
+.now-term[data-host='full'] .now-day {
+  padding-block: var(--ll-space-12);
+}
+.now-term[data-host='full'] .jump-down {
+  right: var(--ll-space-20);
+  bottom: var(--ll-space-20);
+}
+.now-r {
+  display: grid;
+  grid-template-columns: var(--now-time-w) var(--now-who-w) minmax(0, 1fr);
+  gap: 0 var(--ll-space-8);
+  padding-block: var(--ll-space-4);
+  font-size: var(--ll-text-14);
+  line-height: 24px;
+}
+.now-r-t {
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+  font-variant-numeric: tabular-nums;
+}
+.now-r-who {
+  overflow: hidden;
+  color: var(--ll-fg-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.now-r[data-kind='luoli'] > .now-r-who {
+  color: var(--ll-accent-text);
+}
+.now-r-main {
+  min-width: 0;
+  color: var(--ll-fg-2);
+  overflow-wrap: anywhere;
+}
+.now-r[data-kind='user'] > .now-r-main {
+  white-space: pre-wrap;
+}
+.now-r[data-kind='luoli'] > .now-r-main {
+  color: var(--ll-fg);
+}
+
+/* 图：一样高，照片裁满，贴纸整张 */
+.now-pics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ll-space-6);
+  padding: var(--ll-space-4) 0 var(--ll-space-6);
+  white-space: normal;
+}
+:is(.now-r[data-kind='tool'], .now-l[data-kind='step']) .now-pics {
+  padding-left: var(--ll-space-20);
+}
+.now-l .now-pics {
+  flex-wrap: nowrap;
+  padding-block: var(--ll-space-3) var(--ll-space-4);
+}
+.now-pics-n {
+  align-self: center;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+}
+.now-pic {
+  display: flex;
+}
+.now-pic > .ll-pic {
+  border-radius: var(--ll-radius-14);
+  box-shadow: none;
+}
+.now-pic > .ll-pic[data-lost] {
+  width: 112px;
+  font-size: var(--ll-text-12);
+}
+.now-l .now-pic > .ll-pic {
+  border-radius: var(--ll-radius-8);
+}
+.now-l .now-pic > .ll-pic[data-lost] {
+  width: auto;
+}
+.now-l .now-pic > .ll-pic:focus-visible {
+  outline-offset: -2px;
+}
+.now-pic[data-sticker] > .ll-pic:not([data-lost]) {
+  border-radius: 0;
+  background: none;
+}
+.now-pic[data-sticker] img {
+  object-fit: contain;
+}
+
+/* 洛璃的话：块之间比气泡里紧 */
+.now-term .ll-md-p,
+.now-term .ll-md-l,
+.now-term .ll-md-q,
+.now-term .ll-md-code,
+.now-term .ll-md-tw {
+  margin-block: 0 var(--ll-space-6);
+}
+.now-term .ll-md-h {
+  margin: var(--ll-space-10) 0 var(--ll-space-4);
+  font-size: 1em;
+}
+.now-term .ll-md > :first-child {
+  margin-top: 0;
+}
+.now-term :is(.ll-md, .ll-md li, .ll-md-q) > :last-child {
+  margin-bottom: 0;
+}

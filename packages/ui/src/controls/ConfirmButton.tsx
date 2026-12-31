@@ -14,7 +14,7 @@ export interface ConfirmButtonProps extends Omit<ButtonProps, 'onClick' | 'press
   /** 等待确认多久（毫秒，默认 3000），过了就恢复 */
   timeout?: number;
   /** 会推开前面那颗钮的才用，写了就不看 armedLabel：等待确认时原来的字不动，前面多出这几个字，盖住前面紧挨着的那颗钮
-      （它先淡掉，盖着的时候点不到、Tab 走不到、读屏读不到）。children 只能是文字 */
+      （它先淡掉，盖着的时候点不到、Tab 走不到、读屏读不到）。children 只能是文字；写了 aria-label 的，等待确认时读屏的名字前面也多出这几个字 */
   armedPrefix?: string;
 }
 
@@ -54,6 +54,7 @@ export function ConfirmButton({
   onBlur,
   style,
   ref,
+  'aria-label': name,
   ...rest
 }: ConfirmButtonProps) {
   const [armed, setArmed] = useState(false);
@@ -96,6 +97,7 @@ export function ConfirmButton({
     <Button
       {...rest}
       ref={setRefs}
+      aria-label={name && armed && armedPrefix ? armedPrefix + name : name}
       variant={variant}
       data-armed={armed ? '' : undefined}
       style={armed ? ({ '--ll-confirm-ms': `${timeout}ms`, ...style } as CSSProperties) : style}

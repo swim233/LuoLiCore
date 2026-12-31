@@ -1,9 +1,28 @@
 import { createStore } from '@luoli/ui/store';
+import { morphStore } from '../../shell/morph';
 
-/* 「此刻」全屏的状态：选中的会话。切到别的全屏再回来、小窗点「全屏」带着会话进来，这些都要还在，所以放在模块里，不放组件的 useState（和会话的 sessionsState 一样）。
-   终端往上翻到哪里（每个会话各记一份）记在 Terminal.tsx 里，也是模块里的。
-   选中哪个由 now-list.ts 的 pickSelected 定：自动选的也记下来，免得之后有新的回复开始、最前面的换了，选中的跟着跳。 */
-export const nowState = createStore<{ cur: string | null }>({ cur: null });
+/* 「此刻」选中的会话。整页（cur）和卡片（card）各选各的，放在模块里：换到别的整页再回来还在。
+   在整页里点了哪个，卡片也跟着看哪个，收回去时头像、名字和每一行才对得上；整页自己定的（一打开选最前面的）不带动卡片。
+   整页还在长开、收起时点的只记在 next（左栏当场选中），停稳了才换：这时飞着的字是原来那个会话的，中间先换掉会压在一起。
+   选中的不在了怎么办见 now-list.ts 的 pickSelected、pickCard */
+export const nowState = createStore<{
+  cur: string | null;
+  card: string | null;
+  next: string | null;
+}>({ cur: null, card: null, next: null });
 
-export const pickNowConv = (id: string | null) => nowState.set({ cur: id });
-export const resetNowState = () => nowState.set({ cur: null });
+export const setNowConv = (cur: string | null) => nowState.set({ cur });
+export function pickNowConv(id: string) {
+  if (!morphStore.get().busy) return nowState.set({ cur: id, card: id, next: null });
+  const waiting = nowState.get().next !== null;
+  nowState.set({ next: id });
+  if (waiting) return;
+  const off = morphStore.subscribe(() => {
+    if (morphStore.get().busy) return;
+    off();
+    const { next } = nowState.get();
+    if (next !== null) pickNowConv(next);
+  });
+}
+export const pickCardConv = (card: string) => nowState.set({ card });
+export const resetNowState = () => nowState.set({ cur: null, card: null, next: null });

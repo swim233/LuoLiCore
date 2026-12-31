@@ -2,156 +2,144 @@
 .ms-nw {
   white-space: nowrap;
 }
-.ms-table {
-  width: 100%;
-  border-collapse: collapse;
-}
-.ms-table td {
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.ms-table td:last-child {
-  padding-right: 0;
-  text-align: right;
-}
-/* 名称放不下时截断名称，用户 id 和条数不缩 */
-.ms-table td:nth-child(2) {
-  max-width: 0;
-  width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.ms-uid {
-  margin-left: var(--ll-space-8);
-  font-size: var(--ll-text-12);
-  color: var(--ll-fg-3);
-}
-.ms-uid[data-alone] {
-  margin-left: 0;
-}
-/* 「合并记忆」说明下面的小表 */
-.ms-mini {
-  margin-top: var(--ll-space-6);
-  color: var(--ll-fg-dim);
-  font-size: var(--ll-text-12);
-}
-.ms-mini td {
-  padding: var(--ll-space-2) var(--ll-space-8) var(--ll-space-2) 0;
-}
-.ms-mini .ms-uid {
-  color: inherit;
-}
 .ms-keep {
   display: inline-block;
   max-width: 100%;
 }
-.ms-total {
-  margin: var(--ll-space-6) 0 0;
+
+/* 合了哪几处：种类、名称、条数。卡片里一行 56，行间线缩在卡片里；确认框里自成一个框 */
+.ms-places {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ms-places > li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-10);
+  font-variant-numeric: tabular-nums;
+}
+.ms-places .conv-tag {
+  justify-content: center;
+  min-width: 36px;
+}
+.ms-places > li > span:nth-last-child(2) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ms-places b {
+  flex: none;
+  color: var(--ll-fg-3);
+  font-weight: 400;
+}
+.ms-places small {
+  margin-left: var(--ll-space-8);
   color: var(--ll-fg-dim);
   font-size: var(--ll-text-12);
 }
-.ms-swap {
-  display: grid;
+.ms-places small[data-alone] {
+  margin-left: 0;
 }
-.ms-swap > span {
-  grid-area: 1 / 1;
+.ms-now {
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-14);
+  line-height: 22px;
 }
-.ms-swap > [data-off] {
-  visibility: hidden;
-}
-/* 已合并那一行：状态字对在名称那一行，说明和小表占满整行 */
-.ms-onrow.ll-setrow[data-wide] > .ll-setrow-text {
-  grid-column: 1 / -1;
-  grid-row: 1;
-}
-.ms-onrow.ll-setrow[data-wide] > .ll-setrow-state {
-  align-self: start;
-}
-.ms-onrow .ll-setdesc,
-.ms-root .ll-setdesc,
-.ms-dlg p,
-.ms-total,
-.ms-owner {
+.ms-now p {
+  margin: 0;
   text-wrap: pretty;
+}
+.ms-now > .ms-places {
+  margin-top: var(--ll-space-12);
+}
+.ms-now > .ms-places > li {
+  height: 56px;
+  color: var(--ll-fg);
+  font-size: var(--ll-text-15);
+}
+.ms-now > .ms-places > li::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1px;
+  background: var(--set-hair);
+}
+.ms-now b {
+  font-size: var(--ll-text-14);
+}
+.ms-now > .ms-total {
+  padding: var(--ll-space-8) 0 var(--ll-space-12);
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+  line-height: 18px;
+}
+.ms-tidy {
+  interpolate-size: allow-keywords;
+  height: 0;
+  overflow: clip;
+  visibility: hidden;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+  line-height: 18px;
+  transition:
+    height var(--ll-dur-soft) var(--ll-ease-soft),
+    visibility 0s var(--ll-dur-soft);
+}
+.ms-tidy[data-on] {
+  height: auto;
+  visibility: visible;
+  transition: height var(--ll-dur-soft) var(--ll-ease-soft);
+}
+.ms-tidy p {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-8);
+  padding-bottom: var(--ll-space-12);
 }
 .ms-owner {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--ll-space-4);
-  margin: var(--ll-space-4) 0 0;
-  font-size: var(--ll-text-12);
-  color: var(--ll-fg-3);
+  justify-content: space-between;
+  gap: var(--ll-space-12);
+  margin: 0;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-13);
+  line-height: 20px;
+  text-wrap: pretty;
 }
 .ms-failed {
   display: flex;
   align-items: center;
-  gap: var(--ll-space-10);
+  justify-content: space-between;
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-14);
+}
+/* 状态取到以前先占一行的高 */
+.ms-wait {
+  height: 38px;
 }
 .ms-dlg {
+  color: var(--ll-fg-3);
   font-size: var(--ll-text-14);
-  color: var(--ll-fg-2);
-  line-height: 1.55;
+  line-height: 22px;
 }
-.ms-dlg .ms-table {
-  margin: var(--ll-space-8) 0 var(--ll-space-12);
+.ms-dlg > .ms-places {
+  margin-top: var(--ll-space-10);
+  border-radius: var(--ll-radius-16);
+  box-shadow: inset 0 0 0 1px var(--ll-line);
 }
-.ms-dlg td {
-  padding: var(--ll-space-6) var(--ll-space-8) var(--ll-space-6) 0;
-  border-bottom: 1px solid var(--ll-line);
+.ms-dlg > .ms-places > li {
+  padding: var(--ll-space-8) var(--ll-space-14);
+  color: var(--ll-fg);
+}
+.ms-dlg > .ms-places > li + li {
+  border-top: 1px solid var(--ll-line);
 }
 .ms-dlg p {
-  margin: var(--ll-space-6) 0 0;
-}
-/* 记忆页：条数后面的说明、尚未合并的提示、每条小字里的来源 */
-.ms-shared {
-  margin-left: var(--ll-space-8);
-}
-.ms-hint {
-  display: flex;
-  align-items: center;
-  gap: var(--ll-space-10);
-}
-.ms-sub {
-  display: flex;
-  align-items: center;
-  gap: var(--ll-space-4);
-  min-width: 0;
-  white-space: nowrap;
-}
-.ms-by {
-  flex: none;
-}
-.ms-from {
-  display: flex;
-  align-items: center;
-  gap: var(--ll-space-6);
-  min-width: 0;
-}
-.ms-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-/* 工具的两份说明各自的标签 */
-.ms-which {
   margin: var(--ll-space-8) 0 0;
-  color: var(--ll-fg-3);
-  font-size: var(--ll-text-12);
-}
-.ms-which + .st-prompt {
-  margin-top: var(--ll-space-4);
-}
-
-/* 记忆页列表下面的「来自群聊」 */
-.ms-groups {
-  flex: none;
-  padding-top: var(--ll-space-8);
-}
-.ms-groups-h {
-  margin: 0;
-  padding: var(--ll-space-8) 0 var(--ll-space-4);
-  font-size: var(--ll-text-13);
-  font-weight: 600;
-  color: var(--ll-fg-3);
+  text-wrap: pretty;
 }

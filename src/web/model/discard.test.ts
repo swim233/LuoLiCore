@@ -1,11 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { applyLive, resetLive } from './live-feed';
 import { nowModel } from './nowModel';
-import { status } from './status';
 import type { LiveEvent } from '../../server/types';
 
 /* 「自行决定」的回复（监听的或定时的）：洛璃只回了约定的标记，什么都没发出。服务在结束事件里带 discarded，
-   「此刻」写「未回复」（悬停说明原因）、不放星尘，状态汇总里的结束方式和正常完成分开（徽记靠它决定闪不闪） */
+   「此刻」写「未回复」（悬停说明原因） */
 
 let seq = 0;
 const iso = (sec: number) => new Date(1_700_000_000_000 + sec * 1000).toISOString();
@@ -47,7 +46,6 @@ function run({ decide, discarded }: { decide: boolean; discarded?: boolean }) {
 }
 const lines = () => nowModel.get('g1')!.lines;
 const stats = () => lines().find((l) => l.kind === 'stats');
-const spoken = () => lines().find((l) => l.kind === 'luoli');
 
 describe('回复被丢掉（结束事件带 discarded）', () => {
   beforeEach(() => {
@@ -71,11 +69,9 @@ describe('正常完成的回复不受影响', () => {
     seq = 0;
   });
 
-  it('「自行决定」的任务触发、洛璃照常回复：写用时和 token，没有悬停说明，标「正常完成」，徽记照旧闪', () => {
+  it('「自行决定」的任务触发、洛璃照常回复：写用时和 token，没有悬停说明', () => {
     run({ decide: true });
     expect(stats()).toMatchObject({ text: '3.0s · 输入 100（缓存 40） · 输出 8' });
     expect(stats()!.title).toBeUndefined();
-    expect(spoken()!.completed).toBe(true);
-    expect(status.snapshot().ended).toBe('end');
   });
 });

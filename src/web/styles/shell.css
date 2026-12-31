@@ -11,20 +11,25 @@
   padding: var(--gap);
   padding-top: calc(env(safe-area-inset-top, 0px) + var(--gap));
   background: var(--ll-bg-page);
-  overflow: hidden;
+  /* 外框都用 clip，不用 hidden：hidden 还能被滚，里面有谁拿到焦点，浏览器会把整块推过去 */
+  overflow: clip;
 }
 
 /* ---------- 左列 ---------- */
 .list {
+  --head: 122px; /* 头盖住这么多，从窗口的边算起 */
   position: relative;
   flex: none;
   width: clamp(288px, 18vw, 332px);
   margin-left: calc(var(--ll-space-4) * -1);
   container-type: inline-size;
 }
+/* 出错的提示从头的下面画起，不被它盖住 */
+.list > .err {
+  margin-top: calc(var(--head) - var(--gap));
+}
 /* 头和下面的搜索框、新对话浮在列表上，列表从它们下面滚过去 */
 .ls {
-  --head: 122px;
   --foot: 96px;
   position: absolute;
   inset: calc(var(--gap) * -1) 0;
@@ -99,17 +104,13 @@
   font-weight: 600;
   line-height: 26px;
 }
-/* 状态的字：换的时候旧的淡出、新的浮上来（components/Swap.tsx、swap.css），叠在同一格里 */
+/* 状态的字 */
 .lt-state {
-  flex: 1;
-  min-width: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
   color: var(--ll-fg-dim);
   font-size: var(--ll-text-13);
   transition: color 0.3s;
 }
-.lt-state > .sw-i > span {
+.lt-state > span {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -117,7 +118,7 @@
   line-height: 0;
 }
 /* 和「洛璃」一条基线：垫一个和名字同字号、同行高的空字 */
-.lt-state > .sw-i > span::before {
+.lt-state > span::before {
   content: '';
   font-size: var(--ll-text-18);
   line-height: 26px;
@@ -243,6 +244,13 @@
   height: 48px;
   background: var(--ll-l2);
   box-shadow: var(--ll-edge);
+  transition:
+    transform var(--ll-dur-hover),
+    background-color var(--ll-dur-hover),
+    color var(--ll-dur-hover);
+}
+.dock-add:active {
+  transform: scale(0.94);
 }
 @media (hover: hover) {
   .dock-add:hover {
@@ -256,6 +264,17 @@
   min-width: 0;
   display: flex;
   gap: var(--gap);
+  transform-origin: 50% 40%; /* 整页长开时往这里缩小一点点，和 morph.ts 的 SINK_AT 是一组数 */
+}
+.desk[data-moving] {
+  will-change: transform, opacity;
+}
+/* 整页长开的路上：盖一层透明的，点击、滚轮、停上去都落在空处 */
+.desk[data-under][data-moving]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 9;
 }
 /* 整页停稳以后：看不见、点不到，但版面还在（时间线的位置、虚拟列表量到的高都不变） */
 .desk[data-away] {
@@ -265,7 +284,7 @@
   --ll-edge-fall: 40px;
   flex: 1;
   min-width: 0;
-  overflow: hidden;
+  overflow: clip;
   border-radius: var(--ll-radius-24);
   background: var(--ll-sheet);
   container-type: inline-size;
@@ -325,7 +344,7 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: clip;
   border-radius: var(--ll-radius-22);
   background: var(--ll-l1);
 }
@@ -347,6 +366,16 @@
 }
 
 /* ---------- 卡片 ---------- */
+@property --low {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+@property --one {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 0;
+}
 .card {
   box-sizing: border-box;
   flex: none;
@@ -354,11 +383,14 @@
   flex-direction: column;
   min-height: 0;
   padding: var(--ll-space-14) var(--ll-card-inset);
-  overflow: hidden;
+  overflow: clip;
   border-radius: var(--ll-radius-22);
   background: var(--ll-l1);
   cursor: pointer;
-  transition: background-color 0.25s;
+  transition:
+    background-color 0.25s,
+    --low var(--ll-dur-soft) var(--ll-ease-soft),
+    --one var(--ll-dur-soft) var(--ll-ease-soft);
 }
 .card[data-away] {
   visibility: hidden;
@@ -375,8 +407,20 @@
 .card[data-card='stats'] {
   height: clamp(270px, 34vh, 340px);
 }
+/* 窗口矮时（--low 是 1）统计的排行、任务各少露一行，省下的给「此刻」，它要露得出四行；再矮（--one 是 1）任务只露一行，点开一个时长回去，看得到详情。
+   任务的高是边和标题 62、日期 20、一行 52，不露半行。拖过界线时变的是这两个数，慢慢过去；窗口高一点点变时不用等 */
 .card[data-card='tasks'] {
-  height: clamp(196px, 27.8vh, 276px);
+  height: calc(min(27.8vh, 276px) * (1 - var(--low)) + 186px * var(--low) - 52px * var(--one));
+}
+@media (max-height: 810px) {
+  .card {
+    --low: 1;
+  }
+}
+@media (max-height: 750px) {
+  .card[data-card='tasks']:not(:has(.tk-box[data-open])) {
+    --one: 1;
+  }
 }
 .card-hd {
   position: relative;

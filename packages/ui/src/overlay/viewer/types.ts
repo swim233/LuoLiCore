@@ -7,8 +7,6 @@ export type ViewerDescription =
 /** 发图的人：名字一定有；avatar 给了就画头像（有图用图，没图或加载失败是名字的第一个字加颜色），不给就没有头像（她发出的图、工具结果里的图） */
 export interface ViewerWho {
   name: string;
-  /** 名字的颜色（任何 CSS 颜色，也可以是 var(…)）；不给是第一档字色 */
-  color?: string;
   avatar?: {
     src?: string;
     /** 没有图时首字和圈的颜色（同 Avatar 的 color） */

@@ -1,4 +1,3 @@
-import { useAccent } from '@luoli/ui/accent';
 import { colorOf } from '@luoli/ui/chat';
 import type { ChatOpenImage, ChatOpenRequest } from '@luoli/ui/chat';
 import type { ViewerWho } from '@luoli/ui/overlay';
@@ -37,17 +36,14 @@ export interface OpenContext {
   assistantName: string;
 }
 
-const STAR = 'var(--ll-star)';
-
 function whoOf(img: ChatOpenImage, c: OpenContext): ViewerWho {
-  // 她发出的文件、工具结果里的图、她的消息里的图：她的名字，金色，没有头像
-  if (img.tool) return { name: DETAIL_TEXT.fromTool(c.assistantName, img.tool), color: STAR };
-  if (img.name || c.role === 'assistant') return { name: c.assistantName, color: STAR };
+  // 她发出的文件、工具结果里的图、她的消息里的图：她的名字，没有头像
+  if (img.tool) return { name: DETAIL_TEXT.fromTool(c.assistantName, img.tool) };
+  if (img.name || c.role === 'assistant') return { name: c.assistantName };
   const name = c.author?.name || c.fallbackName;
   const color = colorOf(c.author?.id || name);
   return {
     name,
-    color,
     ...(c.withAvatar ? { avatar: { src: c.avatarSrc, color } } : {}),
   };
 }
@@ -94,16 +90,15 @@ export function lineSourcesOf(
   );
 }
 
-/** 两处开看图层都要的：名字、头像、部件色。authorId 是发图的群友；platform 是会话的平台 */
+/** 两处开看图层都要的：名字、头像。authorId 是发图的群友；platform 是会话的平台 */
 function useOpenEnv(platform: string | undefined, authorId: string | undefined) {
-  const accent = useAccent();
   const assistantName = useAssistantName();
   const fallbackName = useWebAuthor();
   const avatarSrc = useSpeakerAvatar(platform, authorId);
   const withAvatar = platform === 'telegram';
   return useMemo(
-    () => ({ accent, who: { assistantName, fallbackName, withAvatar, avatarSrc } }),
-    [accent, assistantName, fallbackName, withAvatar, avatarSrc],
+    () => ({ who: { assistantName, fallbackName, withAvatar, avatarSrc } }),
+    [assistantName, fallbackName, withAvatar, avatarSrc],
   );
 }
 
@@ -122,7 +117,7 @@ export function useImageOpener(row: MsgRow | undefined, platform: string | undef
         at: Date.parse(row.createdAt),
         text: textOf(row),
       });
-      openViewer({ sources, index: req.index, getThumb: req.thumb, accent: env.accent });
+      openViewer({ sources, index: req.index, getThumb: req.thumb });
     };
     // author 是 row 的一部分，换行才换
   }, [row, env]);
@@ -146,7 +141,6 @@ export function useLineImageOpener(
     openViewer({
       sources: lineSourcesOf(line, env.who),
       index,
-      accent: env.accent,
       getThumb: (i) =>
         root.current?.querySelector<HTMLElement>(`[data-ll-open="${lineImageMark(line, i)}"]`) ??
         null,

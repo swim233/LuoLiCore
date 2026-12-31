@@ -7,7 +7,7 @@ import { CopyName } from './CopyName';
 import { CurveGraph } from './CurveGraph';
 import { MISSING_TEXT, useIsMissing } from './missing';
 
-/* 当前的值：页面上实际读到的计算值。很长的（玻璃的边光、字体栈）先收成几行，点一下展开 */
+/* 当前的值：页面上实际读到的计算值。很长的（字体栈、细边）先收成几行，点一下展开 */
 function Value({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
   const long = text.length > 90;
@@ -37,7 +37,7 @@ function Look({ item, value }: { item: TokenItem; value: string }) {
       );
     case 'fill':
       return (
-        <div className={`sc-fillbox is-${item.stage ?? 'page'}`}>
+        <div className="sc-fillbox">
           <i style={{ background: ref(name) }} />
         </div>
       );

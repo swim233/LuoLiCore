@@ -1,12 +1,36 @@
-/* 资料卡 .ll-profile（ProfileCard.tsx）：画在库的弹出框（.ll-popover）上，宽 300、内边距 16、圆角 24，进出场同弹出框。
+/* 资料卡 .ll-profile（ProfileCard.tsx）：画在库的弹出框（.ll-popover）上，宽 300、内边距 16、圆角 24。
+   - 进出场：卡片只淡入淡出，不平移；统计那一块从下面 10 上来；头像从点的那个头像长过来，收起时飞回去（profile-place.ts）。飞的头像会出卡片的边，收起时不裁；
    - 头部：头像（64）在左，右边名字（16/600）和标签一行、下面几行（.ll-profile-row：名称、值、复制钮），整体竖直居中；值长了在自己这一格里折行，复制钮不被挤走；
-   - 统计（.ll-profile-stats）：上面一道细线，几行字；加载中是三条骨架线；读取失败是一句话加「重试」；
+   - 统计（.ll-profile-stats）：上面一道细线，几行字；加载中是三条骨架线，一条占一行字的高，取回来时卡片不变高；读取失败是一句话加「重试」；
    - 找不到（missing）：只有名字（标题）和一句话。 */
 @layer ll.controls {
   .ll-popover.ll-profile {
     --ll-popover-pad: var(--ll-space-16);
     width: 300px;
     border-radius: var(--ll-radius-24);
+    transition: opacity 0.16s linear;
+  }
+  .ll-popover.ll-profile:is([data-starting-style], [data-ending-style]) {
+    translate: none;
+  }
+  .ll-popover.ll-profile[data-ending-style] {
+    overflow: visible;
+    transition: opacity var(--ll-dur-exit) ease-out;
+  }
+  @keyframes ll-profile-up {
+    from {
+      transform: translateY(10px);
+    }
+  }
+  @keyframes ll-profile-fade {
+    from {
+      opacity: 0;
+    }
+  }
+  :root.motion .ll-profile-stats {
+    animation:
+      ll-profile-fade var(--ll-dur-soft) var(--ll-ease-soft),
+      ll-profile-up var(--ll-dur-soft) var(--ll-ease-soft-10);
   }
   .ll-profile-head {
     display: flex;
@@ -17,6 +41,7 @@
   .ll-profile-av {
     flex: none;
     display: flex;
+    transform-origin: 0 0;
   }
   .ll-profile-who {
     display: flex;
@@ -80,8 +105,9 @@
     line-height: 22px;
   }
   .ll-profile-stats[aria-busy='true'] {
-    gap: var(--ll-space-10);
-    padding-block: var(--ll-space-14) var(--ll-space-6);
+    display: grid;
+    grid-auto-rows: 22px;
+    align-items: center;
   }
   .ll-profile-stats[data-state='error'] {
     flex-direction: row;

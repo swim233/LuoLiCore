@@ -70,6 +70,7 @@ describe('Slider：ease（固定时长，ease-out）', () => {
     r.slider.to(() => bottom, { kind: 'ease', ms: 300 });
     r.run(270); // 进度 90%，位置已经几乎到了
     const before = r.st.top;
+    const from = r.log.length;
     bottom += 80; // 回复的气泡换上来，底部又往下 80
     r.run(1);
     // 这一帧只往前走一点，不是一步跳 80
@@ -84,7 +85,7 @@ describe('Slider：ease（固定时长，ease-out）', () => {
     for (let i = 1; i < r.log.length; i++) {
       expect(r.log[i]).toBeGreaterThanOrEqual(r.log[i - 1] - 1e-9);
     }
-    const tail = r.log.slice(-60);
+    const tail = r.log.slice(from);
     for (let i = 1; i < tail.length; i++) expect(tail[i] - tail[i - 1]).toBeLessThan(40);
   });
 });
@@ -95,6 +96,16 @@ describe('Slider：exp（逐帧趋近）', () => {
     r.slider.to(40, { kind: 'exp', tau: 90 });
     r.run(3000);
     expect(r.st.top).toBe(40);
+  });
+});
+
+describe('Slider：exp 卡了一帧', () => {
+  it('新消息挂上的那一帧很长：头一步只走一小截，不跳过去', () => {
+    const r = rig(0);
+    r.slider.to(200, { kind: 'exp', tau: 31, passthrough: true });
+    r.run(1, 40);
+    expect(r.st.top).toBeGreaterThan(20);
+    expect(r.st.top).toBeLessThan(60);
   });
 });
 

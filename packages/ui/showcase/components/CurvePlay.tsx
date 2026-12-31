@@ -14,8 +14,10 @@ export interface CurveSpec {
   source: 'css' | 'ts';
   /** 这条曲线用在哪 */
   usage: string;
-  /** 现在的四个数（读不出来是 null） */
+  /** 现在的四个数（不是 cubic-bezier 的是 null） */
   bezier: Bezier | null;
+  /** 弹簧算出来的 linear(…) 的各个点（不是这种的是 null） */
+  points?: [number, number][] | null;
   /** 播放时用的 easing 字符串，每次播放时现读 */
   easing: () => string;
   /** 默认的时长（毫秒） */
@@ -80,7 +82,7 @@ export function CurvePlay({ spec }: { spec: CurveSpec }) {
       data-token={spec.source === 'css' ? spec.name : undefined}
       data-missing={missing ? '' : undefined}
     >
-      <CurveGraph bezier={spec.bezier} />
+      <CurveGraph bezier={spec.bezier} points={spec.points} />
       <div className="sc-curve-main">
         <div className="sc-curve-head">
           {spec.source === 'css' ? (
@@ -94,11 +96,13 @@ export function CurvePlay({ spec }: { spec: CurveSpec }) {
         </div>
         {missing && <div className="sc-missing">{MISSING_TEXT}</div>}
         <div className="sc-curve-nums" data-value="">
-          {spec.source === 'css'
-            ? cssVar(spec.name)
-            : spec.bezier
-              ? `cubic-bezier(${spec.bezier.join(', ')})`
-              : '读不出曲线'}
+          {spec.points
+            ? `linear(…)，${spec.points.length} 个点`
+            : spec.source === 'css'
+              ? cssVar(spec.name)
+              : spec.bezier
+                ? `cubic-bezier(${spec.bezier.join(', ')})`
+                : '读不出曲线'}
         </div>
         <div className="sc-curve-usage">{spec.usage}</div>
         <div className="sc-rail" aria-hidden="true">

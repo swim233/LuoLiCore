@@ -19,7 +19,6 @@ import { quoteMetaOf } from './quote';
 import type { QuoteMeta } from './quote';
 import { cachedRecentMessages, fetchRecentMessages, recentMessages } from './sync';
 import { status } from './status';
-import type { EndKind } from './status';
 import type { ImageInfo, MsgRow } from './types';
 
 /* 「此刻」的数据：每个进行中的回复一份终端日志。只列正在回复的会话加上最近结束的一个。
@@ -41,8 +40,6 @@ export interface Line {
   quote?: QuoteMeta;
   streaming?: boolean;
   lingerUntil?: number;
-  /** luoli：回复正常完成时这是它的最后一行（reply:end）。中止、出错没有。逐字放完最后一个字时据此放星尘 */
-  completed?: boolean;
   /** luoli、think、tool：这一行是哪一次回复的 */
   replyId?: string;
   /** luoli、think、tool：这一行是回复里的第几段（服务事件里的 part，每次回复从 0 数起）。重新生成时按它去掉作废的行 */
@@ -88,6 +85,8 @@ export interface ReplyUsage {
   cache?: number;
   output?: number;
 }
+/** 一次回复是怎么结束的：正常完成、正常完成但被丢掉（自行决定的回复里洛璃回了标记，什么都没发；监听的或定时的都有）、中止、等待被放弃、出错 */
+export type EndKind = 'end' | 'discard' | 'abort' | 'cancel' | 'error';
 /** 这次回复是怎么结束的、用了多久、用量：结束的事件里记下，下一次回复开始时清掉（「此刻」右栏、左栏的状态用）。用时是从触发起算的 */
 interface ReplyResult {
   kind: EndKind;
@@ -267,7 +266,7 @@ function placeSeed(s: Session, rows: MsgRow[]): boolean {
   return true;
 }
 /** 取这个会话最近的几条消息，排在已有的行前面。页面里已经取到过这个会话的消息时同步放进来（调用返回时行就在了，
-    不发事件：调用的人接着就会让界面重画；「此刻」打开全屏、形变拿到的是挂上那一刻的画面，不能等一个微任务）；
+    不发事件：调用的人接着就会让界面重画；「此刻」打开整页、形变拿到的是挂上那一刻的画面，不能等一个微任务）；
     没有就向服务取，取到了发 seed。fresh：一定向服务取 */
 function seed(s: Session, fresh = false) {
   const cached = fresh ? null : cachedRecentMessages(s.convId, SEED_MESSAGES);
@@ -654,8 +653,6 @@ bus.on('reply:end', ({ convId, ms, usage, discarded }) => {
   replying.delete(convId);
   const s = get(convId);
   if (!s) return;
-  /* 丢掉的回复不标「正常完成」：这一行逐字放完不放星尘 */
-  if (s.cur && !discarded) s.cur.completed = true;
   endCur(s);
   noteResult(s, discarded ? 'discard' : 'end', ms, discarded ? undefined : usage);
   if (discarded) {
@@ -695,7 +692,7 @@ export const nowModel = {
     };
   },
   get,
-  /** 展开、收起、显示全部：记在行对象上（滚出视野再回来、小窗和全屏之间切换都在），发 view 事件让画着它的终端重画 */
+  /** 展开、收起、显示全部：记在行对象上（滚出视野再回来、卡片和整页之间切换都在），发 view 事件让画着它的终端重画 */
   setView(convId: string, line: Line, view: Pick<Line, 'open' | 'all'>) {
     Object.assign(line, view);
     emit('view', convId, line);
@@ -707,7 +704,7 @@ export const nowModel = {
   list() {
     return [...sessions.values()];
   },
-  /** 「此刻」全屏左栏列的全部会话：进行中的、最近结束的、页面里留着的（被拿掉的，含刚打开时按服务说的上次回复列的那个；合起来最多 20 个），再加按服务说的上次回复所在的会话（页面开着还没有回复过时）。
+  /** 「此刻」整页左栏列的全部会话：进行中的、最近结束的、页面里留着的（被拿掉的，含刚打开时按服务说的上次回复列的那个；合起来最多 20 个），再加按服务说的上次回复所在的会话（页面开着还没有回复过时）。
       没排序，顺序见 widgets/now/now-list.ts */
   all(): Session[] {
     /* 同一个会话只列一个：进行中、最近结束的优先，然后是页面里留着的，最后才是按服务说的上次回复所在的会话 */
@@ -717,11 +714,6 @@ export const nowModel = {
     const l = nowModel.last;
     if (l && !has(l)) out.push(l);
     return out;
-  },
-  /** 这几个会话里最早的发出请求的时间（顶栏状态钮的用时）；都还在等待合并、一个都没有时是 undefined */
-  requestAt(ids: string[]): number | undefined {
-    const ts = ids.map((id) => sessions.get(id)?.requestAt).filter((t): t is number => t != null);
-    return ts.length ? Math.min(...ts) : undefined;
   },
   /** 全部清掉（开发模式切换数据） */
   reset() {
@@ -739,10 +731,7 @@ export const nowModel = {
    * 按现场重建：这些会话的进度从头来过。replay 里发的事件和平时一样处理，只是文字行不放光标停留的动画。
    * ids 之外、这边还以为在回复的会话，是断开期间结束了的，悄悄收尾
    */
-  rebuild(ids: Set<string>, replay: () => void) {
-    /* 这一整段里状态汇总的变化都是按现场补发的：「此刻」卡片不为它们放切换的动画（status.ts 的 replaying，model/now-rules.ts） */
-    status.asReplay(() => rebuildNow(ids, replay));
-  },
+  rebuild: rebuildNow,
 };
 
 function rebuildNow(ids: Set<string>, replay: () => void) {

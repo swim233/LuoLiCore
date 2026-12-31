@@ -106,9 +106,7 @@ function InBubble() {
         width: im.width,
         height: im.height,
         download: im.download ?? im.src,
-        who: im.name
-          ? { name: '洛璃' }
-          : { name: '阿远', color: 'var(--ll-who-1)', avatar: { color: 'var(--ll-who-1)' } },
+        who: im.name ? { name: '洛璃' } : { name: '阿远', avatar: { color: 'var(--ll-who-1)' } },
         at: AT,
         text: im.caption,
         meta: im.name,
@@ -123,7 +121,6 @@ function InBubble() {
           role="other"
           side="start"
           name="阿远"
-          colorKey="u-1"
           at={AT}
           parts={BUBBLE_PARTS}
           abortMark=""
@@ -171,7 +168,7 @@ export function ImageViewerBlock() {
           src: LOST_SRC,
           width: 800,
           height: 600,
-          who: { name: '阿远', color: 'var(--ll-who-1)', avatar: { color: 'var(--ll-who-1)' } },
+          who: { name: '阿远', avatar: { color: 'var(--ll-who-1)' } },
           at: AT,
           text: '图已经读不出来了。',
           description: { state: 'failed' as const },

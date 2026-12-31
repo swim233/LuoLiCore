@@ -1,0 +1,203 @@
+/* 设置 → 提示词：列表（两列，说明只留一行）和编辑页 */
+
+/* ---------- 列表 ---------- */
+.set-pfx {
+  color: var(--ll-fg-3);
+}
+.set-prompt .set-row-word {
+  white-space: pre;
+}
+.set-persona .set-row {
+  min-height: 88px;
+}
+.set-persona .set-row-name {
+  font-size: var(--ll-text-16);
+  font-weight: 600;
+}
+.set-persona .set-row-lead {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--ll-radius-full);
+  background: linear-gradient(#262c4c, #181b2c);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+.set-prompts-h {
+  margin-top: var(--ll-space-24);
+}
+.set-prompts > h4 {
+  margin: 0 0 var(--ll-space-8);
+  padding: 0 var(--set-in);
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-13);
+  font-weight: 500;
+  line-height: 20px;
+}
+.set-prompts-h + .set-prompts {
+  margin-top: var(--ll-space-20);
+}
+.set-prompts > .set-card {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.set-prompt[data-wide] {
+  grid-column: 1 / -1;
+}
+.set-prompts .set-row-desc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 横线、竖线按格子一段一段画，交叉的地方断开，不连成表格。左格、右格：单独占一行的那一条后面奇偶反过来 */
+.set-prompts .set-prompt::before {
+  transition: opacity 0.15s;
+}
+.set-prompts .set-prompt:nth-child(2):not([data-wide] + *)::before,
+.set-prompts .set-prompt:first-child::before {
+  display: none;
+}
+.set-prompts .set-prompt::after {
+  position: absolute;
+  inset: 14px auto 14px 0;
+  width: 1px;
+  background: var(--set-hair);
+  transition: opacity 0.15s;
+}
+.set-prompt:not([data-wide]):nth-child(even):not([data-wide] ~ *)::after,
+[data-wide] ~ .set-prompt:nth-child(odd)::after {
+  content: '';
+}
+.set-prompts .set-card > .set-row {
+  border-radius: 0;
+}
+.set-prompts .set-card > .set-row:first-child {
+  border-top-left-radius: var(--ll-radius-20);
+}
+.set-prompts .set-card > :is([data-wide]:first-child, :first-child:not([data-wide]) + .set-row) {
+  border-top-right-radius: var(--ll-radius-20);
+}
+.set-prompts .set-card > .set-row:nth-last-child(2) {
+  border-bottom-left-radius: var(--ll-radius-20);
+}
+.set-prompts .set-card > .set-row:last-child {
+  border-bottom-right-radius: var(--ll-radius-20);
+}
+/* 停在一格上时，挨着它的几段线让开 */
+@media (hover: hover) {
+  .set-prompts .set-prompt:hover + .set-prompt:not(:hover)::before {
+    opacity: 1;
+  }
+  .set-prompts .set-prompt:hover::after,
+  .set-prompts .set-prompt:hover + .set-prompt::after,
+  .set-prompts .set-prompt:hover + .set-prompt + .set-prompt:not(:hover)::before,
+  .set-prompts [data-wide]:hover + .set-prompt:not(:hover)::before,
+  .set-prompts [data-wide]:hover + .set-prompt + .set-prompt:not(:hover)::before {
+    opacity: 0;
+  }
+}
+
+/* ---------- 编辑页 ---------- */
+.set-about {
+  flex: none;
+}
+.set-about > p {
+  margin: 0 0 var(--ll-space-8);
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-13);
+  line-height: 20px;
+}
+.set-card.set-about > .set-vars {
+  padding-top: 0;
+  padding-bottom: var(--ll-space-14);
+}
+.set-card.set-about > .set-vars:first-child {
+  padding-top: var(--ll-space-14);
+}
+.set-vars {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ll-space-8);
+  min-height: 30px;
+}
+.set-vars > h4 {
+  margin: 0 var(--ll-space-4) 0 0;
+  font-size: var(--ll-text-14);
+  font-weight: 600;
+  line-height: 30px;
+}
+.set-vars-tip {
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-13);
+}
+.set-vars-count {
+  margin-left: auto;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-13);
+  font-variant-numeric: tabular-nums;
+}
+.set-var {
+  position: relative;
+  height: var(--ll-ctl-h-sm);
+  padding: 0 var(--ll-space-14) 0 var(--ll-space-28);
+  border-radius: var(--ll-radius-full);
+  background: var(--ll-btn-bg);
+  color: var(--ll-fg-3);
+  font-family: var(--ll-font-mono);
+  font-size: var(--ll-text-12);
+  line-height: 30px;
+  transition:
+    background-color var(--ll-dur-hover),
+    color var(--ll-dur-hover);
+}
+.set-var::before {
+  content: '';
+  position: absolute;
+  left: 14px;
+  top: 12px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--ll-radius-full);
+  background: var(--ll-fg-dim);
+}
+.set-var[data-state='used'] {
+  color: var(--ll-fg-2);
+}
+.set-var[data-state='used']::before {
+  background: var(--ll-ok);
+}
+.set-var[data-state='missing'] {
+  color: var(--ll-danger);
+}
+.set-var[data-state='missing']::before {
+  background: currentColor;
+}
+.set-var:hover {
+  background: var(--ll-btn-bg-hover);
+}
+.set-area.ll-input {
+  --ll-well: var(--set-well);
+  --ll-well-hover: var(--set-well);
+  --ll-edge-fall: 40px;
+  flex: 1;
+  min-height: 0;
+  margin-top: var(--ll-space-12);
+  border-radius: var(--ll-radius-20);
+}
+/* 变量有误时原因写在下面，框不变红 */
+.set-area.ll-input:not(:has(textarea:focus)),
+.set-area.ll-input[data-invalid] {
+  --ll-edge-hi: rgba(255, 255, 255, 0.1);
+  --ll-edge-lo: rgba(255, 255, 255, 0.05);
+}
+.set-area.ll-input > textarea {
+  font-size: var(--ll-text-14);
+  line-height: 24px;
+  padding: var(--ll-space-16) var(--ll-space-18);
+  border-radius: var(--ll-radius-20);
+  color: var(--ll-fg-2);
+  scroll-padding-block: var(--ll-space-16);
+}
+.set-edit-errs {
+  flex: none;
+  padding: var(--ll-space-6) var(--ll-space-18) 0;
+}

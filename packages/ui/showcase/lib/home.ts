@@ -8,8 +8,8 @@ export function revealStep(at: number, length: number, speed: number): number {
   return Math.min(length, at + speed);
 }
 
-/** 代码卡片里气泡的用法代码：位置跟着「气泡位置」，关了毛玻璃多一行 glass */
-export function heroCode({ side, blur }: { side: ChatSide; blur: boolean }): string {
+/** 代码卡片里气泡的用法代码：位置跟着「气泡位置」 */
+export function heroCode({ side }: { side: ChatSide }): string {
   return [
     '<ChatBubble',
     '  role="assistant"',
@@ -17,7 +17,6 @@ export function heroCode({ side, blur }: { side: ChatSide; blur: boolean }): str
     '  name="洛璃"',
     `  parts={[{ kind: 'text', text }]}`,
     '  live={{ streamId, streaming }}',
-    ...(blur ? [] : ['  glass={{ blur: false }}']),
     '/>',
   ].join('\n');
 }
@@ -42,19 +41,6 @@ export function categoryCounts(categories: readonly CategoryLike[]): CategoryCou
       ? [{ id: c.id, title: c.title, count: c.entries.length, first: c.entries[0]!.id }]
       : [],
   );
-}
-
-interface Rect {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-}
-/** 一个矩形的中心点在不在视口里（页面往下滚走了，光标在视口外时不放星尘） */
-export function centerInViewport(r: Rect, viewW: number, viewH: number): boolean {
-  const x = (r.left + r.right) / 2;
-  const y = (r.top + r.bottom) / 2;
-  return x >= 0 && x <= viewW && y >= 0 && y <= viewH;
 }
 
 interface Box {

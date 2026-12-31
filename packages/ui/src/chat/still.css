@@ -3,7 +3,7 @@
    打字的三个点只在页面根上有 motion 类时才动（bubble.css），这里不用管。 */
 @layer ll.controls {
   :root.still .ll-msg[data-new],
-  :root.still .ll-msg[data-new] > * {
+  :root.still .ll-msg[data-live] .ll-msg-in > * {
     animation: none;
   }
   :root.still .ll-cursor-star,
@@ -13,7 +13,7 @@
   }
   @media (prefers-reduced-motion: reduce) {
     :root:not(.motion) .ll-msg[data-new],
-    :root:not(.motion) .ll-msg[data-new] > * {
+    :root:not(.motion) .ll-msg[data-live] .ll-msg-in > * {
       animation: none;
     }
     :root:not(.motion) .ll-cursor-star,

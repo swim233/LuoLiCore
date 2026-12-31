@@ -7,6 +7,7 @@ import { lottieSticker, pic, stillSticker } from './samples';
 
 /* 「各种块」一块：一条消息是按先后排的块——文字、图片（连着的并成一排）、思考、工具调用，加上排队中、中止、出错这几种状态。
    块的结构是 ChatPart，库不认识 AI SDK 的消息，由用的项目转成它；工具那一行写什么（label）也由用的项目算好 */
+const AT = new Date(2026, 11, 8, 11, 20);
 const LONG_THINK = Array.from(
   { length: 14 },
   (_, i) => `第 ${i + 1} 步：先想想周末的天气和路程，再看看大家的时间。`,
@@ -52,7 +53,6 @@ const ITEMS: Item[] = [
     '思考中',
     {
       role: 'assistant',
-      label: '正在回复',
       parts: [{ kind: 'think', text: '先看看大家什么时候有空……', streaming: true }],
     },
   ],
@@ -154,8 +154,7 @@ export function BlocksBlock() {
                     role="assistant"
                     side="start"
                     name="洛璃"
-                    colorKey="u-1001"
-                    label="11:20"
+                    at={AT}
                     abortMark="（已中止）"
                     isNew={false}
                     {...p}

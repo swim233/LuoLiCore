@@ -1,121 +1,72 @@
-/* ---------- 会话统计的一行（widgets/stats/StatsRank.tsx，全屏的右栏和桌面卡片共用） ----------
-   两端圆头。下面一层是胶囊（.tr-cap，只有底色和形状，clip-path 在组件里逐帧写），上面是内容（.tr-face），字一律浅色。
-   全屏和卡片两种大小：行高、头像、头像离边、间距是组件写的变量（--tr-h、--tr-av、--tr-inset、--tr-gap，数在 widgets/stats/rank-layout.ts）。
-   头像和胶囊左端的圆头同心，数字右边留 14。
-   胶囊的颜色在 OKLCH 里走：--tr-t 是这一行的位置（组件里写），两头的颜色只写在这里。 */
-.tr-row {
-  --tr-hi: #546675;
-  --tr-lo: #1d252d;
-  /* 按 token 排时换成藤紫的两头 */
-  --tr-token-hi: #625a94;
-  --tr-token-lo: #242037;
+/* 会话统计的行（widgets/stats/RankList.tsx），卡片和整页共用。大小由放它的地方给：行高 --stats-row-h、行之间 --stats-row-gap；头像在左边留的空和上下一样。
+   每一行按名次（--i）摆在自己的位置上；条是最底下的一层，长 --w，最短包得住头像。 */
+.stats-rank {
+  --stats-pitch: calc(var(--stats-row-h) + var(--stats-row-gap));
   position: relative;
-  display: block;
-  flex: none;
-  width: 100%;
-  height: var(--tr-h);
+  height: max(0px, calc(var(--n) * var(--stats-pitch) - var(--stats-row-gap)));
   margin: 0;
   padding: 0;
+  list-style: none;
+}
+.stats-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(var(--i) * var(--stats-pitch));
+  height: var(--stats-row-h);
+}
+.stats-row > button {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-8);
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0 var(--ll-space-12) 0 var(--ll-space-4);
   border: 0;
   border-radius: var(--ll-radius-full);
   background: transparent;
-  color: var(--ll-fg);
+  color: inherit;
+  font: inherit;
+  font-size: var(--ll-text-13);
+  line-height: 20px;
   text-align: left;
   cursor: pointer;
 }
-.tr-row:focus-visible {
-  outline: var(--ll-focus-w) solid var(--ll-accent);
-  outline-offset: var(--ll-focus-gap);
-}
-.tr-cap,
-.tr-face {
+.stats-row-bar {
   position: absolute;
-  inset: 0;
-}
-.tr-face {
-  display: flex;
-  align-items: center;
-  gap: var(--tr-gap);
-  padding: 0 var(--ll-space-14) 0 var(--tr-inset);
-}
-.tr-cap {
-  background: color-mix(in oklch, var(--tr-hi) var(--tr-t), var(--tr-lo));
-  transition:
-    background-color 0.3s,
-    filter 0.2s;
+  z-index: -1;
+  inset: 0 auto 0 0;
+  width: var(--w);
+  min-width: var(--stats-row-h);
+  border-radius: var(--ll-radius-full);
+  background: var(--ll-bar);
+  transition: background-color var(--ll-dur-hover);
 }
 @media (hover: hover) {
-  .tr-row:hover {
-    background: rgba(246, 248, 251, 0.06);
-  }
-  .tr-row:hover > .tr-cap {
-    filter: brightness(1.1);
+  .stats-row > button:hover > .stats-row-bar {
+    background: var(--ll-bar-hover);
   }
 }
-/* 按 token 排：整条藤紫，深浅和长短都表示多少 */
-.tr-row[data-kind='token'] {
-  --tr-hi: var(--tr-token-hi);
-  --tr-lo: var(--tr-token-lo);
+.stats-row .conv-name {
+  flex: 0 1 auto;
 }
-.tr-num .tr-unit {
-  margin-left: var(--ll-space-2);
-  font-style: normal;
-  font-weight: 500;
-  font-size: var(--ll-text-12);
-  color: color-mix(in srgb, currentColor 72%, transparent);
-}
-/* 换「回复 / token」时新出现的行：别的行正在滑向新名次、会从它上面经过，等它们差不多让开了再淡入（时长同滑动，anim/flip.ts） */
-.tr-row[data-new] {
-  animation: tr-new 0.38s linear;
-}
-@keyframes tr-new {
-  0%,
-  35% {
-    opacity: 0;
-  }
-}
-.still .tr-row[data-new] {
-  animation: none;
-}
-
-/* 没有图的头像垫一层不透明的深底，否则在胶囊上看不清 */
-.tr-face > .ll-avatar {
-  --ll-av-size: var(--tr-av);
-  font-size: var(--ll-text-12);
-}
-.tr-face > .ll-avatar:not([data-img]) {
-  background: color-mix(in srgb, var(--ll-av-c) 18%, #0a0d18);
-}
-.tr-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--ll-text-14);
-  font-weight: 500;
-  line-height: 1.3;
-}
-/* 条上的标识：底下垫 55% 的深色再盖自己的 14%，不然最亮的条上字看不清；条外看不出差别 */
-.tr-face .conv-tag {
-  background: color-mix(in srgb, var(--ll-tag-c) 14%, color-mix(in srgb, #0a0d18 55%, transparent));
-}
-.tr-num {
+.stats-row-tag {
   flex: none;
-  font-size: var(--ll-text-14);
-  font-weight: 600;
-  line-height: 1.3;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  display: flex;
 }
-.tr-num > i {
-  margin-left: calc(var(--ll-space-2) * 1.5);
-  font-style: normal;
-  font-weight: 400;
-  font-size: var(--ll-text-12);
-  color: color-mix(in srgb, currentColor 72%, transparent);
+.stats-row-tag:empty {
+  display: none;
 }
-/* 动画关掉：直接到位（app.css 里统一的 0.12 秒过渡不适用） */
-.still .tr-cap {
-  transition: none !important;
+/* 条从标签后面过去，标签的底不能透。不写成 .stats-row 里的：形变时飞的那份只带着 .stats-row-tag 走 */
+.stats-row-tag > .conv-tag {
+  background: color-mix(in srgb, var(--ll-tag-c) 16%, var(--ll-l1));
+}
+.stats-row-n {
+  flex: none;
+  margin-left: auto;
+  color: var(--ll-fg-3);
 }

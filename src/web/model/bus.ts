@@ -150,7 +150,7 @@ export interface BusEvents {
     ms: number;
     usage: { input?: number; cache?: number; output?: number };
     row?: MsgRow | null;
-    /** 「自行决定」的回复（监听的或定时的）里洛璃回了约定的标记，什么都没发出、没写入：「此刻」写「未回复」，徽记不闪、直接回弯月，没有星尘 */
+    /** 「自行决定」的回复（监听的或定时的）里洛璃回了约定的标记，什么都没发出、没写入：「此刻」写「未回复」 */
     discarded?: true;
   };
   'bot:online': Empty;

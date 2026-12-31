@@ -10,7 +10,7 @@ import { jsx } from './jsx';
 import { definePage, named, propsTable } from './types';
 import type { Control, ValuesOf } from './types';
 
-/* 长列表的页面定义：长列表要放在窗格里、窗口里才成立，所以和窗格一样：舞台里一扇光面的窗口（舞台只留暗底，plain），窗口里是窗格加长列表。
+/* 长列表的页面定义：长列表要放在窗格里、窗口里才成立，所以和窗格一样：舞台里一扇窗口（舞台只留页面的底，plain），窗口里是窗格加长列表。
    能调：行数（最少 1 条，调少了才看得出不满一屏）、读屏播报（live，加在滚动区上的 aria-live）、顶部提示（topNotice）、不满一屏时贴底（bottomAlign）。
    演示靠几项不出现在调节格子里的状态（hidden）推着走：added（新来了几条）、up（往上翻了几屏）、jump（jumpKey，回到最新）、conv（会话，换了就是 resetKey 变）。
    一轮：贴底时来新条目（内容平滑上推）、往上翻一屏、翻着时又来新条目（不被拉回）、jumpKey 加一（滑回最新）、

@@ -56,7 +56,6 @@ export const termPage = definePage({
   preset: 'kind',
   stageHeight: 480,
   related: ['bubble', 'typed', 'row'],
-  glow: () => 'rgba(116, 236, 243, 0.3)',
   script: [
     { wait: 2200, set: { kind: 'user', live: false } },
     { wait: 2200, set: { kind: 'tool' } },
@@ -72,13 +71,13 @@ export const termPage = definePage({
           晚安～ 明天见
         </TermRow>
         <TermDay value={Date.now()} />
-        <TermRow kind="user" time="18:58" who="小明" whoColor="var(--ll-who-0)">
+        <TermRow kind="user" time="18:58" who="小明" whoColor="var(--ll-kind-group)">
           @洛璃 下周读书会读什么好呀？
         </TermRow>
-        <TermRow kind="user" time="18:58" who="阿澈" whoColor="var(--ll-who-1)">
+        <TermRow kind="user" time="18:58" who="阿澈" whoColor="var(--ll-kind-cli)">
           我投“小王子”一票
         </TermRow>
-        <TermRow kind="user" time="18:58" who="フィリア クロイツ" whoColor="var(--ll-who-2)">
+        <TermRow kind="user" time="18:58" who="フィリア クロイツ" whoColor="var(--ll-kind-private)">
           我选《沙丘》
         </TermRow>
         <TermRow kind="dim" time="18:58">
@@ -97,7 +96,7 @@ export const termPage = definePage({
           </TermRow>
         )}
         {v.kind === 'user' && (
-          <TermRow kind="user" time="18:59" who="书虫" whoColor="var(--ll-who-4)">
+          <TermRow kind="user" time="18:59" who="书虫" whoColor="var(--ll-kind-web)">
             好，周六见
           </TermRow>
         )}

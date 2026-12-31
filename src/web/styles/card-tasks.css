@@ -1,209 +1,124 @@
-/* ---------- 任务的卡片（日程） ----------
-   标记在 widgets/tasks/TasksCard.tsx（算数据）、TaskAgenda.tsx（日程），零件在 card-parts.tsx。
-   左右都离卡片边 20；行看不见边，底往外多出 10、字对在 20 的线上（库的 .ll-row-list）；滚动区是库栏的那一套（.ll-col-scroll：8 宽的滚动条在右边多出来的一条里，不动内容）。
-   一个任务一行：左边钟点一列（数字等宽对齐，12）；任务内容（最多两行，13）；下面一行所在会话（头像 22、标题）和周期或条件的人话（12）；
-   右边：下一个要触发的任务写小标签「23 分钟后」，监听任务写检查的情况。点一行在原地展开详情。顶上一排会话的小标签筛选。 */
-.tt {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--ll-space-10);
-  padding: 0 var(--ll-card-inset) var(--ll-card-inset);
+/* 「任务」在右列的卡片（widgets/tasks/TasksCard.tsx）：一列任务在里面滚，两头淡出多高（--f0、--f1）由 sight.ts 写。
+   滚动区往左多出 10、往右伸到卡片的边：行的底不被裁，滚动条不占字的地方 */
+@property --f0 {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
 }
-.tt:has(> .tt-chips) {
-  padding-top: var(--ll-space-6);
+@property --f1 {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
 }
-.tt-scroll {
-  flex: 1;
-  min-height: 0;
-  margin-inline: calc(var(--ll-row-bleed) * -1) calc(var(--ll-row-bleed) * -1 - var(--ll-sb));
-  /* 下面空出 24，往下滚到底时最后一行落在淡出带的上面；放不下被截的那一行在淡出带里渐渐消失，不是切断 */
-  padding: 0 var(--ll-row-bleed) var(--ll-space-24);
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
-}
-.tt-sec + .tt-sec {
-  margin-top: var(--ll-space-14);
-}
-.tt-sec > .ll-title {
-  padding-bottom: var(--ll-space-4);
-}
-
-/* ---- 一行 ---- */
-.tt-row {
-  gap: var(--ll-space-12);
-}
-.tt-row .ll-row-title {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  line-height: 1.3;
-}
-.tt-row .ll-row-sub {
-  overflow: hidden;
-  line-height: 1.3;
-  white-space: nowrap;
-}
-/* 第二行：所在会话（头像 22、名字和标识）、周期或条件的人话（放不下时从后面整段省掉）。
-   周期连「·」剩不到 52 宽（「·」加两个字和省略号）时折到看不见的下一行、整个不出，不留孤零零的点和省略号 */
-.tt-sub {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ll-space-4);
-  min-width: 0;
-  height: 22px;
-  overflow: hidden;
-}
-.tt-sub-c {
-  flex: 0 1 auto;
-  min-width: 0;
-  /* 会话最多占六成；卡片窄到六成不够时至少给到 120（头像、两三个字、标识），让周期先让地方 */
-  max-width: max(60%, 120px);
-  display: flex;
-  align-items: center;
-  gap: var(--ll-space-6);
-}
-.tt-sub-t {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--ll-fg-2);
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* 周期那句按段排（card-rules.ts 的 scheduleParts）：这一格只有一行高，放不下的段整段折到看不见的下一行，不会断在数字中间。
-   只有第一段自己放不下时出省略号。段顶对齐：overflow 不是 visible 的行内块按下沿对基线，字会挪位置 */
-.tt-sub-s {
-  flex: 1 1 52px;
-  min-width: 0;
-  height: 1.3em;
-  overflow: hidden;
-  line-height: 1.3;
-  white-space: normal;
-}
-.tt-sub-s > span {
-  display: inline-block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: pre;
-  vertical-align: top;
-}
-.tt-sub-s > span:first-child::before {
-  content: '·';
-  margin-right: var(--ll-space-4);
-}
-/* 右边：和任务内容的第一行等高 */
-.tt-row .ll-row-side {
-  gap: 0;
-}
-.tt-s1 {
-  display: flex;
-  align-items: center;
-  height: calc(var(--ll-text-14) * 1.3);
-}
-
-/* ---- 日程 ---- */
-/* 左边钟点一列：数字等宽对齐，定宽 40，高和任务内容的第一行一样，让钟点对着第一行的字 */
-.tt-clock {
-  display: flex;
-  align-items: center;
-  width: 40px;
-  height: calc(var(--ll-text-14) * 1.3);
-  color: var(--ll-fg-2);
-  font-family: var(--ll-font-ui);
-  font-size: var(--ll-text-13);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-/* 最上面一排标签：「全部」加有任务的会话；横着滚（滚动条不画），第一个贴在 20 的线上。
-   这一排是 overflow-x: auto，竖着也被切在它的内边距盒子里，所以小标签的外圈（选中的亮边、悬停、键盘焦点环：2 宽、离 2，一共 4）上下各留 6（padding 6、margin −6，版面的高不变；
-   外面的 .tt 上面空 6，不让 .dk-body 的裁切切掉最上面那 4）。左右各留 20：第一枚贴在 20 的线上、外圈在这 20 里。
-   两头的淡出只在那一头还有内容被滚走时才有（data-start、data-end，TaskAgenda.tsx 按滚动位置量），所以滚到头时第一枚、最后一枚的外圈完整，不被淡出吃掉；
-   键盘焦点走到被淡出带遮着的一枚时，滚动留 24（淡出 20 加外圈 4），露出整枚和它的外圈。 */
-.tt-chips {
-  --tt-fade-l: 0px;
-  --tt-fade-r: 0px;
-  flex: none;
-  display: flex;
-  gap: var(--ll-space-6);
-  margin: calc(var(--ll-space-6) * -1) calc(var(--ll-card-inset) * -1);
-  padding: var(--ll-space-6) var(--ll-card-inset);
-  overflow-x: auto;
-  scroll-padding-inline: var(--ll-space-24);
-  scrollbar-width: none;
-  -webkit-mask-image: linear-gradient(
-    to right,
-    transparent 0,
-    #000 var(--tt-fade-l),
-    #000 calc(100% - var(--tt-fade-r)),
-    transparent 100%
-  );
-  mask-image: linear-gradient(
-    to right,
-    transparent 0,
-    #000 var(--tt-fade-l),
-    #000 calc(100% - var(--tt-fade-r)),
-    transparent 100%
-  );
-}
-.tt-chips[data-start] {
-  --tt-fade-l: var(--ll-card-inset);
-}
-.tt-chips[data-end] {
-  --tt-fade-r: var(--ll-card-inset);
-}
-.tt-chips::-webkit-scrollbar {
-  display: none;
-}
-/* 一枚：药丸，28 高、一圈 1 像素的线；带头像的，头像（22）离上、下、左都是 3（线 1 加内边距 2，上下是 (26 − 22) ÷ 2 加线 1） */
-.tt-chip {
-  box-sizing: border-box;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ll-space-6);
-  height: var(--ll-ctl-h-md);
-  margin: 0;
+.tk-card {
+  margin: 0 calc(var(--ll-card-inset) * -1) 0 calc(var(--ll-space-10) * -1);
   padding: 0 var(--ll-space-10);
-  border: 1px solid var(--ll-line);
-  border-radius: var(--ll-radius-full);
-  background: transparent;
-  color: var(--ll-fg-3);
-  font: inherit;
-  font-size: var(--ll-text-13);
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
+  overflow-anchor: none; /* 展开、收起时滚到哪由 unfold.ts 定 */
+  scroll-padding-block: var(--ll-space-24) calc(var(--ll-space-28) + var(--ll-space-4)); /* 键盘走到的行不停在淡出的两段里 */
+  mask: linear-gradient(
+    transparent,
+    var(--ll-mask) var(--f0),
+    var(--ll-mask) calc(100% - var(--f1)),
+    transparent
+  );
   transition:
-    background-color var(--ll-dur-hover),
-    color var(--ll-dur-hover);
+    --f0 0.2s,
+    --f1 0.2s;
 }
-.tt-chip[data-av] {
-  padding-left: var(--ll-space-2);
+.tk-card .tk-row:focus-visible {
+  outline-offset: -2px; /* 行贴着裁的边，画在里面 */
 }
-.tt-chip-t {
-  line-height: 1.3;
-  max-width: 120px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.tk-card .tk-list {
+  --sub-h: 18px;
 }
-.tt-chip-n {
-  color: var(--ll-fg-dim);
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
+.tk-card .tk-day {
+  padding: var(--ll-space-8) 0 var(--ll-space-2);
+  font-size: var(--ll-text-12);
+}
+.tk-card .tk-slot:first-child .tk-day {
+  padding-top: 0;
+}
+.tk-card :is(.tk-box, .tk-row) {
+  transition: background-color var(--ll-dur-hover);
+}
+.tk-card .tk-box[data-open] {
+  background: var(--ll-hover);
+}
+.tk-card :is(.tk-at, .tk-title) {
+  font-size: var(--ll-text-14);
+  line-height: 22px;
+}
+.tk-card .tk-side {
+  font-size: var(--ll-text-12);
+  line-height: 22px;
+}
+.tk-card .tk-sub {
+  line-height: 18px;
 }
 @media (hover: hover) {
-  .tt-chip:hover {
-    color: var(--ll-fg);
+  .tk-card .tk-row:hover {
+    background: var(--ll-hover);
+  }
+  .tk-card .tk-box[data-open] > .tk-row:hover {
+    background: none;
   }
 }
-.tt-chip[aria-pressed='true'] {
-  border-color: color-mix(in srgb, var(--ll-accent) 40%, transparent);
-  background: var(--ll-l2);
-  color: var(--ll-fg);
+
+.tk-card .tk-more {
+  padding: 0 var(--out) var(--ll-space-10);
+}
+.tk-card .tk-box[data-at] .tk-more {
+  padding-left: calc(var(--at) + var(--out));
+}
+@media (max-width: 1600px) {
+  .tk-card .tk-box[data-at] .tk-more {
+    padding-left: var(--out);
+  }
+}
+.tk-card .tk-text + .tk-runs {
+  margin-top: var(--ll-space-4);
+}
+.tk-card .tk-facts {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: var(--ll-space-2) var(--ll-space-10);
+  margin: var(--ll-space-8) 0 var(--ll-space-10);
+  line-height: 20px;
+}
+.tk-card .tk-facts > dt {
+  color: var(--ll-fg-dim);
+}
+.tk-card .tk-facts > dd {
+  color: var(--ll-fg-2);
+}
+.tk-card .tk-facts > dd:nth-of-type(3) {
+  grid-column: 2 / -1;
+}
+.tk-card .tk-err {
+  flex: 1 0 100%;
+}
+
+/* 窗口矮时卡片只有一两行高（styles/shell.css）：没有任务、读取失败的那一块上下不留空；只有一行高时「重试」放到右边 */
+@media (max-height: 810px) {
+  .card[data-card='tasks'] .ll-empty {
+    padding-block: 0;
+  }
+}
+@media (max-height: 750px) {
+  /* 键盘走到的行摆在中间。两头淡出的会盖到焦点框，那时不淡，只遮掉上一行露出来的一点字 */
+  .tk-card {
+    scroll-padding-block: var(--ll-space-10);
+  }
+  .tk-card:has(.tk-row:focus-visible) {
+    mask: linear-gradient(transparent var(--ll-space-5), var(--ll-mask) 0);
+  }
+  .card[data-card='tasks'] .ll-empty:has(> .ll-empty-next ~ .ll-btn) {
+    display: grid;
+    grid-template-columns: auto auto;
+    column-gap: var(--ll-space-20);
+    text-align: left;
+  }
+  .card[data-card='tasks'] .ll-empty-next ~ .ll-btn {
+    grid-area: 1 / 2 / span 2;
+    margin: 0;
+  }
 }

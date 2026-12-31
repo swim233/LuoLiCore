@@ -1,28 +1,33 @@
-/* 终端「往上翻着」时记下的位置（换到别的全屏、终端重建以后回来时停在原来看的那一行）。纯逻辑，记在哪见 Terminal.tsx 的 termMemory。 */
-export interface TermMemory {
-  /** 视野里的第一行和它离视口顶边多远 */
-  anchor: { id: string; off: number };
-  /** 记下那一刻的最后一行：回来时最后一行换了，说明下面来了新内容 */
-  lastId: string | undefined;
+/* 终端往上翻着时记下的位置：换个会话、换个整页再回来，停在原来看的那一行。每个会话一份，不存页面以外的地方。
+   卡片和整页各记各的（两边都一直在页面上，合成一份的话贴着底的那边会把另一边记的抹掉）；从卡片展开成整页时，整页接着卡片的（Terminal 的 from）。
+   要边翻边记，不能等终端卸掉时才记：会话从「服务说的上次回复」换成新来的回复时，新的终端先渲染、旧的才卸掉，新的读到的是空的 */
+export type Host = 'card' | 'full';
+export interface Anchor {
+  /** 视野里的第一行，和它离视口顶边多远 */
+  id: string;
+  off: number;
+  /** 离开最底时是哪一次回复，写它触发的时间（卡片用，见 term-follow.ts 的 comesBack） */
+  reply?: number;
 }
+const kept: Record<Host, Map<string, Anchor>> = { card: new Map(), full: new Map() };
 
-/**
- * 此刻该记下的：往上翻着（不贴底）而且有视野里的第一行时记一份，贴底的不用记（回来就是从底部开始）。
- * 要边翻边记，不能等终端卸掉时才记：会话从「服务说的上次回复」换成新来的回复时，新的终端先渲染、旧的才卸掉，
- * 新的读到的是还没写进去的空的，往上翻着的人就被拉回底部了
- */
-export function memoryToKeep(
-  stick: boolean,
-  anchor: TermMemory['anchor'] | null,
-  lastId: string | undefined,
-): TermMemory | null {
-  return !stick && anchor ? { anchor, lastId } : null;
+/** 贴着底的不用记（null）：回来就是从底部开始 */
+export function keepPlace(host: Host, convId: string, anchor: Anchor | null) {
+  if (anchor) kept[host].set(convId, anchor);
+  else kept[host].delete(convId);
 }
-
-/** 记下的还能不能用：记着的那一项还在终端里。不在了（重连以后这个会话换过对象，行都是新的）就当没记过，从底部开始 */
-export function usableMemory(
-  memory: TermMemory | undefined,
+/** 接着 host 那边记的。记下的那一行现在还在不在：整页不写的行（用量）换成它后面的第一行；不在了（重连以后换过对象，行都是新的）就当没记过 */
+export function placeOf(
+  host: Host,
+  convId: string,
   items: readonly { id: string }[],
-): TermMemory | undefined {
-  return memory && items.some((x) => x.id === memory.anchor.id) ? memory : undefined;
+  lines: readonly { id: string }[],
+): Anchor | null {
+  const anchor = kept[host].get(convId);
+  if (!anchor) return null;
+  const has = (x: { id: string }) => items.some((y) => y.id === x.id);
+  if (has(anchor)) return anchor;
+  const at = lines.findIndex((l) => l.id === anchor.id);
+  const next = at < 0 ? undefined : lines.slice(at).find(has);
+  return next ? { ...anchor, id: next.id } : null;
 }

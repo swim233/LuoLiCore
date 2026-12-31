@@ -1,14 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
-import { ChatTyping } from '@luoli/ui/chat';
-import type { ChatSide } from '@luoli/ui/chat';
-import { Button, Chevron, Time } from '@luoli/ui/controls';
-import { EASE_OUT_CSS } from '@luoli/ui/easing';
-import { motionOn } from '@luoli/ui/motion';
+import { useId, useState } from 'react';
+import { ChatTime } from '@luoli/ui/chat';
+import { Chevron, formatDay, fullDay } from '@luoli/ui/controls';
+import { useNow } from '../../lib/now';
 import type { Segment } from '../../model/types';
-import { useAssistantName } from '../../model/who';
 
-/* 时间线里的两样小东西：段的分隔线（带「摘要」钮，点开在原地展开这一段开始时的摘要）、洛璃正在回复时的三个点。
-   网页会话和别的会话的时间线（Timeline.tsx）共用。样式在 styles/log-parts.css 和 app.css。 */
+/* 时间线里居中的几行：换日、以下是新消息、段的分隔线（带「摘要」，点开在下面看这一段开始时的摘要）。样式在 styles/log-parts.css */
+
 const SEG_REASON = {
   first: '会话开始',
   idle: '空闲 4 小时后开始新的一段',
@@ -17,58 +14,61 @@ const SEG_REASON = {
   clear: '清空',
 };
 
-export function SegView({ seg }: { seg: Segment }) {
-  const [open, setOpen] = useState(false);
-  const sumRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (open && motionOn() && sumRef.current)
-      sumRef.current.animate(
-        [
-          { opacity: 0, transform: 'translateY(-6px)' },
-          { opacity: 1, transform: 'none' },
-        ],
-        { duration: 260, easing: EASE_OUT_CSS },
-      );
-  }, [open]);
+export function DayLine({ at }: { at: number }) {
+  /* 过了零点，「今天」变成「昨天」 */
+  const now = useNow(60_000, { wake: true });
   return (
-    <div className="seg">
-      <div className="seg-line">
-        {seg.startedBy?.name ? (
-          <span className="seg-text">
-            <span className="seg-reason">{SEG_REASON[seg.startReason]}</span>
-            <span className="seg-dot"> · </span>
-            <span className="seg-who" title={seg.startedBy.name}>
-              {seg.startedBy.name}
-            </span>
-            <span className="seg-time">
-              {' · '}
-              <Time clock value={Date.parse(seg.createdAt)} />
-            </span>
-          </span>
-        ) : (
-          <span>
-            {SEG_REASON[seg.startReason]} · <Time clock value={Date.parse(seg.createdAt)} />
-          </span>
-        )}
-        {seg.priorSummary && (
-          <Button size="xs" aria-expanded={open} onClick={() => setOpen(!open)}>
-            摘要
-            <Chevron edge="end" />
-          </Button>
-        )}
-      </div>
-      {seg.priorSummary && open && (
-        <div className="seg-sum ll-inset" ref={sumRef}>
-          <b>这一段开始时的摘要</b>
-          {seg.priorSummary}
-        </div>
-      )}
+    <div className="lm-day">
+      <time title={fullDay(at)}>{formatDay(at, now)}</time>
     </div>
   );
 }
 
-/** 正在回复：洛璃的气泡里三个点（库的 ChatTyping）。side：别的会话的时间线里在右，网页会话里在左 */
-export function TypingView({ side }: { side: ChatSide }) {
-  const luoli = useAssistantName();
-  return <ChatTyping side={side} name={luoli} />;
+export const NewLine = () => <div className="lm-new">以下是新消息</div>;
+
+export function SegView({ seg }: { seg: Segment }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const who = seg.startedBy?.name;
+  return (
+    <div className="lm-seg">
+      <div className="lm-seg-line">
+        <span className="lm-seg-text">
+          {SEG_REASON[seg.startReason]}
+          {who && (
+            <>
+              {' · '}
+              <span className="lm-seg-who" title={who}>
+                {who}
+              </span>
+            </>
+          )}
+          {' · '}
+          <ChatTime at={Date.parse(seg.createdAt)} />
+        </span>
+        {seg.priorSummary && (
+          <button
+            type="button"
+            className="lm-seg-btn"
+            aria-expanded={open}
+            aria-controls={id}
+            onClick={() => setOpen(!open)}
+          >
+            摘要
+            <Chevron edge="end" />
+          </button>
+        )}
+      </div>
+      {seg.priorSummary && (
+        <div id={id} className="lm-fold" data-open={open ? '' : undefined} inert={!open}>
+          <div>
+            <div className="lm-seg-sum">
+              <small>这一段开始时的摘要</small>
+              {seg.priorSummary}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }

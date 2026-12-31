@@ -2,8 +2,6 @@
    值、默认值、上下限、是不是必填不在这里，用核心服务的接口给的（见 model/settings.ts）；这里的 name 是设置的名字（环境变量名），和接口里的对得上。
    说明（desc）是空的就不写，那一行只有名称。 */
 
-import type { GroupMeta } from '../../model/changed-rules';
-
 export interface FieldDef {
   /** 设置的名字（环境变量名） */
   name: string;
@@ -19,8 +17,6 @@ export interface FieldDef {
   wide?: boolean;
   /** 只读：Bot token（不是设置，在启动项里），写已设置还是未设置 */
   locked?: boolean;
-  /** 输入框用等宽字（地址） */
-  mono?: boolean;
 }
 
 export interface SectionDef {
@@ -293,7 +289,6 @@ export const GROUPS: GroupDef[] = [
             label: '唤醒词',
             desc: '群消息中出现任一唤醒词时触发回复，不区分大小写。',
             placeholder: '唤醒词',
-            wide: true,
           },
           {
             name: 'LUOLI_TELEGRAM_WAIT_SECONDS',
@@ -407,46 +402,37 @@ export const HISTORY_FIELDS: FieldDef[] = [
     name: 'LUOLI_EMBEDDING_BASE_URL',
     label: '接口地址',
     placeholder: 'http://127.0.0.1:11434/v1',
-    mono: true,
   },
   {
     name: 'LUOLI_EMBEDDING_MODEL',
     label: '模型',
     placeholder: 'embeddinggemma-2:270m',
-    mono: true,
   },
   { name: 'LUOLI_EMBEDDING_API_KEY', label: 'API key', desc: '可选' },
-  { name: 'LUOLI_EMBEDDING_QUERY_PREFIX', label: '查询前缀', mono: true },
-  { name: 'LUOLI_EMBEDDING_DOCUMENT_PREFIX', label: '文档前缀', mono: true },
+  { name: 'LUOLI_EMBEDDING_QUERY_PREFIX', label: '查询前缀' },
+  { name: 'LUOLI_EMBEDDING_DOCUMENT_PREFIX', label: '文档前缀' },
 ];
 
-/** 填用户 id 的三项：中栏的概况写头像和名字，不手填，从发过言的用户里选 */
+/** 填用户 id 的三项：概况写头像和名字，不手填，从发过言的用户里选 */
 export const USER_PICK = new Set([
   'LUOLI_TELEGRAM_USERS',
   'LUOLI_TELEGRAM_OWNER',
   'LUOLI_LOGIN_NOTIFY',
 ]);
 
-/** 其中只选一个人的两项：点中栏的值弹出小面板，不开右栏 */
+/** 其中只选一个人的两项：点行上的值弹出小面板 */
 export const SINGLE_PICK = new Set(['LUOLI_TELEGRAM_OWNER', 'LUOLI_LOGIN_NOTIFY']);
 
-/** 点开才能改的项（Telegram 的几项和登录通知）：中栏一行概况，编辑控件在右栏 */
+/** 点开才能改的项：行上写概况，两份名单在第二层里改，只选一个人的在弹出的小面板里改 */
 export const TG_PICK = new Set([
   'LUOLI_TELEGRAM_CHATS',
   'LUOLI_TELEGRAM_USERS',
   'LUOLI_TELEGRAM_OWNER',
   'LUOLI_LOGIN_NOTIFY',
-  'LUOLI_WAKE_WORDS',
 ]);
 
-/**
- * 这一项的控件在右栏里（Telegram 的几项、登录通知；工具、服务的参数和限制；核心服务自己的组带的设置项）：
- * 存的时候控件旁边只有一个转圈，存好以后出底部的提示条（带撤销），没存进去的原因写在这一行下面，行上不写状态
- */
-export const inDetailColumn = (name: string, item: { owner?: unknown } | undefined): boolean =>
-  TG_PICK.has(name) ||
-  item?.owner !== undefined ||
-  Object.values(TOOL_GROUP_FIELDS).some((fs) => fs.some((f) => f.name === name));
+/** 选人、选群的几项：行上只有概况，写不下「已保存 · 撤销」，存好以后出底部的提示条 */
+export const savesInToast = (name: string): boolean => USER_PICK.has(name) || TG_PICK.has(name);
 
 /** 按设置的名字找它在面板里的字段和所在分组的名称 */
 export function fieldOf(name: string): { f: FieldDef; group: string } | undefined {
@@ -459,7 +445,7 @@ export function fieldOf(name: string): { f: FieldDef; group: string } | undefine
   return undefined;
 }
 
-/** 全屏左边的小标题（小标题下面是这一段的分组） */
+/** 左边分组栏的小标题（小标题下面是这一段的分组） */
 export const NAV_CAPTIONS: Record<GroupDef['scope'], string> = {
   browser: '本地设置',
   server: '核心服务',
@@ -579,47 +565,50 @@ export const PROMPT_COPY: Record<string, { name: string; use: string }> = {
   gist: { name: '概括指令', use: '另行请求生成标题和摘要时使用。' },
 };
 
-/** 启动项的名目（照 startup.*）；没有名目的写环境变量名 */
-export const STARTUP_LABELS: Record<string, string> = {
-  LUOLI_WEB_PORT: '监听地址',
-  LUOLI_PUBLIC_URL: '公网地址',
-  LUOLI_PROMPT: '人设文件',
-  LUOLI_DB: '主库',
-  LUOLI_FILES_DIR: '文件目录',
-  LUOLI_REQUESTS_DB: '请求记录库',
-  LUOLI_WEB_DB: '面板状态库',
-  LUOLI_FEEDS_DB: '服务与监听库',
-  LUOLI_WORKERS_DB: 'worker 库',
-  LUOLI_LOCATION_DB: '位置库',
-  LUOLI_SEARCH_DB: '历史检索库',
-  LUOLI_TELEGRAM_DB: 'Telegram 库',
-  LUOLI_TELEGRAM_API_URL: 'Bot API 地址',
-};
-
-/**
- * 「在面板中修改过的项」那张表要的分组和各项的名称、单位（照左边分组的先后、组里界面上的先后；Bot token 不是设置，不在里面）。
- * 记忆的总开关现在是「工具与服务」里「记忆」那一组的开关，不在「回复」里，但这张表照旧列它，写在「工具与服务」下面；
- * 「切段时整理记忆」「定期合并久远的记忆」（记忆那一组的设置项）列在它后面，「项」那一栏写「记忆 切段时整理记忆」「记忆 定期合并久远的记忆」；
- * 「历史消息」那一组的五项设置（接口地址、模型、API key、两个前缀，在接口里属于「模型」分组，面板上只在这一组里改）列在记忆后面（照两组的先后），
- * 「项」那一栏写「历史消息 接口地址」等；图像描述生成、worker 的总开关同样是「工具与服务」里各自那一组的开关，列在这些后面；
- * 那一组后面接插件的项（凭据、设置项、服务的三项、工具的开关，由接口的 owner 认，见 changed-rules.ts 的 pluginRows）
- */
-export const CHANGED_LAYOUT: GroupMeta[] = GROUPS.filter((g) => g.scope === 'server').map((g) => ({
-  id: g.id,
-  name: g.name,
-  prompts: g.custom === 'prompts',
-  plugins: g.id === 'tools',
-  fields:
-    g.id === 'tools'
-      ? [
-          { name: 'LUOLI_MEMORY', label: '记忆' },
-          ...TOOL_GROUP_FIELDS.memory.map((f) => ({ name: f.name, label: f.label, group: '记忆' })),
-          ...HISTORY_FIELDS.map((f) => ({ name: f.name, label: f.label, group: '历史消息' })),
-          { name: 'LUOLI_IMAGE_CAPTIONS', label: '图像描述生成' },
-          { name: 'LUOLI_WORKER', label: 'worker' },
-        ]
-      : g.sections
-          .flatMap((sec) => sec.fields)
-          .filter((f) => !f.locked)
-          .map((f) => ({ name: f.name, label: f.label, unit: f.unit })),
-}));
+/** 内置提示词在列表里分几组，组里的先后。没列到的归在最后一组 */
+export const PROMPT_GROUPS: readonly { title: string; ids: readonly string[] }[] = [
+  {
+    title: '回复',
+    ids: [
+      'message-format',
+      'image-caption-note',
+      'reply-caption-note',
+      'reply-format-markdown-math',
+      'reply-format-markdown',
+      'reply-format-plain',
+      'conversation',
+      'prior-summary',
+      'cleared',
+      'tool-limit',
+    ],
+  },
+  {
+    title: '摘要',
+    ids: [
+      'summary',
+      'summary-memory',
+      'summary-scope-idle',
+      'summary-scope-before',
+      'summary-scope-recent',
+    ],
+  },
+  {
+    title: '记忆',
+    ids: [
+      'memory',
+      'memory-off',
+      'memory-curate',
+      'memory-shared',
+      'memory-groups',
+      'memory-curate-shared',
+      'memory-digest',
+      'memory-merge',
+      'memory-merge-input',
+      'memory-join',
+    ],
+  },
+  {
+    title: '其他请求',
+    ids: ['image-caption', 'sticker-caption', 'sticker-emoji', 'worker', 'worker-input', 'gist'],
+  },
+];

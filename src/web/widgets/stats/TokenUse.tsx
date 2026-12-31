@@ -1,86 +1,81 @@
-import { useMemo } from 'react';
-import { AnimNum } from './anim/AnimNum';
-import { useAnim, useTws } from './anim/engine';
-import { TokenKeys } from './chart-parts';
-import { purposeRows } from './format';
-import { barLayout } from './tokens';
-import { TokenNum } from './units';
+import type { CSSProperties } from 'react';
 import { Title } from '@luoli/ui/controls';
+import { Num, Whole } from './Num';
+import type { Fmt } from './Num';
+import { abbrCount, purposeRows } from './format';
 import type { TodaySummary } from '../../model/types';
+import { Legend } from './parts';
 
-/* 全屏「数据统计」的「token 消耗分布」：每种用途一行，名字、一根横条、输入和输出的数、占比。
-   横条的长短是这种用途占全部（输入加输出）的比例，分命中缓存、未命中、输出三段，颜色同图；读屏用右边的数。
-   输入、输出写缩写，悬停出完整的数。
-   入场时横条从 0 伸长，新数据来了从旧的长短走到新的。 */
-const pct1 = (v: number) => v.toFixed(1) + '%';
+/* 整页的「token 消耗分布」：每种用途一行，名字、一根横条、输入、输出、占比。
+   横条分命中缓存、未命中、输出三段，颜色同图，长短和用得最多的那一行比（占满 97%）；有数的一段再少也看得见。读屏用右边的数。 */
+const TOKENS: Fmt = (v) => [abbrCount(v)];
+const SHARE: Fmt = (v) => [`${v.toFixed(1)}%`];
 const KINDS = ['hit', 'miss', 'out'] as const;
+/** 用得最多的那一行占满几成；一段至少占几成（百分数） */
+const LONGEST = 97;
+const SHORTEST = 2;
 
-type Row = ReturnType<typeof purposeRows>[number];
-
-function UseRow({ row, all }: { row: Row; all: number }) {
-  const clock = useAnim();
-  const { tl } = clock;
-  /* 三段各占全部的比例 */
-  const targets = KINDS.map((k) => (all > 0 ? row[k] / all : 0));
-  const { vs } = useTws(clock, targets, () => tl.use.seg, tl.upd.bar);
-  const { vs: shown } = useTws(
-    clock,
-    targets.map((v) => (v > 0 ? 1 : 0)),
-    () => tl.use.seg,
-    tl.upd.bar,
-  );
-  const width = vs.reduce((a, b) => a + b, 0);
-  const bar = barLayout(shown);
+export function TokenUse({
+  by,
+  ready,
+  enter,
+}: {
+  by: TodaySummary['tokensByPurpose'];
+  ready: boolean;
+  enter: boolean;
+}) {
+  const rows = purposeRows(by);
+  const top = Math.max(1, ...rows.map((r) => r.input + r.output));
   return (
-    <div className="tf-use-row">
-      <span className="tf-use-name">{row.label}</span>
-      <span className="tf-use-track" aria-hidden="true">
-        {width > 0 && (
-          <span
-            className="tf-use-bar"
-            style={{ width: (width * 100).toFixed(2) + '%', minWidth: bar.min }}
-          >
-            {KINDS.map(
-              (k, i) =>
-                shown[i] > 0 && (
-                  <i
-                    key={k}
-                    data-k={k}
-                    style={{
-                      flex: `${vs[i] / width} 1 ${bar.segs[i].basis}px`,
-                      marginLeft: bar.segs[i].gap,
-                    }}
-                  />
-                ),
-            )}
-          </span>
-        )}
-      </span>
-      <span className="tf-use-nums">
-        <span className="tf-use-label">输入</span>{' '}
-        <TokenNum value={row.input} cue={tl.use.count} slot align="end" className="tf-use-n" />{' '}
-        <span className="tf-use-label">输出</span>{' '}
-        <TokenNum value={row.output} cue={tl.use.count} slot align="end" className="tf-use-n" />
-      </span>
-      <span className="tf-use-pct">
-        <AnimNum value={row.share} fmt={pct1} cue={tl.use.count} align="end" />
-      </span>
-    </div>
-  );
-}
-
-export function TokenUse({ by }: { by: TodaySummary['tokensByPurpose'] }) {
-  const rows = useMemo(() => purposeRows(by), [by]);
-  const all = rows.reduce((a, r) => a + r.input + r.output, 0);
-  return (
-    <section className="tf-block" aria-label="token 消耗分布">
-      <div className="tk-head" data-surface="full">
+    <section className="stats-late" aria-label="token 消耗分布">
+      <div className="stats-sec">
         <Title level="sec">token 消耗分布</Title>
-        <TokenKeys />
+        <Legend />
       </div>
-      <div className="ll-inset tf-use">
+      <div className="stats-use" role="table" aria-label="token 消耗分布">
+        <div className="stats-use-row" role="row" data-head="">
+          <span role="columnheader" />
+          <span role="presentation" />
+          <span role="columnheader">输入</span>
+          <span role="columnheader">输出</span>
+          <span role="columnheader">占比</span>
+        </div>
         {rows.map((r) => (
-          <UseRow key={r.key} row={r} all={all} />
+          <div className="stats-use-row" role="row" key={r.key}>
+            <span role="rowheader">{r.label}</span>
+            <span className="stats-use-bar" role="presentation">
+              {KINDS.filter((k) => r[k] > 0).map((k) => (
+                <i
+                  key={k}
+                  data-k={k}
+                  style={
+                    { '--w': `${Math.max(SHORTEST, (r[k] / top) * LONGEST)}%` } as CSSProperties
+                  }
+                />
+              ))}
+            </span>
+            <span role="cell">
+              <Whole value={ready ? r.input : undefined} side="left">
+                <Num
+                  value={ready ? r.input : undefined}
+                  fmt={TOKENS}
+                  from={enter ? 0 : undefined}
+                />
+              </Whole>
+            </span>
+            <span role="cell">
+              <Whole value={ready ? r.output : undefined} side="left">
+                <Num
+                  value={ready ? r.output : undefined}
+                  fmt={TOKENS}
+                  from={enter ? 0 : undefined}
+                />
+              </Whole>
+            </span>
+            <span role="cell">
+              <Num value={ready ? r.share : undefined} fmt={SHARE} from={enter ? 0 : undefined} />
+            </span>
+          </div>
         ))}
       </div>
     </section>

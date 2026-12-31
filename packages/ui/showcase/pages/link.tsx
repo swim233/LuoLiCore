@@ -41,7 +41,6 @@ export const linkPage = definePage({
   controls,
   preset: 'variant',
   related: ['button', 'tag', 'markdown'],
-  glow: () => 'rgba(83, 233, 241, 0.34)',
   script: [
     { wait: 900, to: 'target' },
     { wait: 2200, to: 'away' },

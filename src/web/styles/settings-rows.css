@@ -1,0 +1,394 @@
+/* 设置的底子（widgets/settings/parts.tsx）：一节是标题加一张卡片，卡片里是一行行。全设置只有这一种容器。
+   一行字的行 56，带说明 68；名称和说明在左，控件贴右、都宽 --set-col；行间线缩在卡片里，悬停的底从一边到另一边 */
+
+/* ---------- 小节 ---------- */
+:is(.set-sec, .set-cols, form) + .set-sec {
+  margin-top: var(--ll-space-24);
+}
+.set-sec-h {
+  margin-bottom: var(--ll-space-8);
+  padding: 0 var(--set-in);
+}
+.set-sec-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ll-space-10);
+}
+.set-sec-h h3 {
+  margin: 0;
+  font-size: var(--ll-text-16);
+  font-weight: 600;
+  line-height: 24px;
+}
+:is(.set-sec-h > p, .set-sec-after) {
+  margin: 0;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-13);
+  line-height: 20px;
+  text-wrap: pretty;
+}
+.set-sec > .set-sec-after {
+  margin-top: var(--ll-space-8);
+  padding: 0 var(--set-in);
+}
+.set-card {
+  /* 卡片里的控件比卡片深，没有细边，拿到焦点才亮一圈 */
+  --ll-edge-hi: rgba(255, 255, 255, 0.15);
+  --ll-edge-lo: rgba(255, 255, 255, 0.05);
+  --ll-well: var(--set-well);
+  --ll-well-hover: var(--set-well-hover);
+  --ll-btn-bg: var(--set-well);
+  --ll-btn-bg-hover: var(--set-btn-hover);
+  border-radius: var(--ll-radius-20);
+  background: var(--set-card);
+}
+.set-card > * {
+  --ll-edge-hi: transparent;
+  --ll-edge-lo: transparent;
+  --ll-edge: 0 0 transparent;
+}
+/* 不是行的内容自己让出左右 */
+.set-card > :not(.set-row, .set-srcs, .set-models) {
+  padding-inline: var(--set-in);
+}
+.set-card > :first-child:not(.set-row, .set-srcs, .set-models) {
+  padding-top: var(--ll-space-14);
+}
+.set-card > :last-child:not(.set-row, .set-srcs, .set-models) {
+  padding-bottom: var(--ll-space-16);
+}
+
+/* ---------- 行 ---------- */
+.set-row {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  width: 100%;
+  min-height: 56px;
+  padding: var(--ll-space-10) var(--set-in);
+  text-align: left;
+}
+.set-row-main {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-12);
+}
+.set-row:has(> .set-row-main > .set-row-text > :nth-child(2)) > .set-row-main {
+  min-height: 48px;
+}
+/* 名称、说明到控件隔 24 */
+.set-row-text {
+  flex: 1;
+  min-width: 0;
+}
+.set-row-text:has(~ .set-row-ctl) {
+  padding-right: var(--ll-space-12);
+}
+.set-row-name {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-8);
+  min-width: 0;
+  font-size: var(--ll-text-15);
+  line-height: 24px;
+}
+.set-row-word {
+  min-width: 0;
+}
+.set-row-desc {
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-13);
+  line-height: 20px;
+  text-wrap: pretty;
+}
+.set-report {
+  display: block;
+}
+.set-row-ctl {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--ll-space-12);
+  max-width: 70%;
+}
+/* 上下各收 1：控件 38 加行的内边距 20，一行字的行才正好 56 */
+.set-row-ctl > :is(.ll-input, .ll-select, .set-num, .set-seg) {
+  width: var(--set-col);
+  margin-block: -1px;
+}
+.set-row-ctl > .ll-select {
+  --ll-dd-h: var(--ll-ctl-h-lg);
+}
+/* 行间线：头一行上面没有 */
+:is(
+  .set-row + .set-row,
+  .set-srcs + .set-row,
+  .set-src + .set-src > .set-row,
+  .set-card > :not(.set-row) + .set-row
+)::before {
+  content: '';
+  position: absolute;
+  inset: 0 var(--set-in) auto;
+  height: 1px;
+  background: var(--set-hair);
+  transition: opacity 0.15s;
+}
+/* 控件占满名称下面一行 */
+.set-row[data-stack] > .set-row-main {
+  flex-wrap: wrap;
+  gap: var(--ll-space-8) 0;
+  padding-bottom: var(--ll-space-4);
+}
+.set-row[data-stack] .set-row-text {
+  flex: 1 0 100%;
+}
+.set-row[data-stack] .set-row-ctl {
+  position: static;
+  flex: 1 0 100%;
+  max-width: none;
+}
+.set-row[data-stack] .set-row-ctl > :not(.set-status) {
+  flex: 1;
+  width: 100%;
+}
+
+/* ---------- 点得进去的行 ---------- */
+/* 名称是一颗钮，它的 ::after 盖满整行；右边的控件叠在上面 */
+.set-row[data-go] {
+  transition: background-color 0.15s;
+}
+.set-row-go {
+  min-width: 0;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: left;
+}
+.set-row-go::after,
+.set-act::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--ll-radius-14);
+}
+:is(.set-row-go, .set-act):focus-visible {
+  outline: none;
+}
+:is(.set-row-go, .set-act):focus-visible::after {
+  margin: 3px;
+  border: 2px solid var(--ll-focus-c);
+}
+.set-row-chev {
+  flex: none;
+  margin-right: calc(var(--ll-chev-ink) * -1);
+  color: var(--ll-fg-dim);
+  transition: color 0.15s;
+}
+@media (hover: hover) {
+  .set-row[data-go]:hover:not(:disabled) {
+    background: var(--ll-hover);
+  }
+  .set-row[data-go]:hover:not(:disabled)::before,
+  .set-row[data-go]:hover:not(:disabled) + .set-row::before,
+  .set-src:has(> .set-row[data-go]:hover) + .set-src > .set-row::before,
+  .set-srcs:has(> .set-src:last-child > .set-row[data-go]:hover) + .set-row::before {
+    opacity: 0;
+  }
+  .set-row[data-go]:hover .set-row-chev {
+    color: var(--ll-fg);
+  }
+}
+.set-row[data-go]:active:not(:disabled, :has(:is(.set-row-ctl, .set-row-lead):active)) {
+  background: rgba(255, 255, 255, 0.065);
+}
+/* 悬停的底只在卡片的四个角上是圆的 */
+.set-row,
+.set-src {
+  border-radius: 0;
+}
+.set-card > :is(.set-row, .set-srcs):first-child {
+  border-top-left-radius: var(--ll-radius-20);
+  border-top-right-radius: var(--ll-radius-20);
+}
+.set-card > .set-row:last-child {
+  border-bottom-left-radius: var(--ll-radius-20);
+  border-bottom-right-radius: var(--ll-radius-20);
+}
+.set-srcs > .set-src:first-child,
+.set-srcs > .set-src:first-child > .set-row {
+  border-radius: inherit;
+}
+/* 右边有小箭头的行，控件让出箭头，左沿还和别的行齐 */
+.set-row[data-go] .set-row-ctl > :is(.ll-select, .set-num) {
+  width: calc(var(--set-col) - var(--ll-space-12) - var(--ll-chev-size) + var(--ll-chev-ink));
+}
+.set-row-lead {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  flex: none;
+  place-content: center;
+  width: 20px;
+  color: var(--ll-fg-dim);
+}
+.set-row-lead:empty {
+  display: none;
+}
+.set-act {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--ll-space-12);
+  font-size: var(--ll-text-15);
+  line-height: 24px;
+}
+.set-act[data-tone='accent'] {
+  color: var(--ll-accent-text);
+  font-size: var(--ll-text-14);
+}
+.set-act[data-tone='accent'] > .set-row-lead {
+  color: inherit;
+}
+.set-act[data-tone='danger'] {
+  color: var(--ll-danger);
+}
+.set-act:disabled {
+  color: var(--ll-fg-off);
+  cursor: default;
+}
+
+/* 只写一个值的行、行上的概况 */
+.set-fact {
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-12);
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-13);
+  line-height: 20px;
+  white-space: nowrap;
+}
+/* 卡片里没有东西可列时的一句 */
+.set-quiet {
+  margin: 0;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-13);
+  line-height: 20px;
+}
+.set-card > .set-quiet:has(+ .set-row) {
+  padding-bottom: var(--ll-space-14);
+}
+
+/* ---------- 状态字 ---------- */
+.set-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: baseline;
+  gap: var(--ll-space-6);
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-13);
+  line-height: 20px;
+  white-space: nowrap;
+}
+.set-row-text > .set-mark {
+  display: flex;
+}
+.set-mark:not([data-spin])::before {
+  content: '';
+  position: relative;
+  top: -1px;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--ll-radius-full);
+  background: var(--ll-ok);
+}
+.set-mark > .ll-spin {
+  align-self: center;
+}
+.set-mark[data-tone='dim']::before {
+  background: var(--ll-fg-dim);
+}
+.set-mark[data-tone='accent']::before {
+  background: var(--ll-accent-text);
+}
+.set-mark[data-tone='warn'] {
+  color: var(--ll-warn);
+}
+.set-mark[data-tone='danger'] {
+  color: var(--ll-danger);
+}
+.set-mark:is([data-tone='warn'], [data-tone='danger'])::before {
+  background: currentColor;
+}
+/* 控件左边的一句。浮着，出来、没了别的东西都不动 */
+.set-status {
+  position: absolute;
+  right: calc(100% + 14px);
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--ll-space-6);
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-13);
+  line-height: 20px;
+  white-space: nowrap;
+}
+.set-status[data-up] {
+  bottom: auto;
+  height: 24px;
+}
+.set-status[data-out] {
+  opacity: 0;
+  transition: opacity 0.2s ease-out;
+}
+.set-row[data-stack] .set-status {
+  right: var(--set-in);
+  top: var(--ll-space-10);
+  bottom: auto;
+  height: 24px;
+}
+.set-saved {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ll-space-6);
+}
+:is(.set-saved, .set-swstate) > svg {
+  width: 15px;
+  height: 15px;
+  color: var(--ll-ok);
+}
+/* 没存进去的原因：行的最下面一行 */
+.set-err {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ll-space-12);
+  margin-top: var(--ll-space-2);
+  color: var(--ll-danger);
+  font-size: var(--ll-text-13);
+  line-height: 20px;
+}
+.set-err > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.set-err[data-hush] {
+  opacity: 0;
+  pointer-events: none;
+}
+.set-row > .set-err {
+  position: relative;
+  z-index: 1;
+}
+.set-colpart .set-err {
+  flex-wrap: wrap;
+  gap: 0 var(--ll-space-12);
+}
+.set-colpart .set-err > span {
+  flex: 0 0 100%;
+}

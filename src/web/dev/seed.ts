@@ -569,7 +569,7 @@ function seedForward(now: number) {
   });
 }
 
-/* 一个很长的 Telegram 群（450 条）：看会话全屏里往上翻、分批取更早的消息（200 条一批，取三次）。内容是有规律的：
+/* 一个很长的 Telegram 群（450 条）：看对话里往上翻、分批取更早的消息（200 条一批，取三次）。内容是有规律的：
    每条写着「第 N 条」，N 就是它在会话里的序号，往上翻以后位置跳没跳一眼看得出；发言人轮着来，每 9 条里有一条洛璃的回复，
    每 150 条一个新的段。消息都在今天之前（最后一条在 4 天多前），不进今天的数，也不抢会话列表最前面的位置。 */
 const LONG_N = 450;
@@ -1158,11 +1158,7 @@ function seedNormal() {
   server.addTask({
     convId: star,
     action: '说说今晚的云量和月相',
-    schedule: {
-      kind: 'weekdays',
-      time: '08:30',
-      until: isoOf(new Date(new Date().getFullYear(), 11, 31, 23, 59, 59, 999).getTime()),
-    },
+    schedule: { kind: 'weekdays', time: '08:30', until: untilOf(60, now).iso },
     by: byPerson(2002),
     createdAt: now - 4 * DAY,
   });

@@ -1,8 +1,7 @@
-import { useEffect, useState } from 'react';
-import type { ReactNode } from 'react';
-import { Button, Chevron, Fold, Spinner } from '@luoli/ui/controls';
+import { useEffect, useRef, useState } from 'react';
+import { Button, Chevron, Fold } from '@luoli/ui/controls';
 import { useNow } from '../../lib/now';
-import { WORKER_STATE, workerElapsed } from '../../model/worker-rules';
+import { WORKER_STATE, workerElapsed, workerProgress } from '../../model/worker-rules';
 import {
   confirmWorker,
   isActive,
@@ -12,12 +11,12 @@ import {
   useWorkers,
 } from '../../model/workers';
 import type { WorkerRow } from '../../../server/types';
+import { IconFork } from '../event-icons';
 import { StopButton } from './StopButton';
-import { Conclusion, Files, Instructions } from './WorkerParts';
+import { Conclusion, Files } from './WorkerParts';
 
-/* 时间线里分派 worker 的那次调用（代替普通的工具行）：「分派 worker · 标题（没有时是工作说明的开头） · 4 分 12 秒」，右边是状态；执行中、后台执行中的旁边有「中止」。
-   做完、有摘要的下面是摘要（最多两行），不用展开就看得到。
-   展开是工作说明、「查看过程」（开详情窗）、结论、保存的文件。记录清理掉了的只剩调用本身带的工作说明和结果 */
+/* 时间线里分派 worker 的那次调用（代替普通的工具行）：标题（没有时是工作说明的开头）、状态和用时，下面一行是进度、摘要或失败原因。
+   展开是工作说明、结论、保存的文件，「查看过程」开详情窗。记录清理掉了的只剩调用本身带的工作说明和结果 */
 export interface WorkerCall {
   callId: string;
   /** 这次调用所在的回复 */
@@ -36,6 +35,21 @@ export interface WorkerCall {
 /* 结果里带说明行的才是结论（清理掉了的拿它显示）；转到后台的结果不是 */
 const conclusionOf = (output: string | undefined) =>
   output?.startsWith('说明：') ? output.replace(/^说明：.*\n/, '') : undefined;
+
+/** 标题下面的一行。没有了的收起来，收的时候字还在 */
+function Note({ text, wait }: { text: string | undefined; wait: boolean }) {
+  const last = useRef(text);
+  if (text) last.current = text;
+  return (
+    <span
+      className="lm-fold wk-note"
+      data-open={text ? '' : undefined}
+      data-wait={wait ? '' : undefined}
+    >
+      <span>{last.current}</span>
+    </span>
+  );
+}
 
 export function WorkerFold({ callId, replyId, info, input, output, error, running }: WorkerCall) {
   const live = useWorkers((s) =>
@@ -61,114 +75,84 @@ export function WorkerFold({ callId, replyId, info, input, output, error, runnin
   const { detail, error: detailError } = useWorkerDetail(row?.ref ?? null, open);
   const instructions = (input as { instructions?: string } | undefined)?.instructions ?? '';
   const label = row?.title ?? row?.excerpt ?? instructions.replace(/\s+/g, ' ');
-  const summary = shown?.summary;
-  const conclusion = conclusionOf(output);
+  /* 详情取来以前先用调用自己带的，字是一样的 */
+  const conclusion = detail?.conclusion ?? conclusionOf(output);
+  const failure = detail?.error ?? error;
   const status =
     shown?.status ??
     (row ? undefined : error !== undefined ? 'failed' : running ? 'running' : undefined) ??
     (!row && conclusion !== undefined ? 'completed' : undefined);
+  /* 出错又没有记录的可能是根本没派出去（工作说明超长等），只写原因 */
+  const gone = (!row || detail === null) && error === undefined && !running;
+  const steps = active ? shown.step : detail?.steps.at(-1)?.step;
   return (
-    <div className="wk-row" data-stop={active ? '' : undefined}>
-      <Fold
-        className="ll-cfold wk-fold"
-        data-kind="tool"
-        open={open}
-        onOpenChange={setOpen}
-        head={
+    <Fold
+      className="wk-fold ll-face"
+      data-status={status}
+      open={open}
+      onOpenChange={setOpen}
+      headClassName="wk-head"
+      head={
+        <>
+          <IconFork />
+          <span className="wk-name">
+            <i>分派 worker</i>
+            <b title={label}>{label}</b>
+          </span>
+          <span className="wk-state">
+            {status && WORKER_STATE[status]}
+            {shown && !active && ` · ${workerElapsed(shown, now)}`}
+          </span>
+          <Chevron />
+          <Note
+            text={
+              active
+                ? workerProgress(shown, now)
+                : (shown?.summary ??
+                  (status === 'failed' ? failure : gone ? '过程已清理' : undefined))
+            }
+            /* 摘要可能在结束以后几秒才到：先不收 */
+            wait={status === 'completed'}
+          />
+        </>
+      }
+    >
+      <div className="wk-body">
+        <small>工作说明</small>
+        <p className="wk-text ll-scrollbar">{detail?.instructions ?? instructions}</p>
+        {conclusion !== undefined && (
           <>
-            <span className="wk-top">
-              <span className="wk-line">
-                <span className="wk-line-k">◇ 分派 worker</span>
-                <span className="wk-line-x" title={label}>
-                  {` · ${label}`}
-                </span>
-                {shown && <span className="wk-line-t">{` · ${workerElapsed(shown, now)}`}</span>}
-              </span>
-              {status && (
-                <span className="wk-state" data-status={status}>
-                  {(active || (!row && running)) && <Spinner className="ll-cfold-spin" />}
-                  {status === 'completed' ? (
-                    <span className="ll-cfold-ok" title={WORKER_STATE.completed}>
-                      ✓
-                    </span>
-                  ) : (
-                    <span>{WORKER_STATE[status]}</span>
-                  )}
-                </span>
-              )}
-              <Chevron edge="end" />
-            </span>
-            {/* 摘要可能在结束以后几秒才到：外层一直在，到了高度从 0 长出来 */}
-            <span className="detail-grow wk-sum" data-open={summary ? '' : undefined}>
-              <span className="wk-sum-in">{summary}</span>
-            </span>
+            <small>结论</small>
+            <Conclusion d={{ conclusion }} />
           </>
-        }
-      >
-        <div className="ll-cfold-body ll-inset wk-body" data-size="sm">
-          {!row || detail === null ? (
-            <>
-              <Block title="工作说明">
-                <Instructions text={instructions} />
-              </Block>
-              {/* 出错又没有记录的可能是根本没派出去（工作说明超长等），只写原因 */}
-              {error === undefined && !running && (
-                <Block title="过程">
-                  <div className="wk-note">过程已清理</div>
-                </Block>
-              )}
-              {error !== undefined && (
-                <Block title="失败原因">
-                  <Conclusion d={{ error }} />
-                </Block>
-              )}
-              {conclusion !== undefined && (
-                <Block title="结论">
-                  <Conclusion d={{ conclusion }} />
-                </Block>
-              )}
-            </>
-          ) : detail ? (
-            <>
-              <Block title="工作说明">
-                <Instructions text={detail.instructions} />
-              </Block>
-              <div className="wk-open">
-                <Button size="sm" onClick={() => openWorker(row.ref)}>
-                  查看过程
-                </Button>
-                <span className="wk-dim">{`${detail.steps.length} 步`}</span>
-              </div>
-              {(detail.conclusion !== undefined || detail.error !== undefined) && (
-                <Block title={detail.error === undefined ? '结论' : '失败原因'}>
-                  <Conclusion d={detail} />
-                </Block>
-              )}
-              {detail.files.length > 0 && (
-                <Block title="保存的文件">
-                  <Files files={detail.files} />
-                </Block>
-              )}
-            </>
-          ) : (
-            <div className="wk-note">{detailError ?? '加载中…'}</div>
-          )}
-        </div>
-      </Fold>
-      {missed ? (
-        <span className="wk-missed">此 worker 已结束</span>
-      ) : (
-        active && <StopButton workerRef={shown.ref} />
-      )}
-    </div>
-  );
-}
-
-function Block({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="wk-block">
-      <div className="wk-h">{title}</div>
-      {children}
-    </section>
+        )}
+        {failure !== undefined && (
+          <>
+            <small>失败原因</small>
+            <Conclusion d={{ error: failure }} />
+          </>
+        )}
+        {!!detail?.files.length && (
+          <>
+            <small>保存的文件</small>
+            <Files files={detail.files} />
+          </>
+        )}
+        {row && detail !== null && (
+          <div className="wk-acts">
+            <Button size="sm" onClick={() => openWorker(row.ref)}>
+              查看过程{steps ? ` · ${steps} 步` : ''}
+            </Button>
+            {missed ? (
+              <small>此 worker 已结束</small>
+            ) : active ? (
+              <StopButton workerRef={shown.ref} />
+            ) : (
+              !detail && detailError && <small data-bad="">{detailError}</small>
+            )}
+          </div>
+        )}
+      </div>
+    </Fold>
   );
 }

@@ -9,6 +9,7 @@ import {
   motionBusy,
   setOnRest,
   sourceOf,
+  viewSize,
 } from '../shell/morph';
 import { pickConv } from '../widgets/sessions/sessionsState';
 import type { FullParams } from '../widgets/types';
@@ -56,6 +57,9 @@ export function openFull(id: string, params: FullParams = {}): void {
   /* 从卡片长出来的，卡片里正看着哪个就带着哪个 */
   if (!last && !params.convId) params = getDef(id)!.openWith?.() ?? params;
   const next = { id, params, seq: ++seq };
+  const { place } = getDef(id)!;
+  /* 趁页面还没变先量，不用为它多排一次版 */
+  const size = viewSize(place);
   document.body.classList.add('fs-open');
   /* 焦点在标签条里（点标签、方向键切换）时留在那里，别的时候交给整页 */
   const inTabs = !!document.activeElement?.closest('#view-head [role="tablist"]');
@@ -70,12 +74,21 @@ export function openFull(id: string, params: FullParams = {}): void {
     morphReopen();
   } else {
     const key = ++keys;
-    flushSync(() => desk.set({ full: next, views: [...views, { key, id, params }] }));
-    const { place } = getDef(id)!;
+    flushSync(() => desk.set({ full: next, views: [...views, { key, id, params, size }] }));
     if (last) morphSwap(id, key, place);
     else morphOpen(id, key, place);
   }
   if (!inTabs) document.getElementById('view')?.focus({ preventScroll: true });
+}
+
+let landed = false;
+/** 整页开着，而且长开以后停稳过了。换页不算重新长开，开始收回就不算了 */
+export const hasLanded = () => landed;
+/* 整页下面的中间和右列走不到、点不到。加 inert 会让里面几百个元素重算一遍样式，要几毫秒：打开时放到停稳以后，点下去就能早一点动 */
+function cover(on: boolean) {
+  landed = on;
+  const under = document.getElementById('desk');
+  if (under && under.inert !== on) under.inert = on;
 }
 
 let waiting: (() => void)[] = [];
@@ -91,6 +104,7 @@ export function closeFull(focus?: () => HTMLElement | null): Promise<void> {
     const at = document.activeElement;
     const inView = at === document.body || !!document.getElementById('view')?.contains(at);
     handTo = inView ? () => focus?.() ?? opener(full.id) : null;
+    cover(false);
     flushSync(() => desk.set({ full: null }));
     morphClose();
   }
@@ -122,6 +136,7 @@ export function toggleInfo(on = !desk.get().info) {
 /** 最外层出错时：立刻回到没有整页的样子 */
 export function resetFull() {
   morphReset();
+  cover(false);
   desk.set({ full: null, views: [] });
   document.body.classList.remove('fs-open');
   settle();
@@ -151,7 +166,10 @@ setOnRest((open) => {
       /* 路上用户自己点了别处就不抢 */
       if (document.activeElement === document.body) handTo?.()?.focus({ preventScroll: true });
       handTo = null;
-    } else if (views.length > 1) desk.set({ views: views.slice(-1) });
+    } else {
+      if (full) cover(true);
+      if (views.length > 1) desk.set({ views: views.slice(-1) });
+    }
     settle();
   };
   tidy = finish;

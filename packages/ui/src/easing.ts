@@ -83,27 +83,52 @@ export function springCurve(s: Spring): { ms: number; css: string } {
 export const SOFT = springCurve(SPRING_SOFT);
 export const POP = springCurve(SPRING_POP);
 
-const softWalk = walk(SPRING_SOFT);
-/** 带字的位移用它代替 SOFT.css（时长不变）：px 是一共挪多远，走法一样，但每一刻离终点都是整数个设备像素，一格一格地走。
-    位移带着小数时，浏览器把字抹开画在错开的位置上，路上一直是糊的 */
-export function softSteps(px: number, dpr = window.devicePixelRatio || 1): string {
+/* at 是从 0 到 1 每毫秒走到哪；挪 px 像素时，每一刻离终点都取成整数个设备像素 */
+function pixelSteps(at: readonly number[], px: number, dpr: number): string {
   const all = Math.abs(px) * dpr;
   if (all < 0.5) return 'linear';
-  const ms = softWalk.length - 1;
+  const ms = at.length - 1;
   const pts: string[] = [];
   let left = NaN;
   let was = '';
-  softWalk.forEach((p, i) => {
+  at.forEach((p, i) => {
     const now = Math.round((1 - p) * all);
     if (now === left) return;
-    const at = `${+((i / ms) * 100).toFixed(2)}%`;
-    if (was) pts.push(`${was} ${at}`);
+    const when = `${+((i / ms) * 100).toFixed(2)}%`;
+    if (was) pts.push(`${was} ${when}`);
     was = String(+(1 - now / all).toFixed(5));
-    pts.push(`${was} ${at}`);
+    pts.push(`${was} ${when}`);
     left = now;
   });
   return `linear(${pts.join(',')},1)`;
 }
+const softWalk = walk(SPRING_SOFT);
+/** 自己逐帧算位置的地方用，和 SOFT.css 同一条：时间走到几成（0 到 1），位置走到几成 */
+export function softAt(t: number): number {
+  const at = Math.min(1, Math.max(0, t)) * (softWalk.length - 1);
+  const i = Math.floor(at);
+  return i + 1 < softWalk.length ? softWalk[i] + (softWalk[i + 1] - softWalk[i]) * (at - i) : 1;
+}
+/** 带字的位移用它代替 SOFT.css（时长不变）：px 是一共挪多远，走法一样，但每一刻离终点都是整数个设备像素，一格一格地走。
+    位移带着小数时，浏览器把字抹开画在错开的位置上，路上一直是糊的 */
+export const softSteps = (px: number, dpr = window.devicePixelRatio || 1): string =>
+  pixelSteps(softWalk, px, dpr);
+/** 同上，曲线不是弹簧、是 ms 毫秒走完的 cubic-bezier 时用 */
+export const bezierSteps = (
+  curve: Bezier,
+  px: number,
+  ms: number,
+  dpr = window.devicePixelRatio || 1,
+): string =>
+  pixelSteps(
+    Array.from({ length: ms + 1 }, (_, i) => bezierAt(curve, i / ms)),
+    px,
+    dpr,
+  );
+
+/** 浮层收起：130 毫秒，CSS 的 ease-out */
+export const DUR_EXIT = 130;
+const CSS_EASE_OUT: Bezier = [0, 0, 0.58, 1];
 
 /* ---------- 曲线 ---------- */
 /* 出现、进入、到位：很快到位再收尾。新行淡入、数字滚动 */
@@ -152,8 +177,10 @@ export const DUR_HOVER = 200;
 /* 消失（ease-in）：列表里被移除的条目 */
 export const DUR_VANISH = 320;
 
-/* 带字的、挪固定这么多像素的，样式里用 --ll-ease-soft-几 代替 --ll-ease-soft（见 softSteps）：提示条 6，弹出框和菜单 8，面板左上角换字 10，对话框 14，面板右列换内容 22、34 */
-const STEPS = [6, 8, 10, 14, 22, 34];
+/* 带字的、挪固定这么多像素的，样式里用 --ll-ease-soft-几 代替 --ll-ease-soft（见 softSteps）：提示条 12（挨着别的东西时 6），弹出框和菜单 8，资料卡、新消息 10，对话框 22，面板右列换内容 22、34 */
+const STEPS = [6, 8, 10, 12, 22, 34];
+/* 收起时的，用法一样，--ll-ease-exit-几：弹出框和菜单 8，对话框 10 */
+const EXIT_STEPS = [8, 10];
 
 /* 没有 document（node 里的测试、服务端渲染）时不写：常量和 bezierAt 在哪里都能用 */
 if (typeof document !== 'undefined') {
@@ -167,8 +194,11 @@ if (typeof document !== 'undefined') {
     vars.textContent =
       `:root{--ll-ease-soft:${SOFT.css};--ll-dur-soft:${SOFT.ms}ms;` +
       STEPS.map((px) => `--ll-ease-soft-${px}:${softSteps(px, dpr)};`).join('') +
+      EXIT_STEPS.map(
+        (px) => `--ll-ease-exit-${px}:${bezierSteps(CSS_EASE_OUT, px, DUR_EXIT, dpr)};`,
+      ).join('') +
       `--ll-ease-pop:${POP.css};--ll-dur-pop:${POP.ms}ms;` +
-      `--ll-ease-out:${EASE_OUT_CSS};--ll-dur-hover:${DUR_HOVER}ms}`;
+      `--ll-ease-out:${EASE_OUT_CSS};--ll-dur-hover:${DUR_HOVER}ms;--ll-dur-exit:${DUR_EXIT}ms}`;
     window
       .matchMedia?.(`(resolution: ${dpr}dppx)`)
       .addEventListener('change', write, { once: true });

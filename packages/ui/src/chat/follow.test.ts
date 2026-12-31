@@ -1,51 +1,32 @@
 import { describe, expect, it } from 'vitest';
-import { SizeFollower } from './follow';
+import { followStep } from './follow';
 
-/* 假的时钟：按 hz 一帧一帧往前走，target(t) 给出此刻的目标大小 */
-function run(
-  target: (t: number) => [number, number],
-  from: [number, number],
-  ms: number,
-  hz = 144,
-) {
-  const f = new SizeFollower(from[0], from[1]);
-  const dt = 1000 / hz;
-  const out: { t: number; w: number; h: number; tw: number; th: number }[] = [];
-  for (let t = 0; t <= ms; t += dt) {
-    const [tw, th] = target(t);
-    const [w, h] = f.step(tw, th, dt);
-    out.push({ t, w, h, tw, th });
-  }
-  return out;
-}
-
-describe('SizeFollower：宽度', () => {
-  /* 逐字：每 28 毫秒出一个字，自然宽度跳 13.5 px（匀速每秒 482 px） */
-  const typing = (t: number): [number, number] => [100 + (Math.floor(t / 28) + 1) * 13.5, 40];
-
-  /* 落后量是「台阶刚跳上去那一帧」的值，帧率越高，台阶被摊得越开，峰值越大（60 Hz 1.8、144 Hz 7.3、240 Hz 10.6）；
-     平均落后只有 1～4 px。用户的屏是 144 Hz，上限按 8 px 卡 */
-  it('匀速增长的输入下，稳态落后不超过 8 px（144 Hz 及以下），永远不超过目标', () => {
-    for (const hz of [60, 90, 120, 144]) {
-      const rows = run(typing, [100, 40], 2000, hz).filter((r) => r.t > 150);
-      const lag = Math.max(...rows.map((r) => r.tw - r.w));
-      expect(lag).toBeLessThanOrEqual(8);
-      for (const r of rows) expect(r.w).toBeLessThanOrEqual(r.tw + 1e-9);
-    }
-    for (const hz of [165, 240]) {
-      const rows = run(typing, [100, 40], 2000, hz).filter((r) => r.t > 150);
-      expect(Math.max(...rows.map((r) => r.tw - r.w))).toBeLessThanOrEqual(11);
+describe('外框的高度跟着内容', () => {
+  it('不越过目标，约 0.15 秒走完九成多，变矮也一样', () => {
+    for (const [from, to] of [
+      [40, 66],
+      [300, 40],
+    ] as const) {
+      let h: number = from;
+      let left = Math.abs(to - h);
+      for (let t = 0; t < 150; t += 8) {
+        h = followStep(h, to, 8);
+        expect(Math.abs(to - h)).toBeLessThan(left);
+        left = Math.abs(to - h);
+      }
+      expect(left).toBeLessThan(Math.abs(to - from) * 0.06);
     }
   });
-
-  it('13.5 px 的台阶被摊到几帧里：144 Hz 下每帧的变化有上限，没有来回', () => {
-    const rows = run(typing, [100, 40], 2000, 144);
-    let maxStep = 0;
-    for (let i = 1; i < rows.length; i++) {
-      const d = rows[i].w - rows[i - 1].w;
-      expect(d).toBeGreaterThanOrEqual(-1e-9);
-      maxStep = Math.max(maxStep, d);
-    }
-    expect(maxStep).toBeLessThanOrEqual(7);
+  it('刷新率不同，同样的时间走到同一处', () => {
+    const run = (dt: number) => {
+      let h = 40;
+      for (let t = 0; t < 96; t += dt) h = followStep(h, 66, dt);
+      return h;
+    };
+    expect(run(16)).toBeCloseTo(run(8), 6);
+  });
+  it('隔了很久直接到位；没有时间过去就不动', () => {
+    expect(followStep(40, 66, 1000)).toBe(66);
+    expect(followStep(40, 66, 0)).toBe(40);
   });
 });

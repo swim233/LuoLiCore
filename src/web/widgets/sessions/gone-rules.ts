@@ -51,3 +51,9 @@ export function goneLabel(members: readonly GoneMember[]): GoneText {
         : `的 ${n} 条${what}已移出上下文`,
   };
 }
+
+/** 整组一起露出来（或收起来）时，占着整组 a 到 b 这一段（0～1）的那一条自己的曲线。points 是整组的进度，等间隔的点 */
+export function spanEase(points: readonly number[], a: number, b: number, open: boolean): string {
+  const at = (shown: number) => Math.min(1, Math.max(0, (shown - a) / (b - a)));
+  return `linear(${points.map((p) => +(open ? at(p) : 1 - at(1 - p)).toFixed(4)).join(',')})`;
+}

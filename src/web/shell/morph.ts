@@ -4,24 +4,35 @@ import { motionOn } from '@luoli/ui/motion';
 import { createStore } from '@luoli/ui/store';
 import { clamp } from '@luoli/ui/util';
 import { freezeAt, SLOW } from '../lib/debug';
+import { asideOf, inkBox } from './aside';
+import type { Aside } from './aside';
 import { FrameClock, FrameMeter, warmMeter } from './clock';
 import { flyOf, frozen, ghostOf, isPlain } from './ghost';
+import { bendOf } from './near';
+import { canMove, rideOf } from './ride';
+import type { Ride } from './ride';
+import { CARD_GONE, rideCard } from './ride-card';
+import type { CardRide } from './ride-card';
 import { cutOf, mixRect, seat, snapRect, stepsOf } from './snap';
 import type { Point, Rect, Span } from './snap';
-import { avatarOf, inkOf, isWord, wordOf } from './word';
+import { avatarOf, inkOf, isPlate, isWord, plateOf, wordOf } from './word';
 import type { Morphing } from './word';
 import type { PlaceView } from '../widgets/types';
 
 /* 整页从卡片里长出来、再收回去。一个数 p 管全部：0 是那张卡片，1 是整页，弹簧推着它走（库的 easing.ts，一帧走多久看 clock.ts），中途掉头只是换了终点。
    状态（开着哪个、页面上有哪几份内容）在 state/desk.ts，由 state/actions.ts 先把内容挂上再调这里；这里只管画，不碰 React。
    画的东西都在外框 #view 里（shell/ViewLayer.tsx）：底色层（卡片的底，先淡掉）、内容层 .view-in 和整页的头 #view-head（从 40% 处淡入，往上走 18 像素）、
-   最上面的 #view-fx：卡片的副本（四分之一处淡完），和两边写着同名 data-fly 的元素。一行字和头像一路从一头的样子变成另一头的（word.ts）；
+   最上面的 #view-fx：卡片的副本（四分之一处淡完），和两边写着同名 data-fly 的元素。一行字、头像、空的一块底（<i>）一路从一头的样子变成另一头的（word.ts）；
    别的东西大小不变，两边不一样时两份副本叠着换。
    在滚动区（写着 data-fly-clip）里的，途中滚了就重新量两头（follow），滚出去的部分裁掉。
+   只有整页才有的行写着 data-ride、data-late，跟着飞的走、晚点淡入（ride.ts）；卡片的副本里写着 data-ride 的行也跟着飞的走（ride-card.ts），
+   别处写着 data-late 的先淡掉，收回来最后才淡入。
+   写着 data-dodge 的一组斜着下来会蹭到标题的，整组往右绕一点（near.ts 的 bendOf）；组里没飞的照 --dodge 跟着绕。
+   两边写着 data-aside 的不跟着走，待在原处给飞着的让路（aside.ts）。
    路上从头到尾都只走整数个设备像素：外框、内容层、飞的、图一起取整（snap.ts 的 stepsOf）。位移里只要带过零头，浏览器就把字画在错开的底片上，
    以后走到整数也不重画，要等停下换掉那一层才清楚。
    停下来那一帧撤掉所有的 transform、will-change 和行内的透明度，外框用 left、top、width、height 摆在设备像素上，文字才清晰（开发模式下 dev/sharp-check.ts 查漏）。
-   终点默认盖住中间和右列；注册的部件给了 place 就按它，后面整个面板压暗（#view-dim），不藏。
+   终点默认盖住中间和右列，它们在后面淡下去、缩小一点点（#desk，写在一帧的最后，量之前先放平，见 level）；注册的部件给了 place 就按它，后面整个面板压暗（#view-dim），不缩也不藏。
    起点看不见的时候（右列正放着会话的资料）没有卡片可长：整页从小一圈的位置淡入。 */
 
 /** 图（画布）：形变时搬进外框里，按飞到的大小逐帧重画。写着 data-plot 的元素上登记，两边同名的才飞 */
@@ -40,7 +51,6 @@ export function registerPlot(host: HTMLElement, plot: Plot): () => void {
 }
 
 interface Layer {
-  key: number;
   el: HTMLElement;
   /** 停下来多大：切到大小不同的整页时，淡出去的那份还是它原来的大小 */
   box: Rect;
@@ -78,18 +88,26 @@ interface Fly {
   see: { a: Span; b: Span } | null;
   /** 现在写着的 clip-path */
   cut: string;
+  /** 往右绕多少，走到 p 时是它的 p(1−p) */
+  bend: number;
+  /** 这一帧离整页那一头多远（上下按中线算），跟着它走的行用；near 是离卡片那一头多远，twin 是它在卡片的副本里的那一份 */
+  off: Point;
+  near: Point;
+  twin: HTMLElement | null;
 }
 const ZERO: Rect = { left: 0, top: 0, width: 0, height: 0 };
 const UNSET: End = { at: ZERO, rest: ZERO };
-/* 栏头里别的名字。飞的标题要从几个名字上面路过，等它离开最后一个（p 过了 at）再一起淡进来，不叠着两层字，也不一前一后。lag 是中途换了起点时比该有的暗多少，跟着 gap 收 */
+/* 栏头里别的名字：最后三成才一起淡进来。飞的标题要从左边几个上面路过，差 14 像素以内到位才露，不叠着两层字。far 是标题一共要往右走多远；lag 是中途换了起点时比该有的暗多少，跟着 gap 收 */
 interface Veil {
   el: HTMLElement;
-  at: number;
+  far: number;
   lag: number;
 }
-/* 离多近算碰着 */
-const VEIL_GAP = 4;
+const VEIL_FROM = 0.7;
+const VEIL_NEAR = 14;
 const VIEW_RADIUS = 24;
+/* 内容层和头从这么低的地方升上来 */
+const RISE = 18;
 const S = {
   id: null as string | null,
   p: 0,
@@ -109,18 +127,29 @@ const S = {
   bare: false,
   /** 外框正在动（只在淡内容时不动） */
   moving: false,
-  /** 中途换了起点：换之前画在哪和换之后算出来在哪的差，后面压暗多少、中间淡到多少的差，过了多少毫秒。很快收成 0，不跳 */
-  gap: null as (Rect & { dim: number; desk: number; t: number }) | null,
+  /** 中途换了起点：换之前画在哪和换之后算出来在哪的差，后面压暗多少、中间退下去多少的差，过了多少毫秒。很快收成 0，不跳 */
+  gap: null as (Rect & { dim: number; sunk: number; t: number }) | null,
   src: null as HTMLElement | null,
   layers: [] as Layer[],
   flies: [] as Fly[],
   veils: [] as Veil[],
+  ride: null as Ride | null,
+  /** 卡片的副本里跟着走的行 */
+  rideCard: null as CardRide | null,
+  asides: [] as Aside[],
+  /** 要绕开标题的几组，各绕多少（Fly 的 bend） */
+  dodges: [] as { el: HTMLElement; bend: number }[],
   dpr: 1,
   /** 飞着的字所在的滚动区滚了，下一帧重新量 */
   scrolled: false,
+  /** 那些滚动区，和盯着里面长没长高的 */
+  clips: [] as HTMLElement[],
+  grown: null as ResizeObserver | null,
   /** 飞着的时候藏起来的真身 */
   held: [] as HTMLElement[],
   ghost: null as HTMLElement | null,
+  /** 卡片的副本里写着 data-late、又不跟着走的 */
+  late: [] as HTMLElement[],
   plot: null as { plot: Plot; home: HTMLElement; a: Rect; b: Rect } | null,
 };
 const meter = new FrameMeter();
@@ -150,16 +179,34 @@ const sub = (r: DOMRect, base: DOMRect, dx = 0): Rect => ({
 export const sourceOf = (id: string) =>
   document.querySelector<HTMLElement>(`[data-src="${CSS.escape(id)}"]`);
 
+/* 中间和右列在途中缩小着，要按停下时的样子量：量之前先放平。这一帧的 draw 会再写上，两头都在画出来之前，看不见 */
+const level = () => {
+  byId('desk')!.style.transform = '';
+};
+
 /* 整页摆在哪：部件自己定的，或者中间和右列合起来的那一块。先按窗口的坐标吸附到设备像素，再换成相对 #app 的 */
-function measureTo(base: DOMRect) {
-  S.dpr = window.devicePixelRatio || 1;
-  const own = S.place?.({ width: base.width, height: base.height });
+function targetOf(place: PlaceView | undefined, base: DOMRect) {
+  level();
+  const own = place?.({ width: base.width, height: base.height });
   const r = own
     ? { left: own.left + base.left, top: own.top + base.top, width: own.width, height: own.height }
     : byId('desk')!.getBoundingClientRect();
-  const s = snapRect(r, S.dpr);
-  S.to = { ...s, left: s.left - base.left, top: s.top - base.top };
-  S.r1 = own?.radius ?? VIEW_RADIUS;
+  const s = snapRect(r, window.devicePixelRatio || 1);
+  return {
+    to: { ...s, left: s.left - base.left, top: s.top - base.top },
+    radius: own?.radius ?? VIEW_RADIUS,
+  };
+}
+function measureTo(base: DOMRect) {
+  S.dpr = window.devicePixelRatio || 1;
+  const { to, radius } = targetOf(S.place, base);
+  S.to = to;
+  S.r1 = radius;
+}
+/** 整页停下来多大。挂内容之前就要：页面的 useLayoutEffect 里要量自己、滚到该停的地方，那时这里还没轮到写大小 */
+export function viewSize(place?: PlaceView) {
+  const { width, height } = targetOf(place, byId('app')!.getBoundingClientRect()).to;
+  return { width, height };
 }
 /* 内容层一开始就是最后的大小，外框再怎么变里面都不用重排 */
 function size() {
@@ -173,6 +220,15 @@ function size() {
 }
 
 function clean() {
+  S.grown?.disconnect();
+  S.grown = null;
+  S.clips = [];
+  S.ride?.clear();
+  S.ride = S.rideCard = null;
+  for (const a of S.asides) a.clear();
+  S.asides = [];
+  for (const { el } of S.dodges) el.style.removeProperty('--dodge');
+  S.dodges = [];
   for (const f of S.flies) f.el.remove();
   for (const el of S.held) el.style.opacity = '';
   for (const v of S.veils) v.el.style.opacity = '';
@@ -181,6 +237,7 @@ function clean() {
   S.held = [];
   S.ghost?.remove();
   S.ghost = null;
+  S.late = [];
   if (S.plot) {
     const { plot, home } = S.plot;
     S.plot = null;
@@ -192,6 +249,7 @@ function clean() {
 
 /* 量的时候用的两样：#app 在哪；右列正在左右滑的话滑了多远，减掉以后是它停下来的位置 */
 function frame(src: HTMLElement) {
+  level();
   const pane = src.closest<HTMLElement>('[data-pane]');
   return {
     base: byId('app')!.getBoundingClientRect(),
@@ -259,6 +317,8 @@ function adopt(f: Fly) {
 function follow() {
   S.scrolled = false;
   if (!S.src) return;
+  S.ride?.clear();
+  S.rideCard?.clear();
   const at = frame(S.src);
   /* 滚得太远、被长列表拿掉了的：停在刚好看不见的地方 */
   const gone = (r: Rect, see: Span): Rect => ({
@@ -271,23 +331,97 @@ function follow() {
     f.b = f.to.isConnected ? endAt(f, 1, at) : gone(f.b, f.see.b);
     setEnds(f);
   }
+  board(at);
 }
 
-/* 路是直的，从终点往回找最后碰着的地方。卡片都在右列，标题从栏头的最左边走到自己的位置，只会碰到左边的几个 */
-function veilsOf({ a, b, to }: Fly): Veil[] {
-  const head = byId('view-head')!;
-  const base = head.getBoundingClientRect();
-  const touches = (r: Rect, p: number) => {
-    const left = mix(a.left - S.from.left, b.left - S.to.left, p);
-    return (
-      left < r.left + r.width + VEIL_GAP && left + mix(a.width, b.width, p) > r.left - VEIL_GAP
-    );
+/* 正在回复时内容会长高、整块往上推，飞着的要和它一步不差。
+   长高：页面自己在这一帧排完版以后把滚动跟到底（ResizeObserver），等滚动事件就晚了一帧，所以也盯着，跟在它后面重画。
+   每次形变开始时现建：建得比页面的晚才排在它后面。一盯上就会报一次，那次不算 */
+function watch() {
+  const of = (el: HTMLElement) => el.closest<HTMLElement>('[data-fly-clip]');
+  const clips = new Set(S.flies.flatMap((f) => (f.see ? [of(f.from), of(f.to)] : [])));
+  S.clips = [...clips].filter((c) => c !== null);
+  let first = true;
+  S.grown = new ResizeObserver(() => {
+    if (!first && S.raf && S.moving) {
+      follow();
+      draw();
+    }
+    first = false;
+  });
+  for (const c of S.clips) for (const el of c.children) S.grown.observe(el);
+}
+/* 推着的时候每一帧都在挪，没有滚动事件。只算挪得动飞着的字的：动画在它身上或外面哪一层，改的又不只是深浅、颜色。
+   别的不算，不然鼠标停上去变个色也每帧重量；旁边的变高了归上面的 watch */
+const pushing = () =>
+  S.clips.some((c) =>
+    c.getAnimations({ subtree: true }).some((a) => {
+      const e = a.effect;
+      return (
+        e instanceof KeyframeEffect &&
+        a.playState === 'running' &&
+        a.timeline === document.timeline &&
+        e.getComputedTiming().endTime !== Infinity &&
+        S.flies.some((f) => f.see && (e.target?.contains(f.from) || e.target?.contains(f.to))) &&
+        canMove(
+          a instanceof CSSTransition
+            ? [a.transitionProperty]
+            : e.getKeyframes().flatMap((k) => Object.keys(k)),
+        )
+      );
+    }),
+  );
+
+/* 跟着走的行（整页里的、卡片的副本里的）各跟着哪条飞着的走。飞着的两头要先量好 */
+function board(here: Frame) {
+  const flying = S.flies.filter((f) => f.as !== 'from');
+  const leads = flying
+    .filter((f) => f.see)
+    .map((f) => ({ a: f.a, b: f.b, clip: f.to.closest('[data-fly-clip]'), off: f.off }));
+  const layer = { left: S.from.left - S.to.left, top: S.from.top - S.to.top + RISE };
+  const names = S.veils.map(({ el }) => {
+    const b = inView(el, inkOf(el));
+    return { a: { ...b, left: b.left + layer.left, top: b.top + layer.top }, b };
+  });
+  const others = [...flying.filter((f) => !f.see), ...names];
+  const page = S.layers.find((l) => !l.leaving)!.el;
+  S.ride = rideOf(page, leads, inView, S.held, layer, others);
+
+  const ghost = S.ghost!;
+  const twin = ghost.getBoundingClientRect();
+  const card = inCard(S.src!, here);
+  const inTwin = (own: DOMRect) => {
+    const r = sub(own, twin);
+    return { ...r, left: r.left + card.left, top: r.top + card.top };
   };
-  const names = [...head.querySelectorAll<HTMLElement>('[role="tab"]')].filter((el) => el !== to);
-  const inks = names.map((el) => sub(inkOf(el), base));
-  let at = 1;
-  while (at > SEEN_FROM && !inks.some((r) => touches(r, at))) at -= 0.01;
-  return names.map((el) => ({ el, at, lag: 0 }));
+  const twins = S.flies.flatMap((f) => {
+    const clip = f.as !== 'to' && f.from.isConnected && f.twin?.closest('[data-fly-clip]');
+    if (!clip) return [];
+    const own = f.twin!.getBoundingClientRect();
+    const b = inTwin(own);
+    const slip = f.from.getBoundingClientRect().top - here.base.top - b.top;
+    return { a: f.b, b, clip, off: f.near, slip };
+  });
+  S.rideCard = rideCard(ghost, twins, (el, own = el.getBoundingClientRect()) => inTwin(own));
+
+  for (const a of S.asides) a.clear();
+  const words = flying.map((f) =>
+    f.up && f.from.isConnected && f.to.isConnected
+      ? { a: inCard(f.from, here, inkBox(f.from)), b: inView(f.to, inkBox(f.to)) }
+      : f,
+  );
+  const out = { left: S.to.left - S.from.left, top: S.to.top - S.from.top };
+  S.asides = [
+    asideOf(page, 1, (own) => inView(page, own), layer, words),
+    asideOf(ghost, 0, inTwin, out, words),
+  ].filter((a) => a !== null);
+}
+
+function veilsOf({ a, b, to }: Fly): Veil[] {
+  const far = b.left - S.to.left - (a.left - S.from.left);
+  return [...byId('view-head')!.querySelectorAll<HTMLElement>('[role="tab"]')]
+    .filter((el) => el !== to)
+    .map((el) => ({ el, far, lag: 0 }));
 }
 
 /* 量两头：外框、同名的元素各在哪。只读不写完了再放副本，一次排版 */
@@ -311,10 +445,16 @@ function anchor() {
   const { dpr } = S;
   S.from = snapRect(at, dpr);
   S.r0 = Math.min(parseFloat(getComputedStyle(src).borderTopLeftRadius) || 0, S.from.height / 2);
-  const card = src.matches('.card');
-  if (!card) return;
-
   const fx = byId('view-fx')!;
+  const ghost = () => {
+    const g = ghostOf(src, fx, at.width, at.height);
+    shiftBy(g, { left: at.left - S.from.left, top: at.top - S.from.top });
+    return g;
+  };
+  if (!src.matches('.card')) {
+    S.ghost = ghost();
+    return;
+  }
   const cur = S.layers.find((l) => !l.leaving)!;
   const pairs: Pick<Fly, 'from' | 'to' | 'a' | 'b' | 'see'>[] = [];
   for (const root of [byId('view-head')!, cur.el])
@@ -354,7 +494,10 @@ function anchor() {
   const words: ReturnType<typeof wordOf>[] = [];
   for (const { from, to, a, b, see } of pairs) {
     const ends: Fly['ends'] = [UNSET, UNSET]; // 副本挂上、量完字以后再定
-    const both = { from, to, a, b, see, ends, now: null, tall: 0, cut: '' };
+    const off = { left: 0, top: 0 };
+    const near = { left: 0, top: 0 };
+    const rest = { now: null, tall: 0, cut: '', bend: 0, off, near, twin: null };
+    const both = { from, to, a, b, see, ends, ...rest };
     if (isWord(from, to)) {
       const word = wordOf(from, to, dpr);
       words.push(word);
@@ -373,6 +516,11 @@ function anchor() {
       copies.push({ ...both, el: morph.el, h: b.height, as: 'morph', morph });
       continue;
     }
+    if (isPlate(from, to)) {
+      const morph = plateOf(to, a, b);
+      copies.push({ ...both, el: morph.el, h: b.height, as: 'morph', morph });
+      continue;
+    }
     const same =
       from.textContent === to.textContent &&
       Math.abs(a.height - b.height) < 0.5 &&
@@ -387,13 +535,13 @@ function anchor() {
       as: same ? 'one' : 'to',
     });
   }
-  S.ghost = ghostOf(src, fx, at.width, at.height);
-  shiftBy(S.ghost, { left: at.left - S.from.left, top: at.top - S.from.top });
+  S.ghost = ghost();
   for (const { from, to } of pairs) {
     const twin = S.ghost.querySelector<HTMLElement>(
       `[data-fly="${CSS.escape(from.dataset.fly!)}"]`,
     );
     if (twin) twin.style.visibility = 'hidden';
+    for (const f of copies) if (f.from === from) f.twin = twin;
     /* 不用 visibility：标签条里的名字藏起来时要留得住焦点，Tab 也要走得到 */
     to.style.opacity = '0';
     S.held.push(to);
@@ -414,7 +562,28 @@ function anchor() {
     setEnds(f);
   }
   const title = copies.find((f) => f.up && !f.see);
-  if (title) S.veils = veilsOf(title);
+  if (title) {
+    S.veils = veilsOf(title);
+    for (const el of cur.el.querySelectorAll<HTMLElement>('[data-dodge]')) {
+      const team = copies.filter((f) => el.contains(f.to));
+      const words = team.filter((f) => f.up);
+      const bend = words.length ? bendOf(title, words) : 0;
+      if (!bend) continue;
+      for (const f of team) f.bend = bend;
+      S.dodges.push({ el, bend });
+    }
+  }
+  board(here);
+  /* 没飞成的（被滚动区的边切掉一截、整页里露不出来）留在副本里，别的字会从它上面过：也早点淡掉。跟着走的不会 */
+  if (copies.some((f) => f.see))
+    S.late = [...S.ghost.querySelectorAll<HTMLElement>('[data-late], [data-fly]')].filter(
+      (el) =>
+        el.style.visibility !== 'hidden' &&
+        !el.parentElement!.closest('[data-late], [data-fly]') &&
+        !el.closest('[data-aside]') &&
+        !S.rideCard?.has(el),
+    );
+  watch();
   if (plotAt) {
     S.plot = plotAt;
     fx.append(plotAt.plot.canvas);
@@ -456,16 +625,29 @@ const rectNow = (): Rect => {
   };
 };
 
-/* 整页后面的样子：盖住的整页把中间和右列淡下去，部件自己定了摆法的把整个面板压暗 */
+/* 整页后面的样子：盖住的整页让中间和右列退下去（淡到四分之一、缩小一点点），部件自己定了摆法的把整个面板压暗 */
 const backNow = () => {
   const q = clamp(S.p, 0, 1);
-  const { dim, desk } = S.gap ?? { dim: 0, desk: 0 };
+  const { dim, sunk } = S.gap ?? { dim: 0, sunk: 0 };
   const k = gapNow();
   return {
     dim: clamp((S.place ? q : 0) + dim * k, 0, 1),
-    desk: clamp((S.place ? 1 : 1 - 0.75 * q) + desk * k, 0, 1),
+    sunk: clamp((S.place ? 0 : q) + sunk * k, 0, 1),
   };
 };
+const sizeOf = (sunk: number) => 1 - 0.025 * sunk;
+/* 往哪缩，和 styles/shell.css 里 .desk 的 transform-origin 是一组数 */
+const SINK_AT = [0.5, 0.4];
+/** 中间、右列里的一块停下时在窗口的哪里。给途中不归形变画的地方用（shell/toast-place.ts）：它们量完这一帧不会再画，不能放平，只能换算 */
+export function restRect(el: Element): DOMRect {
+  const r = el.getBoundingClientRect();
+  const k = S.moving ? sizeOf(backNow().sunk) : 1;
+  if (k === 1) return r;
+  const d = byId('desk')!.getBoundingClientRect();
+  const x = d.left + d.width * SINK_AT[0];
+  const y = d.top + d.height * SINK_AT[1];
+  return new DOMRect(x + (r.left - x) / k, y + (r.top - y) / k, r.width / k, r.height / k);
+}
 
 /* 切换：旧的先淡出，新的晚一点才淡入，两层只在都很淡的时候碰一下，不叠着两层字。
    半路又换：旧的从此刻的深浅接着淡；它剩几成亮，新的就只等 FADE_WAIT 的几成，中间才不会空一下 */
@@ -482,12 +664,14 @@ const faded = (l: Layer) => l.t >= (l.leaving ? FADE_OUT : l.wait + FADE_IN);
 const SEEN_FROM = 0.4;
 const SEEN_TO = 0.88;
 const seenNow = () => (S.bare ? 1 : clamp((S.p - SEEN_FROM) / (SEEN_TO - SEEN_FROM), 0, 1));
-/* 标题走过去以后才淡入的，到这里才全亮。留得长一些，收起时才不会一帧就没了 */
-const VEIL_TO = 0.97;
-const veilNow = ({ at, lag }: Veil) => {
-  const to = at > SEEN_FROM ? (S.p - at) / (VEIL_TO - at) : 1;
-  return clamp(clamp(to, 0, 1) - lag * gapNow(), 0, 1);
+const veilNow = ({ far, lag }: Veil) => {
+  const late = clamp((S.p - VEIL_FROM) / (1 - VEIL_FROM), 0, 1);
+  const near = clamp(1 - ((1 - S.p) * far) / VEIL_NEAR, 0, 1);
+  return clamp(Math.min(late, near) - lag * gapNow(), 0, 1);
 };
+
+/* 卡片里写着 data-late 的、没飞成的，飞的字离开（回来）这么一点点以内才看得见：副本整个淡完要到四分之一处，飞的早就从它们上面过了 */
+const LATE_CARD = 0.06;
 
 /* 画一帧。只写样式不读版面 */
 function draw() {
@@ -498,7 +682,7 @@ function draw() {
     const { dpr } = S;
     const raw = rectNow();
     const r = snapRect(raw, dpr);
-    const lift = (1 - S.p) * 18;
+    const lift = (1 - S.p) * RISE;
     const rise = Math.round((raw.top + lift) * dpr) / dpr - r.top;
     /* 飞的离哪头近，就从那头的位置挪整数个像素，和底下那一层一起取整：起点那头跟着外框，终点那头跟着内容层 */
     const steps = [
@@ -512,6 +696,8 @@ function draw() {
       },
     ];
     const half = S.p < 0.5 ? 0 : 1;
+    const dodge = (bend: number) => Math.round(bend * q * (1 - q) * dpr) / dpr;
+    for (const { el, bend } of S.dodges) el.style.setProperty('--dodge', px(dodge(bend)));
     const s = view.style;
     s.transform = `translate3d(${r.left}px,${r.top}px,0)`;
     s.width = px(r.width);
@@ -525,10 +711,8 @@ function draw() {
     for (const v of S.veils) v.el.style.opacity = String(veilNow(v));
     for (const l of S.layers) l.el.style.transform = shift;
     byId('view-tint')!.style.opacity = String(S.bare ? 0 : 1 - clamp(q * 1.5, 0, 1));
-    const back = backNow();
-    byId('desk')!.style.opacity = String(back.desk);
-    byId('view-dim')!.style.opacity = String(back.dim);
-    if (S.ghost) S.ghost.style.opacity = String(clamp(1 - q * 4, 0, 1));
+    if (S.ghost) S.ghost.style.opacity = String(clamp(1 - q / CARD_GONE, 0, 1));
+    for (const el of S.late) el.style.opacity = String(clamp(1 - q / LATE_CARD, 0, 1) ** 2);
     const cross = clamp((q - 0.05) / 0.3, 0, 1);
     for (const f of S.flies) {
       /* 淡出、淡入的两份各照自己那一头摆 */
@@ -538,8 +722,17 @@ function draw() {
       const at = (k: 'left' | 'top') =>
         end.at[k] + steps[i][k]((S.p - i) * (b.at[k] + b.rest[k] - a.at[k] - a.rest[k]));
       const h = mix(heightAt(f, 0), heightAt(f, 1), S.p);
+      const left = at('left') + dodge(f.bend);
       const top = at('top');
-      f.el.style.transform = `translate3d(${at('left') - r.left}px,${top - r.top}px,0)`;
+      f.el.style.transform = `translate3d(${left - r.left}px,${top - r.top}px,0)`;
+      if (f.as !== 'from') {
+        f.off.left = left - b.at.left;
+        f.off.top = top - b.at.top + (h - heightAt(f, 1)) / 2;
+      }
+      if (f.as !== 'to') {
+        f.near.left = left - a.at.left;
+        f.near.top = top - a.at.top + (h - heightAt(f, 0)) / 2;
+      }
       if (f.see) {
         const { a, b } = f.see;
         const over = cutOf(top, h, {
@@ -555,6 +748,9 @@ function draw() {
       if (f.as === 'to') f.el.style.opacity = String(cross);
       if (f.as === 'from') f.el.style.opacity = String(1 - cross);
     }
+    S.ride?.draw(S.p, { left: r.left - S.to.left, top: r.top + rise - S.to.top }, dpr);
+    S.rideCard?.draw(q, { left: r.left - S.from.left, top: r.top - S.from.top }, dpr);
+    for (const a of S.asides) a.draw(S.p);
     if (S.plot) {
       const { plot, a, b } = S.plot;
       const at = (k: 'left' | 'top') =>
@@ -564,13 +760,19 @@ function draw() {
       plot.canvas.style.transform = `translate3d(${at('left') - r.left}px,${at('top') - r.top}px,0)`;
       plot.draw(long('width'), long('height'), q);
     }
+    /* 放在最后：上面画图的那一下，页面会量卡片里的东西在哪 */
+    const { dim, sunk } = backNow();
+    const desk = byId('desk')!.style;
+    desk.opacity = String(1 - 0.75 * sunk);
+    desk.transform = sunk ? `scale(${sizeOf(sunk)})` : '';
+    byId('view-dim')!.style.opacity = String(dim);
   }
   for (const l of S.layers) l.el.style.opacity = String(seen * shown(l));
 }
 
 function tick(now: number) {
   for (const f of S.flies) if (f.see && adopt(f)) S.scrolled = true;
-  if (S.scrolled) follow();
+  if (S.scrolled || pushing()) follow();
   const ms = clock.step(now) / SLOW;
   const fz = freezeAt();
   if (fz >= 0 && S.moving) S.p = fz;
@@ -612,7 +814,8 @@ function rest() {
   const dim = byId('view-dim');
   if (dim) dim.style.opacity = open && S.place ? '1' : '0';
   if (desk) {
-    desk.style.opacity = '';
+    desk.style.opacity = desk.style.transform = '';
+    desk.removeAttribute('data-moving');
     desk.toggleAttribute('data-away', open && !S.place);
   }
   S.moving = false;
@@ -650,6 +853,7 @@ function lift() {
   S.moving = true;
   const view = byId('view')!;
   view.setAttribute('data-moving', '');
+  byId('desk')!.setAttribute('data-moving', '');
   view.style.left = view.style.top = '';
   if (S.src?.matches('.card') && !S.bare) S.src.setAttribute('data-away', '');
 }
@@ -657,7 +861,7 @@ function lift() {
 /* t 是淡入从哪开始算：不用淡入的给 Infinity */
 function addLayer(key: number, t: number, wait = 0) {
   const el = document.querySelector<HTMLElement>(`.view-in[data-key="${key}"]`)!;
-  S.layers.push({ key, el, box: S.to, t, wait, from: 1, leaving: false });
+  S.layers.push({ el, box: S.to, t, wait, from: 1, leaving: false });
 }
 
 /** 从卡片（或「设置」的钮）长开。内容已经挂在页面上了 */
@@ -694,6 +898,10 @@ export function morphSwap(id: string, key: number, place?: PlaceView) {
   const was = S.moving || next ? rectNow() : null;
   const back = backNow();
   const veiled = new Map(S.veils.map((v) => [v.el, veilNow(v)]));
+  /* 没亮起来的先别露出来：这一层正要淡掉 */
+  S.ride?.clear(true);
+  S.ride = null;
+  S.asides = [];
   clean();
   S.src?.removeAttribute('data-away');
   const lit = seenNow() * Math.max(0, ...S.layers.map(shown));
@@ -715,7 +923,7 @@ export function morphSwap(id: string, key: number, place?: PlaceView) {
       width: was.width - at.width,
       height: was.height - at.height,
       dim: back.dim - now.dim,
-      desk: back.desk - now.desk,
+      sunk: back.sunk - now.sunk,
       t: 0,
     };
     /* 要变亮的慢慢亮起来；要让开的当场让开，飞的标题这一帧就在它上面了 */
@@ -750,9 +958,14 @@ export function installMorph() {
     const app = byId('app');
     const view = byId('view');
     if (!S.id || !app || !view || !byId('desk')) return;
+    /* 途中：两头都变了，重新量，当场画上，不然新的副本有一格堆在角上 */
+    if (S.moving) {
+      anchor();
+      return draw();
+    }
     measureTo(app.getBoundingClientRect());
     size();
-    if (!S.moving) place(view);
+    place(view);
   }).observe(document.documentElement);
   document.addEventListener(
     'scroll',

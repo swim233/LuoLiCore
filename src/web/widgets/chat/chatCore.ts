@@ -74,8 +74,6 @@ export interface Req {
   sawAbort: boolean;
   finished: boolean;
   how: 'end' | 'abort' | 'error' | null;
-  /** 结束的时刻（finished 以后有） */
-  endedAt?: number;
   errorText?: string;
   /** 请求没发成时服务回的 HTTP 状态码（网络错误没有） */
   errorStatus?: number;
@@ -115,6 +113,20 @@ export function isBusyElsewhere(convId: string | null): boolean {
 /** 这个标签页发的请求在等回复（时间线里要不要先画「正在回复」的气泡）：written 是历史里已有的消息 id。回复已经写进历史的不算（见 replyWait.ts） */
 export const awaitingReply = (convId: string | null, written: ReadonlySet<string>) =>
   awaitingOwnReply(reqs, convId, written);
+
+/** 刚发的那几句都已经在历史里了（lastSeq 是历史里最后一条的序号）。没到以前不画三个点：会先冒出来，等那句到了又被它顶下去 */
+export const sentAreIn = (convId: string, lastSeq: number) =>
+  reqs.every(
+    (r) =>
+      r.convId !== convId ||
+      r.finished ||
+      r.kind === 'retry' ||
+      (r.seq !== undefined && r.seq <= lastSeq),
+  );
+
+/** 在等的那个回复是什么时候要的 */
+export const waitingSince = (convId: string) =>
+  reqs.find((r) => r.convId === convId && !r.finished && !r.cancelled)?.startedAt ?? Date.now();
 
 /** 重试被服务拒绝的（最后一条不是出错的回复）：这个会话、这条最后的消息上不再给「重试」 */
 const retryDenied = new Set<string>();
@@ -183,7 +195,6 @@ function carryNewDraft(convId: string) {
 function finish(req: Req, isError: boolean, isAbort: boolean) {
   if (req.finished) return;
   req.finished = true;
-  req.endedAt = Date.now();
   req.how = req.sawAbort || isAbort ? 'abort' : isError ? 'error' : 'end';
   req.lingerUntil = Date.now() + (req.how === 'end' ? 2000 : 300);
   if (req.how !== 'end' && !req.accepted) {
@@ -333,8 +344,6 @@ export function addFiles(key: string, files: File[]) {
       file: f,
       url: URL.createObjectURL(f),
       name,
-      type: f.type,
-      bytes: f.size,
       state: 'ready',
     });
   }

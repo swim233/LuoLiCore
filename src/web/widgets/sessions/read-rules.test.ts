@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readTarget, settledOf } from './read-rules';
+import { followsNew, readTarget, settledOf } from './read-rules';
 import type { ReadState } from './read-rules';
 
 /** 满足全部条件的状态：停稳了、有人在看、在最底下、最后一条 50、已读到 40、50 已经取到 */
@@ -38,6 +38,19 @@ describe('什么时候把会话标成已读', () => {
   it('页面里还没取到最后一条：不标，没看到最后一条不能说读到了', () => {
     expect(readTarget(with_({ loadedSeq: 49 }))).toBeNull();
     expect(readTarget(with_({ loadedSeq: 0 }))).toBeNull();
+  });
+});
+
+describe('新消息来的那一刻，时间线会不会跟着它到底', () => {
+  const near = { sliding: false, fromBottom: 20, wheelDir: 0 as const };
+  it('贴着底会；翻在上面、正往上滚的不会', () => {
+    expect(followsNew(near)).toBe(true);
+    expect(followsNew({ ...near, fromBottom: 200 })).toBe(false);
+    expect(followsNew({ ...near, wheelDir: -1 })).toBe(false);
+  });
+  it('点开了东西停在原处的，离底再近也不会；正滑回底部的会', () => {
+    expect(followsNew({ ...near, parked: true })).toBe(false);
+    expect(followsNew({ ...near, parked: true, sliding: true })).toBe(true);
   });
 });
 

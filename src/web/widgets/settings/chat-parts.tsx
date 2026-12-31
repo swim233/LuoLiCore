@@ -7,7 +7,7 @@ import { Hit } from './user-parts';
 
 /* 选群用的零件 */
 
-export function ChatAvatar({ c, size }: { c: Chat; size: 22 | 28 }) {
+export function ChatAvatar({ c, size }: { c: Chat; size: number }) {
   const known = !!(c.convId || c.title);
   // 没有会话的群，头像取了名单以后才有，到了推 avatar 事件
   const src = useSpeakerAvatar('telegram', c.id);
@@ -28,14 +28,14 @@ export function ChatInfo({ c, q }: { c: Chat; q: string }) {
   const name = chatName(c);
   return (
     <>
-      <ChatAvatar c={c} size={28} />
+      <ChatAvatar c={c} size={32} />
       <div className="us-who">
-        <div className={c.title ? 'us-name' : 'us-name us-id'} title={name}>
+        <div className="us-name" title={name}>
           <Hit text={name} q={q} />
         </div>
         <div className="us-sub">
           {c.title && (
-            <span className="us-id">
+            <span>
               <Hit text={c.id} q={q} />
             </span>
           )}

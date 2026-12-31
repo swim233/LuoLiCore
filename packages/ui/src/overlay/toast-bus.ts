@@ -27,8 +27,6 @@ export interface ToastBus<T> {
   post(cmd: ToastCommand<T>): void;
   /** 有人接着：先把存着的按顺序补发，之后的指令直接送过去。返回「不接了」的函数（只撤掉自己这一次接上） */
   attach(sink: (cmd: ToastCommand<T>) => void): () => void;
-  /** 存着几条（测试用） */
-  pending(): number;
 }
 
 export function createToastBus<T>(): ToastBus<T> {
@@ -68,6 +66,5 @@ export function createToastBus<T>(): ToastBus<T> {
         if (at !== -1) sinks.splice(at, 1);
       };
     },
-    pending: () => queue.length,
   };
 }

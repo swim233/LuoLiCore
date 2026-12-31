@@ -10,7 +10,7 @@ import type { RangeKey } from '../widgets/stats/range';
 const PREFS_KEY = 'luoli-webui-demo-prefs-v2';
 const stored: Record<string, unknown> =
   storage.get<Record<string, unknown> | null>(PREFS_KEY, {}) || {};
-/** 数据统计里看哪张图（卡片和全屏共用） */
+/** 数据统计里看哪张图（卡片和整页共用） */
 export type StatsChartKind = 'reply' | 'token';
 interface Prefs {
   fps: boolean;

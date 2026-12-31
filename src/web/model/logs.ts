@@ -4,7 +4,7 @@ import { NO_FILTERS, queryOf } from './log-rules';
 import type { LogEntry, LogFilters } from './log-rules';
 import { boundApi } from './sync';
 
-/* 日志页的数据：筛选、取到的各行、往上翻和取新的。筛选只留在页面里（切分组、关全屏再开还在，刷新就没了）。
+/* 日志页的数据：筛选、取到的各行、往上翻和取新的。筛选只留在页面里（切分组、关掉设置再开还在，刷新就没了）。
    换了条件就重新取（reload）：晚到的旧响应按 gen 丢掉；新的回来之前手上的行照旧显示，但不接着翻页、取新的。
    展开着哪些合并行也记在这里 */
 

@@ -57,20 +57,15 @@ export interface PromptSaveCall extends Deferred<PromptItem> {
   id: string;
   text: string;
 }
-/** 恢复一个提示词的默认内容 */
-export interface PromptRestoreCall extends Deferred<PromptItem> {
-  id: string;
-}
 
 /**
- * 假的接口，用 bindApi 绑上：改设置、测试凭据、保存和恢复提示词、模型来源的各个调用挂起，记在 saves、probes、
- * promptSaves、promptRestores、sourceCalls 里；别的方法由 extra 给（没给的，被调用时就是没有这个方法）。每个用例开头 clear()
+ * 假的接口，用 bindApi 绑上：改设置、测试凭据、保存提示词、模型来源的各个调用挂起，记在 saves、probes、
+ * promptSaves、sourceCalls 里；别的方法由 extra 给（没给的，被调用时就是没有这个方法）。每个用例开头 clear()
  */
 export function fakeApi(extra: Partial<Api> = {}) {
   const saves: SaveCall[] = [];
   const probes: ProbeCall[] = [];
   const promptSaves: PromptSaveCall[] = [];
-  const promptRestores: PromptRestoreCall[] = [];
   const sourceCalls: SourceCall[] = [];
   const modelSources = new Proxy({} as ModelSourcesApi, {
     get:
@@ -83,14 +78,13 @@ export function fakeApi(extra: Partial<Api> = {}) {
       new Promise((res, fail) => saves.push({ values, ok: (items) => res({ items }), fail })),
     probeSettings: (req) => new Promise((ok, fail) => probes.push({ req, ok, fail })),
     savePrompt: (id, text) => new Promise((ok, fail) => promptSaves.push({ id, text, ok, fail })),
-    restorePrompt: (id) => new Promise((ok, fail) => promptRestores.push({ id, ok, fail })),
     modelSources,
     ...extra,
   } as Partial<Api> as Api;
   const clear = () => {
-    for (const calls of [saves, probes, promptSaves, promptRestores, sourceCalls]) calls.length = 0;
+    for (const calls of [saves, probes, promptSaves, sourceCalls]) calls.length = 0;
   };
-  return { api, saves, probes, promptSaves, promptRestores, sourceCalls, clear };
+  return { api, saves, probes, promptSaves, sourceCalls, clear };
 }
 
 /** 服务端那样应用一次修改：密钥只记有没有设置（空字符串是清除），别的项写进设置文件 */

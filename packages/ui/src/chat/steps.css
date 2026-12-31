@@ -1,0 +1,199 @@
+/* 过程（Steps.tsx）：收起来是一行 28 高的字 .ll-steps-head，左边图标的图形、右边（靠右时）箭头的尖都对在消息的边线上，停上去的底伸在线外面。
+   展开是 .ll-steps-in：左边一条竖线，思考的字 .ll-think，每次调用一行 .ll-step。「n 个未发送」（Files.tsx）用同一套 */
+@layer ll.controls {
+  .ll-steps {
+    --ll-steps-icon: 15px;
+    align-self: stretch;
+    min-width: 0;
+    color: var(--ll-fg-dim);
+    font-size: var(--ll-text-13);
+    line-height: 20px;
+  }
+  /* 里面各行停上去的底伸在两边外面，只裁上下 */
+  :is(.ll-steps, .ll-step)::details-content {
+    overflow: visible clip;
+  }
+  .ll-steps-head {
+    display: flex;
+    gap: var(--ll-space-8);
+    width: fit-content;
+    max-width: calc(100% + 10px);
+    box-sizing: border-box;
+    height: 28px;
+    margin-left: -10px;
+    padding: 0 var(--ll-space-10);
+    border-radius: var(--ll-radius-14);
+    transition:
+      background-color var(--ll-dur-hover),
+      color var(--ll-dur-hover);
+  }
+  .ll-steps[data-run] > .ll-steps-head {
+    color: var(--ll-accent-text);
+  }
+  .ll-steps-head > svg {
+    flex: none;
+    width: var(--ll-steps-icon);
+    height: var(--ll-steps-icon);
+  }
+  .ll-steps-head > .ll-chev {
+    --ll-chev-size: 13px;
+    --ll-chev-ink: 4.85px;
+    margin-left: calc(var(--ll-space-4) * -1);
+  }
+  .ll-steps-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* 放不下时截前面的，这一截一直露着 */
+  .ll-steps-bad {
+    flex: none;
+    margin-left: calc(var(--ll-space-8) * -1);
+    color: var(--ll-warn);
+    white-space: pre;
+  }
+  .ll-steps-bad::before {
+    content: ' · ';
+    color: var(--ll-fg-dim);
+  }
+  /* 靠右用外边距：<details> 自己写成 flex，展开的高度就没有过渡了 */
+  .ll-msg[data-side='end'] .ll-steps-head {
+    margin: 0 -10px 0 auto;
+  }
+  /* 靠右时展开的宽定死，里面再展开，左边不动 */
+  .ll-msg[data-side='end'] .ll-steps::details-content {
+    width: min(100%, 480px);
+    margin-left: auto;
+  }
+  .ll-steps-in {
+    position: relative;
+    margin: 0;
+    padding: var(--ll-space-2) 0 var(--ll-space-12) calc(var(--ll-steps-icon) + var(--ll-space-8));
+    color: var(--ll-fg-dim);
+    line-height: 22px;
+    list-style: none;
+    overflow-wrap: anywhere;
+  }
+  .ll-steps-in::before {
+    content: '';
+    position: absolute;
+    left: 7px;
+    top: 6px;
+    bottom: 16px;
+    width: 1px;
+    background: var(--ll-l3);
+  }
+  .ll-think {
+    max-height: 264px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    user-select: text;
+  }
+  .ll-think + * {
+    margin-top: var(--ll-space-4);
+  }
+  .ll-step + .ll-think {
+    margin-top: var(--ll-space-6);
+  }
+
+  .ll-step-head {
+    display: flex;
+    gap: var(--ll-space-8);
+    box-sizing: border-box;
+    width: calc(100% + 20px);
+    max-width: none;
+    min-height: 28px;
+    margin: 0 -10px;
+    padding: 0 var(--ll-space-10);
+    border-radius: var(--ll-radius-14);
+    color: var(--ll-fg-3);
+    transition: background-color var(--ll-dur-hover);
+  }
+  .ll-step-name {
+    flex: none;
+    max-width: 60%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ll-step-sum {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--ll-fg-dim);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ll-step-end {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--ll-space-5);
+    color: var(--ll-fg-dim);
+    font-size: var(--ll-text-12);
+    font-variant-numeric: tabular-nums;
+  }
+  .ll-step-end > .ll-chev {
+    --ll-chev-size: 13px;
+    --ll-chev-ink: 4.85px;
+  }
+  .ll-step-bad {
+    display: flex;
+    align-items: center;
+    gap: var(--ll-space-4);
+    color: var(--ll-danger);
+  }
+  .ll-step-bad > svg {
+    width: 12px;
+    height: 12px;
+  }
+  @media (hover: hover) {
+    :is(.ll-steps-head, .ll-step-head):hover {
+      background: var(--ll-hover);
+    }
+    .ll-steps:not([data-run]) > .ll-steps-head:hover {
+      color: var(--ll-fg-3);
+    }
+  }
+  :is(.ll-steps-head, .ll-step-head):active {
+    background: var(--ll-press);
+  }
+
+  .ll-step-body {
+    padding: var(--ll-space-2) 0 var(--ll-space-10);
+  }
+  .ll-step-body > small {
+    display: block;
+    margin: var(--ll-space-8) 0 var(--ll-space-4);
+    color: var(--ll-fg-dim);
+    font-size: var(--ll-text-12);
+    line-height: 18px;
+  }
+  .ll-step-body > small:first-child {
+    margin-top: 0;
+  }
+  .ll-io {
+    margin: 0;
+    max-height: 200px;
+    padding: var(--ll-space-10) var(--ll-space-14);
+    overflow: auto;
+    border-radius: var(--ll-radius-14);
+    background: var(--ll-code);
+    box-shadow: inset 0 0 0 1px var(--ll-edge-lo);
+    color: var(--ll-fg-2);
+    font: var(--ll-text-12) / 19px var(--ll-font-mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+  .ll-step-body > [data-bad] {
+    color: var(--ll-danger);
+  }
+  .ll-step-pics {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--ll-space-6);
+    margin-top: var(--ll-space-6);
+  }
+}

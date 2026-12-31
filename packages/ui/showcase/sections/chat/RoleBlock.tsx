@@ -5,8 +5,8 @@ import type { ChatBubbleProps, ChatQuote, ChatRole, ChatSide } from '../../../sr
 import { Stage } from '../../components/Stage';
 import { Group } from '../shared';
 
-/* 「角色和靠哪边」一块：角色（别人、自己、助手）决定底色和名字的颜色，靠哪边（start、end）决定靠左靠右和哪个下角收尖，两样互不相干。
-   外面的容器须是纵向的 flex（气泡的外框靠 align-self 靠边）；气泡默认实时模糊，后面要有画面才看得出毛玻璃（bubble.css 开头的注释）；
+/* 「角色和靠哪边」一块：角色（别人、自己、助手）决定底色，靠哪边（start、end）决定靠左靠右和收小的那个角，两样互不相干。
+   外面的容器须是纵向的 flex（气泡的外框靠 align-self 靠边）；
    「新增消息」放出现动画（isNew）。
    引用行（quotes）：转发自哪里、回复了哪一条，在气泡里最上面。库只画写好的字，这里的字是演示用的；
    结束的方式：中止、出错；出错的回复可以多一行原因（failReason，用的项目写好的一句话，库不认识错误从哪来） */
@@ -15,8 +15,9 @@ const ROLES: readonly (readonly [ChatRole, string, string])[] = [
   ['self', '自己', '月亮不睡'],
   ['assistant', '助手', '洛璃'],
 ];
+const AT = new Date(2026, 11, 8, 11, 20);
 const SIDES: readonly ChatSide[] = ['start', 'end'];
-/* 每种角色一句话，各带一个 @ 的小标签：别人的提到洛璃（点睛色的底和字），自己的、助手的提到群友（强调色的底和字） */
+/* 每种角色一句话，各带一个 @ 的小标签的提到 */
 const TEXT: Record<ChatRole, string> = {
   other: '@洛璃 周末去植物园扫街，有人一起吗',
   self: '@小明 我可以！几点出发',
@@ -28,7 +29,6 @@ const REPLY_TO: ChatQuote = {
   kind: 'reply',
   label: '回复',
   name: '月亮不睡',
-  colorKey: 'u-1003',
   text: '明天几点开会？',
 };
 const QUOTE_ITEMS: [string, Partial<ChatBubbleProps> & { text: string }][] = [
@@ -44,16 +44,14 @@ const QUOTE_ITEMS: [string, Partial<ChatBubbleProps> & { text: string }][] = [
     '回复，没有内容',
     {
       text: '收到',
-      quotes: [{ kind: 'reply', label: '回复', name: '月亮不睡', colorKey: 'u-1003' }],
+      quotes: [{ kind: 'reply', label: '回复', name: '月亮不睡' }],
     },
   ],
   [
     '回复助手',
     {
       text: '好的，我准时到',
-      quotes: [
-        { kind: 'reply', label: '回复', name: '洛璃', assistant: true, text: '上午九点在门口见～' },
-      ],
+      quotes: [{ kind: 'reply', label: '回复', name: '洛璃', text: '上午九点在门口见～' }],
     },
   ],
   [
@@ -89,11 +87,8 @@ const QUOTE_ITEMS: [string, Partial<ChatBubbleProps> & { text: string }][] = [
       role: 'self',
       side: 'end',
       name: '月亮不睡',
-      colorKey: 'u-1003',
       text: '我可以！几点出发',
-      quotes: [
-        { ...REPLY_TO, name: '星河', colorKey: 'u-1001', text: '周末去植物园扫街，有人一起吗' },
-      ],
+      quotes: [{ ...REPLY_TO, name: '星河', text: '周末去植物园扫街，有人一起吗' }],
     },
   ],
 ];
@@ -137,10 +132,7 @@ export function RoleBlock() {
                       role={role}
                       side={side}
                       name={name}
-                      colorKey={
-                        role === 'other' ? 'u-1001' : role === 'self' ? 'u-1003' : undefined
-                      }
-                      label="11:20"
+                      at={AT}
                       parts={[{ kind: 'text', text: TEXT[role] }]}
                       abortMark="（已中止）"
                       isNew={false}
@@ -161,8 +153,7 @@ export function RoleBlock() {
                     role="other"
                     side="start"
                     name="星河"
-                    colorKey="u-1001"
-                    label="11:20"
+                    at={AT}
                     parts={[{ kind: 'text', text }]}
                     abortMark="（已中止）"
                     isNew={false}
@@ -183,7 +174,7 @@ export function RoleBlock() {
                     role="assistant"
                     side="start"
                     name="洛璃"
-                    label="11:20"
+                    at={AT}
                     parts={text ? [{ kind: 'text', text }] : []}
                     abortMark="（已中止）"
                     isNew={false}
@@ -214,8 +205,7 @@ export function RoleBlock() {
                 role={n % 2 ? 'self' : 'other'}
                 side={n % 2 ? 'end' : 'start'}
                 name={n % 2 ? '月亮不睡' : '星河'}
-                colorKey={n % 2 ? 'u-1003' : 'u-1001'}
-                label="刚刚"
+                at={AT}
                 parts={[{ kind: 'text', text: `第 ${n + 1} 条新消息` }]}
                 abortMark="（已中止）"
                 isNew

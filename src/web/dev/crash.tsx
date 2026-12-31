@@ -3,7 +3,11 @@ import { createStore, useStore } from '@luoli/ui/store';
 
 /* 出错兜底的抛错开关和它在演示控制里的一节。开着的地方渲染时抛错 */
 const PLACES: ReadonlyArray<readonly [at: string, label: string]> = [
+  ['sessions-list', '会话列表'],
   ['sessions-sheet', '对话'],
+  ['sessions-log', '时间线'],
+  ['sessions-input', '输入区'],
+  ['sessions-related', '会话资料'],
   ['stats-full', '数据统计'],
   ['panel', '最外层'],
 ];

@@ -6,7 +6,7 @@ import { settings } from './settings';
 import { sourceDraftCount, sources } from './sources';
 
 /* 草稿：设置里点了钮才生效的几处没生效的内容 —— 模型来源的接口（和「新来源」表单）、提示词的编辑（ADR-0016）、各个服务的凭据（ADR-0023）、
-   「历史消息」一组的语义检索五项。各自留在自己的 store 里（sources.ts、prompts.ts、service-creds.ts、history.ts），只留在页面的状态里：切到别的分组、关掉全屏再打开都还在，刷新就没了，
+   「历史消息」一组的语义检索五项。各自留在自己的 store 里（sources.ts、prompts.ts、service-creds.ts、history.ts），只留在页面的状态里：切到别的分组、关掉设置再打开都还在，刷新就没了，
    不进浏览器的存储。这里只管数：分组名后面的数字徽标，和有草稿时刷新、关页面前让浏览器问一次。 */
 
 /** 一个分组有几份草稿（各来源的接口改了几项、提示词有几份没保存、各个服务的凭据和语义检索五项改了几项）；别的分组没有草稿 */

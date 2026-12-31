@@ -29,6 +29,6 @@
 | [`plugins.md`](behavior/plugins.md)   | cordis 插件宿主与扩展点、**外部服务、监听任务与引擎**、**高德地图**                                     |
 | [`fetch.md`](behavior/fetch.md)       | 网页抓取、站点处理器、正文/整页模式与 `obscura` 浏览器渲染降级                                          |
 | [`telegram.md`](behavior/telegram.md) | Telegram 前端、消息收发、富文本与退路、在路上的消息、指令与管理操作插件                                 |
-| [`web.md`](behavior/web.md)           | 网页面板（桌面、全屏窗口、此刻、看图层与资料卡、日志）与**文案编辑器**                                  |
+| [`web.md`](behavior/web.md)           | 网页面板（版面与整页、左列、会话、此刻、数据统计、任务、看图层与资料卡）与**文案编辑器**                |
 | [`ui-lib.md`](behavior/ui-lib.md)     | 组件库约束、展示页规范与 `@luoli/markdown` 解析规则                                                     |
 | [`clients.md`](behavior/clients.md)   | **CLI 客户端**与**安卓 app**（架构、位置上报/现取、停留与主动提醒）                                     |

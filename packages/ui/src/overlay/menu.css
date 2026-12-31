@@ -26,7 +26,7 @@
     padding: var(--ll-space-5);
     outline: 0;
     transition:
-      opacity var(--ll-dur-pop-out) var(--ll-ease-out),
+      opacity var(--ll-dur-soft) var(--ll-ease-soft),
       translate var(--ll-dur-soft) var(--ll-ease-soft-8);
   }
   .ll-menu[data-starting-style],
@@ -35,7 +35,9 @@
     translate: 0 -8px;
   }
   .ll-menu[data-ending-style] {
-    transition-duration: var(--ll-dur-pop-out);
+    transition:
+      opacity var(--ll-dur-exit) ease-out,
+      translate var(--ll-dur-exit) var(--ll-ease-exit-8);
   }
   .ll-menu[data-side='top']:is([data-starting-style], [data-ending-style]) {
     translate: 0 8px;

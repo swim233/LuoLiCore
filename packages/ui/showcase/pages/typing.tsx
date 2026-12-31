@@ -4,8 +4,8 @@ import { jsx, strAttr } from './jsx';
 import { definePage, propsTable } from './types';
 import type { Control, ValuesOf } from './types';
 
-/* 打字的三个点的页面定义：三个点自己一直在动，不写脚本。助手的气泡里三个点（和有内容的气泡一样是毛玻璃，糊开的是舞台的光）。
-   能调：角色、靠边、名字、文字（名字旁边的一行，默认「正在回复」）。预设取角色。 */
+/* 打字的三个点的页面定义：三个点自己一直在动，不写脚本。助手的气泡里三个点。
+   能调：角色、靠边、名字。预设取角色。 */
 
 const controls = [
   {
@@ -30,14 +30,13 @@ const controls = [
     init: 'start',
   },
   { key: 'name', label: '名字', kind: 'text', init: '洛璃' },
-  { key: 'label', label: '文字', kind: 'text', init: '正在回复' },
 ] as const satisfies readonly Control[];
 type TypingValues = ValuesOf<typeof controls>;
 
 const roleOf = (role: string): 'other' | 'self' | 'assistant' =>
   role === 'other' || role === 'self' ? role : 'assistant';
 
-/** 用法的几行：角色是助手、文字是「正在回复」时不写 */
+/** 用法的几行：角色是助手时不写 */
 function typingUsage(v: TypingValues): string {
   return [
     '// 外层须为纵向 flex',
@@ -45,7 +44,6 @@ function typingUsage(v: TypingValues): string {
       ...(v.role === 'assistant' ? [] : [`role="${v.role}"`]),
       `side="${v.side}"`,
       strAttr('name', v.name),
-      ...(v.label === '正在回复' ? [] : [strAttr('label', v.label)]),
     ]),
   ].join('\n');
 }
@@ -58,12 +56,7 @@ export const typingPage = definePage({
   Stage: ({ v }) => (
     <ChatMentions value={{ name: '洛璃', wakeWords: ['nori'] }}>
       <div className="sc-chat-col sp-bubble" data-demo="typing-stage">
-        <ChatTyping
-          role={roleOf(v.role)}
-          side={v.side === 'end' ? 'end' : 'start'}
-          name={v.name}
-          label={v.label}
-        />
+        <ChatTyping role={roleOf(v.role)} side={v.side === 'end' ? 'end' : 'start'} name={v.name} />
       </div>
     </ChatMentions>
   ),
@@ -75,8 +68,7 @@ export const typingPage = definePage({
       { name: 'role', type: 'ChatRole', def: `'assistant'` },
       { name: 'side', type: 'ChatSide' },
       { name: 'name', type: 'string' },
-      { name: 'label', type: 'string', def: '正在回复' },
-      { name: 'glass', type: 'ChatGlass', def: '{ blur: true }' },
+      { name: 'at', type: 'number | Date' },
       { name: 'labels', type: 'Partial<ChatLabels>' },
     ]),
   ],

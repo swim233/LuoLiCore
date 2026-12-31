@@ -1,8 +1,7 @@
 import { Code, Tag } from '../../src/controls';
 import type { CodeProps, TagProps } from '../../src/controls';
-import { PART_HUES } from '../data/part-hues';
 import { jsx } from './jsx';
-import { toneDots, toneGlow } from './tones';
+import { toneDots } from './tones';
 import { definePage, named, propsTable } from './types';
 import type { Control, ValuesOf } from './types';
 
@@ -26,11 +25,10 @@ const controls = [
     options: [
       ['default', '默认'],
       ['accent', 'accent'],
-      ['state', 'state'],
-      ['star', 'star'],
+      ['warn', 'warn'],
       ['ok', 'ok'],
       ['danger', 'danger'],
-      ['part', '部件色'],
+      ['part', '自定颜色'],
     ],
     init: 'default',
   },
@@ -48,10 +46,10 @@ const controls = [
 ] as const satisfies readonly Control[];
 export type TagValues = ValuesOf<typeof controls>;
 
-/** 部件色演示用的颜色（「数据统计」的部件色） */
-export const PART_HUE = PART_HUES.stats;
+/** 自定颜色演示用的：面板里会话的种类就是这样写的 */
+export const PART_HUE = 'var(--ll-kind-group)';
 
-/** 用法的几行：和默认值一样的属性不写（色调默认、尺寸 sm）；部件色写 hue；代码标签只有文字 */
+/** 用法的几行：和默认值一样的属性不写（色调默认、尺寸 sm）；自定颜色写 hue；代码标签只有文字 */
 function tagUsage(v: TagValues): string {
   if (v.kind === 'code') return jsx('Code', [], v.text || 'fetch');
   const attrs = [
@@ -65,23 +63,21 @@ export const tagPage = definePage({
   zoom: 3.2,
   controls,
   preset: 'tone',
-  dots: toneDots(['default', 'accent', 'state', 'star', 'ok', 'danger', 'part'], {
+  dots: toneDots(['default', 'accent', 'warn', 'ok', 'danger', 'part'], {
     default: 'var(--ll-fg-2)',
     part: PART_HUE,
   }),
   related: ['badge', 'dot', 'button'],
-  glow: (v) => toneGlow(v.kind === 'code' ? 'accent' : v.tone === 'part' ? 'ok' : v.tone),
   script: [
-    { wait: 1200, set: { tone: 'accent' } },
-    { wait: 1500, set: { tone: 'state', text: '条件成立' } },
-    { wait: 1500, set: { tone: 'star', text: '6 条未读' } },
+    { wait: 1200, set: { tone: 'accent', text: '条件成立' } },
+    { wait: 1500, set: { tone: 'warn', text: '未保存' } },
     { wait: 1500, set: { size: 'md' } },
     { wait: 1500, set: { tone: 'ok', text: '成功' } },
     { wait: 1500, set: { tone: 'danger', text: '执行失败' } },
-    { wait: 1500, set: { tone: 'part', text: '数据统计' } },
+    { wait: 1500, set: { tone: 'part', text: '群聊' } },
     { wait: 1500, set: { tone: 'default', text: '只读', size: 'sm' } },
     { wait: 1500, set: { kind: 'code', text: 'web_search' } },
-    { wait: 1500, set: { kind: 'tag', tone: 'state', text: '未保存' } },
+    { wait: 1500, set: { kind: 'tag', tone: 'warn', text: '未保存' } },
     { wait: 1000, set: { tone: 'default', text: '未设置' } },
   ],
   Stage: ({ v }) =>
@@ -103,7 +99,7 @@ export const tagPage = definePage({
       'Tag',
       propsTable<TagProps>(
         [
-          { name: 'tone', type: `'accent' | 'state' | 'star' | 'ok' | 'danger' | 'part'` },
+          { name: 'tone', type: `'accent' | 'warn' | 'ok' | 'danger' | 'part'` },
           { name: 'hue', type: 'string' },
           { name: 'size', type: `'sm' | 'md'`, def: `'sm'` },
         ],

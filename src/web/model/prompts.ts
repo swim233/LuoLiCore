@@ -8,7 +8,7 @@ import { boundApi } from './sync';
 
 /* 提示词的数据层（ADR-0016）：核心服务里各个提示词（人设在最前）的内容，和面板上每一份的编辑（草稿）与保存状态。
    - 读：连上核心服务（含重连）后取一次（GET /api/prompts，数据源调 loadPrompts）；SSE 的 prompts 事件按 id 换掉那一个；
-   - 草稿：编辑器里改了的全文，留在页面的状态里（这个 store）：返回列表、换到别的提示词、切到别的分组、关掉全屏再打开都还在，刷新就没了，不进浏览器的存储；
+   - 草稿：编辑器里改了的全文，留在页面的状态里（这个 store）：返回列表、换到别的提示词、切到别的分组、关掉设置再打开都还在，刷新就没了，不进浏览器的存储；
      编辑器里打开的是哪一份在 settings-nav.ts；
      整理（去掉首尾空白）以后和现在生效的内容一样就不算草稿；
    - 保存（PUT /api/prompts/:id）：先照核心服务的规矩自己查（见 prompts-rules.ts），查不过不送；成功后草稿清掉；
@@ -177,23 +177,6 @@ export async function savePromptDraft(id: string): Promise<boolean | undefined> 
       saving: without(cur.saving, id),
       errors: { ...cur.errors, [id]: error },
     }));
-    return false;
-  }
-}
-
-/**
- * 把一份提示词的内容原样存回去（「运行信息」里恢复默认内容以后的「撤销」）：不看草稿、不查变量（存回去的是原来生效的内容）。
- * 成功 true；没成功 false，原因记在这一份上（编辑器里看得到）
- */
-export async function putBackPrompt(id: string, text: string): Promise<boolean> {
-  if (isDown()) return false;
-  prompts.set((cur) => ({ errors: without(cur.errors, id) }));
-  try {
-    const saved = await boundApi().savePrompt(id, text);
-    applyPromptEvent(saved);
-    return true;
-  } catch (e) {
-    prompts.set((cur) => ({ errors: { ...cur.errors, [id]: errorOf(e) } }));
     return false;
   }
 }

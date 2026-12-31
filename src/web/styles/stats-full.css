@@ -1,85 +1,235 @@
-/* ---------- 全屏「数据统计」（widgets/stats/Stats.tsx、StatsMain.tsx、StatsRank.tsx） ----------
-   两栏的骨架（窗口、栏、栏头、滚动区）是库的 layout/window.css，这里只写数据统计自己的：八个数字格子、右栏的列表。图和 token 消耗分布在 stats-chart.css。 */
-
-.tf-scroll {
-  --ll-scroll-pb: var(--ll-space-24);
+/* 数据统计的整页（widgets/stats/Stats.tsx、StatsMain.tsx、TokenUse.tsx）：整页一起滚，从头的下面滚过去。
+   从上到下：范围和日期、八个数、图、下面两栏。窗口不到 1390 宽时八个数排成两行四个，图矮一截补回来。 */
+.stats-page {
+  --ll-pane-ht: var(--ll-page-head-h); /* 滚到头底下的不飞、从头的下面出来（shell/morph.ts 读） */
+  --ll-scroll-pt: var(--ll-page-head-h);
+  --ll-scroll-pb: var(--ll-space-28);
+  margin-top: calc(var(--ll-page-head-h) * -1);
 }
-/* 主栏的内容：块与块之间 24；.tf-body 是容器，窄了排成 2 列看它自己的宽（不看窗口） */
-.tf-body {
-  container: tf / inline-size;
+/* 过去的数读不到：第一行下面居中 */
+.stats-page:has(> .ll-empty) {
   display: flex;
   flex-direction: column;
-  gap: var(--ll-space-24);
 }
-.tf-stats {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--ll-space-12);
+/* 形变最后三成才淡进来的（widgets/stats/follow.ts），平时没有这个变量。
+   能飞而没飞的（滚到头底下去了）也算；飞着的真身由外壳写着行内的 opacity，这里管不到 */
+.stats-page
+  :is(.stats-late, [data-fly], .stats-none, .stats-rank-scroll .stats-row:not(:has([data-fly]))) {
+  opacity: var(--stats-late, 1);
 }
-/* 窗口最窄时（主栏内容 752 以内）一个格子里只有 140 左右，太挤：改成 2 列 × 4 行 */
-@container tf (max-width: 752px) {
-  .tf-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+/* 途中的深浅由 follow.ts 逐帧写，叠了过渡会慢一拍，停下还拖尾 */
+.stats-page[data-flying] * {
+  transition: none !important;
 }
-.tf-stat {
-  height: 100px;
+/* 途中不接滚轮：跟着挪的那一块里量不准滚到哪了 */
+.stats-page[data-flying],
+.stats-page[data-flying] .stats-rank-scroll {
+  overflow: hidden;
 }
-.tf-stat > .ll-stat-value {
-  white-space: nowrap;
-}
-.tf-stat[data-bad] > .ll-stat-value {
-  color: var(--ll-danger);
-}
-.tf-sub {
-  font-size: var(--ll-text-12);
-  line-height: 1.3;
-  color: var(--ll-fg-dim);
-}
-/* 大数字 28 配的单位 */
-.tf-stat .st-unit {
-  font-size: var(--ll-text-18);
-}
-/* 缓存命中下面一行：左边「已缓存 xx」（和别的格子的「日均」同样的字、同一条基线），右边细条占满剩下的宽 */
-.tf-cache {
+.stats-top,
+.stats-sec {
   display: flex;
   align-items: center;
-  gap: var(--ll-space-8);
+  gap: var(--ll-space-12);
+  min-height: 32px;
 }
-.tf-cached {
-  display: grid;
+.stats-top > p {
+  translate: var(--dodge, none); /* 和切换一起绕开标题 */
+  margin: 0;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-13);
+  line-height: 24px;
   white-space: nowrap;
 }
-.tf-cached > * {
-  grid-area: 1 / 1;
+.stats-top > .ll-seg {
+  margin-left: calc(var(--ll-space-10) * -1);
 }
-.tf-cached-room {
-  visibility: hidden;
+.stats-sec > .ll-seg {
+  margin-right: calc(var(--ll-space-10) * -1);
 }
-.tf-cache > .ll-meter {
+.stats-page .ll-seg {
+  gap: var(--ll-space-4);
+}
+.stats-page .ll-seg > button {
+  padding: 0 var(--ll-space-10);
+}
+.stats-sec {
+  margin-bottom: var(--ll-space-10);
+}
+.stats-sec > .ll-title {
   flex: 1;
-  min-width: 0;
+  line-height: 20px;
 }
-.tf-block {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ll-space-8);
-  min-width: 0;
+.stats-sec > .stats-legend {
+  gap: var(--ll-space-16);
 }
 
-/* 右栏：标题下面一行一条胶囊（行的样子在 stats-rank.css）。上面留 4 给键盘焦点的框（滚动区会裁掉框外的），整个滚动区往上挪同样多 */
-.tf-rank-scroll {
-  --ll-scroll-pt: var(--ll-space-4);
-  display: flex;
-  flex-direction: column;
-  margin-top: calc(var(--ll-space-4) * -1);
+/* 八个数：名称下面那行小字的位置一直留着，换范围时下面不动 */
+.stats-figs[data-full] {
+  grid-template-columns: repeat(8, minmax(max-content, 1fr));
+  margin: var(--ll-space-20) 0 var(--ll-space-28);
 }
-/* 没有回复时的一句话居中在栏里（同右栏「尚无记忆」） */
-.tf-rank-scroll > .ll-empty {
-  margin-block: auto;
+.stats-figs[data-full] > .stats-fig {
+  position: relative;
+  height: 80px;
+  white-space: nowrap;
 }
-.tf-rank-list {
+.stats-figs[data-full] > .stats-fig + .stats-fig {
+  padding-left: var(--ll-space-20);
+}
+.stats-figs[data-full] > .stats-fig + .stats-fig::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid var(--ll-line);
+  opacity: var(--stats-late, 1);
+}
+.stats-figs[data-full] > .stats-fig > dt {
+  margin-top: var(--ll-space-2);
+  font-size: var(--ll-text-13);
+  line-height: 20px;
+}
+.stats-figs[data-full] > .stats-fig > dd {
+  height: 38px;
+  font-size: var(--ll-text-figure);
+  line-height: 38px;
+}
+.stats-figs[data-full] .stats-unit {
+  margin-left: var(--ll-space-3);
+  font-size: var(--ll-text-14);
+}
+.stats-figs[data-full] .stats-unit + .stats-digits {
+  margin-left: var(--ll-space-6);
+}
+.stats-figs[data-full] > .stats-fig > .stats-fig-sub {
+  order: 1;
+  height: 20px;
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+  font-weight: 400;
+  line-height: 20px;
+  transition: opacity var(--ll-dur-hover);
+}
+.stats-figs[data-full] > .stats-fig > .stats-fig-sub[data-off] {
+  opacity: 0;
+}
+
+/* 图占满余下的高：内容正好一屏 */
+.stats-page .stats-plot {
+  height: clamp(180px, 100vh - 719px, 480px);
+}
+
+.stats-two {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 48px;
+  margin-top: var(--ll-space-28);
+}
+.stats-two > section {
+  position: relative;
+}
+/* 没有回复时的一句话对着栏的左线 */
+.stats-none {
+  position: absolute;
+  margin: 0;
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-14);
+  font-weight: 500;
+  line-height: 20px;
+}
+/* 会话统计：正好七行，和右边差不多高，多了在里面滚。上面 20 是淡出的地方，第一行从它下面开始；右边让出滚动条，条的右端还对着栏的右线 */
+.stats-rank-scroll {
+  --stats-row-h: 38px;
+  --stats-row-gap: 6px;
+  box-sizing: border-box;
+  height: 322px;
+  margin: calc(var(--ll-space-12) * -1) calc(var(--ll-space-18) * -1) 0 0;
+  padding: 20px var(--ll-space-8) 0 0;
+  scrollbar-gutter: stable;
+  mask: linear-gradient(transparent, var(--ll-mask) 20px);
+}
+.stats-rank-scroll[data-more] {
+  mask: linear-gradient(
+    transparent,
+    var(--ll-mask) 20px,
+    var(--ll-mask) calc(100% - 28px),
+    transparent
+  );
+}
+.stats-rank-scroll .stats-row > button {
+  gap: var(--ll-space-10);
+  padding-left: var(--ll-space-5);
+}
+.stats-rank-scroll .stats-row > button:focus-visible {
+  outline-offset: calc(var(--ll-space-2) * -1);
+}
+.stats-rank-scroll .conv-name-t {
+  font-size: var(--ll-text-14);
+}
+
+/* token 消耗分布 */
+.stats-use-row {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr) 62px 62px 56px;
+  align-items: center;
+  box-sizing: border-box;
+  height: 44px;
+  font-size: var(--ll-text-14);
+}
+.stats-use-row + .stats-use-row {
+  border-top: 1px solid var(--ll-line);
+}
+.stats-use-row > :nth-child(n + 3) {
+  color: var(--ll-fg-3);
+  font-size: var(--ll-text-13);
+  text-align: right;
+}
+.stats-use-row[data-head] {
+  height: 41px;
+}
+.stats-use-row[data-head] > * {
+  color: var(--ll-fg-dim);
+  font-size: var(--ll-text-12);
+}
+.stats-use-bar {
   display: flex;
-  flex-direction: column;
-  gap: var(--ll-space-6);
+  gap: var(--ll-space-2);
+  height: 10px;
+  margin-right: var(--ll-space-18);
+}
+.stats-use-bar > i {
+  width: var(--w);
+  border-radius: var(--ll-radius-3);
+  transition: width var(--ll-dur-soft) var(--ll-ease-soft);
+}
+.stats-use-bar > i:first-child {
+  border-start-start-radius: var(--ll-radius-5);
+  border-end-start-radius: var(--ll-radius-5);
+}
+.stats-use-bar > i:last-child {
+  border-start-end-radius: var(--ll-radius-5);
+  border-end-end-radius: var(--ll-radius-5);
+}
+
+@media (max-width: 1389px) {
+  .stats-figs[data-full] {
+    grid-template-columns: repeat(4, minmax(max-content, 1fr));
+    row-gap: var(--ll-space-16);
+  }
+  .stats-figs[data-full] > .stats-fig:nth-child(5) {
+    padding-left: 0;
+  }
+  .stats-figs[data-full] > .stats-fig:nth-child(5)::before {
+    display: none;
+  }
+  .stats-page .stats-plot {
+    height: clamp(180px, 100vh - 815px, 480px);
+  }
+}
+@media (max-width: 1360px) {
+  .stats-two {
+    gap: 32px;
+  }
 }

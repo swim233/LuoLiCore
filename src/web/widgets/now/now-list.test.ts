@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Line, Session } from '../../model/nowModel';
-import { outcomeText, replyOf } from './now-list';
+import { outcomeText, pickCard, replyOf } from './now-list';
 
 const line = (kind: Line['kind'], at: number, extra: Partial<Line> = {}): Line => ({
   id: `${kind}${at}`,
@@ -77,5 +77,22 @@ describe('replyOf：右栏「这次回复」的各项', () => {
     );
     expect(v.usage).toBeNull();
     expect(v.steps).toBeNull();
+  });
+});
+
+describe('pickCard：卡片看哪个会话', () => {
+  const a = { convId: 'a', active: false };
+  const b = { convId: 'b', active: true };
+  const c = { convId: 'c', active: true };
+  it('没点过时看后开始回复的，都停着时看最近结束的，再没有看服务说的上次回复所在的', () => {
+    expect(pickCard(null, [b, c, a], [b, c, a], 'x')).toBe('c');
+    expect(pickCard(null, [a], [a], 'x')).toBe('a');
+    expect(pickCard(null, [], [], 'x')).toBe('x');
+  });
+  it('点过标签的一直看它；在整页里点过、不在标签里的，有会话开始回复就让出来', () => {
+    expect(pickCard('b', [b, c], [b, c], null)).toBe('b');
+    expect(pickCard('old', [a], [a, { convId: 'old' }], null)).toBe('old');
+    expect(pickCard('old', [a, b], [a, b, { convId: 'old' }], null)).toBe('b');
+    expect(pickCard('gone', [a], [a], null)).toBe('a');
   });
 });

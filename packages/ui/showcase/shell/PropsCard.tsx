@@ -2,7 +2,7 @@ import { tableCards } from '../lib/tables';
 import type { TableCard } from '../lib/tables';
 import type { Table } from '../pages/types';
 
-/* 属性表（组件）或方法表（星尘这样只有方法的）：三列，名称、类型、默认值，没有的格子写「—」，不写说明。
+/* 属性表（组件）或方法表（toast 这样有方法的）：三列，名称、类型、默认值，没有的格子写「—」，不写说明。
    「其余属性」那一行排在最后；右边写「N 项」（含这一行）。
    一页可以没有表、也可以有几张（一个组件一张）：几张时每张的标题是「属性」后面跟组件名（等宽字）。 */
 function Card({ card }: { card: TableCard }) {

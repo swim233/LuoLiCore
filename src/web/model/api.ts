@@ -106,8 +106,6 @@ export interface Api {
   prompts(): Promise<PromptsResponse>;
   /** 保存一个提示词的内容；检查不过抛 400（problems 是 PromptProblem） */
   savePrompt(id: string, text: string): Promise<PromptItem>;
-  /** 恢复一个提示词的默认内容（删掉数据目录里覆盖的那一份）；不能恢复的（设了 LUOLI_PROMPT 的人设）409 */
-  restorePrompt(id: string): Promise<PromptItem>;
   /** 取到了头像的全部对象：平台 → 平台里的 id → 取文件的地址 */
   avatars(): Promise<AvatarsResponse>;
   /** 在 Telegram 里发过言的全部用户，最近发言的在前 */
@@ -306,12 +304,6 @@ export const httpApi: Api = {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text }),
-    }),
-  restorePrompt: (id) =>
-    request(`/api/prompts/${seg(id)}/restore`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: '{}',
     }),
   avatars: () => request('/api/avatars'),
   telegramUsers: () => request('/api/telegram/users'),

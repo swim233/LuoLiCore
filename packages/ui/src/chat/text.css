@@ -1,23 +1,7 @@
 /* 正文里的几样：高亮（Hl.tsx）、逐字落下的字（Fresh.tsx）、光标（Typed.tsx 的 Cursor）、图片（Pic.tsx）。 */
 @layer ll.controls {
-  /* 正文高亮：网址（库的 .ll-link，auto）、数字用淡的强调色；@ 某人是强调色 16% 的底加强调色的字；引号里的话斜体；
-     提到助手（名字、唤醒词、@bot）是点睛色的字，@ 的是助手时底也换成点睛色 16%（和设计稿的 .mention、.mention.gold 一样） */
-  .ll-hi-num {
-    color: color-mix(in srgb, var(--ll-accent) 60%, var(--ll-fg));
-  }
-  .ll-hi-at {
-    background: color-mix(in srgb, var(--ll-accent) 16%, transparent);
-    color: var(--ll-accent);
-    border-radius: var(--ll-radius-5);
-    padding: 0 var(--ll-space-4);
-  }
-  .ll-hi-at.ll-hi-hit {
-    background: color-mix(in srgb, var(--ll-accent-text) 16%, transparent);
-  }
-  .ll-hi-q {
-    color: var(--ll-fg-3);
-    font-style: italic;
-  }
+  /* 正文高亮：@ 某人、提到助手（名字、唤醒词）是亮的靛蓝；数字、引号里的话跟着正文，「此刻」里自己另写 */
+  .ll-hi-at,
   .ll-hi-hit {
     color: var(--ll-accent-text);
   }
@@ -29,7 +13,7 @@
     position: relative;
   }
 
-  /* 光标：一颗点睛色的小星，一明一暗。不占宽度（零宽的行内块，星浮在它右边），所以有没有光标折行都一样，结束时去掉它排版不动。
+  /* 光标：一颗小星，一明一暗。不占宽度（零宽的行内块，星浮在它右边），所以有没有光标折行都一样，结束时去掉它排版不动。
      淡出（data-gone）：整个光标的透明度过渡到 0。星的样子自己写全（不靠用的项目里的四角星通用类） */
   @keyframes ll-cursor-star {
     0%,
@@ -67,18 +51,26 @@
     opacity: 0;
   }
 
-  /* 真实的图片：宽高按原图比例算好（Pic.tsx），读不到的显示「图片已丢失」 */
+  /* 图片：宽高按原图比例算好（Pic.tsx），边上一圈很淡的线 */
   .ll-pic {
-    display: inline-block;
     position: relative;
+    display: inline-block;
     width: 160px;
     height: 120px;
     max-width: 100%;
-    border-radius: var(--ll-radius-14);
     overflow: hidden;
+    border-radius: var(--ll-radius-16);
+    background: var(--ll-l1);
     vertical-align: middle;
-    background: var(--ll-well);
-    box-shadow: 0 6px 14px -6px color-mix(in srgb, var(--ll-black) 70%, transparent);
+  }
+  .ll-pic::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+    pointer-events: none;
+    transition: box-shadow var(--ll-dur-hover);
   }
   .ll-pic img {
     display: block;
@@ -107,32 +99,40 @@
   .ll-pic[data-moving] > .ll-pic-motion {
     opacity: 1;
   }
-  /* 能点开看大图的（Pic.tsx 的 onOpen）：整个小图是一个按钮，手形；焦点环画在里面（小图裁着圆角和溢出） */
+  /* 能点开看大图的，整个小图是一个钮 */
   .ll-pic[data-open] {
     margin: 0;
     padding: 0;
     border: 0;
-    cursor: pointer;
+    cursor: zoom-in;
     appearance: none;
   }
-  .ll-pic[data-open]:focus-visible {
-    outline: var(--ll-focus-w) solid var(--ll-accent);
-    outline-offset: calc(var(--ll-focus-gap) * -1);
+  @media (hover: hover) {
+    .ll-pic[data-open]:hover::after {
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+    }
   }
-  /* 贴纸是透明的图：不垫底、不投影、不裁角 */
+  /* 贴纸是透明的图：不垫底、不裁角、没有边 */
   .ll-pic[data-sticker] {
     border-radius: 0;
     background: none;
-    box-shadow: none;
+  }
+  .ll-pic[data-sticker]::after {
+    display: none;
   }
   .ll-pic[data-lost] {
     display: inline-flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
-    width: 120px;
-    height: 84px;
-    box-shadow: inset 0 0 0 1px var(--ll-line);
-    color: var(--ll-fg-3);
+    gap: var(--ll-space-6);
+    width: 200px;
+    height: 112px;
+    color: var(--ll-fg-dim);
     font-size: var(--ll-text-13);
+  }
+  .ll-pic[data-lost] > svg {
+    width: 20px;
+    height: 20px;
   }
 }

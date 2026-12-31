@@ -1,4 +1,4 @@
-import { formatDay, fullDay } from '@luoli/ui/controls';
+import { fullDay } from '@luoli/ui/controls';
 import type { LogLine, LogsQuery } from '../../server/types';
 
 /* 日志页的纯逻辑：解析一行、写成行上的关键字段、连着的相同警告和错误合并、筛选换成查询条件。不碰界面；取数在 logs.ts */
@@ -237,7 +237,21 @@ export function fullTimeText(time: number): string {
   return `${fullDay(t)} ${clockText(time)}.${pad(t.getMilliseconds(), 3)}`;
 }
 
-/** 日期下拉里「最新」下面的各天：从今天往前到第一条日志那天。value 是本地日期 YYYY-MM-DD */
+const weekday = (d: Date) => `周${'日一二三四五六'[d.getDay()]}`;
+/** 今年的不写年份 */
+const dateText = (d: Date, now: number) =>
+  d.getFullYear() === new Date(now).getFullYear() ? fullDay(d).slice(5) : fullDay(d);
+
+/** 列表里一天的标题：「12-28 周一」 */
+export function dayTitle(time: number, now = Date.now()): string {
+  const d = new Date(time);
+  return `${dateText(d, now)} ${weekday(d)}`;
+}
+
+/**
+ * 日期下拉里「最新」下面的各天：从今天往前到第一条日志那天，写作「12-29 今天」「12-28 昨天」「12-27 周日」。
+ * value 是本地日期 YYYY-MM-DD
+ */
 export function dayOptions(first: string | undefined, now: number) {
   const from = Date.parse(first ?? '');
   if (Number.isNaN(from)) return [];
@@ -246,7 +260,8 @@ export function dayOptions(first: string | undefined, now: number) {
   const d = new Date(now);
   d.setHours(0, 0, 0, 0);
   while (d.getTime() >= floor) {
-    out.push({ value: fullDay(d), label: formatDay(d, now) });
+    const name = ['今天', '昨天'][out.length] ?? weekday(d);
+    out.push({ value: fullDay(d), label: `${dateText(d, now)} ${name}` });
     d.setDate(d.getDate() - 1);
   }
   return out;

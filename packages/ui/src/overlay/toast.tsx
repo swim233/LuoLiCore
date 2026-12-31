@@ -13,7 +13,7 @@ import { toastStay } from './toast-stay';
      id（给已有的 id 就原地更新那一条：换字、重新计时；不是已有的就用这个 id 新建）。读屏念的是 title 和 message，别把重要的信息只放在别处；
    - toast.dismiss(id?)：关一条，不给 id 关全部；
    - <Toaster />：页面里只挂一次（挂两个，每条会显示两遍：两个都订阅同一个管理器；卸掉一个，另一个照常收得到）。limit（最多同时显示几条，默认 3，超出的最旧的淡出）；几条一条条排开，最新的在最下面；
-     位置在底部居中；要对着页面上的某一块，用 ref 拿到通知区，在它身上写离视口左、右、下各多少（--ll-toast-left、--ll-toast-right 默认 0，--ll-toast-bottom 默认 24；写的时候带着 data-glide 就滑过去，不带就直接到位）；容器自己不接鼠标，每条 toast 接。通知区的 aria-label 是「通知」；
+     位置在底部居中；要对着页面上的某一块，用 ref 拿到通知区，在它身上写离视口左、右、下各多少（--ll-toast-left、--ll-toast-right 默认 0，--ll-toast-bottom 默认 24；写的时候带着 data-glide 就滑过去，不带就直接到位；离底下的东西不到 12 时写上 data-tight）；容器自己不接鼠标，每条 toast 接。通知区的 aria-label 是「通知」；
    - <Toaster /> 挂上之前调的 toast() 不会丢：Base UI 的管理器没有缓冲（还没人订阅时发的指令就没了），所以 toast() 把指令交给 toast-bus.ts 的总线，
      Toaster 挂上时按顺序补发（同一个 id 合并、先发后关的撤掉，见 toast-bus.ts）；
    - 入口加载时不碰 DOM：Base UI 的管理器第一次要用（Toaster 挂上）时才建。

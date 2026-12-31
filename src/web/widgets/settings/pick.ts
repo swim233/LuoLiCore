@@ -1,16 +1,14 @@
-import { pickDetail, useSel } from '../../model/settings-nav';
-import { sameSel, selKey } from '../../model/settings-nav-rules';
+import { openDetail } from '../../model/settings-nav';
+import { selKey } from '../../model/settings-nav-rules';
 import type { Sel } from '../../model/settings-nav-rules';
 
-/** 名称点了能选中这一行（右栏显示这一项的详情）：mark 是选中项的标记（让关掉右栏以后能把焦点还给这一行的名称），picked 是正选着 */
+/** 点得进去的一行：mark 是这一项的标记，退回来时靠它找到这一行（还焦点、名称飞回来） */
 export interface PickProps {
   mark: string;
-  picked: boolean;
   onPick: () => void;
 }
 
-/* 一行的名称点了选中这一行（右栏显示它的详情）：这一行此刻是不是选中的，点了做什么。选中的状态在 model/settings-nav.ts */
-export function usePick(sel: Sel): PickProps {
-  const cur = useSel();
-  return { mark: selKey(sel), picked: sameSel(cur, sel), onPick: () => pickDetail(sel) };
-}
+export const pickOf = (sel: Sel): PickProps => ({
+  mark: selKey(sel),
+  onPick: () => openDetail(sel),
+});

@@ -18,8 +18,8 @@ import type { ColProps, ColScrollProps, WindowProps } from '../../src/layout';
 import { definePage, named, propsTable } from './types';
 import type { Control, ValuesOf } from './types';
 
-/* 窗口骨架的页面定义：六个全屏共用的那一套。舞台里是一扇带三栏的窗口（内容是假数据）：左栏是会话列表，主栏是消息，右栏是标签页加名称和值。
-   能切换：没有左栏、没有右栏（数据统计就没有左栏）、内容很长（三栏都出滚动条，看内容的右边缘不动、主栏栏头盖在内容上面）。
+/* 窗口骨架的页面定义。舞台里是一扇带三栏的窗口（内容是假数据）：左栏是会话列表，主栏是消息，右栏是标签页加名称和值。
+   能切换：没有左栏、没有右栏、内容很长（三栏都出滚动条，看内容的右边缘不动、主栏栏头盖在内容上面）。
    舞台里窗口按 0.66 倍放，窗口自己按设计的大小排（左栏 300、右栏 400）。
    自动演示：内容变长、去掉左栏、去掉右栏，再回来。 */
 
@@ -179,7 +179,7 @@ export function WindowDemo({ v }: { v: WindowValues }) {
 
 export const windowPage = definePage({
   zoom: 0.66,
-  blurb: '六个全屏共用的窗口：标题栏加三栏',
+  blurb: '标题栏加三栏',
   controls,
   stageHeight: 520,
   plain: true,

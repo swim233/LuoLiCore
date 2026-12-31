@@ -12,7 +12,7 @@ import type { FormSize } from './config';
    读屏的 checkbox / radio 角色、接 Field 和表单提交都是它给的），样子自己画（choice.css）。
    - 一个选项是一个 <label>：框加文字（children），点文字也能切换；框 16×16（sm 14、lg 18），复选框圆角 4，单选是圆；
    - 复选框有半选：indeterminate 属性（用在「全选」那一个上：CheckboxGroup 的 allValues 加这个复选框的 parent，Base UI 会自己算勾选、半选）；
-   - 选中的样子：强调色实心，里面的勾（点）是深色；
+   - 选中的样子：靛蓝实心，里面的勾（点）是深色；
    - 组：CheckboxGroup（value 是选中的 value 数组）、RadioGroup（value 是选中的那个）。orientation 是 column（默认，一个一行）或 row（排成一行、放不下折行）；
      组上的 size 一次设给里面所有的选项。放在 FormField 里时给 FormField 加 group，标签就是这一组的名字。 */
 type Orientation = 'column' | 'row';

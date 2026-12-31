@@ -1,9 +1,4 @@
-/* 右栏（RelatedCol）里不碰界面的几条规矩：任务的排法、「最近一次回复」取哪个时间、记忆页露出修改框时滚多少。 */
-
-/** 任务的次序：定时的在前、监听的在后；各自保持传进来的次序（传进来的已经按下次触发排过） */
-export function scheduledFirst<T extends { monitor?: unknown }>(tasks: readonly T[]): T[] {
-  return [...tasks.filter((t) => !t.monitor), ...tasks.filter((t) => t.monitor)];
-}
+/* 会话资料里不碰界面的几条：「最近一次回复」取哪个时间、来自群聊的按群归拢、露出修改框时滚多少 */
 
 interface ReplyEvidence {
   /** 这个会话最后一条消息的预览（会话那一行带的）；没有消息时没有 */
@@ -32,6 +27,27 @@ export function lastReplyAt(e: ReplyEvidence): number | null {
   if (e.statusConv === e.convId && e.statusAt > 0) times.push(e.statusAt);
   const valid = times.filter((t) => !Number.isNaN(t));
   return valid.length ? Math.max(...valid) : null;
+}
+
+interface GroupMemory {
+  conversationId: string;
+  title: string;
+  content: string;
+  updatedAt: string;
+}
+
+/** 来自群聊的一条条按群归拢：群按第一次出现的先后，时间取最近的一条 */
+export function byGroup(items: readonly GroupMemory[]) {
+  const out = new Map<string, Omit<GroupMemory, 'content'> & { contents: string[] }>();
+  for (const { content, ...of } of items) {
+    const g = out.get(of.conversationId);
+    if (!g) out.set(of.conversationId, { ...of, contents: [content] });
+    else {
+      g.contents.push(content);
+      if (Date.parse(of.updatedAt) > Date.parse(g.updatedAt)) g.updatedAt = of.updatedAt;
+    }
+  }
+  return [...out.values()];
 }
 
 /** 纵向的一段：getBoundingClientRect 的上下边 */

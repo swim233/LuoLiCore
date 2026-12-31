@@ -60,7 +60,6 @@ export const formFieldPage = definePage({
   controls,
   preset: 'layout',
   related: ['field', 'input', 'form-sample'],
-  glow: (v) => (v.error ? 'rgba(230, 120, 120, 0.26)' : 'rgba(83, 233, 241, 0.3)'),
   script: [
     { wait: 1800, set: { error: true } },
     { wait: 2200, set: { error: false } },

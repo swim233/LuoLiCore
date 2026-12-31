@@ -6,8 +6,8 @@ import { jsxOpen } from './jsx';
 import { definePage, propsTable } from './types';
 import type { Control, ValuesOf } from './types';
 
-/* 设置行的页面定义：只是摆着看的，没有指针。左边名称和说明，右边控件；行与行之间一道细线，选中的行是强调色 15% 的实底、上下的线不出；
-   名称能点时后面一个最淡的箭头（悬停名称下面出一道线、箭头变亮）；改过的名称后面一个 6 像素的状态色点。
+/* 设置行的页面定义：只是摆着看的，没有指针。左边名称和说明，右边控件；行与行之间一道细线，选中的行亮一档、上下的线不出；
+   名称能点时后面一个最淡的箭头（悬停名称下面出一道线、箭头变亮）；改过的名称后面一个小点。
    舞台里是三行，第二行是调节的那一行（前后两行是邻居，看分隔线）。自动演示：改过的点、能点的名称、选中、说明依次出现 */
 
 const controls = [
@@ -50,7 +50,6 @@ export const setRowPage = definePage({
   controls,
   stageHeight: 460,
   related: ['kv', 'window', 'number'],
-  glow: () => 'rgba(83, 233, 241, 0.3)',
   script: [
     { wait: 1500, set: { changed: true } },
     { wait: 2000, set: { clickable: true } },

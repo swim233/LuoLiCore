@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_FACTOR, clampView, limitsOf, zoomAt } from './zoom-math';
+import { MAX_FACTOR, clampView, limitsOf } from './zoom-math';
 
 const stage = { w: 1000, h: 600 };
 
@@ -35,23 +35,5 @@ describe('拖动的边界', () => {
       cx: 500,
       cy: 300,
     });
-  });
-});
-
-describe('以某点为中心缩放', () => {
-  const img = { w: 4000, h: 2000 };
-  const l = limitsOf(img, stage, 1);
-
-  it('缩放以后光标下面的图像点不动（没有被边界夹到时）', () => {
-    const v = { scale: 0.5, cx: 1000, cy: 500 };
-    const at = { x: 400, y: 250 };
-    const imgPt = (view: typeof v) => ({
-      x: (at.x - view.cx) / view.scale,
-      y: (at.y - view.cy) / view.scale,
-    });
-    const before = imgPt(v);
-    const after = imgPt(zoomAt(v, 0.8, at, l, img, stage));
-    expect(after.x).toBeCloseTo(before.x, 6);
-    expect(after.y).toBeCloseTo(before.y, 6);
   });
 });

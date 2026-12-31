@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useStore } from '@luoli/ui/store';
 import { bus } from '../../model/bus';
 import { nowModel } from '../../model/nowModel';
 import type { Session } from '../../model/nowModel';
+import { morphStore } from '../../shell/morph';
 import { dayKey, msToNextDay } from './term-days';
 
-/* 「此刻」的全屏、小窗共用的几样：会话变了重渲染、每个会话对象一个终端的键、按会话 id 找会话 */
+/* 「此刻」的卡片、整页共用的几样：会话变了重渲染、每个会话对象一个终端的键、整页在动时先停住 */
 
 /** 「此刻」的会话（进行中的、最近结束的）变了、会话列表整批换了、历史消息取到了（seed：右栏「这次回复」、左栏的时间都从行里算）：重渲染 */
 export function useNowSessions() {
@@ -20,6 +22,16 @@ export function useNowSessions() {
     const off = bus.on('data:reset', () => setN((x) => x + 1));
     return off;
   }, []);
+}
+
+/** 整页长开、收起的途中停在开头那一刻的值，停稳了再跟上。途中行变高、来新行的话，跟着飞的那些行和飞着的字会错开。
+    live 为假（不会变的）就不用管 */
+export function useHeld<T>(now: T, live = true): T {
+  /* 停稳了才重画；开动时不画，那一帧要省着用 */
+  useStore(morphStore, (m) => (live ? m.rev : 0));
+  const held = useRef(now);
+  if (!live || !morphStore.get().busy) held.current = now;
+  return held.current;
 }
 
 /** 「现在」的时刻，只在过了本地零点后 1 秒更新一次（终端里换日的分隔：「今天」「昨天」跟着变）。页面在后台时定时器会被拖慢、电脑睡眠，回到前台时马上核对一次 */
@@ -56,7 +68,3 @@ export const sessKey = (s: Session) => {
   if (k === undefined) sessKeys.set(s, (k = ++sessKeyN));
   return s.convId + '#' + k;
 };
-export const sessionFor = (id: string | null) =>
-  id
-    ? nowModel.get(id) || (nowModel.last && nowModel.last.convId === id ? nowModel.last : null)
-    : null;

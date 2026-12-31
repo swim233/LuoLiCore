@@ -1,18 +1,15 @@
 import { pad2 } from '@luoli/ui/util';
 import { relTime, recentReply } from '../../lib/util';
 import { lastActivity } from '../../model/nowModel';
-import type { Line, ReplyUsage, Session } from '../../model/nowModel';
+import type { EndKind, Line, ReplyUsage, Session } from '../../model/nowModel';
 import { STATE_TEXT } from '../../model/status';
-import type { EndKind, State } from '../../model/status';
-import { fmtElapsed } from '../../model/status-bar';
+import type { State } from '../../model/status';
 
-/* 「此刻」全屏的纯逻辑：左栏列哪些会话、什么顺序、选中哪个、每一行的状态怎么写，右栏「这次回复」的各项，主栏栏头那句最淡的用量。
+/* 「此刻」的纯逻辑：整页左栏列哪些会话、什么顺序、选中哪个、每一行的状态怎么写，右栏「这次回复」的各项，卡片看哪个会话。
    数据来自 nowModel 的会话（Session），这里不碰事件、不碰界面。 */
 
 /** 排序、取时间只用到的几项 */
 type Listed = Pick<Session, 'convId' | 'active' | 'replyAt' | 'started' | 'endedAt' | 'lines'>;
-
-export { lastActivity };
 
 /** 左栏的顺序：进行中的排最前，按开始的先后（先开始的在上，同一时刻按原来的顺序）；然后是结束了的，最近结束的在前 */
 export function orderSessions<T extends Listed>(all: readonly T[]): T[] {
@@ -27,7 +24,7 @@ export function orderSessions<T extends Listed>(all: readonly T[]): T[] {
   ].map((x) => x.s);
 }
 
-/** 选中哪个：从小窗点「全屏」带来的（还在列表里）优先；否则是原来选中的（还在列表里）；
+/** 选中哪个：从卡片展开时带来的（还在列表里）优先；否则是原来选中的（还在列表里）；
     否则（什么都没选、选中的那个已经不在了）选最前面的。有新的回复开始时不换，所以这里只看选中的还在不在 */
 export function pickSelected(
   cur: string | null,
@@ -39,13 +36,27 @@ export function pickSelected(
   return ids[0] ?? null;
 }
 
+/** 卡片看哪个会话：want 是点过标签、在整页里点过的，它还列在卡片的标签里（list）就看它；不在标签里的，等到有会话开始回复就不看了。
+    没点过的看正在回复的（后开始的那个），都没有时看最近结束的，再没有就是服务说的上次回复所在的（last） */
+export function pickCard(
+  want: string | null,
+  list: readonly Pick<Session, 'convId' | 'active'>[],
+  all: readonly Pick<Session, 'convId'>[],
+  last: string | null,
+): string | null {
+  const has = (xs: readonly { convId: string }[]) => xs.some((x) => x.convId === want);
+  const running = list.findLast((x) => x.active);
+  if (want && (has(list) || (!running && has(all)))) return want;
+  return (running ?? list.at(-1))?.convId ?? last;
+}
+
 /** 进行中的会话此刻的状态怎么写：「调用工具」后面有工具名时写「调用 名字」 */
 export function stateLabel(x: { state: State; tool?: string } | undefined): string {
   if (!x) return STATE_TEXT.replying;
   return x.state === 'tool' && x.tool ? '调用 ' + x.tool : STATE_TEXT[x.state];
 }
 
-/** 结束了的回复，标签、状态栏上怎么写 */
+/** 结束了的回复怎么写 */
 export function outcomeText(kind: EndKind | undefined): string {
   switch (kind) {
     case 'discard':
@@ -139,24 +150,9 @@ export function replyOf(
 export const fmtInt = (n: number) => Math.round(n).toLocaleString('en-US');
 
 /** 输入加缓存：「1,798（缓存 768）」，没有缓存数时只有输入 */
-export function fmtInput(u: ReplyUsage | null, sep: (n: number) => string = fmtInt): string | null {
+export function fmtInput(u: ReplyUsage | null): string | null {
   if (!u || u.input === undefined) return null;
-  return u.cache !== undefined ? `${sep(u.input)}（缓存 ${sep(u.cache)}）` : sep(u.input);
-}
-
-/** 主栏栏头那句最淡的话：「4.2 秒 · 输入 1798（缓存 768）· 输出 75」；进行中写「进行中」；没有的项不写，一项都没有时是空串 */
-export function usageLine(v: ReplyView, active: boolean): string {
-  if (active) return '进行中';
-  const raw = (n: number) => String(n);
-  const input = fmtInput(v.usage, raw);
-  return [
-    v.durationMs !== null ? fmtElapsed(v.durationMs) : null,
-    input ? `输入 ${input}` : null,
-    v.usage?.output !== undefined ? `输出 ${raw(v.usage.output)}` : null,
-  ]
-    .filter(Boolean)
-    .join(' · ')
-    .replace('） · ', '）· '); // 全角括号后面不留空格（设计稿的写法）
+  return u.cache !== undefined ? `${fmtInt(u.input)}（缓存 ${fmtInt(u.cache)}）` : fmtInt(u.input);
 }
 
 /** 时分秒：18:58:02（本地时间） */

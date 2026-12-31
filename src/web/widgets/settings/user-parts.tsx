@@ -11,7 +11,7 @@ import type { Person } from '../../model/users-rules';
 
 /* 选人、选群用的零件：头像、一个人的那两行、命中的字标亮、搜索框、按群筛选。样式在 styles/users.css */
 
-export function UserAvatar({ p, size }: { p: Person; size: 22 | 28 }) {
+export function UserAvatar({ p, size }: { p: Person; size: number }) {
   const src = useSpeakerAvatar('telegram', p.id);
   const known = !!(p.user || p.name);
   return (
@@ -40,7 +40,7 @@ export function Hit({ text, q }: { text: string; q: string }) {
   );
 }
 
-/** 一个人：头像，名字，下面一行用户名、id。loaded：名单取到了没有，没取到时不能说一个人「尚无发言记录」；
+/** 一个人：头像，名字，下面一行用户名、id，中间隔着点。loaded：名单取到了没有，没取到时不能说一个人「尚无发言记录」；
     contacted：名字后面标「私聊过」 */
 export function PersonInfo({
   p,
@@ -64,17 +64,17 @@ export function PersonInfo({
     );
   if (!idOnly)
     sub.push(
-      <span key="id" className="us-id">
+      <span key="id">
         <Hit text={p.id} q={q} />
       </span>,
     );
   if (!p.user && loaded) sub.push(<span key="none">尚无发言记录</span>);
   return (
     <>
-      <UserAvatar p={p} size={28} />
+      <UserAvatar p={p} size={32} />
       <div className="us-who">
         <div className="us-nameline">
-          <div className={idOnly ? 'us-name us-id' : 'us-name'} title={name}>
+          <div className="us-name" title={name}>
             <Hit text={name} q={q} />
           </div>
           {contacted && (
@@ -90,7 +90,7 @@ export function PersonInfo({
 /** 搜用户时搜索框上的字 */
 export const USER_SEARCH = { label: '搜索用户', placeholder: '搜索显示名、@用户名或 id' };
 
-/** 搜索框：输入法组词时不搜；框里有字时 Esc 只清空，不往外传（右栏、小面板、全屏不动）。小面板的上下键、回车经 onKeyDown */
+/** 搜索框：输入法组词时不搜；框里有字时 Esc 只清空，不往外传（这一页、小面板、窗口都不动）。小面板的上下键、回车经 onKeyDown */
 export function PickSearch({
   label,
   placeholder,
@@ -116,6 +116,7 @@ export function PickSearch({
   return (
     <Input
       ref={ref}
+      size="lg"
       className="us-search"
       aria-label={label}
       placeholder={placeholder}

@@ -20,6 +20,22 @@ export function parseBezier(v: string): Bezier | null {
   return nums.length === 4 && nums.every((n) => Number.isFinite(n)) ? (nums as Bezier) : null;
 }
 
+/** 'linear(0, 0.02 2%, …, 1)' → 一串 [时间, 进度]，都是 0 到 1；没写时间的在前后两个中间匀开；别的写法 null */
+export function parseLinear(v: string): [number, number][] | null {
+  const m = /^linear\(([^)]*)\)$/.exec(v.trim());
+  if (!m) return null;
+  const list = m[1].split(',').map((s) => s.trim().split(/\s+/));
+  const at = list.map(([, t]) => (t ? parseFloat(t) / 100 : NaN));
+  at[0] ||= 0;
+  at[at.length - 1] ||= 1;
+  for (let i = 1; i < at.length; i++) {
+    if (!Number.isNaN(at[i])) continue;
+    const next = at.findIndex((t, k) => k > i && !Number.isNaN(t));
+    at[i] = at[i - 1] + (at[next] - at[i - 1]) / (next - i + 1);
+  }
+  return list.map(([y], i) => [at[i], Number(y)]);
+}
+
 const show = (e: Expected) => (typeof e === 'number' ? `${e}ms` : `cubic-bezier(${e.join(', ')})`);
 
 /** 静态的一份和 easing.ts 的常量按数值比，返回对不上的说明（空数组是对得上）。

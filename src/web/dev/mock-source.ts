@@ -5,7 +5,6 @@ import { applyMemoryEvent, applyMergeEnd, applyMergeStart, resyncMemories } from
 import { applyPromptEvent, loadPrompts } from '../model/prompts';
 import { applyModelSourcesEvent, applySettingsEvent, loadSettings } from '../model/settings';
 import { setLink } from '../model/link';
-import { status } from '../model/status';
 import {
   applyMessage,
   applyRemoved,
@@ -62,10 +61,8 @@ export const mockSource: DataSource & { resync(): void } = {
   /** 模拟服务的数据整批交给客户端（启动、切换数据档位）；「此刻」按现场重建，和真实的服务连上时一样 */
   resync() {
     devUi.set({ neverLoaded: false });
-    status.asReplay(() => {
-      applyHello(mockStatus.hello());
-      applyReset(server.rows(), server.todayNow());
-    });
+    applyHello(mockStatus.hello());
+    applyReset(server.rows(), server.todayNow());
     applyTasks(server.taskRows());
     void loadSettings();
     void loadPrompts();

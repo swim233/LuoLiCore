@@ -1,4 +1,4 @@
-/* 飞的一行字、飞的头像：一路从一头的样子变成另一头的，中间不出双边、不变暗。
+/* 飞的一行字、飞的头像、飞的一块底：一路从一头的样子变成另一头的，中间不出双边、不变暗。
    两头各做一份，大小就是那一头的大小，叠在一起；路上都缩放到此刻该有的大小，对得严丝合缝。
    - 只有字号、颜色、字距不同的，路上只画终点那一份，颜色逐帧混；叠着两份的话字的边会变厚，到终点收掉一份时看着忽然变细；
    - 粗细不同的，下面那份一直不透明，上面那份淡入或淡出；
@@ -7,7 +7,10 @@
    - 一头截断、一头没截断的，宽度也从一头变到另一头；
    - 不逐帧改字号：每个新字号浏览器都要现造一份字体，几行字一帧就要几毫秒。缩放写在副本里面，不在合成层自己身上，字是按缩放后的大小重新画的，不糊；
    - 停在一头时那一头的缩放正好是 1，和真身逐像素一样。
-   两头的宽度、字的高低只在开头量一次，路上按走到哪算，不读版面。 */
+   两头的宽度、字的高低只在开头量一次，路上按走到哪算，不读版面。
+   空的一块底（选中的底、排行的条）也走这里：只改宽高，不缩放，圆角和细边一路都是原来的粗细。 */
+
+import type { Rect } from './snap';
 
 const mix = (a: number, b: number, k: number) => a + (b - a) * k;
 const LOOK = [
@@ -77,13 +80,15 @@ function cover(low: HTMLElement, top: HTMLElement, over: number) {
 
 /* 一头的样子 */
 function endOf(el: HTMLElement) {
-  /* 颜色可能正在过渡（刚点成选中的标签）：停掉过渡，读到的才是停下以后的颜色 */
+  /* 颜色可能正在过渡（刚点成选中的标签）：停掉过渡，读到的才是停下以后的颜色。
+     没在过渡的不写：写一个读一个，几十个字要重算上百遍样式 */
+  const fading = el.getAnimations().length > 0;
   const { transition } = el.style;
-  el.style.transition = 'none';
+  if (fading) el.style.transition = 'none';
   const cs = getComputedStyle(el);
   const look = Object.fromEntries(LOOK.map((k) => [k, cs[k]]));
   const pre = cs.whiteSpace.startsWith('pre');
-  el.style.transition = transition;
+  if (fading) el.style.transition = transition;
   const ink = inkOf(el);
   const clip = [el, el.parentElement!].find((e) => getComputedStyle(e).overflowX !== 'visible');
   const edge = clip
@@ -214,6 +219,22 @@ export function avatarOf(start: HTMLElement, stop: HTMLElement, a: number, b: nu
       if (same) return;
       start.style.transform = zoom(size / a);
       cover(start, stop, q);
+    },
+  };
+}
+
+/** 空的一块底：宽高从 a 的变到 b 的 */
+export const isPlate = (from: HTMLElement, to: HTMLElement) =>
+  from.matches('i:empty') && to.matches('i:empty');
+export function plateOf(to: HTMLElement, a: Rect, b: Rect): Morphing {
+  const plate = document.createElement('i');
+  const { background, boxShadow, borderRadius } = getComputedStyle(to);
+  Object.assign(plate.style, { background, boxShadow, borderRadius });
+  return {
+    el: shell([plate]).el,
+    paint(k) {
+      plate.style.width = `${mix(a.width, b.width, k)}px`;
+      plate.style.height = `${mix(a.height, b.height, k)}px`;
     },
   };
 }

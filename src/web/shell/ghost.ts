@@ -25,8 +25,20 @@ function ownIds(c: HTMLElement) {
     }
 }
 
+/* 复制出来的画布是空的，画上此刻的样子。要趁两边一模一样时按次序配：freezePicMotion 会把副本里的视频换成画布，换完就对不上了。
+   动态贴纸的归它画（半透明的边画两遍会变重）；图（data-plot）由整页那边的画布接着画，不用画 */
+function fillCanvases(src: HTMLElement, c: HTMLElement) {
+  const from = src.querySelectorAll('canvas');
+  c.querySelectorAll('canvas').forEach((to, i) => {
+    if (to.closest('.ll-pic-motion, [data-plot]')) return;
+    if (from[i].width && from[i].height) to.getContext('2d')?.drawImage(from[i], 0, 0);
+  });
+  freezePicMotion(src, c);
+}
+
 export function frozen(src: HTMLElement): HTMLElement {
   const c = src.cloneNode(true) as HTMLElement;
+  fillCanvases(src, c);
   ownIds(c);
   c.classList.add('is-frozen');
   c.setAttribute('aria-hidden', 'true');
@@ -34,10 +46,37 @@ export function frozen(src: HTMLElement): HTMLElement {
   return c;
 }
 
+/* 卡片里正在走、会走完的动画（终端往上推新行、行淡进来）：副本从同一刻接着走。停在半路的话，收回来换回真身时会跳。
+   一直转的不管（副本里停着），跟着滚动走的也不管（上下的渐变另外写死）。卡片自己的不带：副本的深浅由 morph.ts 写 */
+function carryMotion(card: HTMLElement, twinOf: (el: Element) => Element | undefined) {
+  for (const a of card.getAnimations({ subtree: true })) {
+    const e = a.effect;
+    if (!(e instanceof KeyframeEffect) || !e.target || e.target === card || e.pseudoElement)
+      continue;
+    if (a.playState !== 'running' || a.timeline !== document.timeline) continue;
+    const { endTime } = e.getComputedTiming();
+    if (endTime === Infinity) continue;
+    const twin = twinOf(e.target);
+    if (a instanceof CSSTransition) {
+      /* 过渡的关键帧不能照抄：缩放不是 100% 时，Chrome 读出来的 transform 像素多乘了一遍缩放（159 版）。从此刻的样子走到停下的样子 */
+      const name = a.transitionProperty.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
+      const cs = (el: Element) => getComputedStyle(el).getPropertyValue(a.transitionProperty);
+      const go = twin?.animate([{ [name]: cs(e.target) }, { [name]: cs(twin) }], {
+        duration: Number(endTime) - Number(a.currentTime),
+        easing: 'ease-out',
+      });
+      if (go) go.startTime = document.timeline.currentTime;
+      continue;
+    }
+    const go = twin?.animate(e.getKeyframes() as Keyframe[], e.getTiming());
+    /* 用同一个起始时刻：只写走到哪的话要等下一帧才接着走，建整页花的那几十毫秒就落下了。真的也还没起步的，两个一起从头走 */
+    if (go && a.startTime !== null) go.startTime = a.startTime;
+  }
+}
+
 /** 整张卡片的副本，放进 into：大小照原来的，里面滚到哪也照原来的 */
 export function ghostOf(card: HTMLElement, into: HTMLElement, width: number, height: number) {
   const g = frozen(card);
-  freezePicMotion(card, g);
   for (const a of ['data-away', 'data-src']) g.removeAttribute(a);
   g.classList.add('view-ghost');
   g.style.width = `${width}px`;
@@ -46,23 +85,22 @@ export function ghostOf(card: HTMLElement, into: HTMLElement, width: number, hei
   /* 滚动的位置要挂上以后才设得进去 */
   const all = card.getElementsByTagName('*');
   const mine = g.getElementsByTagName('*');
-  if (all.length === mine.length)
+  if (all.length === mine.length) {
+    /* 在滚动前面：正往上推着的内容长出一截，不带上就滚不到那么下面 */
+    carryMotion(card, (el) => mine[[...all].indexOf(el)]);
     for (let i = 0; i < all.length; i++) {
       const { scrollTop, scrollLeft } = all[i];
       if (scrollTop) mine[i].scrollTop = scrollTop;
       if (scrollLeft) mine[i].scrollLeft = scrollLeft;
     }
+  }
   /* 窗格上下的渐变跟着滚动淡入淡出，副本的动画停了，照此刻的样子写死 */
   const fades = card.querySelectorAll('.ll-pane-ov');
   g.querySelectorAll<HTMLElement>('.ll-pane-ov').forEach((e, i) => {
     e.style.opacity = getComputedStyle(fades[i]).opacity;
   });
-  /* 复制出来的画布是空的：会飞过去的图由整页那边的画布接着画，这里拿掉；别的画上此刻的样子 */
-  const from = card.querySelectorAll('canvas');
-  g.querySelectorAll('canvas').forEach((c, i) => {
-    if (c.closest('[data-plot]')) c.remove();
-    else if (from[i].width && from[i].height) c.getContext('2d')?.drawImage(from[i], 0, 0);
-  });
+  /* 会飞过去的图由整页那边的画布接着画 */
+  for (const c of g.querySelectorAll('[data-plot] canvas')) c.remove();
   return g;
 }
 

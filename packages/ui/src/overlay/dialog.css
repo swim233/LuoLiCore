@@ -2,7 +2,7 @@
    - 层级：整个对话框（Portal 的那层 .ll-dialog-portal）是 --ll-z-dialog；嵌套的对话框的 Portal 排在后面，盖在上面；
    - 遮罩只压暗，淡入淡出；
    - 定位容器铺满视口、窗体居中、四周留 16；内容再多也不超出视口：窗体最高 100%，DialogBody 在里面滚；
-   - 窗体：实底加细边（.ll-face），圆角 24，宽 sm 420、md 480、lg 640；里面的按钮亮一档（底是 l2 那么亮的，不亮一档分不开）；进出场是透明度加从下面上来 14，只平移不缩放，停下以后什么都不留；
+   - 窗体：实底加细边（.ll-face），圆角 24，宽 sm 420、md 480、lg 640；里面的按钮亮一档（底是 l2 那么亮的，不亮一档分不开）；进场是透明度加从下面上来 22，出场快得多、往下 10，只平移不缩放，停下以后什么都不留；
    关动画时的规则在 still.css。 */
 @layer ll.controls {
   .ll-dialog-portal {
@@ -13,11 +13,14 @@
     position: fixed;
     inset: 0;
     background: var(--ll-dim);
-    transition: opacity var(--ll-dur-dim) var(--ll-ease-out);
+    transition: opacity var(--ll-dur-dim) linear;
   }
   .ll-dialog-dim[data-starting-style],
   .ll-dialog-dim[data-ending-style] {
     opacity: 0;
+  }
+  .ll-dialog-dim[data-ending-style] {
+    transition: opacity var(--ll-dur-exit) ease-out;
   }
   .ll-dialog-view {
     position: fixed;
@@ -27,7 +30,7 @@
     align-items: center;
     justify-content: center;
     padding: var(--ll-space-16);
-    overflow: hidden;
+    overflow: clip;
   }
   .ll-dialog {
     --ll-dialog-w: 480px;
@@ -47,8 +50,8 @@
     font-size: var(--ll-text-14);
     outline: 0;
     transition:
-      opacity var(--ll-dur-dim) var(--ll-ease-out),
-      translate var(--ll-dur-soft) var(--ll-ease-soft-14);
+      opacity var(--ll-dur-soft) var(--ll-ease-soft),
+      translate var(--ll-dur-soft) var(--ll-ease-soft-22);
   }
   .ll-dialog[data-size='sm'] {
     --ll-dialog-w: 420px;
@@ -56,13 +59,16 @@
   .ll-dialog[data-size='lg'] {
     --ll-dialog-w: 640px;
   }
-  .ll-dialog[data-starting-style],
-  .ll-dialog[data-ending-style] {
+  .ll-dialog[data-starting-style] {
     opacity: 0;
-    translate: 0 14px;
+    translate: 0 22px;
   }
   .ll-dialog[data-ending-style] {
-    transition-duration: var(--ll-dur-dialog-out);
+    opacity: 0;
+    translate: 0 10px;
+    transition:
+      opacity var(--ll-dur-exit) ease-out,
+      translate var(--ll-dur-exit) var(--ll-ease-exit-10);
   }
   /* 里面又开了一层对话框时，后面这层盖一层遮罩色变暗（它的遮罩 Base UI 不渲染，所以不会越叠越黑） */
   .ll-dialog::before {
@@ -74,7 +80,7 @@
     background: var(--ll-dim);
     opacity: 0;
     pointer-events: none;
-    transition: opacity var(--ll-dur-dim) var(--ll-ease-out);
+    transition: opacity var(--ll-dur-dim) linear;
   }
   .ll-dialog[data-nested-dialog-open]::before {
     opacity: 1;

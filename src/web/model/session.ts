@@ -15,7 +15,7 @@ import { getSource } from './source';
    - 登录丢了：集中的请求、对话的传输收到 401，或者实时事件断开，都只是「可能丢了」（guard.ts 的 loginMaybeLost）：查一次 GET /api/auth，
      loggedIn 为 false 才回登录页，写「登录已失效，请重新登录」；还登录着（只是网络断了）什么都不做，实时事件照旧自己重连。
      自己改了登录的请求（改密码换 cookie、删当前用的那把通行密钥）进行时先等它们结束再查（guard.ts 的 holdChecks）。
-   - 退出（自己点「退出登录」）、登录丢了：都是 leave：停掉数据源（断开实时事件）、收掉「此刻」的小窗、全屏、看图层和资料卡，换成登录页。
+   - 退出（自己点「退出登录」）、登录丢了：都是 leave：停掉数据源（断开实时事件）、收掉整页、看图层和资料卡，换成登录页。
      正式构建里随后整页重新加载一次：面板里各处的数据（会话、消息、设置、提示词、记忆、草稿、聊天的状态……）散在几十个模块里，
      一个个清既容易漏、也没法证明清干净了；重新加载是唯一保证「下一次登录看到的只有新取的数据、不混着旧的」的做法。
      登录页上的提示靠 sessionStorage 带过去（用后即删），重新加载后的登录页不再放进场动画，免得闪一下。
@@ -36,7 +36,7 @@ let stopSource: (() => void) | null = null;
 let statusTimer: ReturnType<typeof setTimeout> | undefined;
 
 /**
- * 面板要走时界面上的收尾：收起「此刻」的小窗、看图层、资料卡，等全屏收完，再摆出登录页（hint、over 同 showLogin）。
+ * 面板要走时界面上的收尾：收起看图层、资料卡，等整页收完，再摆出登录页（hint、over 同 showLogin）。
  * 这些都在界面的状态里，会话层不直接引它们，由 boot.ts 装上；没装时直接摆出登录页
  */
 let leaveView = async (hint: LoginHint | null, over: Partial<AuthState>): Promise<void> =>
@@ -152,7 +152,7 @@ export function leave(hint: LoginHint | null): Promise<void> {
       stopSource = null;
     }
     stopAutofill();
-    // 登录页要不要出通行密钥的钮、是不是还没设密码，问核心服务（和收全屏同时进行）；问不到就用默认的，整页重新加载后会按查到的重摆
+    // 登录页要不要出通行密钥的钮、是不是还没设密码，问核心服务（和收整页同时进行）；问不到就用默认的，整页重新加载后会按查到的重摆
     const over = authApi()
       .status()
       .then(viewOf, () => ({}));

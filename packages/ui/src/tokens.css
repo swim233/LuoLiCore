@@ -63,7 +63,6 @@
     --ll-danger-solid: #8a3b3b; /* 危险操作的确认钮的底，上面是白字 */
     --ll-danger-solid-hover: #9d4646;
     --ll-danger-soft: color-mix(in srgb, var(--ll-danger) 18%, transparent);
-    --ll-danger-tint: color-mix(in srgb, var(--ll-danger) 9%, transparent);
     --ll-ok: #86cfa2;
     --ll-white: #ffffff;
     --ll-black: #000000;
@@ -93,16 +92,6 @@
     --ll-who-8: oklch(30% 0.032 253);
     --ll-who-9: oklch(36% 0.032 277);
 
-    /* 她发出的文件（chat/files.css）：图标和图标底色，按种类 */
-    --ll-file-pdf: #ef8f8f;
-    --ll-file-word: #8fb4ff;
-    --ll-file-sheet: #86cfa2;
-    --ll-file-slide: #f2b27a;
-    --ll-file-zip: #e9c987;
-    --ll-file-text: #9ba6d3;
-    --ll-file-audio: #c3a6ff;
-    --ll-file-video: #80deea;
-    --ll-file-image: #8fb4ff;
     /* 图片、视频上的小钮和时长标签的底 */
     --ll-media-btn-bg: rgba(10, 11, 16, 0.62);
     --ll-media-btn-bg-hover: rgba(10, 11, 16, 0.84);
@@ -151,7 +140,7 @@
     --ll-ease-soft-6: var(--ll-ease-soft); /* 带字的、挪固定这么多像素的，见 easing.ts */
     --ll-ease-soft-8: var(--ll-ease-soft);
     --ll-ease-soft-10: var(--ll-ease-soft);
-    --ll-ease-soft-14: var(--ll-ease-soft);
+    --ll-ease-soft-12: var(--ll-ease-soft);
     --ll-ease-soft-22: var(--ll-ease-soft);
     --ll-ease-soft-34: var(--ll-ease-soft);
     --ll-dur-soft: 309ms;
@@ -161,8 +150,9 @@
     --ll-dur-hover: 200ms;
     --ll-dur-tip: 150ms;
     --ll-dur-dim: 200ms;
-    --ll-dur-dialog-out: 140ms;
-    --ll-dur-pop-out: 110ms; /* 菜单、弹出框收起时的淡出 */
+    --ll-ease-exit-8: ease-out; /* 浮层收起时带字的，见 easing.ts */
+    --ll-ease-exit-10: ease-out;
+    --ll-dur-exit: 130ms; /* 浮层收起 */
 
     /* ---------- 刻度 ----------
        pnpm lint 里的检查（scripts/check-css.ts）查字号、字重、圆角、间距：字号、圆角只认这里的变量名，
@@ -174,7 +164,6 @@
     --ll-text-15: 15px; /* 正文 */
     --ll-text-16: 16px; /* 会话的标题 */
     --ll-text-18: 18px; /* 整页的标题 */
-    --ll-text-figure-sm: 26px;
     --ll-text-figure: 30px;
 
     --ll-space-2: 2px;

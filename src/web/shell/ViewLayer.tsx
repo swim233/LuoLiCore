@@ -1,13 +1,15 @@
+import { useState } from 'react';
 import type { MouseEvent } from 'react';
 import { IconButton, Tab, TabList, Tabs } from '@luoli/ui/controls';
 import { IconX } from '@luoli/ui/icons';
 import { ErrorBoundary, windowText } from '../components/ErrorBoundary';
 import { landedIn } from '../lib/landed-in';
 import { closeFull, endStreak, justOpened, openFull } from '../state/actions';
-import { CARD_IDS, getDef, useDesk } from '../state/desk';
+import { CARD_IDS, desk, getDef, useDesk } from '../state/desk';
 
 /* 整页：此刻、数据统计、任务从右列的卡片长出来，设置从左列的齿轮长出来，盖住中间的对话和右列，左列照常能用。
-   外框、底色层、内容层、头、最上面放副本的一层都在这里，怎么动在 shell/morph.ts（它直接写这些元素的行内样式，所以这里不写 style）。
+   外框、底色层、内容层、头、最上面放副本的一层都在这里，怎么动在 shell/morph.ts（它直接写这些元素的行内样式）。
+   所以这里只写内容层挂上那一刻的大小，以后不变：页面第一次渲染就是最后的大小，useLayoutEffect 里量得准。
    切换时旧的内容留着淡出，走完由 state/actions.ts 拿掉；头只有一份，标签条里的焦点不丢。
    收回去的半路上（full 已经是空的）点外框就掉头再展开；双击「收起」的第二下也落在外框上，它和收起是同一串连击，不算 */
 export function ViewLayer() {
@@ -56,6 +58,7 @@ export function ViewLayer() {
               className="view-in"
               data-key={v.key}
               data-id={v.id}
+              style={v.size}
               inert={!full || v !== cur}
             >
               <ErrorBoundary
@@ -75,6 +78,29 @@ export function ViewLayer() {
   );
 }
 
+/* 头里的字挂上的那一刻，是不是从别的整页换来的（旧的那份还在淡出）。只看那一刻：旧的拿掉以后不变，淡到一半才不会断 */
+const useSwapped = () => useState(() => desk.get().views.length > 1)[0] || undefined;
+function Names({ id }: { id: string }) {
+  return (
+    <Tabs data-swapped={useSwapped()} value={id} onValueChange={(v) => openFull(String(v))}>
+      <TabList variant="title" aria-label="切换部件" activateOnFocus>
+        {CARD_IDS.map((k) => (
+          <Tab key={k} value={k} data-fly={k === id ? 'title' : undefined}>
+            {getDef(k)!.name}
+          </Tab>
+        ))}
+      </TabList>
+    </Tabs>
+  );
+}
+function Name({ id }: { id: string }) {
+  return (
+    <h2 data-swapped={useSwapped()} className="vh-t">
+      {getDef(id)!.name}
+    </h2>
+  );
+}
+
 /* 整页的头：标签条（此刻、数据统计、任务，方向键走到就换过去，见库的 Tabs）；设置只有自己的名字。双击空处收回去 */
 function ViewHead({ id, inert }: { id: string; inert: boolean }) {
   const onDoubleClick = (e: MouseEvent) => {
@@ -83,21 +109,7 @@ function ViewHead({ id, inert }: { id: string; inert: boolean }) {
   const inTabs = (CARD_IDS as readonly string[]).includes(id);
   return (
     <header id="view-head" className="vh" inert={inert} onDoubleClick={onDoubleClick}>
-      {inTabs ? (
-        <Tabs key="tabs" value={id} onValueChange={(v) => openFull(String(v))}>
-          <TabList variant="title" aria-label="切换部件" activateOnFocus>
-            {CARD_IDS.map((k) => (
-              <Tab key={k} value={k} data-fly={k === id ? 'title' : undefined}>
-                {getDef(k)!.name}
-              </Tab>
-            ))}
-          </TabList>
-        </Tabs>
-      ) : (
-        <h2 key={id} className="vh-t">
-          {getDef(id)!.name}
-        </h2>
-      )}
+      {inTabs ? <Names key="tabs" id={id} /> : <Name key={id} id={id} />}
       <IconButton
         size="lg"
         edge="end"
