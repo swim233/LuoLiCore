@@ -908,10 +908,12 @@ export function createMonitorEngine({
       else telling.push(entry);
     }
     if (telling.length === 0) return;
+    let told = false;
     await deliverDue(telling, 'monitor-failed', {
       textOf: ({ task }) =>
         monitorFailedText(task.action, { since: new Date(failure.since), text: failure.text }),
       onWritten: ({ task }) => {
+        told = true;
         logger.info(
           { taskId: task.id, conversationId: task.conversationId, source: sourceId },
           'monitor.failed_reported',
@@ -919,6 +921,8 @@ export function createMonitorEngine({
         return dueTask(task, 'monitor-failed');
       },
     });
+    // 正在退出、一条都没写进去（会话已经关了）：不算说过，下次启动以后再说
+    if (stopped && !told) return;
     feeds.markReported(sourceId);
   }
 

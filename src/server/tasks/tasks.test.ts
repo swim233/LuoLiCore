@@ -1207,6 +1207,75 @@ describe('触发时出错', () => {
     expect(delivered.map((due) => due.tasks.map((task) => task.id))).toEqual([[2]]);
   });
 
+  it('不在退出时「任务超时」写不进会话：任务照样往下排，之后不补写', async () => {
+    const s = await setup();
+    const id = await withTasks(s, once, { kind: 'daily', time: '21:31' });
+    const { open } = s.sessions!;
+    const opening = vi.spyOn(s.sessions!, 'open').mockRejectedValue(new Error('数据库无法写入'));
+    s.clock.advance(minute * 11);
+    s.tasks.start();
+    await s.tasks.settled();
+    expect(await s.storage.getTask(1)).toMatchObject({ status: 'done', dueCount: 0 });
+    expect(await s.storage.getTask(2)).toMatchObject({
+      status: 'active',
+      dueCount: 0,
+      nextDueAt: '2026-11-10T13:31:00.000Z',
+    });
+
+    opening.mockImplementation(open);
+    await s.advance(minute * 5);
+    expect(await s.messages(id)).toEqual([]);
+  });
+
+  it.each([
+    ['5 分钟以内，照常触发', 1, 3, 'task', [1, 2]],
+    ['超过 5 分钟，算超时，不触发', 1, 10, 'task-missed', []],
+    ['退出前已经超时，写的是超时的事件', 10, 1, 'task-missed', []],
+  ])(
+    '退出时会话先关了、事件写不进去：这次到点留到下次启动，按晚了多久处理，只处理一次（%s）',
+    async (_name, before, after, event, fired) => {
+      const s = await setup();
+      const id = await withTasks(s, once, { kind: 'daily', time: '21:31' });
+      // 停在写事件之前：会话关了以后才放行
+      const reached = gate();
+      const hold = gate();
+      const { open } = s.sessions!;
+      vi.spyOn(s.sessions!, 'open').mockImplementation(async (conversationId) => {
+        reached.open();
+        await hold.promise;
+        return open(conversationId);
+      });
+      s.tasks.start();
+      await s.tasks.settled();
+      s.clock.advance(minute * before);
+      await reached.promise;
+      const stopped = s.tasks.stop();
+      await s.sessions!.close(0, 300);
+      hold.open();
+      await stopped;
+
+      const untouched = {
+        status: 'active',
+        dueCount: 0,
+        nextDueAt: '2026-11-09T13:31:00.000Z',
+      };
+      expect(await s.messages(id)).toEqual([]);
+      expect(await s.storage.getTask(1)).toMatchObject(untouched);
+      expect(await s.storage.getTask(2)).toMatchObject(untouched);
+
+      const again = await setup(scripted(), { storage: s.storage });
+      again.clock.advance(minute * (before + after));
+      const delivered = fakeEntrance(again);
+      again.tasks.start();
+      await again.tasks.settled();
+      await again.advance(minute);
+      expect(await eventsOf(again, id)).toEqual([event, event]);
+      expect(delivered.flatMap((due) => due.tasks.map((task) => task.id))).toEqual(fired);
+      expect((await again.storage.getTask(1))?.status).toBe('done');
+      expect((await again.storage.getTask(2))?.nextDueAt).toBe('2026-11-10T13:31:00.000Z');
+    },
+  );
+
   it.each([
     ['正好晚 5 分钟：照常触发', 5 * minute, 'task', 1],
     ['晚 5 分钟多 1 毫秒：算超时，不触发', 5 * minute + 1, 'task-missed', 0],

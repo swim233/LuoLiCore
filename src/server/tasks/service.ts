@@ -158,7 +158,7 @@ export function createTaskService({
   openReady?: Promise<unknown>;
   /**
    * 任务、监听的事件（task、task-missed、monitor、monitor-failed）写进会话以后调（核心服务拿它通知插件，ADR-0030）。
-   * 不等它，它抛错只记日志
+   * 不等它；它不能抛错，抛了会当作没写成（核心服务给的是总线的 emit，订阅者出错由总线接住）
    */
   onEvent?: (task: Task, event: ConversationEvent) => void;
   logger: Logger;
@@ -312,14 +312,7 @@ export function createTaskService({
     try {
       const message: Message = await (await open(task.conversationId)).append(input);
       const entry = await (await storage.openConversation(task.conversationId)).entry(message.id);
-      try {
-        onEvent?.(task, input.event);
-      } catch (error) {
-        logger.error(
-          { taskId: task.id, conversationId: task.conversationId, error: describeError(error) },
-          'task.notify_failed',
-        );
-      }
+      onEvent?.(task, input.event);
       return { seq: entry?.seq };
     } catch (error) {
       logger.error(
@@ -337,9 +330,9 @@ export function createTaskService({
 
   /**
    * 错过了：写一条 task-missed 事件（不触发）。一次性的改为已完成；周期的数一数错过了几次，
-   * 下次到点改成第一个晚得不超过 lateMs 的，过了截止就完成。返回改过的任务
+   * 下次到点改成第一个晚得不超过 lateMs 的，过了截止就完成。返回改过的任务；正在退出、没写进去的留给下次启动（见 due），没有
    */
-  async function miss(task: Task, now: Date): Promise<Task> {
+  async function miss(task: Task, now: Date): Promise<Task | undefined> {
     const firstDue = new Date(task.nextDueAt!);
     let count = 0;
     let last = firstDue;
@@ -362,7 +355,7 @@ export function createTaskService({
       },
       'task.missed',
     );
-    await writeEvent(task, {
+    const event = await writeEvent(task, {
       event: { type: 'task-missed', taskId: task.id, ref: task.ref },
       text: missedText(
         task,
@@ -370,6 +363,7 @@ export function createTaskService({
         now,
       ),
     });
+    if (!event && stopped) return undefined;
     // 更新失败时抛出，由 tick 记日志；这一次到点已经记在 handled 里，不会再写一遍
     const updated = await storage.updateTask(
       task.id,
@@ -383,7 +377,8 @@ export function createTaskService({
 
   /**
    * 一个会话里同时到点的几个任务：各写一条 task 事件，各自往下走（到点次数加一、记上次到点；
-   * 一次性的完成，周期的算出下一次，过了截止就完成），再交给前端一次
+   * 一次性的完成，周期的算出下一次，过了截止就完成），再交给前端一次。
+   * 正在退出、事件没写进去的（会话已经关了）不往下走：任务停在这次到点，下次启动时照停机期间错过的处理，晚了多久各有各的规矩
    */
   async function due(conversationId: string, tasks: Task[], now: Date): Promise<void> {
     const seqs: Array<number | undefined> = [];
@@ -410,6 +405,7 @@ export function createTaskService({
           ...(modeOf(task.schedule) === 'decide' ? { decide: true as const } : {}),
         });
       }
+      if (!event && stopped) continue;
       const next = task.schedule.kind === 'once' ? undefined : nextDue(task.schedule, now);
       try {
         await storage.updateTask(task.id, {
@@ -502,7 +498,9 @@ export function createTaskService({
           continue;
         }
         if (now.getTime() - Date.parse(task.nextDueAt!) > lateMs) {
-          task = await miss(task, now);
+          const moved = await miss(task, now);
+          if (!moved) continue;
+          task = moved;
           // 错过之后的下一次正好就在这几分钟里：照常到点
           if (task.status !== 'active' || Date.parse(task.nextDueAt!) > now.getTime()) continue;
         }
