@@ -103,16 +103,13 @@ export class SortGlide extends Component<Props> {
       }
       if (prev.held !== row.dataset.id) continue;
       const grown = (now.height - was.height) / 2;
-      go(
-        row,
-        [
-          { opacity: 1, inset: `${2 + grown}px 6px` },
-          { opacity: 0, inset: '2px 6px' },
-        ],
-        {
-          pseudoElement: '::before',
-        },
-      );
+      const pseudoElement = '::before';
+      go(row, [{ inset: `${2 + grown}px 6px` }, { inset: '2px 6px' }], { pseudoElement });
+      /* 底等快到位了再淡：还压着别的行就透了，两行的字会叠在一起 */
+      go(row, [{ opacity: 1 }, { opacity: 1, offset: 0.6 }, { opacity: 0 }], {
+        pseudoElement,
+        easing: 'linear',
+      });
     }
   }
 
