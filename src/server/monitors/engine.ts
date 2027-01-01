@@ -805,10 +805,13 @@ export function createMonitorEngine({
     {
       textOf,
       modeOf = () => 'reply',
+      idOf,
       onWritten,
       onUnwritten = () => {},
     }: {
       textOf: (entry: T) => string;
+      /** 事件的 id，再来一次时凭它不写第二条；没有的每次都写 */
+      idOf?: (entry: T) => string;
       modeOf?: (entry: T) => EventMode;
       onWritten: (entry: T) => Promise<void> | void;
       onUnwritten?: (entry: T) => void;
@@ -819,6 +822,7 @@ export function createMonitorEngine({
         conversationId,
         group.map((entry) => ({
           task: entry.task,
+          ...(idOf ? { id: idOf(entry) } : {}),
           event: { type, taskId: entry.task.id, ref: entry.task.ref },
           text: textOf(entry),
           mode: modeOf(entry),
@@ -858,14 +862,19 @@ export function createMonitorEngine({
 
   /**
    * 连续查不到满 6 小时：盯着这个来源的每个任务，在它的会话里说一次（触发回复，不管 mode）。先留着的能叫到她时
-   * 再说；全都留着时不算说过
+   * 再说；全都留着的、有没写进去的不算说过，下一次还查不到时再来，写过的凭 id 不说第二遍
    */
   async function reportFailure(sourceId: number, now: Date): Promise<void> {
     const failure = feeds.source(sourceId)?.failure;
-    if (!failure) return;
-    if (!failure.reported && now.getTime() - Date.parse(failure.since) < failureReportMs) return;
+    const entries = watchersOf(sourceId);
+    const since = failure ? Date.parse(failure.since) : 0;
+    if (!failure || (!failure.reported && now.getTime() - since < failureReportMs)) {
+      // 恢复过了，留着的不用说了
+      for (const { task } of entries) waitingFailure.delete(task.id);
+      return;
+    }
     const telling: Watching[] = [];
-    for (const entry of watchersOf(sourceId)) {
+    for (const entry of entries) {
       const { id, conversationId } = entry.task;
       if (failure.reported && !waitingFailure.has(id)) continue;
       if (await host.waiting(conversationId)) {
@@ -877,21 +886,23 @@ export function createMonitorEngine({
       telling.push(entry);
     }
     if (telling.length === 0) return;
-    let told = false;
+    let unwritten = false;
     await deliverDue(telling, 'monitor-failed', {
       textOf: ({ task }) =>
-        monitorFailedText(task.action, { since: new Date(failure.since), text: failure.text }),
+        monitorFailedText(task.action, { since: new Date(since), text: failure.text }),
+      idOf: ({ task }) => `monitor-failed-${task.id}-${since}`,
       onWritten: ({ task }) => {
-        told = true;
         logger.info(
           { taskId: task.id, conversationId: task.conversationId, source: sourceId },
           'monitor.failed_reported',
         );
       },
+      onUnwritten({ task }) {
+        unwritten = true;
+        waitingFailure.add(task.id);
+      },
     });
-    // 正在退出、一条都没写进去（会话已经关了）：不算说过，下次启动以后再说
-    if (stopped && !told) return;
-    feeds.markReported(sourceId);
+    if (!unwritten) feeds.markReported(sourceId);
   }
 
   /**
@@ -991,7 +1002,6 @@ export function createMonitorEngine({
       });
       waitingMatch.clear();
       waitingNew.clear();
-      waitingFailure.clear();
       await expireDue();
       rearmSafely();
     },

@@ -824,21 +824,19 @@ describe('定时器', () => {
     expect(s.clock.pending()).toEqual([]);
   });
 
-  /** 改任务一直失败的存储（别的照常） */
-  function brokenUpdates(): Storage {
-    const storage = testStorage();
-    return {
-      ...storage,
-      updateTask: async () => {
-        throw new Error('写不进去');
-      },
-    };
-  }
-
-  it('改任务一直失败时不重试：同一次到点只写一条事件、只交给前端一次；之后按 60 秒再看，不原地空转', async () => {
+  it('改任务一直失败：同一次到点只写一条事件、只交给前端一次，过了 5 分钟也不当作超时另写；每 60 秒再试，不原地空转；改得成了往下走', async () => {
     const model = scripted(answer('该喝水啦'));
-    const s = await setup(model, { storage: brokenUpdates() });
+    const base = testStorage();
+    let broken = true;
+    const storage: Storage = {
+      ...base,
+      updateTask: (...change) =>
+        broken ? Promise.reject(new Error('写不进去')) : base.updateTask(...change),
+    };
+    const s = await setup(model, { storage });
     const delivered = vi.spyOn(s.chats!, 'due');
+    const told: string[] = [];
+    s.components.bus.on('task:event', ({ event }) => told.push(event.type));
     const id = await withTask(s, { kind: 'once', at: '2026-11-09 21:31' });
     s.tasks.start();
 
@@ -846,7 +844,7 @@ describe('定时器', () => {
     await waitUntil(() => model.doStreamCalls.length === 1 && !s.chats!.busy(id), '到点的回复');
     // 任务还停在过去的下次触发：下一次照样等 60 秒，不是马上
     expect(s.clock.pending()).toEqual([minute]);
-    for (let i = 0; i < 3; i++) await s.advance(minute);
+    for (let i = 0; i < 6; i++) await s.advance(minute);
     await sleep(30);
 
     expect((await s.messages(id)).map((m) => m.metadata?.event?.type ?? m.role)).toEqual([
@@ -855,9 +853,19 @@ describe('定时器', () => {
     ]);
     expect(delivered).toHaveBeenCalledTimes(1);
     expect(model.doStreamCalls).toHaveLength(1);
-    expect(s.entries.filter((entry) => entry.msg === 'task.due')).toHaveLength(1);
-    expect(s.entries.filter((entry) => entry.msg === 'task.update_failed')).toHaveLength(1);
     expect(s.clock.pending()).toEqual([minute]);
+
+    broken = false;
+    await s.advance(minute);
+    // 触发过的不算超时，插件只收到一次通知
+    expect(await s.storage.getTask(1)).toMatchObject({
+      status: 'done',
+      dueCount: 1,
+      lastDueAt: '2026-11-09T13:31:00.000Z',
+    });
+    expect(told).toEqual(['task']);
+    expect(await s.messages(id)).toHaveLength(2);
+    expect(s.clock.pending()).toEqual([]);
   });
 
   it('退出后不再触发：停掉定时器，过了到点时间也不写事件、不回复', async () => {
@@ -1171,7 +1179,7 @@ describe('触发时出错', () => {
     expect(s.clock.pending()).toEqual([]);
   });
 
-  it('事件写不进会话：不交给前端，任务照样往下排；写得进以后，周期任务的下一次照常触发', async () => {
+  it('事件写不进会话：不交给前端，任务停在这次到点，每 60 秒再试；写得进以后照常触发一次', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'luoli-tasks-'));
     const path = join(dir, 'luoli.db');
     const storage = openSqliteStorage(path, { newRef: testRefs() });
@@ -1189,42 +1197,105 @@ describe('触发时出错', () => {
       BEGIN SELECT RAISE(ABORT, '写不进去'); END`);
     s.tasks.start();
 
-    await s.advance(minute);
-
+    for (let i = 0; i < 3; i++) {
+      await s.advance(minute);
+      expect(s.clock.pending()).toEqual([minute]);
+    }
     expect(await s.messages(id)).toEqual([]);
     expect(delivered).toEqual([]);
+    for (const task of [1, 2]) {
+      expect(await s.storage.getTask(task)).toMatchObject({
+        status: 'active',
+        dueCount: 0,
+        nextDueAt: '2026-11-09T13:31:00.000Z',
+      });
+    }
+
+    raw.exec('DROP TRIGGER broken');
+    await s.advance(minute);
+    expect(await eventsOf(s, id)).toEqual(['task', 'task']);
+    expect(delivered.map((due) => due.tasks.map((task) => task.id))).toEqual([[1, 2]]);
     expect(await s.storage.getTask(1)).toMatchObject({ status: 'done', dueCount: 1 });
     expect(await s.storage.getTask(2)).toMatchObject({
       status: 'active',
       dueCount: 1,
       nextDueAt: '2026-11-10T13:31:00.000Z',
     });
-
-    raw.exec('DROP TRIGGER broken');
-    await s.advance(24 * 60 * minute);
-
-    expect(await eventsOf(s, id)).toEqual(['task']);
-    expect(delivered.map((due) => due.tasks.map((task) => task.id))).toEqual([[2]]);
   });
 
-  it('不在退出时「任务超时」写不进会话：任务照样往下排，之后不补写', async () => {
+  it('一个会话写不进去：别的会话的任务准时触发，没写进去的顺便再试，都不原地空转', async () => {
     const s = await setup();
-    const id = await withTasks(s, once, { kind: 'daily', time: '21:31' });
+    const delivered = fakeEntrance(s);
+    const stuck = await withTasks(s, once);
+    const other = await withTasks(s, { kind: 'once', at: '2026-11-09 21:32' });
+    const { open } = s.sessions!;
+    const opening = vi.spyOn(s.sessions!, 'open').mockImplementation(async (id) => {
+      if (id === stuck) throw new Error('写不进去');
+      return open(id);
+    });
+    s.tasks.start();
+    await s.tasks.settled();
+
+    // 看的时候是 21:31:30：先等到 21:32，不等满 60 秒
+    await s.advance(1.5 * minute);
+    expect(s.clock.pending()).toEqual([minute / 2]);
+    await s.advance(minute / 2);
+    expect(delivered.map((due) => due.conversationId)).toEqual([other]);
+    expect(opening.mock.calls.filter(([id]) => id === stuck)).toHaveLength(2);
+    expect(s.clock.pending()).toEqual([minute]);
+  });
+
+  it('周期任务触发以后一直没改成，隔了一天多才改成：触发过的那次算触发，之后错过的那次算超时，各通知插件一次', async () => {
+    const base = testStorage();
+    let broken = true;
+    const s = await setup(scripted(), {
+      storage: {
+        ...base,
+        updateTask: (...change) =>
+          broken ? Promise.reject(new Error('写不进去')) : base.updateTask(...change),
+      },
+    });
+    const delivered = fakeEntrance(s);
+    const told: string[] = [];
+    s.components.bus.on('task:event', ({ event }) => told.push(event.type));
+    const id = await withTasks(s, { kind: 'daily', time: '21:31' });
+    s.tasks.start();
+    await s.advance(minute);
+    await s.advance(24 * 60 * minute + 10 * minute);
+    broken = false;
+    await s.advance(minute);
+    await s.advance(0);
+    expect(await eventsOf(s, id)).toEqual(['task', 'task-missed']);
+    expect(told).toEqual(['task', 'task-missed']);
+    expect(delivered).toHaveLength(1);
+    expect(await s.storage.getTask(1)).toMatchObject({
+      dueCount: 1,
+      lastDueAt: '2026-11-09T13:31:00.000Z',
+      nextDueAt: '2026-11-11T13:31:00.000Z',
+    });
+  });
+
+  it('「任务超时」写不进会话：同样停在那里再试，写得进以后只写一条', async () => {
+    const s = await setup();
+    const id = await withTasks(s, { kind: 'daily', time: '21:31' });
     const { open } = s.sessions!;
     const opening = vi.spyOn(s.sessions!, 'open').mockRejectedValue(new Error('数据库无法写入'));
     s.clock.advance(minute * 11);
     s.tasks.start();
     await s.tasks.settled();
-    expect(await s.storage.getTask(1)).toMatchObject({ status: 'done', dueCount: 0 });
-    expect(await s.storage.getTask(2)).toMatchObject({
-      status: 'active',
+    expect(await s.storage.getTask(1)).toMatchObject({ nextDueAt: '2026-11-09T13:31:00.000Z' });
+
+    // 写进去了、任务没改成的也一样：再来一遍仍算超时，不算触发过
+    opening.mockImplementation(open);
+    vi.spyOn(s.storage, 'updateTask').mockRejectedValueOnce(new Error('写不进去'));
+    await s.advance(minute);
+    expect(await s.storage.getTask(1)).toMatchObject({ nextDueAt: '2026-11-09T13:31:00.000Z' });
+    await s.advance(minute);
+    expect(await eventsOf(s, id)).toEqual(['task-missed']);
+    expect(await s.storage.getTask(1)).toMatchObject({
       dueCount: 0,
       nextDueAt: '2026-11-10T13:31:00.000Z',
     });
-
-    opening.mockImplementation(open);
-    await s.advance(minute * 5);
-    expect(await s.messages(id)).toEqual([]);
   });
 
   it.each([

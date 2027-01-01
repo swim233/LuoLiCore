@@ -20,12 +20,14 @@ export type EventMode = 'record' | 'decide' | 'reply';
 
 /** 要写的一条事件 */
 export type SessionEvent = {
-  /** 事件的消息 id，默认现生成。给了的只写一遍：历史里已经有这一条时不再写，照写好了算（worker 重启以后凭它接着来） */
+  /** 事件的消息 id，默认现生成。给了的只写一遍：历史里已经有这一条时不再写、不再触发，照写好了算（同一件事重试时用同一个） */
   id?: string;
   event: ConversationEvent;
   text: string;
-  /** 写进去以后、触发之前做的事（任务往下走、推进游标）；早就写过的也做。不能抛错 */
-  onWritten?: () => void | Promise<void>;
+  /** 写进去以后、触发之前做的事（任务往下走、推进游标）；早就写过的也做，这时 again 为 true。不能抛错 */
+  onWritten?: (again: boolean) => void | Promise<void>;
+  /** 来处自己记着她说过没有（worker）：早就写过的也再触发一次 */
+  own?: true;
 } & (
   { mode: 'record'; about?: EventAbout } | { mode: Exclude<EventMode, 'record'>; about: EventAbout }
 );
@@ -175,8 +177,10 @@ export function createSessionEvents({
     for (const item of events) {
       const { id, event, text, onWritten } = item;
       let seq: number | undefined;
+      let before: boolean;
       try {
         let entry = id === undefined ? undefined : await store.entry(id);
+        before = entry !== undefined;
         if (!entry) {
           const conversation = await open(conversationId);
           const input = { event, text, ...(id === undefined ? {} : { id }) };
@@ -188,8 +192,8 @@ export function createSessionEvents({
         continue;
       }
       written.push(seq === undefined ? {} : { seq });
-      await onWritten?.();
-      const task = dueOf(item);
+      await onWritten?.(before);
+      const task = before && !item.own ? undefined : dueOf(item);
       if (!task) continue;
       tasks.push(task);
       seqs.push(seq);

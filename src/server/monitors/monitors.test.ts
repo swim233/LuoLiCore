@@ -354,6 +354,25 @@ describe('定时去查', () => {
     expect(s.model.doStreamCalls).toHaveLength(1);
   });
 
+  it('前端不收这个会话了：任务取消，不写事件、不触发，不再查', async () => {
+    const s = await setup();
+    s.feed.lists.sh = [item('a')];
+    const { id } = await s.watch();
+    s.tasks.start();
+    await s.tasks.settled();
+    const deliver = vi.fn();
+    s.setWebEntrance({ deliver, accepts: () => false });
+
+    s.feed.lists.sh = [item('b'), item('a')];
+    await s.advance(minute);
+    expect(await s.storage.getTask(1)).toMatchObject({ status: 'cancelled', dueCount: 0 });
+    expect(await s.kinds(id)).toEqual([]);
+    expect(deliver).not.toHaveBeenCalled();
+    const requests = s.requests();
+    for (let i = 0; i < 3; i++) await s.advance(minute);
+    expect(s.requests()).toBe(requests);
+  });
+
   it('整条事件太长：从后面的条目起改成只列标题', async () => {
     const s = await setup();
     const id = await watching(s, [], { mode: 'record', show: ['level', 'note'] });
@@ -832,7 +851,7 @@ describe('查不到', () => {
     expect(await again.kinds(id)).toEqual(['monitor-failed', 'assistant']);
   });
 
-  it('盯同一个来源的两个会话，说了一个以后正在退出、另一个没写进去：算说过，下次启动不再说', async () => {
+  it('盯同一个来源的两个会话，说了一个以后正在退出、另一个没写进去：下次启动后还查不到时补说另一个，说过的不再说', async () => {
     const s = await setup();
     const first = await watching(s, [item('a')], { mode: 'record' });
     const { id: second } = await s.watch({ mode: 'record' });
@@ -862,10 +881,10 @@ describe('查不到', () => {
     const again = await restart(s);
     await requestMinutes(again, 7 * 60);
     expect(await said(again, first)).toBe(1);
-    expect(await said(again, second)).toBe(0);
+    expect(await said(again, second)).toBe(1);
   });
 
-  it('不在退出时没写进去：照样算说过，这一轮不再说', async () => {
+  it('不在退出时没写进去：不算说过，下一次还查不到时再说，只说一次', async () => {
     const s = await setup();
     const id = await watching(s, [item('a')], { mode: 'record' });
     s.feed.status = 503;
@@ -875,7 +894,7 @@ describe('查不到', () => {
     expect(s.entries.filter(({ msg }) => msg === 'task.event_failed')).toHaveLength(1);
 
     await requestMinutes(s, 3 * 60);
-    expect(await s.messages(id)).toEqual([]);
+    expect((await s.kinds(id)).filter((kind) => kind === 'monitor-failed')).toHaveLength(1);
   });
 
   it('说过的故障隔一夜再失败：不再说', async () => {

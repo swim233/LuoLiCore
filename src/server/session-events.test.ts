@@ -215,17 +215,18 @@ describe('写进会话', () => {
     expect(s.delivered).toHaveLength(1);
   });
 
-  it('给了 id、已经写过的不写第二遍，照样告诉来处、触发', async () => {
+  it('给了 id、已经写过的不写第二遍，也不再触发，照样告诉来处；来处自己记着说过没有的再触发一次', async () => {
     const s = await setup();
     const told = vi.fn();
     const event = due(1, { id: 'task-1', onWritten: told });
+    const again = { outcome: 'delivered', events: [{ seq: 1 }] };
     await s.sessionEvents.post(s.id, [event]);
-    expect(await s.sessionEvents.post(s.id, [event])).toEqual({
-      outcome: 'delivered',
-      events: [{ seq: 1 }],
-    });
-    expect((await s.messages()).map(({ id }) => id)).toEqual(['task-1']);
+    expect(await s.sessionEvents.post(s.id, [event])).toEqual(again);
     expect(told).toHaveBeenCalledTimes(2);
+    expect(s.delivered).toHaveLength(1);
+
+    expect(await s.sessionEvents.post(s.id, [{ ...event, own: true }])).toEqual(again);
+    expect((await s.messages()).map(({ id }) => id)).toEqual(['task-1']);
     expect(s.delivered).toHaveLength(2);
   });
 

@@ -113,7 +113,7 @@ export type UpdateTaskInput = Partial<Omit<ScheduleInput, 'kind' | 'until'>> & {
 };
 
 /**
- * 一个任务的这一次触发。at 是哪一次（约好的时刻）：同一次不处理第二遍（见 handled）。dueAt 记作上次触发。ended 时任务就此完成，
+ * 一个任务的这一次触发。at 是哪一次（约好的时刻）：同一次只有一条事件（见 eventIdOf）。dueAt 记作上次触发。ended 时任务就此完成，
  * 否则有约好的下一次时 next 是它
  */
 export type Firing = {
@@ -189,10 +189,8 @@ export function createTaskService({
   let timer: unknown;
   let started = false;
   let stopped = false;
-  // 事件写了、任务却没改成的那一次到点（那时的下次到点）：任务还停在那里，不再写事件、不再触发（不重试）。改成了就去掉
-  const handled = new Map<number, string>();
-  // 这一次看一眼时有任务出错、或者跳过了处理过的到点：下一次按 waitMs 等，不因为下次到点在过去
-  // 就马上再看（否则会原地空转）
+  // 最近一次看一眼是什么时候；那时有任务出错：它还停在过去的下次到点，隔 waitMs 再试，不马上再看（否则会原地空转）
+  let lookedAt = '';
   let backOff = false;
 
   /** 排在前面的都做完再做；出错不影响后面的 */
@@ -242,12 +240,13 @@ export function createTaskService({
       },
     });
 
-  /** 最近的下次到点。放着的不算：它们等的是前端连上，不是时间（算进去会原地空转） */
+  /** 最近的下次到点。放着的不算：它们等的是前端连上，不是时间（算进去会原地空转）；出错以后，看过的也不算（见 backOff） */
   async function soonest(): Promise<string | undefined> {
-    if (!sessionEvents.expecting()) return storage.nextDueAt();
+    if (!backOff && !sessionEvents.expecting()) return storage.nextDueAt();
     let next: string | undefined;
     for (const { nextDueAt, conversationId } of await storage.listTasks({ status: 'active' })) {
       if (nextDueAt === undefined || (next !== undefined && next <= nextDueAt)) continue;
+      if (backOff && nextDueAt <= lookedAt) continue;
       if (!(await waiting(conversationId))) next = nextDueAt;
     }
     return next;
@@ -263,10 +262,8 @@ export function createTaskService({
       try {
         const next = await soonest();
         if (next !== undefined) {
-          wait = backOff
-            ? waitMs
-            : Math.min(Math.max(0, Date.parse(next) - clock.now().getTime()), waitMs);
-        }
+          wait = Math.min(Math.max(0, Date.parse(next) - clock.now().getTime()), waitMs);
+        } else if (backOff) wait = waitMs;
       } catch (error) {
         logger.error({ error: describeError(error) }, 'task.timer_failed');
         wait = waitMs;
@@ -292,9 +289,10 @@ export function createTaskService({
   ): Promise<Posted> {
     const events = items.map(({ task, onWritten, ...item }): SessionEvent => ({
       ...item,
-      async onWritten() {
-        onEvent?.(task, item.event);
-        await onWritten?.();
+      async onWritten(again) {
+        // 任务没改成、又来一遍的，插件已经知道了
+        if (!again) onEvent?.(task, item.event);
+        await onWritten?.(again);
       },
     }));
     let posted = await sessionEvents.post(conversationId, events);
@@ -338,10 +336,10 @@ export function createTaskService({
     return { task, count, last, next };
   }
 
-  /** 定时任务到点的这一次：一次性的就此完成，周期的算出下一次，过了截止就完成 */
-  function firingOf(task: Task, now: Date): Firing {
+  /** 定时任务到点的这一次：一次性的就此完成，周期的算出 from 之后的下一次，过了截止就完成 */
+  function firingOf(task: Task, now: Date, from = now): Firing {
     const at = task.nextDueAt!;
-    const next = nextDue(task.schedule, now);
+    const next = nextDue(task.schedule, from);
     return {
       task,
       at,
@@ -352,7 +350,14 @@ export function createTaskService({
     };
   }
 
-  /** 错过的往下走：下次到点改成之后的那一次，没有的完成。出错只记日志 */
+  /** 这一次到点的事件写过了，只是任务一直没改成 */
+  async function written({ id, conversationId, nextDueAt }: Task): Promise<boolean> {
+    const store = await storage.openConversation(conversationId);
+    const entry = await store.entry(eventIdOf(id, nextDueAt!));
+    return entry?.message.metadata?.event?.type === 'task';
+  }
+
+  /** 错过的往下走：下次到点改成之后的那一次，没有的完成。没改成的下一次再试 */
   async function pass({ task, count, next }: Missed, now: Date): Promise<void> {
     const { id: taskId, conversationId } = task;
     const lateMs = now.getTime() - Date.parse(task.nextDueAt!);
@@ -364,16 +369,14 @@ export function createTaskService({
           ? { nextDueAt: next.toISOString() }
           : { status: 'done', nextDueAt: null, endedAt: now.toISOString() },
       );
-      handled.delete(taskId);
     } catch (error) {
-      handled.set(taskId, task.nextDueAt!);
       backOff = true;
       logger.error({ taskId, conversationId, error: describeError(error) }, 'task.timer_failed');
     }
   }
 
-  /** 到点的往下走：到点次数加一、记上次到点；该完成的完成，周期的换成下一次。出错只记日志 */
-  async function advance({ task, at, dueAt, next, ended, log }: Firing, now: Date): Promise<void> {
+  /** 到点的往下走：到点次数加一、记上次到点；该完成的完成，周期的换成下一次。没改成的下一次再试 */
+  async function advance({ task, dueAt, next, ended, log }: Firing, now: Date): Promise<void> {
     const { id: taskId, conversationId } = task;
     logger.info({ taskId, conversationId, ...log }, 'task.due');
     try {
@@ -383,10 +386,7 @@ export function createTaskService({
         ...(next ? { nextDueAt: next.toISOString() } : {}),
         ...(ended ? { status: 'done', nextDueAt: null, endedAt: now.toISOString() } : {}),
       });
-      handled.delete(taskId);
     } catch (error) {
-      // 不重试：任务停在这次到点，handled 记着它，之后看一眼时跳过
-      handled.set(taskId, at);
       backOff = true;
       logger.error({ taskId, conversationId, error: describeError(error) }, 'task.update_failed');
     }
@@ -395,7 +395,8 @@ export function createTaskService({
   /**
    * 一个会话里到了时间的几个任务：错过的各写一条 task-missed 事件，到点的各写一条 task 事件，写了的各自往下走，最后合成一次触发。
    * 前端不收这个会话了的全部取消，不写事件。
-   * 正在退出、事件没写进去的（会话已经关了）不往下走：任务停在这次到点，下次启动时照停机期间错过的处理，晚了多久各有各的规矩
+   * 事件没写进去的（数据库被占用、正在退出、会话已经关了）不往下走：任务停在这次到点，隔 waitMs 再来，退出了的下次启动时再来，
+   * 晚了多久各有各的规矩
    */
   async function due(
     conversationId: string,
@@ -403,12 +404,13 @@ export function createTaskService({
     firings: readonly Firing[],
     now: Date,
   ): Promise<void> {
-    const items: Array<SessionEvent & { task: Task; onWritten: () => Promise<void> }> = [];
+    const items: Array<SessionEvent & { task: Task }> = [];
     for (const one of missed) {
       const { task, last } = one;
       const absent = await sessionEvents.absentAt(conversationId, last);
       items.push({
         task,
+        id: eventIdOf(task.id, task.nextDueAt!),
         event: { type: 'task-missed', taskId: task.id, ref: task.ref },
         text: missedText(task, { ...one, absent }, now),
         mode: 'record',
@@ -416,9 +418,10 @@ export function createTaskService({
       });
     }
     for (const firing of firings) {
-      const { task } = firing;
+      const { task, at } = firing;
       items.push({
         task,
+        id: eventIdOf(task.id, at),
         event: { type: 'task', taskId: task.id, ref: task.ref },
         text: dueText(task, now),
         mode: modeOf(task.schedule),
@@ -434,9 +437,7 @@ export function createTaskService({
       }
       return;
     }
-    for (const [index, written] of events.entries()) {
-      if ('error' in written && !stopped) await items[index]!.onWritten();
-    }
+    if (events.some((written) => 'error' in written)) backOff = true;
   }
 
   /** 前端不收这个会话了：取消。取消失败的下一次再试 */
@@ -454,11 +455,12 @@ export function createTaskService({
 
   /**
    * 看一眼到点了没有：同一个会话的合在一起，错过的和到点的各照各的处理（见 due）。
-   * 每个任务的同一次到点只处理一次（见 handled）；出错只记日志，下一次按 waitMs 再看（见 backOff）
+   * 出错只记日志，下一次按 waitMs 再看（见 backOff）
    */
   async function tick(): Promise<void> {
     if (stopped) return;
     const now = clock.now();
+    lookedAt = now.toISOString();
     const found: Task[] = [];
     try {
       for (const task of await storage.dueTasks(now.toISOString())) {
@@ -470,18 +472,18 @@ export function createTaskService({
       logger.error({ error: describeError(error) }, 'task.timer_failed');
       return;
     }
-    const fresh = found.filter((task) => {
-      if (handled.get(task.id) !== task.nextDueAt) return true;
-      backOff = true;
-      return false;
-    });
-    for (const [conversationId, tasks] of Map.groupBy(fresh, (task) => task.conversationId)) {
+    for (const [conversationId, tasks] of Map.groupBy(found, (task) => task.conversationId)) {
       try {
         const missed: Missed[] = [];
         const firings: Firing[] = [];
         for (const task of tasks) {
           if (now.getTime() - Date.parse(task.nextDueAt!) <= lateMs) {
             firings.push(firingOf(task, now));
+            continue;
+          }
+          // 触发过的不算错过，隔了多久都照触发过的往下走；之后还有错过的，任务改成以后马上再看
+          if (await written(task)) {
+            firings.push(firingOf(task, now, new Date(task.nextDueAt!)));
             continue;
           }
           const one = missedOf(task, now);
@@ -864,7 +866,6 @@ export function createTaskService({
             ? { nextDueAt: next.toISOString() }
             : { status: 'done', nextDueAt: null, endedAt: now.toISOString() },
         );
-        handled.delete(task.id);
         changed = true;
         logger.info(
           {
@@ -1245,6 +1246,11 @@ export function typedTaskRef(text: unknown): string | undefined {
   if (typeof text !== 'string') return undefined;
   return shownTaskRef(text) ?? (text.trim() || undefined);
 }
+
+/**
+ * 一次到点的事件的 id：一次到点只有一条事件，到点的和错过的用同一个。写了事件、任务却没改成的再来时，凭它不写第二条、不再触发
+ */
+const eventIdOf = (taskId: number, at: string) => `task-${taskId}-${Date.parse(at)}`;
 
 /** 句末的标点去掉，接在别的话里 */
 function clause(text: string): string {

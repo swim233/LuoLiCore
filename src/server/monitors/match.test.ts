@@ -1,5 +1,5 @@
 import { asSchema } from 'ai';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Storage } from '../../core/index.js';
 import type { Handler } from '../../net/test-server.js';
 import { resultNotice } from '../services/tools.js';
@@ -268,6 +268,33 @@ describe('引擎：怎么算成立、什么时候到点', () => {
     expect(await s.events(id)).toHaveLength(2);
     expect(await s.storage.getTask(1)).toMatchObject({ dueCount: 2 });
     expect(s.feeds.itemCount(s.feeds.watcher(1)!.sourceId)).toBe(0);
+  });
+
+  it('成立了、事件没写进去：不算到点，下一次查到仍成立时再说，只说一次；这时已经变回不成立的不说', async () => {
+    const s = await setup();
+    const { id } = await s.watch();
+    const failing = async (times: number) => {
+      const opening = vi.spyOn(s.sessions!, 'open');
+      opening.mockRejectedValue(new Error('数据库无法写入'));
+      s.feed.bodies.sh = forecast(0, 1.2, 0);
+      for (let i = 0; i < times; i++) await s.advance(minute);
+      opening.mockRestore();
+    };
+
+    await failing(2);
+    expect(await s.events(id)).toEqual([]);
+    expect(await s.storage.getTask(1)).toMatchObject({ dueCount: 0 });
+    expect(await listed(s, id)).toContain('条件当前成立，自 11-09 21:31 起');
+    for (let i = 0; i < 3; i++) await s.advance(minute);
+    expect(await s.events(id)).toHaveLength(1);
+    expect(await s.storage.getTask(1)).toMatchObject({ dueCount: 1 });
+
+    s.feed.bodies.sh = forecast(0, 0, 0);
+    await s.advance(minute);
+    await failing(1);
+    s.feed.bodies.sh = forecast(0, 0, 0);
+    for (let i = 0; i < 2; i++) await s.advance(minute);
+    expect(await s.events(id)).toHaveLength(1);
   });
 
   it('rearm_minutes：不成立没满就又成立不到点；连续不成立满了以后再成立到点；「满」是在一次查到不成立时判断的', async () => {

@@ -467,6 +467,7 @@ export function createWorkers({
         refs: group.map(({ ref }) => ref),
         event: {
           id,
+          own: true,
           event: { type },
           text: text(group),
           mode: group.every(({ origin }) => origin.decide) ? 'decide' : 'reply',
