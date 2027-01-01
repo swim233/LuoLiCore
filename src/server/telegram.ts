@@ -4,10 +4,10 @@ import type { TelegramConfig } from '../telegram/config.js';
 import type { Avatars } from './avatars.js';
 import type { Contacts } from './contacts/service.js';
 import type { PluginCommands } from './plugin-host/commands.js';
-import type { Entrances } from './entrances.js';
 import type { Events } from './events.js';
 import type { Live } from './live.js';
 import { deliveryReasons, type Deliveries, type FileOutcome } from './send-files/deliver.js';
+import type { SessionEvents } from './session-events.js';
 import type { Sessions } from './sessions.js';
 import type { Status } from './status.js';
 import { lastSeqOf } from './tasks/due.js';
@@ -17,7 +17,7 @@ import { lastSeqOf } from './tasks/due.js';
  * 以后的事，没连上时什么都没接上。会话对象从会话管理取；等待合并、回复中又被触发等通知交给「此刻」；
  * 连上、断开 Telegram 时推 status 事件。启动好之后状态改从它读连接，并推一次 status
  * （这时已经拿到 bot 的用户名）。启动期间的连接变化不单独推，由启动好后的那一次带上。
- * 给了 entrances 时，启动好之后登记 Telegram 的到点入口：交给 bot 当作一次触发，马上返回；
+ * 给了 sessionEvents 时，启动好之后登记 Telegram 的到点入口：交给 bot 当作一次触发，马上返回；
  * 「这个会话还收不收」由 bot 照白名单回答。
  * 给了投递方时，登记 Telegram 的投递（ADR-0024，发送文件的两个工具用）：文件交给 bot，发到这个会话正在进行的
  * 那次回复的聊天；没发出的组照 bot 给的原因换成给模型看的那一句（Telegram 返回的状态码，或连不上）。开始下载时
@@ -35,7 +35,7 @@ export async function startTelegramFrontend({
   live,
   status,
   events,
-  entrances,
+  sessionEvents,
   deliveries,
   avatars,
   contacts,
@@ -52,7 +52,7 @@ export async function startTelegramFrontend({
   /** 网页服务关着时没有 */
   events?: Pick<Events, 'broadcast'>;
   /** 登记到点入口 */
-  entrances?: Pick<Entrances, 'register'>;
+  sessionEvents?: Pick<SessionEvents, 'register'>;
   /** 发送文件的投递方：登记 Telegram 的投递 */
   deliveries?: Pick<Deliveries, 'register'>;
   /** 头像的服务（只在开着网页服务时有）：Telegram 前端接上它，见到谁报告给它，它要取时经 Bot API 取 */
@@ -90,7 +90,7 @@ export async function startTelegramFrontend({
     ...options,
   });
   const unlink = status.attachTelegram(() => telegram.link());
-  const closeEntrance = entrances?.register('telegram', {
+  const closeEntrance = sessionEvents?.register('telegram', {
     deliver: (due) =>
       telegram.bot.due({
         conversationId: due.conversationId,

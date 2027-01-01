@@ -81,6 +81,7 @@ import {
   toolDescriptions,
   toolUsage,
 } from './settings/view.js';
+import { createSessionEvents } from './session-events.js';
 import { createSlots, modelFetchOf } from './slots.js';
 import { createStatus } from './status.js';
 import { createTimeZoneControl, followTimeZone, serverTimeZone } from './time-zone.js';
@@ -388,9 +389,11 @@ const deliveries = createDeliveries();
 deliveries.register('web', createWebDeliverer({ fileStore }));
 components.provide('deliveries', deliveries);
 
-// 会话管理要等工具箱（插件装好以后）才建：任务服务写事件时等它
+// 会话事件的入口（ADR-0050）：任务、监听、worker、插件的事件都经它写进会话，照处理方式触发；各平台的前端在它那里登记。会话管理要等
+// 工具箱（插件装好以后）才建，写事件时等它
 let sessionsReady!: (sessions: Sessions) => void;
 const sessionsBuilt = new Promise<Sessions>((resolve) => (sessionsReady = resolve));
+const sessionEvents = createSessionEvents({ storage: observed, sessions: sessionsBuilt, logger });
 
 // 下面两块要在插件安装之前就绪（ADR-0030）：插件的 apply 里就能经 ctx 读写会话、建任务，不用等
 
@@ -405,14 +408,13 @@ const sessionsBuilt = new Promise<Sessions>((resolve) => (sessionsReady = resolv
 }
 
 // ─── 任务 ───
-// 建、列出、改、取消，定时器（ADR-0010）。事件写进会话管理里的会话，任务的写入经包过的存储推给面板。到点交给会话所在平台的前端
-// （见 entrances.ts）。监听的引擎（ADR-0014）总是有：每次检查以后把监听任务的新样子推给面板；没有监听任务时它什么都不做
+// 建、列出、改、取消，定时器（ADR-0010）。任务的写入经包过的存储推给面板。监听的引擎（ADR-0014）总是有：每次检查以后把监听任务的
+// 新样子推给面板；没有监听任务时它什么都不做
 {
   const { bus, quiesce, run, defer } = components.toolsFor('tasks');
   const service = createTaskService({
     storage: observed,
-    open: async (conversationId) => (await sessionsBuilt).open(conversationId),
-    openReady: sessionsBuilt,
+    sessionEvents,
     onEvent: (task, event) => bus.emit('task:event', { task, event }),
     logger,
     monitors: {
@@ -424,7 +426,6 @@ const sessionsBuilt = new Promise<Sessions>((resolve) => (sessionsReady = resolv
   });
   components.provide('tasks', service);
   defer(slots.views.monitors.register(service));
-  defer(slots.entrances.connect(service));
   defer(slots.timeZoneChanged.register(service.timeZoneChanged));
   // 有服务刚装上、换了凭据：监听的引擎把它的来源马上查一次
   bus.on('services:changed', ({ recheck }) =>
@@ -444,9 +445,10 @@ const sessionsBuilt = new Promise<Sessions>((resolve) => (sessionsReady = resolv
 // 接口、前端都没有起来时做完。它要的底座都得在这之前交出，不然一直等下去
 await components.outcome('memories');
 
-// 插件经 ctx 用的存储、任务、记忆（ADR-0030）。web.db 里的标题在网页状态打开以后才有
+// 插件经 ctx 用的存储、事件的入口、任务、记忆（ADR-0030）。web.db 里的标题在网页状态打开以后才有
 coreReady({
   storage: observed,
+  sessionEvents,
   tasks: () => components.outcome('tasks'),
   memories: () => components.outcome('memories'),
   webTitle: (conversationId) => webState?.title(conversationId),
@@ -777,14 +779,14 @@ const chats: Chats | undefined =
 if (chats) {
   const webChats = chats;
   // 网页会话总是收到点
-  slots.entrances.register('web', { deliver: (due) => webChats.due(due), accepts: () => true });
+  sessionEvents.register('web', { deliver: (due) => webChats.due(due), accepts: () => true });
 }
 
 // ─── worker、标题摘要 ───
 // 两边互相要，合成一块：标题摘要读 workers.db，worker 派出、做完时直接告诉它
 {
   const worker = components.toolsFor('workers');
-  // 转到后台的记在 workers.db，做完经任务写事件、叫她来说。总是有
+  // 转到后台的记在 workers.db，做完写事件、叫她来说。总是有
   const db = await openDb('打开 workers.db 失败', config.workersDbPath, openWorkersDb);
   worker.defer(() => db.close());
 
@@ -822,7 +824,7 @@ if (chats) {
   const workers = createWorkers({
     storage: observed,
     db,
-    tasks: () => components.get('tasks')!,
+    sessionEvents,
     prompts,
     settings: workerSource(conversationSettings, sourcesFor),
     fileStore,
@@ -862,7 +864,7 @@ if (chats) {
 
 // ─── Telegram ───
 // 在后台连，别的都不等它：连不上时一直重试，终端只说一次。连上以后才接上到点的入口、投递方、插件的 ctx.telegram，在那之前它的会话里
-// 到点的先放着，放着的 worker 这时说
+// 到点的、做完的 worker 都先放着
 if (config.telegram) {
   const { telegram: telegramConfig, telegramDbPath } = config;
   const { bus, quiesce, run, drain, defer } = components.toolsFor('telegram');
@@ -875,7 +877,7 @@ if (config.telegram) {
   );
   defer(() => db.close());
   components.provide('telegram', undefined);
-  slots.entrances.expect('telegram');
+  sessionEvents.expect('telegram');
 
   /** 连上以后才有 */
   let telegram: Awaited<ReturnType<typeof startTelegramFrontend>> | undefined;
@@ -897,7 +899,7 @@ if (config.telegram) {
         live,
         status,
         events,
-        entrances: slots.entrances,
+        sessionEvents,
         deliveries,
         ...(avatars ? { avatars } : {}),
         ...(contacts ? { contacts } : {}),
@@ -922,7 +924,6 @@ if (config.telegram) {
     // 插件的指令可能变了：指令菜单 1 秒内没再变就重新登记（和上次一样时不登记）
     bus.on('plugins:changed', telegram.commandsChanged);
     if (stopping) return;
-    components.get('workers')?.entranceReady();
     console.log('Telegram bot 已启动');
   };
   run(() => {

@@ -63,6 +63,7 @@ import type { AddressSource } from './location/names.js';
 import { observeStorage } from './observed-storage.js';
 import { createPromptStore } from './prompts.js';
 import { relayChanges } from './relay.js';
+import { createSessionEvents, type Entrance } from './session-events.js';
 import { createSlots, modelFetchOf } from './slots.js';
 import {
   createSessions,
@@ -618,6 +619,18 @@ export async function testService({
     };
   }
   let sessions: Sessions | undefined;
+  const sessionEvents = createSessionEvents({
+    storage: observed,
+    sessions: Promise.resolve({ open: (conversationId: string) => sessions!.open(conversationId) }),
+    logger,
+    now: nowOf,
+  });
+  let endWebEntrance: (() => void) | undefined;
+  const setWebEntrance = (entrance: Entrance) => {
+    endWebEntrance?.();
+    endWebEntrance = sessionEvents.register('web', entrance);
+    return endWebEntrance;
+  };
 
   // 以下各块和 main.ts 的同名、同先后，照它的写法接上；测试给的库由测试自己关
 
@@ -633,7 +646,7 @@ export async function testService({
     const { bus, quiesce, defer } = components.toolsFor('tasks');
     const service = createTaskService({
       storage: observed,
-      open: (conversationId) => sessions!.open(conversationId),
+      sessionEvents,
       onEvent: (task, event) => bus.emit('task:event', { task, event }),
       logger,
       clock,
@@ -657,7 +670,6 @@ export async function testService({
     });
     components.provide('tasks', service);
     defer(slots.views.monitors.register(service));
-    defer(slots.entrances.connect(service));
     defer(slots.timeZoneChanged.register(service.timeZoneChanged));
     bus.on('services:changed', ({ recheck }) => service.servicesChanged(recheck));
     quiesce(() => service.stop());
@@ -864,10 +876,7 @@ export async function testService({
       redact,
     });
     const webChats = chats;
-    slots.entrances.register('web', {
-      deliver: (due) => webChats.due(due),
-      accepts: () => true,
-    });
+    setWebEntrance({ deliver: (due) => webChats.due(due), accepts: () => true });
   }
 
   // ─── worker、标题摘要 ───
@@ -907,7 +916,7 @@ export async function testService({
     const workers = createWorkers({
       storage: observed,
       db: workersDb,
-      tasks: tasksOf,
+      sessionEvents,
       prompts: promptSource,
       settings: workerSettings,
       fileStore,
@@ -1176,6 +1185,9 @@ export async function testService({
     sessions,
     chats,
     tasks: components.get('tasks'),
+    /** 事件的入口；网页会话的到点入口可以换成测试自己的（返回撤掉的函数） */
+    sessionEvents,
+    setWebEntrance,
     /** 记忆的服务（经包过的存储）；记忆启动失败的测试里没有，下面的合并往事也没有 */
     memories: components.get('memories')!,
     /** 合并往事（面板手动合并的接口用的那一个；测试结束时不用关） */

@@ -81,7 +81,7 @@ async function withTelegram(
     live: service.live,
     status: service.status,
     events: service.events,
-    entrances: { register: service.tasks!.setEntrance },
+    sessionEvents: service.sessionEvents,
     deliveries: service.deliveries,
     pollTimeoutSeconds: 1,
   });

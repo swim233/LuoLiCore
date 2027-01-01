@@ -1,5 +1,4 @@
 import { modelFetch, type Captioner, type RelatedMemory, type Usage } from '../core/index.js';
-import { createEntrances } from './entrances.js';
 import type { TelegramAccess } from './plugin-host/core-modules.js';
 import type { RequestCounts } from './request-counts.js';
 import type { SavedFiles } from './send-files/saved-files.js';
@@ -75,8 +74,6 @@ export function createSlots() {
     modelFetch: createSlot<typeof globalThis.fetch>('模型请求的记录'),
     /** 任务：核心服务的时区改了以后重算周期任务的下次到点；做完才把今天的汇总和任务推给面板。没有时直接推 */
     timeZoneChanged: createSlot<() => Promise<void>>('时区变更后的任务重算'),
-    /** 各平台的前端登记到点的入口，任务接上（见 entrances.ts） */
-    entrances: createEntrances(),
     /** worker：它存的文件，发送文件的工具凭编号发。没有时编号当作网址 */
     savedFiles: createSlot<SavedFiles>('worker 保存的文件'),
     /** Telegram：连上以后插件的 ctx.telegram、登录通知用它发消息。没有时当作没连上 */

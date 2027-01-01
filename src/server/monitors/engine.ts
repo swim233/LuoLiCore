@@ -1,4 +1,4 @@
-import { formatRef, type EventInput, type Logger, type Task } from '../../core/index.js';
+import { formatRef, type Logger, type Task } from '../../core/index.js';
 import {
   sourceIdentity,
   type FeedsDb,
@@ -8,7 +8,8 @@ import {
 } from '../feeds-db.js';
 import { stringifyJson, type JsonObject } from '../services/json.js';
 import type { ServiceLayer } from '../services/layer.js';
-import type { DueTask } from '../tasks/due.js';
+import type { EventMode, Posted, SessionEvent } from '../session-events.js';
+import { aboutTask } from '../tasks/due.js';
 import type { Clock } from '../clock.js';
 import {
   isMatchSource,
@@ -31,9 +32,8 @@ import { matches } from './where.js';
 //   任务里最短的间隔；没有任务盯着时不查。服务没在运行时不查，也不补；重启后到了时间的尽快查一次。
 // - 查一次：经服务层调接口 → 取条目 → 没见过的编号存进动态 → 对每个盯着它的任务，取游标之后的新条目，
 //   按 where 过滤，有符合的就到点一次 → 推进游标（不符合的也算看过）。
-// - 到点：先问会话所在平台的前端还收不收，不收的取消任务；收的写一条 monitor 事件，记上次到点、到点次数，
-//   reply、decide 的交给前端当作一次触发（同一个会话的几个合在一次；decide 的带上标志，由前端和会话管理
-//   决定这一轮是不是「自行决定」的回复），record 的只写事件。
+// - 到点：经统一的入口写一条 monitor 事件，记上次到点、到点次数，reply、decide 的触发一次（同一个会话的几个合在一次；decide
+//   的带上标志，由前端和会话管理决定这一轮是不是「自行决定」的回复），record 的只写事件。会话所在平台的前端不收了的取消任务。
 // - 条件成立（trigger 为 match，ADR-0015）：来源的「认新旧」是空的，不存动态。每次查通，每个盯着它的任务
 //   照自己的 where 算成立没有，照 match.ts 的规矩走状态（存在「谁在盯」那一行上），由不成立变为成立、
 //   待命着的到点一次；查不到时状态不动。先写事件、再存状态；状态写不进去时这次运行里以内存里的为准。
@@ -67,18 +67,13 @@ const internalFailure = { ok: false, kind: 'internal', text: '监听引擎发生
 export type EngineHost = {
   /** 排进任务服务的那一串 */
   run<T>(work: () => Promise<T>): Promise<T>;
-  /** 写一条事件，返回序号；失败时只记日志，返回 false */
-  writeEvent(task: Task, input: EventInput): Promise<{ seq: number | undefined } | false>;
-  /** 会话的平台会有到点的入口、还没登记：查到的先留着，登记以后调 resume */
+  /** 会话的平台会有前端、还没连上：查到的先留着，连上以后调 resume */
   waiting(conversationId: string): Promise<boolean>;
-  /** 会话所在平台的前端还收不收这个会话的到点 */
-  accepts(conversationId: string): Promise<boolean>;
-  /** 交给会话所在平台的前端当作一次触发；seqs 是写进去的各条事件的序号，照先后 */
-  deliver(
+  /** 几个任务的事件写进一个会话，合成一次触发（见 ../session-events.ts）。没写进去的已经记了日志 */
+  post(
     conversationId: string,
-    tasks: DueTask[],
-    seqs: ReadonlyArray<number | undefined>,
-  ): Promise<void>;
+    items: ReadonlyArray<SessionEvent & { task: Task }>,
+  ): Promise<Posted>;
   /** 会话不收了：取消这个任务（会调回 unwatch） */
   cancel(task: Task): Promise<void>;
   /** 改任务（记上次到点、到点次数），返回改过的 */
@@ -687,9 +682,10 @@ export function createMonitorEngine({
     await deliverDue(due, 'monitor', {
       textOf: ({ task, monitor, items }) =>
         monitorEventText(task.action, formatRef(task.ref), items, monitor),
-      onWritten: ({ task, monitor, items, last }) => {
+      modeOf: ({ monitor }) => monitor.mode ?? 'reply',
+      onWritten: ({ task, items, last }) => {
         advance(task.id, last);
-        return monitorDue(task, monitor, items.length, now);
+        return monitorDue(task, items.length, now);
       },
     });
     if (cursorError !== undefined) throw cursorError;
@@ -788,10 +784,11 @@ export function createMonitorEngine({
           single,
           dispatching: dispatching(),
         }),
-      onWritten: ({ task, monitor, matched, previous, state }) => {
+      modeOf: ({ monitor }) => monitor.mode ?? 'reply',
+      onWritten: ({ task, matched, previous, state }) => {
         save(task.id, state);
         logChange(task, previous, state, true);
-        return monitorDue(task, monitor, matched.length, now);
+        return monitorDue(task, matched.length, now);
       },
       onUnwritten: postpone,
     });
@@ -799,64 +796,50 @@ export function createMonitorEngine({
   }
 
   /**
-   * 到点（新条目、条件成立、连续失败三处共用）：同一个会话的合在一起，先问前端还收不收这个会话，不收的
-   * 取消任务；收的逐个写一条 type 的事件（正文由 textOf 写），写进去的由 onWritten 接着做、返回要交给前端的
-   * 那一项（不交时没有），没写进去的由 onUnwritten 处理；最后合在一次触发里交给前端
+   * 到点（新条目、条件成立、连续失败三处共用）：同一个会话的合在一起，各写一条 type 的事件（正文由 textOf 写，处理方式由 modeOf
+   * 给），合成一次触发。写进去的由 onWritten 接着做，没写进去的由 onUnwritten 处理；前端不收这个会话了的取消任务
    */
   async function deliverDue<T extends { task: Task }>(
     entries: readonly T[],
     type: 'monitor' | 'monitor-failed',
     {
       textOf,
+      modeOf = () => 'reply',
       onWritten,
       onUnwritten = () => {},
     }: {
       textOf: (entry: T) => string;
-      onWritten: (entry: T) => Promise<DueTask | undefined> | DueTask | undefined;
+      modeOf?: (entry: T) => EventMode;
+      onWritten: (entry: T) => Promise<void> | void;
       onUnwritten?: (entry: T) => void;
     },
   ): Promise<void> {
-    const byConversation = new Map<string, T[]>();
-    for (const entry of entries) {
-      const list = byConversation.get(entry.task.conversationId) ?? [];
-      list.push(entry);
-      byConversation.set(entry.task.conversationId, list);
-    }
-    for (const [conversationId, group] of byConversation) {
-      if (!(await host.accepts(conversationId))) {
+    for (const [conversationId, group] of Map.groupBy(entries, (one) => one.task.conversationId)) {
+      const { outcome, events } = await host.post(
+        conversationId,
+        group.map((entry) => ({
+          task: entry.task,
+          event: { type, taskId: entry.task.id, ref: entry.task.ref },
+          text: textOf(entry),
+          mode: modeOf(entry),
+          about: aboutTask(entry.task),
+          onWritten: () => onWritten(entry),
+        })),
+      );
+      if (outcome === 'refused') {
         for (const { task } of group) await host.cancel(task);
         continue;
       }
-      const seqs: Array<number | undefined> = [];
-      const replies: DueTask[] = [];
-      for (const entry of group) {
-        const { task } = entry;
-        const event = await host.writeEvent(task, {
-          event: { type, taskId: task.id, ref: task.ref },
-          text: textOf(entry),
-        });
-        if (!event) {
-          onUnwritten(entry);
-          continue;
-        }
-        seqs.push(event.seq);
-        const reply = await onWritten(entry);
-        if (reply) replies.push(reply);
+      for (const [index, written] of events.entries()) {
+        if ('error' in written) onUnwritten(group[index]!);
       }
-      if (replies.length > 0) await host.deliver(conversationId, replies, seqs);
     }
   }
 
   /**
-   * 监听触发的事件写进去以后（新条目、条件成立共用）：记一行 monitor.due，记上次到点、到点次数（改任务出错
-   * 只记日志）；返回要交给前端的那一项：reply、decide 的当作一次触发（decide 的带上标志），record 的没有
+   * 监听触发的事件写进去以后（新条目、条件成立共用）：记一行 monitor.due，记上次到点、到点次数（改任务出错只记日志）
    */
-  async function monitorDue(
-    task: Task,
-    monitor: MonitorDescription,
-    count: number,
-    now: Date,
-  ): Promise<DueTask | undefined> {
+  async function monitorDue(task: Task, count: number, now: Date): Promise<void> {
     const { conversationId } = task;
     logger.info({ taskId: task.id, conversationId, items: count }, 'monitor.due');
     try {
@@ -871,25 +854,6 @@ export function createMonitorEngine({
         'task.update_failed',
       );
     }
-    return monitor.mode === 'record'
-      ? undefined
-      : dueTask(task, 'monitor', monitor.mode === 'decide');
-  }
-
-  /**
-   * 交给前端的一个任务：标出是监听任务的哪种事件（查到了新的、查不到）；decide：处理方式是自行决定、
-   * 查到了新的
-   */
-  function dueTask(task: Task, event: 'monitor' | 'monitor-failed', decide = false): DueTask {
-    const { platformMessageId } = task.source;
-    return {
-      id: task.id,
-      ref: formatRef(task.ref),
-      action: task.action,
-      ...(platformMessageId === undefined ? {} : { platformMessageId }),
-      event,
-      ...(decide ? { decide: true as const } : {}),
-    };
   }
 
   /**
@@ -904,8 +868,13 @@ export function createMonitorEngine({
     for (const entry of watchersOf(sourceId)) {
       const { id, conversationId } = entry.task;
       if (failure.reported && !waitingFailure.has(id)) continue;
-      if (await host.waiting(conversationId)) waitingFailure.add(id);
-      else telling.push(entry);
+      if (await host.waiting(conversationId)) {
+        waitingFailure.add(id);
+        continue;
+      }
+      // 留着的在这里就说了：前端连上以后、resume 之前正好又查了一次，不再说第二遍
+      waitingFailure.delete(id);
+      telling.push(entry);
     }
     if (telling.length === 0) return;
     let told = false;
@@ -918,7 +887,6 @@ export function createMonitorEngine({
           { taskId: task.id, conversationId: task.conversationId, source: sourceId },
           'monitor.failed_reported',
         );
-        return dueTask(task, 'monitor-failed');
       },
     });
     // 正在退出、一条都没写进去（会话已经关了）：不算说过，下次启动以后再说
@@ -995,8 +963,8 @@ export function createMonitorEngine({
     },
 
     /**
-     * 一个平台的到点入口登记了：留着的现在说（见文件开头），说完再结束过了截止的。在那一串里调用，和入口登记（host.waiting
-     * 变了）之间不能隔着别的；出错只记日志，没说成的下一次查完再说
+     * 一个平台的前端连上了：留着的现在说（见文件开头），说完再结束过了截止的。在那一串里调用；出错只记日志，没说成的下一次查完
+     * 再说
      */
     async resume(): Promise<void> {
       if (!started || stopped) return;

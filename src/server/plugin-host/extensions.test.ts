@@ -186,6 +186,7 @@ async function setup({
   const { logger, entries } = recordingLogger();
   const access: CoreAccess = {
     storage: service.observed,
+    sessionEvents: service.sessionEvents,
     tasks: async () => tasks,
     memories: async () => service.memories,
     webTitle: (conversationId) => service.webState.title(conversationId),
@@ -904,7 +905,7 @@ describe('Telegram 的消息', () => {
       live: s.service.live,
       status: s.service.status,
       events: s.service.events,
-      entrances: { register: s.service.tasks!.setEntrance },
+      sessionEvents: s.service.sessionEvents,
       commands: s.trial.host.commands,
       pollTimeoutSeconds: 1,
     });

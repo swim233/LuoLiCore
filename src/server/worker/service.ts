@@ -33,8 +33,8 @@ import { prepareTextFiles } from '../send-files/text-files.js';
 import type { SendFilesDeps } from '../send-files/tools.js';
 import { canSendTo } from '../send-files/deliver.js';
 import type { ReplyListener } from '../sessions.js';
-import type { TaskService } from '../tasks/service.js';
-import type { DueTask, WorkerEvent } from '../tasks/due.js';
+import type { SessionEvent, SessionEvents } from '../session-events.js';
+import type { DueTask } from '../tasks/due.js';
 import { systemClock, type Clock } from '../clock.js';
 import type { Summarize } from '../tool-summary.js';
 import type { LiveTask, WorkerRow } from '../types.js';
@@ -63,8 +63,8 @@ import type { WorkerEnding, WorkerOrigin, WorkerRecord, WorkersDb } from './work
 //
 // 说过没有（workers.db 的 told）：事件写在主库，told 写在 workers.db，两个库没有共同的事务。所以写事件之前先定好它的消息
 // id、记在 workers.db；交给前端以后，下一次回复（它引起的，或者排着队被取消了、之后别人引起的，历史里都看得到事件）开始的
-// 那一刻记「说过了」。没记的就是还没说：重启后拿 id 去主库找，没有就照样写，有就不再写、只补一次触发（见任务服务的
-// workerEvents）。停得久、已经被切出当前段的，她那次的请求里没有，换一个 id 另写一条（见 eventIdOf）
+// 那一刻记「说过了」。没记的就是还没说：重启后拿 id 再写一次，主库里已经有的不会写第二遍、只补一次触发（见 session-events.ts
+// 的 post）。停得久、已经被切出当前段的，她那次的请求里没有，换一个 id 另写一条（见 eventIdOf）
 //
 // 重启以前没做完的、没说的：建好时只记下是哪些，到 start（网页服务开好了）才动。又起了一个、因为端口被占用马上退出的，走不到
 // 那里，不会动到正在运行的那个的记录；start 里现查又会把这次刚派出的算进去
@@ -128,11 +128,9 @@ export type Workers = {
   settingsChanged(): Promise<void>;
   /**
    * 启动时调一次：上次没做完的作废，连同做完了还没说的叫她说一声；清掉很久以前的记录和它们存的文件，之后每天清一次。
-   * 会话的平台要晚一点才能叫到她的（Telegram 还没连上），等 entranceReady
+   * 会话的平台要晚一点才能叫到她的（Telegram 还没连上），连上以后再说
    */
   start(): Promise<void>;
-  /** 一个平台能叫到她了：等着它的现在说 */
-  entranceReady(): void;
   /** 开始退出：不再写事件；后台的中止，记录里仍是执行中，留给下次启动 */
   close(): void;
   /** 等还没结束的都结束（中止以后还要一小会儿收尾、记账），正在写的事件、过程也写完，正在清的文件也清完 */
@@ -176,7 +174,7 @@ const isWorkerEvent = ({ event }: Pick<DueTask, 'event'>) =>
 export function createWorkers({
   storage,
   db,
-  tasks,
+  sessionEvents,
   prompts,
   settings,
   fileStore,
@@ -194,7 +192,7 @@ export function createWorkers({
   storage: Pick<Storage, 'openConversation'>;
   db: WorkersDb;
   /** 事件经它写进会话、交给前端；能不能叫到她、会话还收不收也问它 */
-  tasks: () => Pick<TaskService, 'workerEvents' | 'eventLost' | 'reachable' | 'accepts'>;
+  sessionEvents: Pick<SessionEvents, 'post' | 'lost' | 'reachable' | 'accepts' | 'onReady'>;
   prompts: PromptSource;
   /** 和会话同一个设置来源：开始时取一份，模型、重试、超时、此刻她能用的工具都照它 */
   settings: ConversationSettingsSource;
@@ -368,7 +366,7 @@ export function createWorkers({
     abortSignal: AbortSignal,
   ): Promise<DispatchResult> {
     const { ref, conversationId } = job.worker;
-    if (!(await tasks().reachable(conversationId))) return result;
+    if (!(await sessionEvents.reachable(conversationId))) return result;
     const first = await Promise.race([result, waited]);
     // 到时间的同时做完了、被中止了：照等到的结果
     if (first !== 'waited' || abortSignal.aborted || job.stopped || !jobs.has(ref)) return result;
@@ -438,7 +436,7 @@ export function createWorkers({
    */
   async function eventIdOf(workers: readonly WorkerRecord[]): Promise<string> {
     const { conversationId, eventId } = workers[0]!;
-    if (eventId !== undefined && !(await tasks().eventLost(conversationId, eventId))) {
+    if (eventId !== undefined && !(await sessionEvents.lost(conversationId, eventId))) {
       return eventId;
     }
     const id = generateId();
@@ -452,7 +450,7 @@ export function createWorkers({
   /** 写事件、叫她来说。做完的和作废的各写一条，合成一次触发 */
   async function say(workers: readonly WorkerRecord[]): Promise<void> {
     const { conversationId, replyId } = workers[0]!;
-    const events: WorkerEvent[] = [];
+    const groups: Array<{ refs: string[]; event: SessionEvent }> = [];
     for (const [type, text, group] of [
       [
         'worker',
@@ -465,40 +463,63 @@ export function createWorkers({
       if (!first) continue;
       const id = await eventIdOf(group);
       const quote = latestOf(group).origin.triggers.at(-1)?.platformMessageId;
-      events.push({
-        id,
-        type,
-        text: text(group),
-        ref: formatRef(first.ref),
-        action: excerptOf(first.instructions),
-        ...(quote === undefined ? {} : { platformMessageId: quote }),
-        ...(group.every(({ origin }) => origin.decide) ? { decide: true as const } : {}),
+      groups.push({
+        refs: group.map(({ ref }) => ref),
+        event: {
+          id,
+          event: { type },
+          text: text(group),
+          mode: group.every(({ origin }) => origin.decide) ? 'decide' : 'reply',
+          about: {
+            ref: formatRef(first.ref),
+            action: excerptOf(first.instructions),
+            ...(quote === undefined ? {} : { platformMessageId: quote }),
+          },
+        },
       });
     }
     // 等切段的时候开始退出了：留给下次启动
     if (closing) return;
-    const { outcome, seq } = await tasks().workerEvents(conversationId, events);
+    const { outcome, events } = await sessionEvents.post(
+      conversationId,
+      groups.map(({ event }) => event),
+    );
     if (outcome === 'waiting') {
       waiting.add(replyId);
       return;
     }
-    const fields = { conversationId, parentReplyId: replyId, workers: workers.length };
-    if (outcome === 'handed') {
-      // 什么时候算说过了见 replyListener；为它回的那次已经开始了的，再记一次也一样
+    const skipped = (refs: readonly string[], reason: string) =>
+      logger.warn(
+        { conversationId, parentReplyId: replyId, workers: refs.length, reason },
+        'worker.announce_skipped',
+      );
+    if (outcome === 'refused' || outcome === 'unreachable') {
       const refs = workers.map(({ ref }) => ref);
-      handed.set(conversationId, [...(handed.get(conversationId) ?? []), { refs, seq }]);
-      markRead(conversationId);
-      logger.info(fields, 'worker.announced');
+      // 不收了的不用说；叫不到她的留给下次启动
+      if (outcome === 'refused') db.setTold(refs, 'refused');
+      skipped(refs, outcome);
       return;
     }
-    // 不收了的不用说；叫不到她、写不进去的留给下次启动
-    if (outcome === 'refused') {
-      db.setTold(
-        workers.map(({ ref }) => ref),
-        'refused',
+    for (const [index, written] of events.entries()) {
+      const { refs, event } = groups[index]!;
+      if ('error' in written) {
+        // 写不进去的留给下次启动
+        const { type } = event.event;
+        logger.error({ conversationId, type, error: written.error }, 'task.event_failed');
+        skipped(refs, 'failed');
+        continue;
+      }
+      // 什么时候算说过了见 replyListener；为它回的那次已经开始了的，再记一次也一样
+      handed.set(conversationId, [
+        ...(handed.get(conversationId) ?? []),
+        { refs, seq: written.seq },
+      ]);
+      logger.info(
+        { conversationId, parentReplyId: replyId, workers: refs.length },
+        'worker.announced',
       );
     }
-    logger.warn({ ...fields, reason: outcome }, 'worker.announce_skipped');
+    markRead(conversationId);
   }
 
   /**
@@ -532,20 +553,16 @@ export function createWorkers({
    * 结果里有
    */
   function noteStopped(worker: WorkerRecord): void {
-    const { conversationId, ref, instructions } = worker;
+    const { conversationId } = worker;
     const fields = fieldsOf(worker);
-    const task = tasks()
-      .workerEvents(conversationId, [
-        {
-          id: generateId(),
-          type: 'worker-stopped',
-          text: stoppedEventText(worker),
-          ref: formatRef(ref),
-          action: excerptOf(instructions),
-        },
-      ])
-      .then(({ outcome }) => {
-        if (outcome !== 'handed') {
+    const type = 'worker-stopped';
+    const task = sessionEvents
+      .post(conversationId, [{ event: { type }, text: stoppedEventText(worker), mode: 'record' }])
+      .then(({ outcome, events: [written] }) => {
+        if (written && 'error' in written) {
+          logger.error({ conversationId, type, error: written.error }, 'task.event_failed');
+        }
+        if (outcome !== 'delivered') {
           logger.warn({ ...fields, reason: outcome }, 'worker.note_skipped');
         }
       })
@@ -571,7 +588,7 @@ export function createWorkers({
   async function dropRefused(conversationIds: Iterable<string>): Promise<void> {
     try {
       for (const id of new Set(conversationIds)) {
-        if (await tasks().accepts(id)) continue;
+        if (await sessionEvents.accepts(id)) continue;
         for (const job of inBackground(({ conversationId }) => conversationId === id)) {
           halt(job, 'not_accepted');
           tell(job.worker.replyId);
@@ -596,6 +613,15 @@ export function createWorkers({
     });
     pruneTimer = clock.setTimeout(prune, pruneIntervalMs);
   }
+
+  // 前端连上了：等着它的现在说。正在写的可能在连上之前就问过了，等它写完再看
+  const unlisten = sessionEvents.onReady(() => {
+    for (const replyId of new Set([...waiting, ...telling.keys()])) {
+      void Promise.resolve(telling.get(replyId)).then(() => {
+        if (waiting.delete(replyId)) tell(replyId);
+      });
+    }
+  });
 
   return {
     originOf(conversationId, own) {
@@ -763,17 +789,9 @@ export function createWorkers({
       await Promise.all(telling.values());
     },
 
-    entranceReady() {
-      // 正在写的可能在登记入口之前就问过了，等它写完再看
-      for (const replyId of new Set([...waiting, ...telling.keys()])) {
-        void Promise.resolve(telling.get(replyId)).then(() => {
-          if (waiting.delete(replyId)) tell(replyId);
-        });
-      }
-    },
-
     close() {
       closing = true;
+      unlisten();
       if (pruneTimer !== undefined) clock.clearTimeout(pruneTimer);
       panel.close();
       for (const job of inBackground(() => true)) {

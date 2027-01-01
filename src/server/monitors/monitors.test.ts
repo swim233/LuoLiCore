@@ -1076,7 +1076,7 @@ describe('会话的平台还没连上', () => {
     });
     s.feed.lists.sh = [item('a')];
     await s.watch({ where: { field: 'level', op: 'eq', value: 'red' } }, group);
-    const telegram = notConnected(s.tasks);
+    const telegram = notConnected(s);
     const web = await watching(s, [item('a')], { mode: 'record' });
 
     s.feed.lists.sh = [item('b'), item('a')];
@@ -1317,7 +1317,7 @@ describe('截止日期', () => {
     s.feed.lists.sh = [item('c'), item('b'), item('a')];
     const accepts = vi.fn(async () => true);
     const deliver = vi.fn();
-    s.tasks.setEntrance('web', { accepts, deliver });
+    s.setWebEntrance({ accepts, deliver });
     const requests = s.requests();
     await s.advance(minute);
     await s.relay.settled();

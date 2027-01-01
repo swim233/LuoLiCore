@@ -18,6 +18,7 @@ import { installServices } from '../services/install.js';
 import { createServiceLayer, type ServiceLayer } from '../services/layer.js';
 import { fakeService } from '../services/test-services.js';
 import { createServiceTools } from '../services/tools.js';
+import type { SessionEvents } from '../session-events.js';
 import type { TaskService } from '../tasks/service.js';
 import type { TaskDue } from '../tasks/due.js';
 import { createTaskTools } from '../tasks/tools.js';
@@ -268,13 +269,19 @@ export async function monitorService({
 }
 
 /** Telegram 还没连上：它的会话里查到的先放着。返回 connect：连上，等放着的说完；交给它的都在 delivered 里 */
-export function notConnected(tasks: TaskService) {
+export function notConnected({
+  tasks,
+  sessionEvents,
+}: {
+  tasks: TaskService;
+  sessionEvents: SessionEvents;
+}) {
   const delivered: TaskDue[] = [];
-  tasks.expectEntrance('telegram');
+  sessionEvents.expect('telegram');
   return {
     delivered,
     async connect(): Promise<void> {
-      tasks.setEntrance('telegram', {
+      sessionEvents.register('telegram', {
         deliver: (due) => void delivered.push(due),
         accepts: () => true,
       });

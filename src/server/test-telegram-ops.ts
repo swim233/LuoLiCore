@@ -136,6 +136,7 @@ export async function setup(
   });
   ready({
     storage: service.observed,
+    sessionEvents: service.sessionEvents,
     tasks: async () => tasks,
     memories: async () => service.memories,
   });
@@ -168,7 +169,7 @@ export async function setup(
       live: service.live,
       status: service.status,
       events: service.events,
-      entrances: { register: tasks.setEntrance },
+      sessionEvents: service.sessionEvents,
       deliveries: service.deliveries,
       pollTimeoutSeconds: 1,
       confirmClock: {
@@ -180,7 +181,7 @@ export async function setup(
       },
     });
     let stopped: Promise<void> | undefined;
-    const stop = () => (stopped ??= telegram.stop());
+    const stop = () => (stopped ??= telegram.stop().then(telegram.detach));
     cleanups.push(stop);
     front.bot = telegram.bot;
     await telegram.caughtUp;

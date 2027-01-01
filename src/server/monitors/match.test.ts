@@ -419,7 +419,7 @@ describe('重启', () => {
 describe('会话的平台还没连上', () => {
   it('连上时条件仍成立：说一次，用最近一次的数据；连上之前变回不成立的不说', async () => {
     const s = await setup();
-    const telegram = notConnected(s.tasks);
+    const telegram = notConnected(s);
     const { id } = await s.watch({}, { platform: 'telegram' });
     s.feed.bodies.sh = forecast(1, 0, 0);
     await s.advance(minute);
@@ -441,7 +441,7 @@ describe('会话的平台还没连上', () => {
     expect(await s.events(id)).toHaveLength(1);
 
     const gone = await setup();
-    const later = notConnected(gone.tasks);
+    const later = notConnected(gone);
     const { id: other } = await gone.watch({}, { platform: 'telegram' });
     gone.feed.bodies.sh = forecast(1);
     await gone.advance(minute);

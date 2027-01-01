@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ToolContext, Trigger } from '../../core/index.js';
+import type { Entrance } from '../session-events.js';
 import type { DueTask } from '../tasks/due.js';
 import { fakeClock, readAll, stallingStorage, testStorage, waitUntil } from '../test-kit.js';
 import {
@@ -305,7 +306,7 @@ describe('谁要求的', () => {
   /** 换掉网页会话的到点入口，只记下交过来的 */
   function record(s: Awaited<ReturnType<typeof background>>) {
     const due: DueTask[][] = [];
-    s.service.tasks!.setEntrance('web', {
+    s.service.setWebEntrance({
       deliver: async ({ tasks }) => void due.push([...tasks]),
       accepts: () => true,
     });
@@ -531,7 +532,7 @@ describe('会话不收了', () => {
     });
     let accepted = true;
     const due: unknown[] = [];
-    s.service.tasks!.setEntrance('web', {
+    s.service.setWebEntrance({
       deliver: async (task) => void due.push(task),
       accepts: () => accepted,
     });
@@ -647,19 +648,19 @@ describe('核心服务退出、重启', () => {
     );
 
     const s = await restart([say('没做完，要重来吗')], {
-      before: (next) => next.service.tasks!.expectEntrance('web'),
+      before: (next) => next.service.sessionEvents.expect('web'),
     });
     expectSilent(s);
     expect(await s.events()).toEqual([]);
 
-    const { tasks, chats } = s.service;
-    tasks!.setEntrance('web', { deliver: (due) => chats!.due(due), accepts: () => true });
-    s.workers.entranceReady();
+    const { setWebEntrance, chats } = s.service;
+    const entrance: Entrance = { deliver: (due) => chats!.due(due), accepts: () => true };
+    setWebEntrance(entrance);
     expect(textOf(await s.told())).toBe('没做完，要重来吗');
     expect((await s.events()).map(({ metadata }) => metadata!.event!.type)).toEqual([
       'worker-voided',
     ]);
-    s.workers.entranceReady();
+    setWebEntrance(entrance);
     await quit(s);
 
     expectSilent(await restart());

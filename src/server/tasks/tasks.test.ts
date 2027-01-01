@@ -964,7 +964,7 @@ describe('到点时前端不收', () => {
   ) {
     const asked: string[] = [];
     const delivered: TaskDue[] = [];
-    s.tasks.setEntrance('telegram', {
+    s.sessionEvents.register('telegram', {
       deliver: (due) => {
         delivered.push(due);
       },
@@ -1053,7 +1053,7 @@ describe('到点时前端不收', () => {
 
   it('入口晚些才登记（Telegram 还没连上）：到点的先放着，不写事件、不空转，网页会话的照常；登记以后马上照停机的规矩处理，这时才问收不收', async () => {
     const s = await setup(scripted(answer('网页的')));
-    s.tasks.expectEntrance('telegram');
+    s.sessionEvents.expect('telegram');
     const id = await inGroup(
       s,
       '-100',
@@ -1134,7 +1134,7 @@ describe('触发时出错', () => {
   /** 网页会话的到点入口换成假的：记下交给它的 */
   function fakeEntrance(s: Awaited<ReturnType<typeof setup>>) {
     const delivered: TaskDue[] = [];
-    s.tasks.setEntrance('web', {
+    s.setWebEntrance({
       accepts: () => true,
       deliver: (due) => void delivered.push(due),
     });
@@ -1495,7 +1495,7 @@ async function withTelegram(
     live: s.live,
     status: s.status,
     events: s.events,
-    entrances: { register: s.tasks!.setEntrance },
+    sessionEvents: s.sessionEvents,
     pollTimeoutSeconds: 1,
   });
   cleanups.push(() => telegram.stop());

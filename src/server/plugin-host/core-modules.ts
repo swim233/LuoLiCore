@@ -33,6 +33,7 @@ import type {
 } from '../../plugin-api.js';
 import { problemText, type MemoryProblem } from '../memories/texts.js';
 import { messageText } from '../parts.js';
+import type { SessionEvents } from '../session-events.js';
 import { definitionOf, isSettingName } from '../settings/definitions.js';
 import type { Settings } from '../settings/settings.js';
 import { describeSchedule, type ScheduleInput } from '../tasks/schedule.js';
@@ -78,12 +79,6 @@ export type PluginTaskAccess = {
     ref: string,
     plugin: string,
   ): Promise<{ ok: true; task: Task } | Failure>;
-  pluginEvent(event: {
-    conversationId: string;
-    plugin: string;
-    text: string;
-    reply: boolean;
-  }): Promise<{ ok: true } | Failure>;
   readFeed(
     conversationId: string,
     ref: string,
@@ -101,13 +96,15 @@ export type PluginMemoryAccess = {
   };
 };
 
-/** 存储、任务、记忆这几样：建插件宿主时还没有，见 CoreModulesDeps.core */
+/** 存储、事件的入口、任务、记忆这几样：建插件宿主时还没有，见 CoreModulesDeps.core */
 export type CoreAccess = {
   /** 读会话、记忆（读不写） */
   storage: Pick<
     Storage,
     'overview' | 'overviews' | 'openConversation' | 'listMemories' | 'listTasks'
   >;
+  /** 事件经它写进会话、触发 */
+  sessionEvents: Pick<SessionEvents, 'post'>;
   /** 任务、记忆两个组件给出的，等到它有结果：没启动时是 undefined，用到它的模块抛错 */
   tasks: () => Promise<PluginTaskAccess | undefined>;
   memories: () => Promise<PluginMemoryAccess | undefined>;
@@ -174,6 +171,8 @@ const defaultPluginMessages = 50;
 
 /** 插件写的事件正文最多多少个字（按码点数） */
 const maxPluginEventChars = 4000;
+/** 触发回复时「此刻」上写的是正文第一行，最多几个字（同任务的「做什么」） */
+const maxHeadChars = 200;
 
 /** 经 ctx.telegram 发出的消息，每个插件记最近这么多条（能编辑、删除的） */
 const maxTrackedMessages = 1000;
@@ -491,9 +490,8 @@ export function registerCoreModules(root: Context, deps: CoreModulesDeps): void 
       }
       if (conversationId === '') return done(failed('会话不存在'));
       try {
-        const tasks = await tasksOf();
-        const result = await tasks.pluginEvent({ conversationId, plugin, text: body, reply });
-        return done(result.ok ? { ok: true } : failed(result.error));
+        const problem = await writeEvent(plugin, conversationId, body, reply);
+        return done(problem === undefined ? { ok: true } : failed(problem));
       } catch (error) {
         logger.error({ plugin, conversationId, error: String(error) }, 'plugins.module_failed');
         return done(failed('事件写入失败'));
@@ -952,6 +950,45 @@ export function registerCoreModules(root: Context, deps: CoreModulesDeps): void 
     );
   }
 
+  /**
+   * 替插件往会话里写一条事件，正文开头写明来自哪个插件；reply 时触发一次回复，会话的平台这时触发不了的不写。text 已经去掉首尾
+   * 空白、不为空。返回没写成的原因，写成了没有
+   */
+  async function writeEvent(
+    plugin: string,
+    conversationId: string,
+    text: string,
+    reply: boolean,
+  ): Promise<string | undefined> {
+    if (!(await overviewOf(conversationId))) return '会话不存在';
+    const { outcome, events } = await (
+      await core()
+    ).sessionEvents.post(conversationId, [
+      {
+        event: { type: 'plugin', plugin },
+        text: `来自插件 ${plugin}：${text}`,
+        mode: reply ? 'reply' : 'record',
+        about: { ref: '', action: [...text.split('\n', 1)[0]!].slice(0, maxHeadChars).join('') },
+      },
+    ]);
+    switch (outcome) {
+      case 'delivered':
+        logger.info({ conversationId, plugin, reply }, 'task.plugin_event');
+        return undefined;
+      case 'refused':
+        return '此会话不接收事件';
+      case 'unreachable':
+      case 'waiting':
+        return '此会话无法触发回复';
+      case 'failed': {
+        const [written] = events;
+        const error = written && 'error' in written ? written.error : undefined;
+        logger.error({ conversationId, plugin, error }, 'task.plugin_event_failed');
+        return '事件写入失败';
+      }
+    }
+  }
+
   /** 替插件往会话里写一条事件，不叫她说话；写不进去只记日志 */
   async function recordEvent(
     plugin: string,
@@ -960,13 +997,9 @@ export function registerCoreModules(root: Context, deps: CoreModulesDeps): void 
     text: string,
   ): Promise<void> {
     try {
-      const tasks = await tasksOf();
-      const result = await tasks.pluginEvent({ conversationId, plugin, text, reply: false });
-      if (!result.ok) {
-        logger.warn(
-          { plugin, conversationId, error: result.error },
-          `telegram.${kind}_event_failed`,
-        );
+      const problem = await writeEvent(plugin, conversationId, text, false);
+      if (problem !== undefined) {
+        logger.warn({ plugin, conversationId, error: problem }, `telegram.${kind}_event_failed`);
       }
     } catch (error) {
       logger.error(

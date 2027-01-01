@@ -13,7 +13,8 @@ import { startFakeTelegram } from '../../telegram/fake-api.js';
 import type { TelegramSettings } from '../../telegram/config.js';
 import type { DeleteRequest, MemberRequest } from '../../telegram/access.js';
 import { layerFor } from '../monitors/test-monitors.js';
-import { createTaskService } from '../tasks/service.js';
+import { createSessionEvents } from '../session-events.js';
+import type { Sessions } from '../sessions.js';
 import { addSource, orderSources, patchSource } from '../settings/model-sources.js';
 import { startTelegramFrontend } from '../telegram.js';
 import { fakeClock, recordingLogger, testService } from '../test-kit.js';
@@ -154,6 +155,7 @@ async function setup({
   const { logger, entries } = recordingLogger();
   const access: CoreAccess = {
     storage: service.observed,
+    sessionEvents: service.sessionEvents,
     tasks: async () => tasks,
     memories: async () => service.memories,
     webTitle: (conversationId) => service.webState.title(conversationId),
@@ -205,25 +207,19 @@ describe('总的规矩', () => {
     await expect(conversations.get(web)).rejects.toThrow('插件 helper 已卸载');
   });
 
-  it('会话管理还没建好时，写事件在任务的那一串外面等：同时建任务、取消任务的不跟着等', async () => {
-    // 照核心服务的接法：任务服务写事件要用会话管理，会话管理在插件装好以后才建（openReady 那时兑现）
+  it('会话管理还没建好时，写事件的等到那时，同时建任务、取消任务的不跟着等', async () => {
     let provide!: (access: CoreAccess) => void;
     const core = new Promise<CoreAccess>((resolve) => (provide = resolve));
     const { ctx, service, messages } = await setup({ core });
-    let ready!: () => void;
-    const openReady = new Promise<void>((resolve) => (ready = resolve));
-    const tasks = createTaskService({
-      storage: service.observed,
-      open: async (conversationId) => {
-        await openReady;
-        return service.sessions!.open(conversationId);
-      },
-      openReady,
-      logger: silentLogger,
-    });
+    let ready!: (sessions: Sessions) => void;
     provide({
       storage: service.observed,
-      tasks: async () => tasks,
+      sessionEvents: createSessionEvents({
+        storage: service.observed,
+        sessions: new Promise<Sessions>((resolve) => (ready = resolve)),
+        logger: silentLogger,
+      }),
+      tasks: async () => service.tasks,
       memories: async () => service.memories,
     });
     const web = await service.storage.createConversation({ platform: 'web' });
@@ -242,7 +238,7 @@ describe('总的规矩', () => {
     });
     expect(written).toBe(false);
 
-    ready();
+    ready(service.sessions!);
     expect(await event).toEqual({ ok: true });
     expect((await messages(web)).map((message) => message.metadata?.event)).toEqual([
       { type: 'plugin', plugin: 'helper' },
@@ -259,6 +255,7 @@ describe('任务、记忆没启动', () => {
     const { ctx } = await setup({
       core: Promise.resolve({
         storage: service.observed,
+        sessionEvents: service.sessionEvents,
         tasks: () => nothing,
         memories: () => nothing,
       }),
@@ -624,7 +621,7 @@ describe('sessions', () => {
     expect(await messages(cli)).toHaveLength(1);
 
     const web = await service.storage.createConversation({ platform: 'web' });
-    const undo = service.tasks!.setEntrance('web', { deliver: () => {}, accepts: () => true });
+    const undo = service.setWebEntrance({ deliver: () => {}, accepts: () => true });
     expect(await ctx().sessions.event(web, '你好', { reply: true })).toEqual({ ok: true });
     undo();
     expect(await ctx().sessions.event(web, '你好', { reply: true })).toEqual({
@@ -1011,7 +1008,7 @@ describe('telegram', () => {
       live: s.service.live,
       status: s.service.status,
       events: s.service.events,
-      entrances: { register: s.service.tasks!.setEntrance },
+      sessionEvents: s.service.sessionEvents,
       pollTimeoutSeconds: 1,
     });
     cleanups.push(() => telegram.stop());
