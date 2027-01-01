@@ -4,6 +4,7 @@ import { failureOf } from './failure.js';
 import type { Logger } from './logger.js';
 import type { Author, Message, Usage } from './message.js';
 import { formatTime, type SummaryScope } from './prompt.js';
+import type { Refusals } from './refusals.js';
 import type { ConversationStore, StoredMessage, StoredSegment } from './storage/types.js';
 
 export type SegmentOptions = {
@@ -26,8 +27,8 @@ export type ContextLimit = { tokens: number; sourceId: string; modelId: string }
 export type SegmentSettings = Required<Omit<SegmentOptions, 'contextLimit'>> &
   Pick<SegmentOptions, 'contextLimit'>;
 
-/** 为什么摘要：空闲切段、自动压缩、有人手动压缩 */
-type SummaryReason = 'idle' | 'compress' | 'manual';
+/** 为什么摘要：空闲切段、两种自动压缩（上下文太长、连着被拒收）、有人手动压缩 */
+type SummaryReason = 'idle' | 'compress' | 'content-filter' | 'manual';
 
 /**
  * 一次整理记忆（ADR-0026）改了几条：前后各取一次这个会话的记忆，按编号比。新的是新增，没了的是删除，
@@ -39,7 +40,7 @@ export type MemoryChanges = { added: number; updated: number; deleted: number };
  * 生成摘要：沿用这一段的前缀（system 与 history），末尾追加摘要指令。
  * 指令按 scope 与 maxChars 填好，与 system 用同一次读到的提示词。
  * 写摘要之前可能先整理一次记忆（ADR-0026）：做了、成功结束时结果里有 memory（改了几条）。
- * 摘要、整理记忆的请求都带这一段（segment）的 session id
+ * 摘要、整理记忆的请求都带这一段（segment）的 session id。excluded 是这一次不用的来源（id）
  */
 export type Summarize = (request: {
   reason: SummaryReason;
@@ -47,13 +48,20 @@ export type Summarize = (request: {
   history: ContextHistory;
   scope: SummaryScope;
   maxChars: number;
+  excluded?: readonly string[];
   abortSignal: AbortSignal;
   /**
    * 摘要取好这次用的设置时调用一次（在第一个 await 之前），给出这次摘要的日志字段（模型 id）：
    * 之后的 summary.* 日志带上它们，和模型调用表里记的模型一致
    */
   started: (fields: object) => void;
-}) => Promise<{ text: string; usage?: Usage; stats: object; memory?: MemoryChanges }>;
+}) => Promise<{
+  text: string;
+  finishReason: string;
+  usage?: Usage;
+  stats: object;
+  memory?: MemoryChanges;
+}>;
 
 export type CompactOptions = {
   /** 谁执行的：显示名，平台有不变的 id 时连同 id；记在新的一段上 */
@@ -253,8 +261,12 @@ type Plan = {
   fields?: object;
 };
 
+/** 自动摘要的原因；因为拒收的连同不用哪几家来源（id） */
+type AutoCause =
+  { reason: 'idle' | 'compress' } | { reason: 'content-filter'; excluded: readonly string[] };
+
 /** 摘要的原因，手动压缩连同执行人 */
-type Cause = { reason: 'idle' | 'compress' } | { reason: 'manual'; startedBy: Author };
+type Cause = AutoCause | { reason: 'manual'; startedBy: Author };
 
 /** 空闲切段切的是哪里：哪一段（它的起点）、到哪一条为止 */
 type IdleCut = { startSeq: number; toSeq: number };
@@ -263,7 +275,7 @@ type IdleCut = { startSeq: number; toSeq: number };
  * 正在进行的一次切段（空闲、自动压缩）或手动操作（手动压缩、清空、移除）。同一会话同时只有一个
  */
 type Job = {
-  kind: 'idle' | 'compress' | 'manual' | 'clear' | 'dismiss';
+  kind: SummaryReason | 'clear' | 'dismiss';
   /** 空闲切段才有 */
   idle?: IdleCut;
   /** 结束时兑现（此时已经让出位置），从不 reject */
@@ -286,8 +298,30 @@ export const segmentDefaults = {
 // setTimeout 超过 2^31-1 毫秒会立刻触发；更久的等待分几次，每次到时再检查
 const maxDelayMs = 2 ** 31 - 1;
 
-// 压缩失败后这么久之内不再尝试压缩：输入一直超过阈值时，不必每轮回复都重新请求一次
+// 自动压缩（两种合在一起算）失败后这么久之内不再尝试：输入一直超过阈值时，不必每轮回复都重新请求一次
 const compressBackoffMs = 10 * 60_000;
+
+/** 是不是自动压缩：回复不等它 */
+const isCompress = (kind: Job['kind']) => kind === 'compress' || kind === 'content-filter';
+
+/** 旧摘要不到这么多字时，不看新的是不是短了太多 */
+const comparableChars = 300;
+
+/**
+ * 因为拒收而压缩时原文一条不留，写坏了没有东西可补，所以比别的切段多看两样，不合格的说明为什么：只有半截的；不到旧摘要一半的，
+ * 多半是只写了新的几条、把旧的丢了。旧摘要比字数上限还长时照上限算
+ */
+function summaryProblem(
+  { text, finishReason }: { text: string; finishReason: string },
+  prior: string,
+  maxChars: number,
+): string | undefined {
+  if (finishReason === 'content-filter') return '摘要以内容过滤结束，只有半截';
+  if (finishReason === 'length') return '摘要达到输出长度上限，只有半截';
+  return prior.length >= comparableChars && text.length < Math.min(prior.length, maxChars) / 2
+    ? '摘要不到之前的一半'
+    : undefined;
+}
 
 /**
  * 决定何时、从哪里切段（ADR-0004）：空闲切段与压缩，以及手动压缩与清空；和它们互斥的移除消息也在这里。同一会话
@@ -300,6 +334,7 @@ export function createSegmenter({
   logFields: fieldsNow,
   options,
   summarize,
+  refusals,
   isReplying,
   checkOnCreate = true,
 }: {
@@ -315,6 +350,8 @@ export function createSegmenter({
    */
   options: () => SegmentSettings;
   summarize: Summarize;
+  /** 各家来源连着拒收了几次：换了一段、移除了消息时从零数起 */
+  refusals: Pick<Refusals, 'reset' | 'keptFrom'>;
   /**
    * 回复进行中不做空闲检查：回复与它回答的消息不能分到两段。回复结束后会重新安排检查。
    * 回复进行中也不能手动压缩、清空、移除
@@ -348,7 +385,7 @@ export function createSegmenter({
    * 结果：cut（新段已写入）、duplicate（这个序号已经有一段：另一个进程刚切过，以已有的为准）、
    * aborted（被中止，不切段，不算失败）。cut、duplicate 另带被摘要的那一段、摘要了哪些消息、摘要请求的用量、
    * 整理记忆改了几条（有的话）。
-   * 失败（读消息出错、请求出错或超时、摘要为空、提示词文件有误）时记 summary.failed 并抛出
+   * 失败（读消息出错、请求出错或超时、摘要为空、提示词文件有误；因为拒收的另见 summaryProblem）时记 summary.failed 并抛出
    */
   async function summarizeAndCut(
     cause: Cause,
@@ -370,6 +407,7 @@ export function createSegmenter({
       ...fieldsNow(),
       reason,
       ...(cause.reason === 'manual' ? { byId: cause.startedBy.id } : {}),
+      ...(cause.reason === 'content-filter' ? { excludedSources: cause.excluded } : {}),
     };
     try {
       const planned = await plan();
@@ -385,12 +423,14 @@ export function createSegmenter({
         startSeq,
       };
       signal.throwIfAborted();
+      const maxChars = options().summaryMaxChars;
       const result = await summarize({
         reason,
         segment,
         history,
         scope,
-        maxChars: options().summaryMaxChars,
+        maxChars,
+        ...(cause.reason === 'content-filter' ? { excluded: cause.excluded } : {}),
         abortSignal: signal,
         started: (used) => {
           fields = { ...fields, ...used };
@@ -398,6 +438,20 @@ export function createSegmenter({
       });
       const text = result.text.trim();
       if (!text) throw new Error('摘要为空');
+      if (cause.reason === 'content-filter') {
+        const prior = segment.priorSummary?.trim() ?? '';
+        fields = {
+          ...fields,
+          summaryChars: text.length,
+          ...(prior ? { priorSummaryChars: prior.length } : {}),
+        };
+        const problem = summaryProblem(
+          { text, finishReason: result.finishReason },
+          prior,
+          maxChars,
+        );
+        if (problem) throw new Error(problem);
+      }
       const done = {
         segment,
         history,
@@ -411,6 +465,9 @@ export function createSegmenter({
           ? { startSeq, startReason: 'manual', priorSummary: text, startedBy: cause.startedBy }
           : { startSeq, startReason: cause.reason, priorSummary: text },
       );
+      // 只有「上下文太长」的压缩原样留下了几条
+      if (cause.reason === 'compress') refusals.keptFrom(startSeq);
+      else refusals.reset(startSeq);
       if (!added) {
         // 这个序号已经有一段：另一个进程（同一个库）刚切过。不算失败，以已有的段为准
         const current = await store.currentSegment();
@@ -441,27 +498,23 @@ export function createSegmenter({
   }
 
   /** 在后台开始一次空闲切段或自动压缩；已经有切段、手动操作进行中或会话已关闭时不开始 */
-  function begin(
-    reason: 'idle' | 'compress',
-    plan: () => Promise<Plan | undefined>,
-    idle?: IdleCut,
-  ): void {
+  function begin(cause: AutoCause, plan: () => Promise<Plan | undefined>, idle?: IdleCut): void {
     if (cutting || manual.size > 0 || closing.signal.aborted) return;
     const controller = new AbortController();
     const signal = AbortSignal.any([closing.signal, controller.signal]);
-    const done = summarizeAndCut({ reason }, plan, signal)
+    const done = summarizeAndCut(cause, plan, signal)
       .then(
         () => {},
         () => {
           // 自动压缩失败后一段时间内不再试；手动压缩失败不影响这个间隔
-          if (reason === 'compress') compressAllowedAt = Date.now() + compressBackoffMs;
+          if (isCompress(cause.reason)) compressAllowedAt = Date.now() + compressBackoffMs;
         },
       )
       .finally(() => {
         cutting = undefined;
       });
     cutting = {
-      kind: reason,
+      kind: cause.reason,
       done,
       abort: () => controller.abort(),
       ...(idle === undefined ? {} : { idle }),
@@ -488,7 +541,7 @@ export function createSegmenter({
         await checking;
         const current = cutting;
         if (!current) break;
-        if (beforeAbort && (current.kind === 'idle' || current.kind === 'compress')) {
+        if (beforeAbort && (current.kind === 'idle' || isCompress(current.kind))) {
           const result = await beforeAbort();
           if (result !== undefined) return result;
           // 问的时候它自己做完了
@@ -534,7 +587,7 @@ export function createSegmenter({
     const cut = interrupted;
     interrupted = undefined;
     begin(
-      'idle',
+      { reason: 'idle' },
       async () => {
         const segment = await store.currentSegment();
         return segment.startSeq === cut.startSeq ? planWhole(segment, cut.toSeq) : undefined;
@@ -544,7 +597,7 @@ export function createSegmenter({
   }
 
   /**
-   * 把整段到 toSeq 为止的写成摘要（空闲切段、手动压缩），新段从 toSeq 之后开始：摘要生成期间写入的消息都归入新段。
+   * 把整段到 toSeq 为止的写成摘要（空闲切段、手动压缩、因为拒收的压缩），新段从 toSeq 之后开始：摘要生成期间写入的消息都归入新段。
    * 一条看得见的消息都没有时不切，为 undefined
    */
   async function planWhole(segment: StoredSegment, toSeq: number): Promise<Plan | undefined> {
@@ -582,7 +635,10 @@ export function createSegmenter({
         if (last.seq < segment.startSeq) return;
         const plan = await planWhole(segment, last.seq);
         if (!plan) return;
-        begin('idle', async () => plan, { startSeq: segment.startSeq, toSeq: last.seq });
+        begin({ reason: 'idle' }, async () => plan, {
+          startSeq: segment.startSeq,
+          toSeq: last.seq,
+        });
       } catch (error) {
         logger.error(
           {
@@ -670,11 +726,20 @@ export function createSegmenter({
     };
   }
 
+  /** 回复开始前要等的：手动操作，自动压缩以外的切段；没有时为 undefined */
+  function toSettle(): Promise<unknown> | undefined {
+    if (manual.size > 0) return Promise.allSettled([...manual]);
+    return cutting && !isCompress(cutting.kind) ? cutting.done : undefined;
+  }
+
   // 创建时立即检查一次：上次退出时已经空闲太久的，在后台补做
   if (checkOnCreate) void checkIdle();
 
   return {
     checkIdle,
+
+    /** 此刻有没有 settled 要等的切段、手动操作 */
+    settling: (): boolean => toSettle() !== undefined,
 
     /** 写入消息后调用：从现在起空闲满时长时检查 */
     wrote(): void {
@@ -682,22 +747,33 @@ export function createSegmenter({
     },
 
     /**
-     * 写入的回复正常结束后调用（含执行过工具、最后没有文字的回复）：最后一步的输入超过阈值（见 compressThreshold）时
-     * 在后台压缩（压缩进行中、或刚失败过时不压缩）
+     * 写入的回复正常结束后调用（含执行过工具、最后没有文字的回复）：有来源连着拒收时，在后台把这次回复为止的整段压缩掉，原文
+     * 一条不留；没有的话，最后一步的输入超过阈值（见 compressThreshold）时在后台压缩。压缩进行中、或刚失败过时都不做
      */
     replied({
       segment,
       seq,
       inputTokens,
+      excluded,
     }: {
       segment: StoredSegment;
       seq: number;
       /** 这次回复最后一步的输入 token；多步时各步之和会把同一段上下文重复计算（ADR-0004） */
       inputTokens?: number;
+      /** 因为拒收要压缩时，不用的各家来源（见 Refusals 的 excluded）；不用压缩时是空的 */
+      excluded: readonly string[];
     }): void {
+      if (excluded.length > 0) {
+        if (Date.now() < compressAllowedAt) return;
+        // 回复期间可能刚按「上下文太长」压缩过：照此刻的当前段
+        begin({ reason: 'content-filter', excluded }, async () =>
+          planWhole(await store.currentSegment(), seq),
+        );
+        return;
+      }
       if (inputTokens === undefined || inputTokens <= compressThreshold(options()).tokens) return;
       if (Date.now() < compressAllowedAt) return;
-      begin('compress', () => planCompress(segment, seq, inputTokens));
+      begin({ reason: 'compress' }, () => planCompress(segment, seq, inputTokens));
     },
 
     /**
@@ -806,6 +882,7 @@ export function createSegmenter({
             return { result: 'already-empty' };
           }
           if (written) {
+            refusals.reset(startSeq);
             logger.info({ ...fields, result: 'cleared', startSeq, rewritten }, 'clear.end');
             return { result: 'cleared', segment, history };
           }
@@ -850,6 +927,7 @@ export function createSegmenter({
           // 等着的时候会话被关闭了：什么都不写
           if (closing.signal.aborted) throw closedError('移除消息');
           await context.dismiss(located.found!.message.id, dismissMark(by));
+          refusals.reset();
           return located;
         },
         async () => {
@@ -888,7 +966,10 @@ export function createSegmenter({
           if (found.length === 0) return 0;
           if (closing.signal.aborted) throw closedError('移除消息');
           const mark = dismissMark(by);
-          for (const messageId of found) await context.dismiss(messageId, mark);
+          for (const messageId of found) {
+            await context.dismiss(messageId, mark);
+            refusals.reset();
+          }
           return found.length;
         },
         async () => ((await locate()).length > 0 ? undefined : 0),
@@ -912,13 +993,7 @@ export function createSegmenter({
     async settled(abortSignal?: AbortSignal): Promise<boolean> {
       for (;;) {
         await checking;
-        const current = cutting;
-        const wait =
-          manual.size > 0
-            ? Promise.allSettled([...manual])
-            : current && current.kind !== 'compress'
-              ? current.done
-              : undefined;
+        const wait = toSettle();
         if (!wait) return true;
         if (!(await unlessAborted(wait, abortSignal))) return false;
       }

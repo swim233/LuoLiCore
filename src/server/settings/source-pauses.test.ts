@@ -320,6 +320,34 @@ describe('各用途另选的模型', () => {
     expect(await t.asked(compact)).toEqual(['b mini-b', 'a model-a', 'a model-a']);
   });
 
+  it('第一家连着两次拒收，第二次时暂停着：说完这次回复的备用仍排在它后面，压缩；另选了它的小模型，整理记忆和摘要也都不用', async () => {
+    const purposes = { summary: { source: 'a', model: 'mini-a' } };
+    const t = await setup(['a', 'b'], { a: good, b: good }, { purposes, memoryTools: true });
+    const { conversationId } = await t.send('一');
+    const { routes, calls } = t.endpoints;
+    const send = () => t.asked(() => t.send('又', conversationId));
+    const refuses: Route = () => httpError(400, '{"error":{"message":"content_filter"}}');
+    routes['a.test'] = refuses;
+    expect(await send()).toEqual(['a model-a', 'b model-b']);
+    routes['a.test'] = () => httpError(429, '{}');
+    await send();
+    expect((await t.status()).paused).toHaveProperty('a');
+    routes['a.test'] = refuses;
+    routes['b.test'] = () => httpError(400, '{}');
+    expect(await send()).toEqual(['b model-b', 'a model-a']);
+
+    const before = calls.length;
+    // 整理记忆时备用失败：不是排到后面，整理也不换到第一家
+    routes['b.test'] = (call) => (calls.length === before + 2 ? httpError(400, '{}') : good(call));
+    await send();
+    await waitUntil(() => t.logs('summary.end').length === 1);
+    expect(t.logs('memory_curate.failed')).toHaveLength(1);
+    const asked = calls.slice(before).map(({ host, model }) => `${host} ${model}`);
+    // 回复、整理记忆、摘要
+    expect(asked).toEqual(['b.test model-b', 'b.test model-b', 'b.test model-b']);
+    expect(t.logs('summary.end')[0]!.fields.excludedSources).toEqual(['a']);
+  });
+
   it('403：回复碰到以后标题先问 a，标题碰到以后回复也先问它', async () => {
     const purposes = { title: { source: 'a', model: 'mini-a' } };
     // 只对这一个模型回 403

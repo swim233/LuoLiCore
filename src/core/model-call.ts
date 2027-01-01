@@ -166,6 +166,9 @@ export function startModelCall({
     timeoutText,
     /** 这次调用以 error 失败：换过来源时各家失败的原因，照试的先后（见 switchSources 的 failures） */
     failures: sources.failures,
+    /** 哪几家因为内容过滤拒收了、最后用的是哪一家（见 switchSources） */
+    refusedBy: sources.refusedBy,
+    lastSource: sources.current,
     /** 从名单的第一家重新来一遍：另起一次 stream() 之前调用，不调时接着用此刻那一家 */
     fromFirst: sources.fromFirst,
     /** 请求里可疑的图到此刻怎么样了（见 createRequestImages） */

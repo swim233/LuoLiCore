@@ -38,7 +38,7 @@ import { createRequestMeter, type RequestSize } from './request-size.js';
 // 里都跳过，像没有一样：不写原因，也不占行，换掉图从前面重新来也不恢复。
 //
 // 后面只剩暂停着的来源时，先看是不是图的缘故（见 request-images.ts）：能换掉图再试的，在没暂停的几家里试完，仍都失败才去试暂停着
-// 的。暂停着的多半是连不上的，等它失败要很久。
+// 的。暂停着的多半是连不上的，等它失败要很久。连着拒收这个会话的（见 refusals.ts）排在没事的后面、暂停着的前面，试它之前同样先看图。
 
 type WrapStream = NonNullable<LanguageModelMiddleware['wrapStream']>;
 type CallParams = Parameters<WrapStream>[0]['params'];
@@ -69,11 +69,15 @@ export type ModelSource = {
   contextLimit?: number;
   /** 不久前失败过，暂停着，所以排在后面。给名单的一方定，核心只看它决定要不要先处理图 */
   paused?: boolean;
+  /** 设置里的先后（暂停着的没有挪到后面时它是第几家）。不给时照它在名单里的位置 */
+  order?: number;
 };
 
 /** 排好的名单：一次调用开始时定下，从头到尾用它 */
 export type SourceList = {
   sources: readonly [ModelSource, ...ModelSource[]];
+  /** 连着拒收这个会话、因此排在后面的几家（id），由核心自己排（见 refusals.ts）；没有时不给 */
+  deferred?: ReadonlySet<string>;
   /** 离开了这一家，或者最后一家也失败了（被中止、碰到整次的时限不算）。statusCode 是出错的状态码，没有时不给 */
   onFailed?: (source: ModelSource, kind: FailureKind, statusCode?: number) => void;
   /** 这一家有一次请求正常走完 */
@@ -136,7 +140,7 @@ const displayNames = (sources: readonly ModelSource[]): string[] =>
 
 /** 一次模型调用里换来源的那一层，从名单的第一家用起 */
 export function switchSources({
-  list: { sources, onFailed, onSucceeded },
+  list: { sources, deferred, onFailed, onSucceeded },
   tracker,
   images,
   ignoreContextLimits = false,
@@ -167,6 +171,8 @@ export function switchSources({
 }) {
   const several = sources.length > 1;
   const names = displayNames(sources);
+  /** 排在第几等：没事的、连着拒收的、暂停着的 */
+  const rankOf = ({ id, paused }: ModelSource) => (paused ? 2 : deferred?.has(id) ? 1 : 0);
   // 有一家填了上限、又有别家可换时才估
   const meter =
     several &&
@@ -177,14 +183,14 @@ export function switchSources({
   let index = 0;
   // 要发的这一步的请求大约多少 token，不知道时当作没超过
   let size: number | undefined;
-  // 这一轮前面的步可能是别家写的：这次调用里换过；或者有暂停着的，上一次没做完的回复可能是它做的，这次一上来就跳过了它
-  let othersWrote = sources.some(({ paused }) => paused);
+  // 这一轮前面的步可能是别家写的：这次调用里换过；或者有排到后面的，上一次没做完的回复可能是它做的，这次一上来就跳过了它
+  let othersWrote = sources.some((source) => rankOf(source) > 0);
   // 此刻这一家前面的各家，照先后：离开了的、超过上限跳过的。at 是名单里的第几家
-  let passed: Array<SourceFailure & { at: number }> = [];
+  let passed: Array<SourceFailure & { at: number; reason: SwitchReason }> = [];
   // 名单里的第几家这一次里跳过：和前面整个用不了的那一家是同一个来源
   const dropped = new Set<number>();
-  // 最后一家也失败了，不再试了
-  let lastFailed = false;
+  // 最后一家也失败了，不再试了：它是哪一种失败
+  let lastFailed: FailureKind | undefined;
   // 最后一家在流里报错、不再试了。有几家时 SDK 的次数用不完，它还会来请求，把这个错误交还给它
   let ended: { error: unknown } | undefined;
   // 有几家时每次请求（连同上传图片、等着重试）各用一个：到时只断开它，不中止整次
@@ -210,7 +216,7 @@ export function switchSources({
     names.flatMap((name, at) =>
       at < from || at >= to || dropped.has(at)
         ? []
-        : [{ at, name, error: new ContextLimitError() }],
+        : [{ at, name, error: new ContextLimitError(), reason: 'context-limit' as const }],
     );
 
   /** 此刻这一家失败了、不再试了：告诉外面，也记进模型调用表 */
@@ -220,7 +226,7 @@ export function switchSources({
   };
 
   const failLast = (kind: FailureKind, error: unknown, blamed = true) => {
-    lastFailed = true;
+    lastFailed = kind;
     requesting = false;
     if (blamed) blame(kind, error);
   };
@@ -232,7 +238,7 @@ export function switchSources({
     othersWrote = true;
     requesting = false;
     overdue = undefined;
-    passed.push({ at: from, name: names[from]!, error }, ...skipped(from + 1, to));
+    passed.push({ at: from, name: names[from]!, error, reason }, ...skipped(from + 1, to));
     tracker.nextSource();
     // 因为超过上限的，写明上限和估出来的大小
     const exceeded =
@@ -255,7 +261,7 @@ export function switchSources({
 
   /** 从第 from 家重新来一遍，重试次数重新算。排在它前面的不再试，失败的原因留着 */
   function restartAt(from: number): void {
-    lastFailed = false;
+    lastFailed = undefined;
     if (!several) return;
     index = from;
     passed = passed.filter(({ at }) => at < from);
@@ -285,8 +291,8 @@ export function switchSources({
   }
 
   /**
-   * 这一家失败了、不再试了：后面还有别家时换过去，返回要给人看的提示；后面只剩暂停着的、又有图可换时，换掉图从前面重新来，没有
-   * 提示。没有别家时为 undefined。blamed 为 false 时不算它失败
+   * 这一家失败了、不再试了：后面还有别家时换过去，返回要给人看的提示；后面只剩因为暂停、拒收排到后面的，又有图可换时，换掉图从
+   * 前面重新来，没有提示。没有别家时为 undefined。blamed 为 false 时不算它失败
    */
   function leave(error: unknown, kind: FailureKind, blamed = true): MessageChunk[] | undefined {
     const { statusCode } = failureOf(error);
@@ -299,7 +305,7 @@ export function switchSources({
     const to = nextIndex();
     if (to === undefined) return undefined;
     if (blamed) blame(kind, error);
-    if (sources[to]!.paused && !sources[index]!.paused && replaceImages(error)) return [];
+    if (rankOf(sources[to]!) > rankOf(sources[index]!) && replaceImages(error)) return [];
     return [moveTo(to, kind, error)];
   }
 
@@ -451,7 +457,7 @@ export function switchSources({
     begin(session: string | undefined, firstSize?: RequestSize) {
       sessionId = session;
       ended = undefined;
-      lastFailed = false;
+      lastFailed = undefined;
       meter?.begin(firstSize);
     },
     /**
@@ -478,6 +484,13 @@ export function switchSources({
     measures: meter !== undefined,
     /** 此刻用的模型的 id */
     modelId: () => sources[index]!.model.modelId,
+    /** 此刻用的那一家；调用结束以后是最后用的 */
+    current: (): ModelSource => sources[index]!,
+    /** 因为内容过滤离开了的各家，和因为它失败的最后一家。换掉图以后又重新试的不算：拒的是图 */
+    refusedBy: (): ModelSource[] => [
+      ...passed.flatMap(({ at, reason }) => (reason === 'content-filter' ? [sources[at]!] : [])),
+      ...(lastFailed === 'content-filter' ? [sources[index]!] : []),
+    ],
     /**
      * 这次调用以 error 失败：几家都失败了时，这一遍里各家的原因，照试的先后；error 是最后试的那一家的，它后面的都是跳过的。
      * 只有一家（别的都是同一个来源，跳过了的也算）、最后一家没有失败（error 是别处出的，如读写库）时是空的

@@ -10,7 +10,8 @@ import type { SourcePauses } from './source-pauses.js';
  * 1. 这个用途另选了模型的，它排第一；
  * 2. 后面是各来源当前的模型，照来源的先后；同一个来源的同一个模型不重复；
  * 3. 暂停着的挪到最后，相互的先后不变：别家都失败了才试它们，全都暂停着时就是照先后全试一遍。
- * 一次调用开始时要一次，从头到尾用它。sources 是照哪一份设置排，不给时照此刻的
+ * 有几个来源时，每一项另带第 3 条之前的先后（order）。一次调用开始时要一次，从头到尾用它。sources 是照哪一份设置排，不给时照
+ * 此刻的
  */
 export type SourcesFor = (purpose: 'reply' | ModelPurpose, sources?: ModelSources) => SourceList;
 
@@ -25,7 +26,7 @@ export function createSourceLists({
   uploadsOf?: UploadsOf | undefined;
   pauses?: SourcePauses | undefined;
 }): SourcesFor {
-  function toModelSource(source: StoredSource, modelId: string): ModelSource {
+  function toModelSource(source: StoredSource, modelId: string, order?: number): ModelSource {
     const model = source.models.find(({ id }) => id === modelId);
     return {
       id: source.id,
@@ -36,6 +37,7 @@ export function createSourceLists({
       images: model?.images ?? true,
       ...(model?.contextLimit == null ? {} : { contextLimit: model.contextLimit }),
       ...(pauses?.pauseOf(source, modelId) ? { paused: true } : {}),
+      ...(order === undefined ? {} : { order }),
     };
   }
 
@@ -44,7 +46,10 @@ export function createSourceLists({
     const chosen = choice && sources.find(({ id }) => id === choice.source);
     const listed = new Map<ModelSource, StoredSource>();
     const add = (source: StoredSource, modelId: string) =>
-      listed.set(toModelSource(source, modelId), source);
+      listed.set(
+        toModelSource(source, modelId, sources.length > 1 ? listed.size : undefined),
+        source,
+      );
     if (chosen) add(chosen, choice.model);
     for (const source of sources) {
       if (source !== chosen || source.currentModel !== choice?.model) {

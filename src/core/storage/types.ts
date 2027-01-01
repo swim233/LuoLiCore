@@ -5,10 +5,10 @@ import type { Author, ConversationEvent, Message, StickerMark, Trigger } from '.
 export type SeqRange = { from?: number; before?: number };
 
 /**
- * 段的开始原因。first：会话开始；idle：空闲太久；compress：上下文太长，自动压缩；
- * manual：有人手动压缩；clear：有人清空了上下文（这一段没有摘要）
+ * 段的开始原因。first：会话开始；idle：空闲太久；compress：上下文太长，自动压缩；content-filter：排在前面的来源连着因为内容
+ * 过滤拒收，自动压缩（见 refusals.ts）；manual：有人手动压缩；clear：有人清空了上下文（这一段没有摘要）
  */
-export type SegmentReason = 'first' | 'idle' | 'compress' | 'manual' | 'clear';
+export type SegmentReason = 'first' | 'idle' | 'compress' | 'content-filter' | 'manual' | 'clear';
 
 /** 会话中连续的一段：从 startSeq 起，到下一段的 startSeq 之前（ADR-0004、ADR-0005） */
 export type Segment = {
@@ -26,7 +26,7 @@ export type Segment = {
  * 新开的一段（addSegment）。空闲切段、压缩都带摘要；手动压缩、清空还记下执行人，清空的段没有摘要
  */
 export type NewSegment =
-  | { startSeq: number; startReason: 'idle' | 'compress'; priorSummary: string }
+  | { startSeq: number; startReason: 'idle' | 'compress' | 'content-filter'; priorSummary: string }
   | { startSeq: number; startReason: 'manual'; priorSummary: string; startedBy: Author }
   | { startSeq: number; startReason: 'clear'; startedBy: Author };
 
@@ -39,8 +39,8 @@ export type NewSegment =
  */
 export type ModelCall = {
   purpose: 'reply' | 'summary' | 'curate' | 'caption' | 'merge' | 'worker' | 'title';
-  /** 摘要、整理记忆才有：切段的原因。manual：有人手动压缩 */
-  summaryReason?: 'idle' | 'compress' | 'manual';
+  /** 摘要、整理记忆才有：切段的原因（见 SegmentReason） */
+  summaryReason?: 'idle' | 'compress' | 'content-filter' | 'manual';
   /**
    * 回复才有：与写入历史的助手消息 id、日志里的 replyId 相同。整理记忆、合并往事、worker 也有：这一次的 id（工具
    * 调用表、请求记录、日志里的 replyId 也是它；不写进历史）

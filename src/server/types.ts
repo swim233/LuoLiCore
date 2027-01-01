@@ -175,7 +175,7 @@ export type ApiSegment = {
   startSeq: number;
   /**
    * first：会话开始；idle：空闲太久后开始新的一段；compress：上下文太长，压缩后开始新的一段；
-   * manual：有人手动压缩；clear：有人清空了上下文
+   * content-filter：有模型来源连着以内容过滤拒收，压缩后开始新的一段；manual：有人手动压缩；clear：有人清空了上下文
    */
   startReason: SegmentReason;
   /** 本段开始时的会话标题 */

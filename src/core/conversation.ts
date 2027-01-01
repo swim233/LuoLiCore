@@ -100,6 +100,7 @@ import {
   type SystemOptions,
 } from './prompt.js';
 import { PromptFileError, type PromptSource, type PromptTexts } from './prompt-files.js';
+import { createRefusals, withoutSources } from './refusals.js';
 import { findRepliedImages } from './replied.js';
 import { replyLinksOf, tidyReplyText, writeReplyLinks } from './reply-links.js';
 import { createUndecidedImages, tagImages } from './request-images.js';
@@ -119,7 +120,13 @@ import {
   type SegmentSettings,
   type Summarize,
 } from './segments.js';
-import { firstModelId, sourcesOf, type ModelChoice, type SourceList } from './sources.js';
+import {
+  firstModelId,
+  sourcesOf,
+  type ModelChoice,
+  type ModelSource,
+  type SourceList,
+} from './sources.js';
 import { createMemoryStore } from './storage/memory.js';
 import type { ConversationStore, Memory, ModelCall, StoredSegment } from './storage/types.js';
 import {
@@ -180,7 +187,7 @@ export type Conversation = {
    * 占位，回复写入历史时把这些图片记进 metadata 的 unreadableFiles，以后的请求都用占位。
    * 带图片的结果另带的只在这一次回复交给模型的部分（TextAndImages 的 transient）只在这次回复里交给模型，
    * 图片不存、回复结束就放掉，以后的回复与摘要里没有；给界面的数据（ui）存进历史、出现在流里，从不发给模型。
-   * 正常完成且输入超过压缩阈值时，在后台压缩。
+   * 正常完成且输入超过压缩阈值时，在后台压缩；有几家来源、排在前面的连着两次回复因为内容过滤拒收时也压缩（见 refusals.ts）。
    * 装了工具时一次回复可以有多步：模型调了工具，执行完把结果交回模型再请求一次，直到不再调工具
    * 或碰到上限（步数、总时长）。工具出错、超时、参数不对都以错误结果交给模型，循环照常继续，
    * 不算回复失败。重试与首段、段间超时按每一步的请求计。
@@ -598,6 +605,8 @@ export function createConversation({
   let replying = false;
   // 有几家来源时，前面的回复里说不准读不读得了的图，之后仍算可疑
   const undecidedImages = createUndecidedImages();
+  // 各家来源连着几次回复因为内容过滤拒收了这个会话
+  const refusals = createRefusals();
   // 为了发给模型、为了估算而读历史的都从它读，不直接读 store：移除了的消息才不会漏出去
   const context = createContextReader(store);
 
@@ -881,6 +890,15 @@ export function createConversation({
       logger.warn({ ...logFields, ...what, error: summarizeError(error) }, msg);
   }
 
+  /** 用 list 这份名单的设置，连着拒收这个会话的来源排到后面；名单没有变时原样返回 */
+  function withDeferred(
+    settings: ConversationSettings,
+    list = settings.sources,
+  ): ConversationSettings {
+    const sources = list && refusals.defer(list);
+    return sources === settings.sources ? settings : { ...settings, sources };
+  }
+
   /** 这个会话的一次模型调用（见 startModelCall） */
   const modelCall = (options: Omit<ModelCallOptions, 'conversationId' | 'store' | 'logger'>) =>
     startModelCall({ ...options, conversationId, store, logger, captions });
@@ -912,7 +930,7 @@ export function createConversation({
     title,
     abortSignal,
   }: {
-    reason: 'idle' | 'compress' | 'manual';
+    reason: NonNullable<ModelCall['summaryReason']>;
     settings: ConversationSettings;
     /** 被总结的那一段的 session id */
     sessionId: string;
@@ -1082,14 +1100,20 @@ export function createConversation({
     history: segmentHistory,
     scope,
     maxChars,
+    excluded,
     abortSignal,
     started,
   }) => {
     // 这次摘要用的设置：开始时（第一个 await 之前）取一份，期间再改也不影响这一次。
-    // summary.* 日志里的模型 id 跟着这一份（见 Summarize 的 started）。整理记忆也用这一份，只有来源的先后各排各的
+    // summary.* 日志里的模型 id 跟着这一份（见 Summarize 的 started）。整理记忆也用这一份，只有来源的先后各排各的。
+    // 连着拒收这个会话的来源排到后面，这一次不用的去掉
     const taken = current();
-    const withSources = (): ConversationSettings =>
-      taken.summarySources ? { ...taken, sources: taken.summarySources() } : taken;
+    const withSources = (): ConversationSettings => {
+      const list = taken.summarySources?.() ?? taken.sources;
+      return excluded && list
+        ? { ...taken, sources: withoutSources(list, excluded) }
+        : withDeferred(taken, list);
+    };
     const settings = withSources();
     const { messages: history } = segmentHistory;
     const available = availableTools(settings);
@@ -1106,6 +1130,7 @@ export function createConversation({
       modelId: firstModelId(settings),
       purpose: 'summary',
       reason,
+      ...(excluded ? { excludedSources: excluded } : {}),
       sessionId: segment.sessionId,
     };
     // 用的是不是合并后的那份记忆、另附的几条、发给模型的工具：整理和摘要的请求用同一份
@@ -1293,6 +1318,7 @@ export function createConversation({
     await call.record({ outcome: text.trim() ? 'completed' : 'empty', finishReason, usage });
     return {
       text,
+      finishReason,
       usage: toUsage(usage),
       stats: call.tracker.stats,
       ...(curated ? { memory: curated.changes } : {}),
@@ -1323,6 +1349,7 @@ export function createConversation({
     // 分段的四项用到时现取
     options: () => current().segments,
     summarize,
+    refusals,
     isReplying: () => replying,
     checkOnCreate: checkIdleOnCreate,
   });
@@ -1772,7 +1799,9 @@ export function createConversation({
       if (replying) throw new Error('上一次回复尚未完成');
       // 这次回复用的设置：在这里同步地取一份（建重试计数器之前），这次回复从头到尾用它，
       // 期间再改也不影响这一次
-      const settings = current();
+      const taken = current();
+      // 要先等切段、手动操作做完的，读到的多半是新的一段，那时已经从零数起，所以不看此刻谁在拒收
+      const settings = segmenter.settling() ? taken : withDeferred(taken);
       // 这次回复能用的工具：同样在这里定下（期间设置再变也不影响）。回复前问到的要求（prepare）还会从里面去掉几个
       let available = availableTools(settings);
       // 发给模型的工具：问过要求以后定下（见 toolsFor），之后不再变
@@ -1973,10 +2002,15 @@ export function createConversation({
       const contextTokens = (): Partial<MessageMetadata> =>
         lastStepInput === undefined ? {} : { contextTokens: lastStepInput };
 
-      /** 写入的回复正常结束后，按最后一步的输入看是否要在后台压缩 */
-      function checkCompress() {
+      /** 写入的回复正常结束后，按谁说完的、最后一步的输入看是否要在后台压缩。finishedBy 见 onEnd */
+      function checkCompress(finishedBy: ModelSource | undefined) {
         if (segment && seq !== undefined) {
-          segmenter.replied({ segment, seq, inputTokens: lastStepInput });
+          segmenter.replied({
+            segment,
+            seq,
+            inputTokens: lastStepInput,
+            excluded: finishedBy ? refusals.excluded(sourcesOf(taken).sources, finishedBy) : [],
+          });
         }
       }
 
@@ -2307,9 +2341,23 @@ export function createConversation({
             isCancelled,
             message: responseMessage,
           });
+          // 说完了这次回复的那一家：有文字、只执行了工具、说丢掉的都算，以内容过滤结束的只有半截，不算
+          const finished =
+            outcome === 'completed' || (outcome === 'empty' && hasToolCalls(responseMessage));
+          const finishedBy =
+            finished && finishReason !== 'content-filter' ? call.lastSource() : undefined;
           try {
             const imagesReplaced = call.imagesReplaced();
-            const { sources } = sourcesOf(settings);
+            const { sources, deferred } = sourcesOf(settings);
+            if (segment && seq !== undefined) {
+              refusals.replied({
+                sources,
+                refusedBy: call.refusedBy(),
+                finishedBy,
+                startSeq: segment.startSeq,
+                seq,
+              });
+            }
             if (sources.length > 1) undecidedImages.note(replyId, call.imageOutcomes());
             // 只剩一家、它支持图片时，正常说完的回复里每一张都有了结果：它收下了，或者写了标记
             else if (sources[0].images !== false && outcome === 'completed')
@@ -2325,6 +2373,7 @@ export function createConversation({
               ...(fallback || imagesReplaced.other ? { imageFallback: true } : {}),
               ...(imagesReplaced.tool ? { toolImageFallback: true } : {}),
               ...(captionWait ? waitFields({ waited: captionWait }) : {}),
+              ...(deferred ? { deferredSources: [...deferred] } : {}),
             };
             // 先记模型调用：之后写历史出错也不影响这一行。没有发出请求时不记：提示词文件有误、
             // 发请求之前就被中止
@@ -2384,7 +2433,7 @@ export function createConversation({
               const saved = hasToolCalls(responseMessage);
               if (saved) {
                 await save(responseMessage, contextTokens());
-                checkCompress();
+                checkCompress(finishedBy);
               }
               logger.warn(
                 {
@@ -2411,7 +2460,7 @@ export function createConversation({
                 },
                 'reply.end',
               );
-              checkCompress();
+              checkCompress(finishedBy);
             } else {
               await save(responseMessage, contextTokens());
               logger.info(
@@ -2424,7 +2473,7 @@ export function createConversation({
                 },
                 'reply.end',
               );
-              checkCompress();
+              checkCompress(finishedBy);
             }
           } finally {
             replying = false;

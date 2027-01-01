@@ -190,6 +190,20 @@ export const ACTIONS: Record<string, () => void> = {
   'switch-source'() {
     if (needOnline()) runScript({ ...nextScript('trigger'), switchSource: true }, 'c-book');
   },
+  /* 第一个来源连着两次拒收这个会话，写完回复以后压缩：时间线末尾多一条分隔线 */
+  'compress-refused'() {
+    const cur = currentConv();
+    const id = cur && server.has(cur) ? cur : convFor('c-book');
+    // 占掉一个序号：真的总有一次回复隔在两段之间，这里没有，不占的话两段的起点一样
+    server.reserve(id);
+    server.addSeg(
+      id,
+      'content-filter',
+      Date.now(),
+      '本月共读《献给阿尔吉侬的花束》，每周读到第 5 章左右，周日晚上讨论。书虫提议下次线下聚会，时间待定。',
+    );
+    toast(`「${server.conv(id)!.title}」末尾多了一条分隔线`);
+  },
   two() {
     if (!needOnline()) return;
     runScript(nextScript('trigger'), 'c-book');

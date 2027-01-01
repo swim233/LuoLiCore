@@ -172,10 +172,18 @@ export function DemoPanel() {
               >
                 换来源后成功
               </button>
+              <button
+                className="dbtn"
+                type="button"
+                data-act="compress-refused"
+                title="正开着的会话（没有就是读书会）末尾多一条「内容被拒后压缩」的分隔线，带摘要"
+              >
+                内容被拒后压缩
+              </button>
               <button className="dbtn" type="button" data-act="two">
                 两个群同时在回复
               </button>
-              <button className="dbtn is-wide" type="button" data-act="gone-toggle">
+              <button className="dbtn" type="button" data-act="gone-toggle">
                 移除 / 恢复最后一条
               </button>
             </div>

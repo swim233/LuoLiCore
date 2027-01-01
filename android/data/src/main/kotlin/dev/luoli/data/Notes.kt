@@ -57,6 +57,7 @@ internal fun eventLine(type: String, body: String, task: TaskDto? = null, title:
 private val segmentReasons = mapOf(
     "idle" to "空闲 4 小时后开始新的一段",
     "compress" to "上下文太长，压缩后开始新的一段",
+    "content-filter" to "内容被拒后压缩",
     "manual" to "手动压缩",
     "clear" to "清空",
 )
