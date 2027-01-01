@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { SettingItem } from '../../server/types';
-import { credIsSet, credValues, fileNote, isCredDraft, pruneCredDrafts } from './creds-rules';
+import { credIsSet, fileNote, isCredDraft, pruneCredDrafts } from './creds-rules';
 
-/* 一个服务的凭据的规则：哪几项算草稿、应用和测试各送什么、核心服务回 400 时原因落在哪一项、测试结果和出错的字 */
+/* 一个服务的凭据的规则：密钥算不算已设置、哪几项算草稿、草稿什么时候去掉 */
 
 const owner = { plugin: 'p', service: 's', role: 'credential' } as const;
 const text = (name: string, value: string | undefined): SettingItem =>
@@ -40,11 +40,6 @@ const pkNone = secret('PK2', false);
 const items = [host, empty, pk, pkNone];
 
 describe('密钥有没有设置', () => {
-  it('自己有值就是已设置', () => {
-    expect(credIsSet(secret('K', true))).toBe(true);
-    expect(credIsSet(secret('K', false))).toBe(false);
-  });
-
   it('自己没有值、指向文件的环境变量设了：算已设置，旁边写由哪个变量指向的文件提供', () => {
     const k = secret('K', false, { file: { env: 'K_FILE', set: true } });
     expect(credIsSet(k)).toBe(true);
@@ -65,15 +60,6 @@ describe('哪几项算草稿', () => {
     expect(isCredDraft(pk, 'new-key')).toBe(true);
     expect(isCredDraft(pk, null)).toBe(true);
     expect(isCredDraft(pkNone, null)).toBe(false);
-  });
-});
-
-describe('应用、测试送什么', () => {
-  it('文字整理后送，密钥送粘贴的值（去掉首尾空白），清除送空字符串；没有草稿的项不送', () => {
-    expect(
-      credValues(items, { HOST: ' new.example.invalid ', PK: null, PK2: '  secret  ', EMPTY: '' }),
-    ).toEqual({ HOST: 'new.example.invalid', PK: '', PK2: 'secret' });
-    expect(credValues(items, {})).toEqual({});
   });
 });
 

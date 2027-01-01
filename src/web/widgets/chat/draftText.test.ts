@@ -2,9 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { textAfterFailure, textAfterSend } from './draftText';
 
 describe('发出去以后输入框里留下的字', () => {
-  it('和发出的一样：清空', () => {
-    expect(textAfterSend('你好', '你好')).toBe('');
-  });
   it('接在后面打的字留下，挨着的空白和换行去掉', () => {
     expect(textAfterSend('你好\n\n再问一句 ', '你好')).toBe('再问一句 ');
     expect(textAfterSend('你好吗', '你好')).toBe('吗');

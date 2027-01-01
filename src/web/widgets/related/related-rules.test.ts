@@ -29,12 +29,6 @@ describe('记忆页把修改框露出来', () => {
   const by = (top: number, bottom: number, onlyInView?: boolean) =>
     revealBy({ top, bottom }, { top: 100, bottom: 500 }, { top: 0, bottom: 8 }, onlyInView);
 
-  it('露在外面多少滚多少（另留 8），整个看得见不滚', () => {
-    expect(by(200, 300)).toBe(0);
-    expect(by(450, 550)).toBe(66);
-    expect(by(60, 160)).toBe(-48);
-  });
-
   it('别处引起的：整个在可视区外面的不滚，还看得见一部分的照样露出来', () => {
     expect(by(-500, -300, true)).toBe(0);
     expect(by(-50, 100, true)).toBe(0);

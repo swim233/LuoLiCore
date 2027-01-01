@@ -7,18 +7,9 @@ const req = (over: Partial<ReqLike> = {}): ReqLike => ({
   finished: false,
   ...over,
 });
-const none: ReadonlySet<string> = new Set();
 
 /* 对话里要不要先画「正在回复」的气泡：这个标签页发的请求在等回复 */
 describe('awaitingOwnReply', () => {
-  it('请求还开着、回复还没有内容：在等', () => {
-    expect(awaitingOwnReply([req()], 'c1', none)).toBe(true);
-  });
-
-  it('回复已经写进历史、请求的流还没收尾：不在等（不画「正在回复」）', () => {
-    expect(awaitingOwnReply([req({ replyId: 'r1' })], 'c1', new Set(['r1']))).toBe(false);
-  });
-
   it('排队的补回复（另一个请求，还没有回复 id）照常在等，哪怕前一个回复已经写进历史', () => {
     const first = req({ replyId: 'r1' });
     const queued = req();

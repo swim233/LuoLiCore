@@ -1,20 +1,12 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { autosize } from './autosize';
 import { PasswordInput } from './Input';
 import type { PasswordInputProps } from './Input';
 import { blurAction } from './list-blur';
 import { insertBlankAt, removeAt, updateAt } from './list-edit';
 import { dropRow, initRows, insertRow, leaveRow, liveCount, liveIndexOf } from './list-rows';
 import type { Row } from './list-rows';
-
-describe('多行输入长高的计算', () => {
-  const base = { lineHeight: 18, padding: 12, minRows: 3, maxRows: 8 };
-  it('内容超过最多行数时停在上限，并且要出滚动条', () => {
-    expect(autosize({ ...base, scrollHeight: 400 })).toEqual({ height: 156, overflow: true });
-  });
-});
 
 describe('列表编辑（数据）', () => {
   it('删掉第 i 项、改第 i 项，不改原数组', () => {

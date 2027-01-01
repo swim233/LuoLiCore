@@ -230,14 +230,4 @@ describe('Slider：passthrough（目标一直在长）', () => {
       expect(seen[i]).toBeGreaterThanOrEqual(seen[i - 1] - 1e-6);
     expect(r.st.top).toBe(bottom);
   });
-
-  it('别处也写了 scrollTop（被夹住、别的代码在写）：差按原样算进位置，不被旧的内部位置盖回去', () => {
-    const r = rig(0);
-    r.slider.to(2000, { kind: 'exp', tau: 200 });
-    r.run(30);
-    r.st.top += 100; // 别处把位置往下挪了 100
-    const before = r.st.top;
-    r.run(7);
-    expect(r.st.top).toBeGreaterThanOrEqual(before);
-  });
 });

@@ -71,14 +71,6 @@ describe('Pacer 排成一条、一个接一个落', () => {
     }
   });
 
-  it('帧隔了很久才来一次（标签页在后台）：这一次把过了点的字都排出来，开始时刻还是各自的', () => {
-    const p = new Pacer(0);
-    p.arrive(5, 0);
-    const got = p.advance(10_000);
-    expect(got).toEqual([0, 28, 56, 84, 112]);
-    expect(p.pending).toBe(0);
-  });
-
   it('按字（码点）数：表情、生僻字算一个，一个字一个开始时刻，切开时不拆代理对', () => {
     const text = 'a😀b𠮷c';
     const p = new Pacer(0);

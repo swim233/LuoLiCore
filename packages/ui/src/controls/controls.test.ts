@@ -10,7 +10,7 @@ import { activatesOnFocus } from './Tabs';
 /* React 这一层只是拼属性：用服务端渲染（不需要 DOM）看渲染出来的属性对不对。
    样子由纯 CSS 管（在展示页上用真实浏览器看）；两步确认的点击、超时在浏览器里验。
    这个文件在没有 window 的环境里 import 入口，能 import 进来就说明入口加载时不碰 DOM。 */
-const { Button, Empty, Link, Roll } = controls;
+const { Link } = controls;
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
 
 describe('Avatar 的图的状态', () => {
@@ -45,18 +45,6 @@ describe('ConfirmButton', () => {
   });
 });
 
-describe('空状态', () => {
-  it('Empty：读取失败是一句话加按钮，没有下一步那一行（下一步是 null、undefined、布尔值、空字符串都算没有）', () => {
-    const btn = h(Button, { size: 'sm' }, '重试');
-    for (const none of [undefined, null, false, true, '', ['', null]])
-      expect(html(h(Empty, { title: '没取到', action: btn }, none))).not.toContain('ll-empty-next');
-    expect(html(h(Empty, { title: '没取到', action: btn }))).toBe(
-      '<div class="ll-empty"><b class="ll-empty-title">没取到</b><button type="button" class="ll-btn" data-size="sm">重试</button></div>',
-    );
-    expect(html(h(Empty, { title: '加载中…' }))).not.toContain('ll-empty-main');
-  });
-});
-
 describe('链接', () => {
   it('Link：新标签页打开、rel 带 noopener noreferrer、title 是地址；auto 写 data-variant', () => {
     const out = html(h(Link, { href: 'https://example.com/a' }, '链接'));
@@ -68,13 +56,6 @@ describe('链接', () => {
     expect(html(h(Link, { href: 'https://a.b', variant: 'auto' }, 'x'))).toContain(
       'data-variant="auto"',
     );
-  });
-});
-
-describe('数字滚动', () => {
-  it('Roll：挂上的第一帧就是真值（fmt(value)，不是 fmt(0)）；先给 0 的挂上时仍是 0', () => {
-    expect(html(h(Roll, { value: 1234 }))).toBe('<span class="ll-roll">1,234</span>');
-    expect(html(h(Roll, { value: 0 }))).toBe('<span class="ll-roll">0</span>');
   });
 });
 

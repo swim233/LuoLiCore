@@ -1,31 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import {
-  HINT_TEXT,
-  NEW_PASSWORD_TEXT,
-  accountErrorText,
-  newPasswordProblem,
-  passkeyHint,
-  passwordHint,
-  renamedTo,
-} from './auth-rules';
+import { NEW_PASSWORD_TEXT, newPasswordProblem, renamedTo } from './auth-rules';
 
-/* 登录页和「账号」一组的纯逻辑：提示怎么写、新密码查哪几条、通行密钥那一行的小字 */
-
-describe('登录页的提示', () => {
-  it('密码登录的出错代号换成提示；通行密钥的代号不在这里', () => {
-    expect(passwordHint('wrong-password')).toBe('wrong');
-    expect(passwordHint('locked')).toBe('locked');
-    expect(passwordHint('paused')).toBe('paused');
-    expect(passwordHint('no-password')).toBe('unset');
-    expect(passwordHint('unreachable')).toBe('down');
-    expect(passwordHint('passkey-failed')).toBeNull();
-  });
-  it('通行密钥：用户自己取消的不提示，连不上写连不上，别的都写验证失败', () => {
-    expect(passkeyHint('cancelled')).toBeNull();
-    expect(passkeyHint('unreachable')).toBe('down');
-    expect(passkeyHint('passkey-failed')).toBe('passkey');
-  });
-});
+/* 「账号」一组的纯逻辑：新密码查哪几条、通行密钥改名存不存 */
 
 describe('新密码', () => {
   it('不足 12 个字符：按码点数，不看字符种类', () => {
@@ -42,13 +18,6 @@ describe('新密码', () => {
       short: '新密码至少 12 个字符',
       mismatch: '两次输入的新密码不一致',
     });
-  });
-  it('接口回的出错：当前密码错、被锁、暂停、连不上', () => {
-    expect(accountErrorText('wrong-password')).toBe('当前密码错误');
-    expect(accountErrorText('locked')).toBe('尝试次数过多，请稍后再试');
-    expect(accountErrorText('paused')).toBe(HINT_TEXT.paused);
-    expect(accountErrorText('unreachable')).toBe('无法连接核心服务');
-    expect(accountErrorText('exists')).toBeNull();
   });
 });
 

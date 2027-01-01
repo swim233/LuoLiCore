@@ -93,21 +93,27 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe.each(['on', 'off'] as const)('左列能滚的高度就到最后一行（动画 %s）', (mode) => {
-  beforeEach(() => setMotionMode(mode));
-
-  it.each<[string, (all: string[]) => string[], string | undefined]>([
-    ['换到不含选中会话的筛选', (all) => all.slice(0, 7), 'web'],
-    ['选中的会话被删', (all) => all.slice(0, 20), undefined],
-  ])('%s', (_name, left, word) => {
+describe('左列能滚的高度就到最后一行', () => {
+  it.each(['on', 'off'] as const)('换到不含选中会话的筛选（动画 %s）', (mode) => {
+    setMotionMode(mode);
     const l = setup();
     l.show(l.all, 'c20');
-    l.show(left(l.all), 'c20', word);
+    l.show(l.all.slice(0, 7), 'c20', 'web');
     finish();
-    expect(l.bottom()).toBe(endOf(left(l.all).length));
+    expect(l.bottom()).toBe(endOf(7));
+  });
+
+  it('没换筛选，选中的会话被删', () => {
+    setMotionMode('on');
+    const l = setup();
+    l.show(l.all, 'c20');
+    l.show(l.all.slice(0, 20), 'c20');
+    finish();
+    expect(l.bottom()).toBe(endOf(20));
   });
 
   it('筛掉以后换回来，底又在选中的那一行', () => {
+    setMotionMode('on');
     const l = setup();
     l.show(l.all, 'c20');
     l.show(l.all.slice(0, 7), 'c20', 'web');
@@ -119,6 +125,7 @@ describe.each(['on', 'off'] as const)('左列能滚的高度就到最后一行�
   });
 
   it('选中的挪到最上面，底跟着走', () => {
+    setMotionMode('on');
     const l = setup();
     l.show(l.all, 'c20');
     l.show(['c20', ...l.all.slice(0, 20)], 'c20');

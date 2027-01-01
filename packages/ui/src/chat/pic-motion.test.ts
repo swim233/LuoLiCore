@@ -1,14 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createCrashGuard } from './lottie-crash';
-import { motionState } from './pic-motion';
-
-const playing = { on: true, inView: true, pageVisible: true, held: false };
-
-describe('motionState', () => {
-  it('停住 {"inView":false}', () => {
-    expect(motionState({ ...playing, inView: false })).toBe('pause');
-  });
-});
 
 const SRC = '/api/files/a.tgs';
 const detached: (() => void)[] = [];

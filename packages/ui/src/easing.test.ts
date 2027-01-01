@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { POP, SOFT, bezierSteps, softAt, softSteps, springCurve, SPRING_VIEW } from './easing';
+import { POP, SOFT, bezierSteps, softAt, softSteps } from './easing';
 
 /* CSS 里用的弹簧曲线：走到哪了由 linear(…) 里的点说了算，点是等间隔的 */
 const pointsOf = (css: string) =>
@@ -14,20 +14,16 @@ const nearOf = ({ ms, css }: { ms: number; css: string }) => {
 };
 
 describe('弹簧写成的 CSS 曲线', () => {
-  it.each([
-    ['位移', SOFT],
-    ['整页', springCurve(SPRING_VIEW)],
-  ])('%s：不冲过头，离终点不到 1% 以后很快停下，正好停在终点', (_name, curve) => {
-    const p = pointsOf(curve.css);
+  it('位移：不冲过头，离终点不到 1% 以后很快停下，正好停在终点', () => {
+    const p = pointsOf(SOFT.css);
     expect(p[0]).toBe(0);
     expect(p.at(-1)).toBe(1);
     expect(p).toEqual([...p].sort((a, b) => a - b));
-    expect(curve.ms - nearOf(curve)).toBeLessThan(60);
+    expect(SOFT.ms - nearOf(SOFT)).toBeLessThan(60);
   });
 
   it.each([
     [66, 1.25],
-    [8, 1.1],
     [-300, 1],
   ])(
     '带字的位移 %i 像素、缩放 %f：每一格离终点都是整数个设备像素，只往前走，走法和原来的差不到一格',

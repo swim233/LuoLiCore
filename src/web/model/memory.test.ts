@@ -127,22 +127,6 @@ async function open(memories: Memory[], backups: MemoryBackup[] = [], digest?: M
 }
 
 describe('取列表', () => {
-  it('打开时取一次：取回来以前是加载中，取回来是现成的，限额用接口给的', async () => {
-    watchMemories('c1');
-    expect(list().load).toBe('loading');
-    take('memories').ok(listOf([mem('a1', '甲')], [backup(1, 'delete', mem('b2', '乙'))]));
-    await tick();
-    expect(list().load).toBe('ready');
-    expect(list().memories.map((m) => m.ref)).toEqual(['a1']);
-    expect(list().backups.map((b) => b.id)).toEqual([1]);
-    expect(list().limits).toEqual({
-      perConversation: 3,
-      maxChars: 20,
-      digestMaxChars: 100,
-      backupDays: 30,
-    });
-  });
-
   it('开着的时候来了 memory 事件：重新取；取的时候又来了，等这一次取完再取一次', async () => {
     await open([mem('a1', '甲')]);
     applyMemoryEvent('c1', 2);

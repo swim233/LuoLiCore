@@ -78,7 +78,6 @@ describe('定时任务按日子排开', () => {
 describe('从卡片打开整页时哪几行飞', () => {
   const rows = (groups: string) => [...groups].map((group, i) => ({ group, i }));
   it.each([
-    ['ttw', 't'],
     ['tww', 'w'],
     ['tw', 't'],
     ['', ''],

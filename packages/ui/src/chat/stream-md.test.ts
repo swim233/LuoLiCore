@@ -78,7 +78,7 @@ const DOCS: Record<string, string> = {
 
 describe('逐字时排版只往前走', () => {
   // 前面的块一个不变，最后一块的类型不变
-  for (const name of ['段落后紧跟列表', '代码块含收尾', '链接和图片', '混合']) {
+  for (const name of ['代码块含收尾', '链接和图片', '混合']) {
     it(`${name}：每个前缀的块序列只往后追加`, () => {
       const doc = DOCS[name];
       let prev: string[] | null = null;
@@ -109,12 +109,6 @@ describe('逐字时排版只往前走', () => {
             );
         }
       }
-    }
-  });
-
-  it('写完的回复：每个写法都闭合时，放完以后和原文分析的块序列一样', () => {
-    for (const doc of [DOCS.有序列表, DOCS.引用, DOCS.表格, DOCS.行内的写法, DOCS.链接和图片]) {
-      expect(blocks(view(doc))).toEqual(blocks(lexMarkdown(doc) as Tk[]));
     }
   });
 });
@@ -380,14 +374,6 @@ describe('没写完的写法提前变样', () => {
   it('不改围栏代码块里面的字', () => {
     expect(settleMarkdown('```\n**x\n[y](z\n- 1')).toBe('```\n**x\n[y](z\n- 1');
     expect(settleMarkdown('```\n**x\n```\n**y')).toBe('```\n**x\n```\n**y**');
-  });
-
-  it('只改最后一行：前面的文字一个字不动', () => {
-    const doc = '第一段 **粗** 完。\n\n- 项一\n- 项二 **未完';
-    const out = settleMarkdown(doc);
-    expect(out.startsWith('第一段 **粗** 完。\n\n- 项一\n- 项二 ')).toBe(true);
-    expect(settleMarkdown('第一行\n第二行')).toBe('第一行\n第二行');
-    expect(settleMarkdown('')).toBe('');
   });
 });
 

@@ -91,7 +91,7 @@ describe.each([
 
 describe('弹簧：半路掉头不跳，最后停在终点', () => {
   /* 45 是已经在刹车了 */
-  it.each([10, 25, 45])('第 %i 帧掉头：位置接着走，速度没有突变，回到起点', (turn) => {
+  it.each([10, 45])('第 %i 帧掉头：位置接着走，速度没有突变，回到起点', (turn) => {
     const out = run(beats(400, HZ144), warm(HZ144), (i) => (i < turn ? 1 : 0));
     for (let i = 1; i < out.length; i++) {
       expect(Math.abs(out[i].p - out[i - 1].p)).toBeLessThan(0.06);

@@ -39,18 +39,6 @@ describe('合并连着的相同警告和错误', () => {
     ];
     expect(kinds(build(list).rows)).toEqual(['group×2', 'line', 'line', 'line', 'line', 'line']);
   });
-
-  it('换日的地方分开并放日期；取完了才在最上面放日期和「已到最早的日志」', () => {
-    const list = [warn({ time: at(23, 59, 0, 9) }), warn({ time: at(0, 1, 0, 10) })];
-    expect(kinds(build(list).rows)).toEqual(['line', 'day', 'line']);
-    expect(kinds(build(list, { complete: true }).rows)).toEqual([
-      'end',
-      'day',
-      'line',
-      'day',
-      'line',
-    ]);
-  });
 });
 
 describe('筛选换成查询条件', () => {

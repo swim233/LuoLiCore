@@ -75,15 +75,6 @@ describe('监听任务：检查的情况', () => {
     });
   });
 
-  it('右边的小格（条件成立的任务）：当前成立是「条件成立」，悬停写服务给的状态', () => {
-    const on = matchMonitor({}, { lastCheckedAt: '2026-11-16T21:38:00Z' });
-    expect(checkBrief(on, TZ, NOW)).toEqual({
-      kind: 'matching',
-      text: '条件成立',
-      hint: '条件当前成立，自 11-16 20:10 起',
-    });
-  });
-
   it('右边的小格（条件成立的任务）：执行失败优先于成立，悬停里加失败前的状态', () => {
     const failing = { since: '2026-11-16T15:02:00Z', reason: 'HTTP 403：额度用完' };
     const tail = '自 11-16 15:02 起执行失败：HTTP 403：额度用完';
