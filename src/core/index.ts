@@ -236,6 +236,7 @@ export type {
   TokenTotals,
   ToolCall,
   ToolCallTotals,
+  UnansweredEvent,
 } from './storage/types.js';
 export {
   runWorker,

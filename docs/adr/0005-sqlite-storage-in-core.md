@@ -23,6 +23,7 @@
 | `memory_joins` / `*_conversations` / `*_originals` | 跨会话记忆合并批次、绑定会话及原样快照                        | `originals` 按 `join_id`、`ref`                     |
 | `image_captions`                                   | 图片与贴纸描述缓存（按 SHA-256 跨会话共享）                   | `hash` 主键                                         |
 | `file_uploads`                                     | Files API 句柄与过期时间                                      | `(account, hash)` 主键，不存明文 key                |
+| `unanswered_events`                                | 须触发回复、尚未回复的事件及再次触发所需信息                  | `message_id` 主键（`WITHOUT ROWID`）                |
 
 ## 核心存储设计决策
 
@@ -33,7 +34,7 @@
   - 请求体原文体积庞大，因此独立存放在 `data/requests.db`（ADR-0008）。
   - 监听来源、动态与游标存放在服务侧的 `feeds.db`。
   - 图片原文件存放在 `data/files/<哈希>.<扩展名>`，消息内通过 `luoli-file:` 引用。
-- **段、序号与事件**：回复开始时从 `next_seq` 预留序号（失败时留空，仅用于排序）。切段仅追加记录而不修改历史，待摘要完成后才插入新段；执行清空时若当前段为空，则原地覆写并重新生成 `session_id`。事件（ADR-0010）以 `user` 角色写入 `messages`，并以 `metadata.event` 标识类型，无需新建数据表。
+- **段、序号与事件**：回复开始时从 `next_seq` 预留序号（失败时留空，仅用于排序）。切段仅追加记录而不修改历史，待摘要完成后才插入新段；执行清空时若当前段为空，则原地覆写并重新生成 `session_id`。事件（ADR-0010）以 `user` 角色写入 `messages`，并以 `metadata.event` 标识类型，无需新建数据表；尚未回复的另记于 `unanswered_events`（ADR-0050）。
 - **任务与记忆不变量**：核心仅负责存取，限额、调度与校验逻辑归核心服务负责。任务与记忆对外暴露 6 位小写十六进制 `ref`（避开留底与原样快照已占用的编号）。记忆合并与撤销均在单事务中执行，`own_version` 随记忆、留底与原样快照流转以支持撤销回退；留底与原样快照在满 30 天时一并清理。
 - **统计与资产缓存**：`model_calls` 按整次调用记录一行（不存金额，查询示例见 `docs/queries/usage.sql`）；`tool_calls` 记录 `tool_call_id` 供面板精确关联。图片描述与 Files API 句柄按内容哈希跨会话共享（细节见 `docs/behavior/core.md`）。
 

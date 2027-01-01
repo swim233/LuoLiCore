@@ -126,6 +126,15 @@ export type ToolCallTotals = {
   failed: number;
 };
 
+/** 一条写进了会话、还没有回复的事件 */
+export type UnansweredEvent = {
+  messageId: string;
+  conversationId: string;
+  seq: number;
+  /** 写的时候调用方给的，核心不解读 */
+  details: string;
+};
+
 /** 一条消息连同它的序号与时间 */
 export type StoredMessage = {
   seq: number;
@@ -292,8 +301,11 @@ export type ConversationStore = {
   speakerActivity(authorId: string): Promise<SpeakerActivity>;
   /** 这个会话里说过话的人数：人发的消息（见 SpeakerActivity）按 Author.id 去重 */
   speakerCount(): Promise<number>;
-  /** 写入一条消息：不给 seq 时取下一个序号，给了 seq 时用之前预留的序号 */
-  add(message: Message, seq?: number): Promise<void>;
+  /**
+   * 写入一条消息：不给 seq 时取下一个序号，给了 seq 时用之前预留的序号。给了 unanswered 时在同一个事务里记下它还没有回复
+   * （见 Storage 的 unansweredEvents）
+   */
+  add(message: Message, seq?: number, unanswered?: string): Promise<void>;
   /** 按 id 读一条消息；没有时为 undefined */
   get(id: string): Promise<Message | undefined>;
   /** 同 get，附带序号与时间 */
@@ -811,6 +823,13 @@ export type Storage = {
   dueTasks(at: string): Promise<Task[]>;
   /** 进行中任务里最早的下次到点；没有时为 undefined */
   nextDueAt(): Promise<string | undefined>;
+  // 以下是写进了会话、还没有回复的事件（ADR-0050）。核心只存取，不定什么算回复了、什么时候再触发
+  /** 全部还没有回复的事件，按会话、序号先后 */
+  unansweredEvents(): Promise<UnansweredEvent[]>;
+  /** 一个会话里序号在 before 之前的都回复过了 */
+  markAnswered(conversationId: string, before: number): Promise<void>;
+  /** 这一条不用再回复了；没有时什么也不做 */
+  dropUnanswered(messageId: string): Promise<void>;
   // 以下是记忆和留底的存取（ADR-0019）。核心只存取，不检查条数、长度、空的内容、重复的内容，
   // 也不定什么时候留底（那些在洛璃服务里）。读出的都是副本；会话不存在时抛错；
   // 给的时间不合法时抛错，什么都不改。往事（Memory 的 digest）不算普通记忆：列出、条数、按编号更新和删除都不含它，

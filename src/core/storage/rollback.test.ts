@@ -16,6 +16,7 @@ afterEach(async () => {
 /** 这些操作会写的表 */
 const tables = [
   'conversations',
+  'messages',
   'segments',
   'memories',
   'memory_backups',
@@ -104,6 +105,24 @@ const cases: Case[] = [
     failing: 'INSERT ON segments',
     act: (storage) =>
       storage.createConversation({ platform: 'telegram', platformConversationId: '-100' }),
+  },
+  {
+    name: '写入一条还没有回复的事件（序号、消息和还没有回复的记录）',
+    failing: 'INSERT ON unanswered_events',
+    act: async (storage, c) =>
+      (await storage.openConversation(c)).add(
+        {
+          id: 'm1',
+          role: 'user',
+          metadata: {
+            createdAt: '2026-10-30T06:02:00.000Z',
+            event: { type: 'plugin', plugin: 'books' },
+          },
+          parts: [{ type: 'text', text: '新书到了' }],
+        },
+        undefined,
+        '细节',
+      ),
   },
   {
     name: '更新记忆（留底和新的内容）',

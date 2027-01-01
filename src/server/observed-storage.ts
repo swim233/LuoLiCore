@@ -67,8 +67,8 @@ export function observeStorage(
     memories: () => store.memories(),
     memoryDigest: () => store.memoryDigest(),
     sharedMemory: () => store.sharedMemory(),
-    async add(message, seq) {
-      await store.add(message, seq);
+    async add(message, seq, unanswered) {
+      await store.add(message, seq, unanswered);
       notify({ type: 'message', conversationId, messageId: message.id, edited: false });
     },
     async update(id, change) {
@@ -112,6 +112,9 @@ export function observeStorage(
     listTasks: (filter) => storage.listTasks(filter),
     dueTasks: (at) => storage.dueTasks(at),
     nextDueAt: () => storage.nextDueAt(),
+    unansweredEvents: () => storage.unansweredEvents(),
+    markAnswered: (conversationId, before) => storage.markAnswered(conversationId, before),
+    dropUnanswered: (messageId) => storage.dropUnanswered(messageId),
     // 记忆与留底（ADR-0019）：真的改了记忆才通知（更新没找到那一条、删除有不存在的、清空了 0 条、
     // 放回了 0 条、恢复没成都不通知）；清留底不通知
     listMemories: (conversationId) => storage.listMemories(conversationId),

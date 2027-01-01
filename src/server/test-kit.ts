@@ -861,6 +861,7 @@ export async function testService({
       slots,
       bus: components.bus,
     });
+    sessions.onReply(sessionEvents.replyListener);
     sessions.onReply(live.listener);
     if (extensions) sessions.onReply((reply) => extensions()?.replyListener(reply));
     chats = createChats({
@@ -1185,7 +1186,7 @@ export async function testService({
     sessions,
     chats,
     tasks: components.get('tasks'),
-    /** 事件的入口；网页会话的到点入口可以换成测试自己的（返回撤掉的函数） */
+    /** 事件的入口，start 由测试调；网页会话的到点入口可以换成测试自己的（返回撤掉的函数） */
     sessionEvents,
     setWebEntrance,
     /** 记忆的服务（经包过的存储）；记忆启动失败的测试里没有，下面的合并往事也没有 */

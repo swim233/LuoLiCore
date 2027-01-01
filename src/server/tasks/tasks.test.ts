@@ -1348,6 +1348,35 @@ describe('触发时出错', () => {
   );
 
   it.each([
+    ['正好过了 5 分钟：再触发一次', 5 * minute, 1],
+    ['过了 5 分钟多 1 毫秒：不再触发', 5 * minute + 1, 0],
+  ])(
+    '触发了、没来得及回复就退出，下次启动时离原定时间%s，事件不写第二条',
+    async (_name, late, times) => {
+      const s = await setup();
+      const id = await withTasks(s, { kind: 'daily', time: '21:31' });
+      fakeEntrance(s);
+      s.tasks.start();
+      await s.advance(minute);
+      s.sessionEvents.close();
+      await s.tasks.stop();
+      await s.sessions!.close(0);
+
+      const again = await setup(scripted(), { storage: s.storage });
+      again.clock.advance(minute + late);
+      const delivered = fakeEntrance(again);
+      await again.sessionEvents.start();
+      again.tasks.start();
+      await again.tasks.settled();
+      await sleep(20);
+      expect(delivered.map(({ tasks }) => tasks.map((task) => task.id))).toEqual(
+        Array.from({ length: times }, () => [1]),
+      );
+      expect(await eventsOf(again, id)).toEqual(['task']);
+    },
+  );
+
+  it.each([
     ['正好晚 5 分钟：照常触发', 5 * minute, 'task', 1],
     ['晚 5 分钟多 1 毫秒：算超时，不触发', 5 * minute + 1, 'task-missed', 0],
   ])('%s', async (_name, late, event, deliveries) => {

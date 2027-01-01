@@ -378,6 +378,15 @@ CREATE TABLE model_sources (
   name TEXT NOT NULL
 ) WITHOUT ROWID;
 `,
+  // 以前的事件不补：看不出它们回复过没有
+  `
+CREATE TABLE unanswered_events (
+  message_id      TEXT PRIMARY KEY REFERENCES messages(id),
+  conversation_id TEXT NOT NULL REFERENCES conversations(id),
+  seq             INTEGER NOT NULL,
+  details         TEXT NOT NULL
+) WITHOUT ROWID;
+`,
 ];
 
 const schemaVersion = migrations.length;
@@ -427,6 +436,16 @@ function openDatabase(
        (id, conversation_id, seq, role, author_id, platform_message_id, created_at, ui_message)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   );
+  const insertUnanswered = db.prepare(
+    `INSERT INTO unanswered_events (message_id, conversation_id, seq, details) VALUES (?, ?, ?, ?)`,
+  );
+  const listUnanswered = db.prepare(
+    'SELECT * FROM unanswered_events ORDER BY conversation_id, seq',
+  );
+  const deleteAnswered = db.prepare(
+    'DELETE FROM unanswered_events WHERE conversation_id = ? AND seq < ?',
+  );
+  const deleteUnanswered = db.prepare('DELETE FROM unanswered_events WHERE message_id = ?');
   const listMessages = db.prepare(
     `SELECT seq, ui_message FROM messages
      WHERE conversation_id = ? AND seq >= ? AND seq < ? ORDER BY seq`,
@@ -840,6 +859,29 @@ function openDatabase(
     return Number(row.seq);
   };
 
+  const insert = (conversationId: string, message: Message, seq: number): void => {
+    const platformMessageId = message.metadata?.platformMessageId;
+    try {
+      // 这几列是 ui_message 的副本，用于查询；读取以 ui_message 为准
+      insertMessage.run(
+        message.id,
+        conversationId,
+        seq,
+        message.role,
+        message.metadata?.author?.id ?? null,
+        platformMessageId ?? null,
+        message.metadata?.createdAt ?? new Date().toISOString(),
+        JSON.stringify(message),
+      );
+    } catch (error) {
+      // 撞上 messages_platform 唯一索引：这条平台消息已经写入过
+      if (platformMessageId !== undefined && isPlatformMessageConflict(error)) {
+        throw new DuplicateMessageError(platformMessageId);
+      }
+      throw error;
+    }
+  };
+
   const entries = (conversationId: string, { from, before }: SeqRange = {}) =>
     listMessages.all(conversationId, from ?? 0, before ?? Number.MAX_SAFE_INTEGER).map((row) => ({
       seq: Number(row.seq),
@@ -1004,27 +1046,16 @@ function openDatabase(
     async speakerCount() {
       return Number(speakerCount.get(conversationId)?.n ?? 0);
     },
-    async add(message, seq = reserve(conversationId)) {
-      const platformMessageId = message.metadata?.platformMessageId;
-      try {
-        // 这几列是 ui_message 的副本，用于查询；读取以 ui_message 为准
-        insertMessage.run(
-          message.id,
-          conversationId,
-          seq,
-          message.role,
-          message.metadata?.author?.id ?? null,
-          platformMessageId ?? null,
-          message.metadata?.createdAt ?? new Date().toISOString(),
-          JSON.stringify(message),
-        );
-      } catch (error) {
-        // 撞上 messages_platform 唯一索引：这条平台消息已经写入过
-        if (platformMessageId !== undefined && isPlatformMessageConflict(error)) {
-          throw new DuplicateMessageError(platformMessageId);
-        }
-        throw error;
+    async add(message, seq, unanswered) {
+      if (unanswered === undefined) {
+        insert(conversationId, message, seq ?? reserve(conversationId));
+        return;
       }
+      transaction(db, 'BEGIN', () => {
+        const own = seq ?? reserve(conversationId);
+        insert(conversationId, message, own);
+        insertUnanswered.run(message.id, conversationId, own, unanswered);
+      });
     },
     async reserve() {
       return reserve(conversationId);
@@ -1313,6 +1344,20 @@ function openDatabase(
     },
     async nextDueAt() {
       return optional(nextDueAt.get()?.at);
+    },
+    async unansweredEvents() {
+      return listUnanswered.all().map((row) => ({
+        messageId: String(row.message_id),
+        conversationId: String(row.conversation_id),
+        seq: Number(row.seq),
+        details: String(row.details),
+      }));
+    },
+    async markAnswered(conversationId, before) {
+      deleteAnswered.run(conversationId, before);
+    },
+    async dropUnanswered(messageId) {
+      deleteUnanswered.run(messageId);
     },
     async listMemories(conversationId) {
       ensureConversation(conversationId);

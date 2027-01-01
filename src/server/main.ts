@@ -281,6 +281,8 @@ let stopping = false;
 const closers: Array<() => unknown> = [];
 /** 关会话管理；还没建时不用等 */
 let closeSessions: Sessions['close'] = async () => {};
+/** 会话事件不再写新的；入口还没建时什么都不做 */
+let closeEvents: () => void = () => {};
 /** 网页服务，占住端口以后才有 */
 let web: { events: Events; listener: Listener; port: number } | undefined;
 
@@ -394,6 +396,7 @@ components.provide('deliveries', deliveries);
 let sessionsReady!: (sessions: Sessions) => void;
 const sessionsBuilt = new Promise<Sessions>((resolve) => (sessionsReady = resolve));
 const sessionEvents = createSessionEvents({ storage: observed, sessions: sessionsBuilt, logger });
+closeEvents = sessionEvents.close;
 
 // 下面两块要在插件安装之前就绪（ADR-0030）：插件的 apply 里就能经 ctx 读写会话、建任务，不用等
 
@@ -748,6 +751,7 @@ const sessions = createSessions({
   slots,
   bus: components.bus,
 });
+sessions.onReply(sessionEvents.replyListener);
 sessions.onReply(live.listener);
 // 回复结束时通知插件
 sessions.onReply(host.extensions.replyListener);
@@ -1080,7 +1084,8 @@ if (config.web && events && views && webState) {
   logger.info({ port }, 'web.start');
 }
 
-// 占住端口了：组件里会改数据、会发请求的事从这时起才做，照各块的先后开始，都不等
+// 占住端口了：上次没来得及回复的事件再触发一次；组件里会改数据、会发请求的事从这时起才做，照各块的先后开始，都不等
+await sessionEvents.start();
 components.run();
 
 logger.info(
@@ -1113,16 +1118,22 @@ async function stop(exitCode = 0): Promise<void> {
   // 正在执行的插件指令中止，之后的不再执行；回复前不再问插件，插件的定时器不再触发、正在 sleep 的中止
   host.commands.close();
   host.extensions.close();
-  // 第一段：不再接新的工作，手上正在做的那一件做完。要写进会话的得在这里写完：会话管理一开始关，就不再打开会话。以后统一的事件入口
-  // （ADR-0050）也在这一段之后、下面关会话之前等它写完
+  // 第一段：不再接新的工作，手上正在做的那一件做完。要写进会话的得在这里写完：会话管理一开始关，就不再打开会话
   await components.quiesce();
+  // 事件不再写新的。从这时起被中止的回复，它的事件下次启动时再触发，所以要在关会话之前
+  sessionEvents.close();
   // 不再接新连接；开着的连接留到最后，期间面板还连着
   web?.listener.stopListening();
   // 网页会话不再接新消息，排队的补回复取消
   chats?.close();
-  // 第二段：等进行中的工作收尾。进行中的回复等完或中止，再关闭各会话，和 Telegram 那边的宽限期一起等，不另加一段
+  // 第二段：等进行中的工作收尾。进行中的回复等完或中止，再关闭各会话，和 Telegram 那边的宽限期一起等，不另加一段。第一段里没写完的
+  // 事件也一起等，到上限还没写进去的不再写：下面要关库，有的来处记在另一个库里，只写成一半的下次会再写一遍
   const sessionsClosed = closeSessions();
-  await Promise.all([sessionsClosed, components.drain(sessionsClosed)]);
+  await Promise.all([
+    sessionsClosed,
+    components.drain(sessionsClosed),
+    sessionsClosed.then(() => sessionEvents.settled()),
+  ]);
   // 网页里中止的回复：abort 段写进响应再断开，网页显示「已中止」
   await chats?.settled();
   // 已经发生的写入，事件推完再断开面板
@@ -1151,6 +1162,8 @@ async function fail(message: string, hint?: string): Promise<never> {
   await web?.events.close();
   await web?.listener.close();
   await quiet;
+  // 插件安装时写的事件，回复在下面中止，留到下次启动再触发
+  closeEvents();
   const sessionsClosed = closeSessions(0);
   await Promise.all([sessionsClosed, components.drain(sessionsClosed)]);
   await components.stop();

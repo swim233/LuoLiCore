@@ -426,6 +426,7 @@ export function createTaskService({
         text: dueText(task, now),
         mode: modeOf(task.schedule),
         about: aboutTask(task),
+        until: new Date(Date.parse(at) + lateMs).toISOString(),
         onWritten: () => advance(firing, now),
       });
     }

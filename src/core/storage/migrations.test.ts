@@ -54,7 +54,7 @@ const rowsOf = (db: DatabaseSync, columns: Record<string, string[]>) =>
     Object.entries(columns).map(([table, names]) => [
       table,
       db
-        .prepare(`SELECT ${names.join(', ')} FROM ${table} ORDER BY rowid`)
+        .prepare(`SELECT ${names.join(', ')} FROM ${table} ORDER BY ${names[0]}`)
         .all()
         .map((row) => ({ ...row })),
     ]),
@@ -294,6 +294,21 @@ const sampleRows: Record<string, Array<Record<string, SQLInputValue>>> = {
       expires_at: '2027-01-01T00:00:00.000Z',
     },
   ],
+  model_call_sources: [
+    {
+      call_id: 1,
+      position: 1,
+      source_id: 'source-1',
+      model: 'test-model',
+      attempts: 1,
+      failure: null,
+      input_tokens: 120,
+      cache_read_tokens: 100,
+      output_tokens: 30,
+      reasoning_tokens: 12,
+    },
+  ],
+  model_sources: [{ id: 'source-1', name: '备用' }],
 };
 
 /** 造一个第 version 版的库，放进数据；返回那一版的表各有哪些列 */
@@ -568,10 +583,31 @@ DELETE FROM image_captions
 WHERE status = 'unreadable'
   AND updated_at >= '2026-12-23T15:56:00.000Z' AND updated_at < '2026-12-23T15:57:00.000Z';
 `,
+  // 15 一次模型调用用过哪几家来源、来源的名称两张表
+  `
+CREATE TABLE model_call_sources (
+  call_id           INTEGER NOT NULL REFERENCES model_calls(id),
+  position          INTEGER NOT NULL,
+  source_id         TEXT NOT NULL,
+  model             TEXT NOT NULL,
+  attempts          INTEGER NOT NULL,
+  failure           TEXT,
+  input_tokens      INTEGER,
+  cache_read_tokens INTEGER,
+  output_tokens     INTEGER,
+  reasoning_tokens  INTEGER,
+  PRIMARY KEY (call_id, position)
+) WITHOUT ROWID;
+
+CREATE TABLE model_sources (
+  id   TEXT PRIMARY KEY,
+  name TEXT NOT NULL
+) WITHOUT ROWID;
+`,
 ];
 
 describe('旧版本的库升级', () => {
-  it.each([13, 14])(
+  it.each([13, 14, 15])(
     '版本 %i 的库：打开以后表结构、版本号和新建的库一样，原有的数据一行不少、一个字不变，消息读得出来',
     async (version) => {
       const dir = await tempDir();

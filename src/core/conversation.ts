@@ -318,6 +318,8 @@ export type EventInput = {
   createdAt?: string;
   /** 消息的 id，默认现生成。调用方要在写之前先记下它（重启以后认得出写过没有）时给 */
   id?: string;
+  /** 连同事件记下它还没有回复（见 Storage 的 unansweredEvents），核心原样存 */
+  unanswered?: string;
 };
 
 export type ReplyOptions = {
@@ -1728,7 +1730,7 @@ export function createConversation({
       // 离线期间积压的消息彼此只隔几秒，不应因为「距今」很久而切段
       const { createdAt } = input;
       await segmenter.checkIdle(createdAt === undefined ? undefined : Date.parse(createdAt));
-      await store.add(message);
+      await store.add(message, undefined, 'event' in input ? input.unanswered : undefined);
       segmenter.wrote();
       // 消息里的图、记下的被回复的图放进描述的队列，不等
       if (captions) {

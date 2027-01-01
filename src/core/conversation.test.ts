@@ -18,7 +18,7 @@ import {
   type StreamPart,
   type LogEntry,
 } from './test-kit.js';
-import { createMemoryStore } from './storage/memory.js';
+import { createMemoryStorage, createMemoryStore } from './storage/memory.js';
 
 const alice = { id: 'u-alice', name: 'Alice' };
 const bob = { id: 'u-bob', name: 'Bob' };
@@ -1081,6 +1081,21 @@ describe('事件', () => {
     for (const text of [user!, event!]) {
       expect(text.match(/<\/?(message|event)/gi)).toHaveLength(2);
     }
+  });
+
+  it('给了 unanswered 的事件连同它记下还没有回复，没给的不记', async () => {
+    const storage = createMemoryStorage();
+    const store = await storage.openConversation(
+      await storage.createConversation({ platform: 'web' }),
+    );
+    const model = replyingModel();
+    const conversation = createConversation({ settings: fixedSettings({ model }), prompts, store });
+    const event = { event: { type: 'plugin' as const, plugin: 'books' }, text: '新书到了' };
+    await conversation.append(event);
+    const written = await conversation.append({ ...event, unanswered: '细节' });
+    expect(await storage.unansweredEvents()).toMatchObject([
+      { messageId: written.id, seq: 2, details: '细节' },
+    ]);
   });
 
   it('只有一条事件、没有人说话时照常回复，回复排在事件之后', async () => {

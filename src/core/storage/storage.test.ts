@@ -1586,6 +1586,50 @@ describe('存储接口', () => {
     });
   });
 
+  it('还没有回复的事件：和消息一起记下，按会话、序号列出；一个会话里某个序号之前的一起算回复过，或者单独去掉一条', async () => {
+    const storage = await open();
+    const event = (id: string): Message => ({
+      id,
+      role: 'user',
+      metadata: {
+        createdAt: '2026-10-30T06:02:00.000Z',
+        event: { type: 'plugin', plugin: 'books' },
+      },
+      parts: [{ type: 'text', text: '新书到了' }],
+    });
+    const ids = [
+      await storage.createConversation({ platform: 'web' }),
+      await storage.createConversation({ platform: 'web' }),
+    ].sort() as [string, string];
+    const [a, b] = await Promise.all(ids.map((id) => storage.openConversation(id)));
+    await b!.add(event('b1'), undefined, '乙一');
+    await a!.add(event('a1'), undefined, '甲一');
+    await a!.add(event('a2'));
+    const reserved = await a!.reserve();
+    await a!.add(event('a4'), undefined, '甲四');
+    await a!.add(event('a3'), reserved, '甲三');
+    const listed = async () =>
+      (await storage.unansweredEvents()).map(({ conversationId, messageId, seq, details }) => [
+        ids.indexOf(conversationId),
+        messageId,
+        seq,
+        details,
+      ]);
+    expect(await listed()).toEqual([
+      [0, 'a1', 1, '甲一'],
+      [0, 'a3', 3, '甲三'],
+      [0, 'a4', 4, '甲四'],
+      [1, 'b1', 1, '乙一'],
+    ]);
+
+    await storage.markAnswered(ids[0], 4);
+    expect((await listed()).map(([, id]) => id)).toEqual(['a4', 'b1']);
+    await storage.dropUnanswered('b1');
+    await storage.dropUnanswered('a1');
+    expect((await listed()).map(([, id]) => id)).toEqual(['a4']);
+    expect(await a!.list()).toHaveLength(4);
+  });
+
   describe('记忆', () => {
     it('新增：存储生成编号，返回新增的那一条；新增和最后改动的时间相同，是谁写的和谁最后改的相同', async () => {
       const storage = await open({ newRef: refsFrom('a3f9c2') });
@@ -2630,12 +2674,12 @@ describe('SQLite 存储', () => {
     expect(await store.reserve()).toBe(2);
   });
 
-  it('user_version 大于 15 时打开报错', async () => {
+  it('user_version 大于 16 时打开报错', async () => {
     const dir = await tempDir();
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const path = join(dir, 'luoli.db');
     const db = new DatabaseSync(path);
-    db.exec('PRAGMA user_version = 16');
+    db.exec('PRAGMA user_version = 17');
     db.close();
 
     expect(() => openSqliteStorage(path)).toThrow('数据库版本比程序新');

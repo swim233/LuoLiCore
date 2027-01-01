@@ -131,7 +131,8 @@ export type ReplyListener = (reply: {
 }) => ReplyWatcher | undefined;
 
 export type ReplyWatcher = {
-  chunk?(chunk: MessageChunk): void;
+  /** 在这一段交给前端之前调。reach 同 end 的，是到这一段为止的 */
+  chunk?(chunk: MessageChunk, reach?: ReplyReach): void;
   end?(reach?: ReplyReach): void;
 };
 
@@ -302,10 +303,13 @@ export function createSessions(options: SessionOptions) {
     });
     const watchers = watch(conversationId, tasks);
     const outcome = trackSaid();
+    const reachNow = () => (seq === undefined ? undefined : { seq, said });
     const hear = (chunk: MessageChunk) => {
       said = outcome(chunk);
       if (chunk.type === 'start' && chunk.messageId !== undefined) replyId = chunk.messageId;
-      for (const watcher of watchers) safely(conversationId, () => watcher.chunk?.(chunk));
+      for (const watcher of watchers) {
+        safely(conversationId, () => watcher.chunk?.(chunk, reachNow()));
+      }
     };
     const reader = source.getReader();
     let wrapper!: ReadableStreamDefaultController<MessageChunk>;
@@ -352,7 +356,7 @@ export function createSessions(options: SessionOptions) {
       ended = true;
       replies.delete(active);
       finish();
-      const reach = seq === undefined ? undefined : { seq, said };
+      const reach = reachNow();
       safely(conversationId, () => onEnd?.(reach));
       for (const watcher of watchers) safely(conversationId, () => watcher.end?.(reach));
       options.bus?.emit('reply:end', {
